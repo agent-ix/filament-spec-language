@@ -183,10 +183,10 @@ fn assert_equal_to_s3(rebuilt: &CheckedProbabilisticModel, source: &CheckedProba
         let found = rebuilt
             .workload(expected.name())
             .expect("the workload is rebuilt");
-        assert_eq!(found.weights().len(), expected.weights().len());
-        for (expected, expected_weight) in expected.weights() {
+        assert_eq!(found.operations().len(), expected.operations().len());
+        for (expected, expected_weight) in expected.operations() {
             let (operation, weight) = found
-                .weights()
+                .operations()
                 .iter()
                 .find(|(operation, _)| operation.key() == expected.key())
                 .expect("the operation is weighted");
@@ -218,7 +218,7 @@ fn the_package_route_rebuilds_a_source_random_parameter_and_workload() {
     let probabilities: Vec<_> = random
         .support()
         .iter()
-        .map(|support| support.probability.to_string())
+        .map(|support| support.probability().to_string())
         .collect();
     assert_eq!(probabilities, ["1/4", "3/4"]);
 }
@@ -237,7 +237,7 @@ fn the_package_route_rebuilds_a_boolean_parameter_and_an_inheriting_workload() {
     let model = rebuilt("source-object-probabilistic", &package)
         .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
     assert_equal_to_s3(&model, package.graph().probabilistic_model());
-    assert_eq!(model.workload("Input").expect("rebuilt").weights().len(), 2);
+    assert_eq!(model.workload("Input").expect("rebuilt").operations().len(), 2);
 }
 
 /// FR-740-AC-6: a package of two units, each declaring objects, rebuilds each

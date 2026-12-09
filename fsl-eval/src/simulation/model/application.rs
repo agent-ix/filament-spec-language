@@ -1456,7 +1456,7 @@ mod tests {
             .expect("native protocol keys");
         let slot = bare
             .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
-                keys.clause.as_ref().expect("original clause key").clone(),
+                keys.clause().expect("original clause key").clone(),
                 "captures".to_owned(),
                 Some(0),
             ))

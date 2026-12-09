@@ -77,6 +77,16 @@ impl World {
         }
     }
 
+    fn admit_universes(
+        &self,
+        universes: &BTreeMap<filament_checked::key::DeclarationKey, u64>,
+    ) -> Result<(), Vec<fsl_semantics::check::RefinementRefusal>> {
+        let [facts] = self.package.graph().refinement_facts() else {
+            panic!("one refinement");
+        };
+        fsl_semantics::source::admit_universes(self.refinement(), facts, universes)
+    }
+
     fn refinement(&self) -> &CheckedRefinement {
         let [refinement] = self.package.graph().refinements() else {
             panic!("one refinement");
@@ -172,7 +182,7 @@ impl World {
         };
         evaluate_refinement_row(
             &self.package,
-            &queue.fields[index].expression.evaluator_view(),
+            &queue.fields()[index].expression(),
             &self.observe(state),
             vec![Value::Reference(self.reference("Ring", "r"))],
             meter,
@@ -299,7 +309,7 @@ fn a_form_charges_one_work_unit_per_object_visited() {
     };
     evaluate_refinement_row(
         &world.package,
-        &queue.fields[USED].expression.evaluator_view(),
+        &queue.fields()[USED].expression(),
         &environment,
         vec![Value::Reference(world.reference("Ring", "r"))],
         &mut Meter::new(UNLIMITED),
@@ -454,7 +464,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         &queue_with_total(0, 4),
         &ring_is_queue(&shifted_sum_rows()),
     ));
-    let total = &wide.refinement().objects()[0].fields[TOTAL].expression;
+    let total = &wide.refinement().objects()[0].fields()[TOTAL].expression();
     let [used] = total.population_uses() else {
         panic!("the sum row records its bound");
     };
@@ -463,12 +473,12 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     };
     for (size, upper) in [(0_u64, 0_i64), (1, 2), (2, 4), (3, 6)] {
         let expected = IntegerInterval::new(0_i64.into(), upper.into()).expect("an interval");
-        assert_eq!(used.admitted_type(size), Some(ValueType::Int(expected)));
+        assert_eq!(fsl_semantics::source::admitted_population_type(used, size), Some(ValueType::Int(expected)));
     }
     let bound = IntegerInterval::new(0_i64.into(), 4_i64.into()).expect("an interval");
-    assert_eq!(used.admitted_type(2), Some(ValueType::Int(bound.clone())));
+    assert_eq!(fsl_semantics::source::admitted_population_type(used, 2), Some(ValueType::Int(bound.clone())));
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
-    assert!(wide.refinement().admit_universes(&universe).is_ok());
+    assert!(wide.admit_universes(&universe).is_ok());
 
     let narrow = match check_over(&queue_with_total(2, 4), &ring_is_queue(&shifted_sum_rows())) {
         Ok(checked) => World::of(checked),
@@ -477,7 +487,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
             refusals.len()
         ),
     };
-    let narrow_total = &narrow.refinement().objects()[0].fields[TOTAL].expression;
+    let narrow_total = &narrow.refinement().objects()[0].fields()[TOTAL].expression();
     let [narrow_use] = narrow_total.population_uses() else {
         panic!("S3 accepts Int[2, 4] and records the symbolic bound");
     };
@@ -485,9 +495,8 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         narrow_use.required(),
         &ValueType::Int(IntegerInterval::new(2_i64.into(), 4_i64.into()).expect("the target"))
     );
-    assert_eq!(narrow_use.admitted_type(2), Some(ValueType::Int(bound)));
+    assert_eq!(fsl_semantics::source::admitted_population_type(narrow_use, 2), Some(ValueType::Int(bound)));
     let refusals = narrow
-        .refinement()
         .admit_universes(&universe)
         .expect_err("Int[2, 4] excludes the empty sum at subject admission");
     let [refusal] = refusals.as_slice() else {
@@ -505,7 +514,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
         } => {
             assert_eq!(row, "Q::Queue.total");
             assert_eq!(population, "R::slots");
-            assert_eq!(size, 2);
+            assert_eq!(*size, 2);
         }
         cause => panic!("subject-admission population bound: {cause:?}"),
     }

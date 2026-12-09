@@ -3397,13 +3397,13 @@ mod tests {
             .expect("actual declared owner identity");
         let keys = source.graph().protocol_node_keys("Owners").expect("keys");
         let binder = keys
-            .binders
+            .binders()
             .iter()
-            .find(|binder| binder.name == "c")
+            .find(|binder| binder.name() == "c")
             .expect("owner");
         let supply = ProtocolSupply {
             binders: vec![(
-                binder.node.clone(),
+                binder.node().clone(),
                 ProtocolSuppliedValue {
                     value: SuppliedValue::Value(Value::Reference(owner.clone())),
                     references: Vec::new(),
@@ -3443,7 +3443,7 @@ mod tests {
             )
             .expect("Bare");
         let slot = |index| ProtocolSlot {
-            node: keys.clause.clone().expect("root"),
+            node: keys.clause().cloned().expect("root"),
             member: "captures".to_owned(),
             index: Some(index),
         };
@@ -3540,11 +3540,11 @@ mod tests {
                 frame.push(Some(value));
                 roots.push(root);
                 let binder = keys
-                    .binders
+                    .binders()
                     .iter()
-                    .find(|binder| binder.name == *name)
+                    .find(|binder| binder.name() == *name)
                     .expect("actual protocol binder");
-                binder_slots.insert(index, binder.node.clone());
+                binder_slots.insert(index, binder.node().clone());
             }
             ProtocolFrame {
                 frame,
@@ -3679,16 +3679,16 @@ mod tests {
                 assert!(record.record.path.is_empty());
                 assert!(matches!(
                     record.locus,
-                    CallAdmissionLocus::Binder(ref actual) if actual == &binder.node
+                    CallAdmissionLocus::Binder(ref actual) if actual == binder.node()
                 ));
             }
             supplied.observation = if seeded { observation.as_ref() } else { None };
-            let capture = &protocol.obligations.captures[0];
-            let frame = frame_for(&capture.slot_names, &roots, None);
+            let capture = &protocol.obligations().captures()[0];
+            let frame = frame_for(&capture.slot_names(), &roots, None);
             let mut ordinary_meter = Meter::new(UNLIMITED);
             let ordinary = super::super::evaluate_protocol_slot(
                 &source,
-                &capture.initializer,
+                &capture.initializer(),
                 frame.frame.clone(),
                 &ObjectEnvironment::default(),
                 &mut ordinary_meter,
@@ -3701,7 +3701,7 @@ mod tests {
             );
             let source_result = super::super::evaluate_protocol_slot_diagnostic(
                 &source,
-                &capture.initializer,
+                &capture.initializer(),
                 frame,
                 &ObjectEnvironment::default(),
                 SessionLimits::default(),
@@ -3750,11 +3750,11 @@ mod tests {
                 "preserving native origins changes no ordinary work"
             );
             if let Some(cause) = &clock_refusal {
-                let capture = &protocol.obligations.captures[1];
+                let capture = &protocol.obligations().captures()[1];
                 let source_stop = super::super::evaluate_protocol_slot_diagnostic(
                     &source,
-                    &capture.initializer,
-                    frame_for(&capture.slot_names, &origins, Some(&value)),
+                    &capture.initializer(),
+                    frame_for(&capture.slot_names(), &origins, Some(&value)),
                     &ObjectEnvironment::default(),
                     SessionLimits::default(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -3802,7 +3802,7 @@ mod tests {
                     "the source evaluator retains its original checked occurrence"
                 );
                 let descriptor = ProtocolSlotDescriptor::new(
-                    keys.clause.clone().expect("root"),
+                    keys.clause().cloned().expect("root"),
                     "captures".to_owned(),
                     Some(1),
                 );
@@ -3819,15 +3819,15 @@ mod tests {
                 );
             }
         }
-        let capture = &protocol.obligations.captures[0];
+        let capture = &protocol.obligations().captures()[0];
         let session = SessionLimits {
             live_occurrences: 0,
             held: 0,
         };
         let source_stop = super::super::evaluate_protocol_slot_diagnostic(
             &source,
-            &capture.initializer,
-            frame_for(&capture.slot_names, &ReferenceOrigins::default(), None),
+            &capture.initializer(),
+            frame_for(&capture.slot_names(), &ReferenceOrigins::default(), None),
             &ObjectEnvironment::default(),
             session,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
