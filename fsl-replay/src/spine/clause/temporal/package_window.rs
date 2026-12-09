@@ -44,7 +44,6 @@ pub(super) struct Context<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,
     pub evaluator: &'a dyn fsl_eval::simulation::model::ModelEvaluator,
     pub clause: &'a CheckedTemporalClause,
-    pub evaluator_clause: filament_checked::model::temporal::CheckedTemporalClause,
     pub key: &'a NodeKey,
     pub name: &'a str,
     pub sources: &'a [Source],
@@ -118,7 +117,6 @@ impl<'a, 'p> Context<'a, 'p> {
             package,
             evaluator,
             clause,
-            evaluator_clause: clause,
             key,
             name,
             sources,
@@ -512,7 +510,7 @@ impl<'a, 'p> Context<'a, 'p> {
         let observed = if !self.clause.aggregates().is_empty() {
             fsl_eval::temporal::evaluate_package_window_with_aggregates(
                 self.evaluator,
-                &self.evaluator_clause,
+                self.clause,
                 self.key,
                 positions,
                 trace,
@@ -531,7 +529,7 @@ impl<'a, 'p> Context<'a, 'p> {
         } else if let Some(budget) = self.native_join_budget.as_ref() {
             fsl_eval::temporal::evaluate_package_finite_window_for_use(
                 self.evaluator,
-                &self.evaluator_clause,
+                self.clause,
                 self.key,
                 positions,
                 trace,
@@ -548,7 +546,7 @@ impl<'a, 'p> Context<'a, 'p> {
         } else {
             fsl_eval::temporal::evaluate_package_finite_window(
                 self.evaluator,
-                &self.evaluator_clause,
+                self.clause,
                 self.key,
                 positions,
                 trace,
@@ -938,7 +936,7 @@ pub(super) fn run(
             let mut observed = if let Some(budget) = context.native_join_budget.as_ref() {
                 fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
                     context.evaluator,
-                    &context.evaluator_clause,
+                    context.clause,
                     context.key,
                     positions,
                     shape,
@@ -949,7 +947,7 @@ pub(super) fn run(
             } else {
                 fsl_eval::temporal::evaluate_package_positions_decisive(
                     context.evaluator,
-                    &context.evaluator_clause,
+                    context.clause,
                     context.key,
                     positions,
                     shape,

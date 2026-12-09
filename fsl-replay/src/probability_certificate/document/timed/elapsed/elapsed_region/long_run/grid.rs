@@ -52,7 +52,7 @@ pub(super) fn reconstruct(
             budget.retain(part.clocks().len().saturating_mul(std::mem::size_of::<
                 &filament_checked::model::timed::CheckedClockConstraint,
             >()))?;
-            compared.extend(part.clocks());
+            compared.extend(part.clocks().iter().map(|(constraint, _)| constraint));
         }
     }
     let mut lcd = num_bigint::BigInt::from(1_u64);
