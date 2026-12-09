@@ -43,10 +43,11 @@ use filament_exact::NodeKey;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{
-    CheckedProtocol, CheckedRefinement, CheckedTerminalMember, TerminalKeys,
-};
+use filament_checked::model::protocol::{CheckedProtocol, CheckedTerminalMember};
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::terminal::TerminalDeclaration;
+use fsl_semantics::check::TerminalKeys;
+use fsl_semantics::source::{ProtocolFacts, RefinementFacts};
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -97,6 +98,8 @@ impl<S: Clone> ModelTemporalItem<'_, S> {
 pub struct ModelRefinementItem<'g, S> {
     /// The checked refinement.
     pub refinement: &'g CheckedRefinement,
+    /// The refinement's FSL-only facts, at the refinement's index.
+    pub facts: &'g RefinementFacts,
     /// The concrete subject (ADR-018 SM-2), which the item is over.
     pub subject: &'g S,
     /// The abstract subject's FR-106 initial snapshots.
@@ -109,7 +112,7 @@ impl<S: Clone> ModelRefinementItem<'_, S> {
     /// The occurrence keying the refinement's requirement record; `None`
     /// for a refinement the package wrote no record for.
     pub fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.refinement.requirement_occurrence()
+        self.facts.requirement_occurrence()
     }
 
     /// The item's obligation identity (FR-144, ADR-013 O-09): the concrete
@@ -489,7 +492,7 @@ impl<S: Clone> ModelRefinementItem<'_, S> {
     /// model's selection alone, so the abstract model brings no item and
     /// opts nothing out (ADR-020 RS-9).
     pub fn reading(&self) -> SubjectReading {
-        let concrete = &self.refinement.concrete_model_selection().identity;
+        let concrete = &self.facts.concrete_model_selection().identity;
         SubjectReading::read(self.package, |identity| identity == concrete)
     }
 }
@@ -506,6 +509,8 @@ pub struct ProtocolTemporalItem<'g, S> {
     pub subject: &'g S,
     /// The subject's checked protocol clause.
     pub protocol: &'g CheckedProtocol,
+    /// The protocol's FSL-only facts, at the protocol's index.
+    pub facts: &'g ProtocolFacts,
     /// The resolved model of each outermost `parallel`, by scoped path, in
     /// ascending path order.
     pub models: &'g [(String, MemoryModelName)],
@@ -532,8 +537,8 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
             subject: self.subject.clone(),
             kind: ObligationKind::ProtocolAuthored {
                 occurrence: self.occurrence.clone(),
-                protocol: self.protocol.node(),
-                terminal: self.protocol.terminal_node(),
+                protocol: self.protocol.node().cloned(),
+                terminal: self.facts.terminal_node(),
                 models: self.models.to_vec(),
             },
             reductions: ObligationReductions::default(),
@@ -551,29 +556,29 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
         let weak = self.models.iter().any(|(_, model)| model.is_weak());
         let loop_proofs: BTreeMap<_, _> = self
             .protocol
-            .slots
-            .repeats
+            .slots()
+            .repeats()
             .iter()
-            .filter(|repeat| repeat.loop_proof.is_some())
-            .map(|repeat| (repeat.node, repeat.max))
+            .filter(|repeat| repeat.loop_proof().is_some())
+            .map(|repeat| (repeat.node(), repeat.maximum()))
             .collect();
         SubjectReading {
             roots: BTreeSet::new(),
-            opted_out: matches!(self.protocol.slots.terminal, CheckedTerminalMember::Any),
+            opted_out: matches!(self.protocol.terminal(), CheckedTerminalMember::Any),
             timed: false,
             terminals: TerminalKeys::default(),
             protocol: Some(ProtocolReading {
-                node: self.protocol.node(),
-                terminal: self.protocol.terminal_node(),
+                node: self.protocol.node().cloned(),
+                terminal: self.facts.terminal_node(),
                 models: self.models.to_vec(),
                 races: weak && self.non_atomic_access,
                 loop_proofs: self
                     .protocol
-                    .controls
-                    .controls
+                    .controls()
+                    .controls()
                     .iter()
-                    .filter(|control| loop_proofs.contains_key(&control.node))
-                    .map(|control| control.node)
+                    .filter(|control| loop_proofs.contains_key(&control.node()))
+                    .map(|control| control.node())
                     .collect(),
                 unbounded_loop_proofs: loop_proofs
                     .iter()
