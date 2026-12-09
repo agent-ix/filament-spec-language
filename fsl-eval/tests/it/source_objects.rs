@@ -344,7 +344,7 @@ impl Unit {
             models,
             Vec::new(),
         )
-        .unwrap_or_else(|refusal| panic!("the unit assembles: {:?}", refusal.errors));
+        .unwrap_or_else(|refusal| panic!("the unit assembles: {:?}", refusal.errors()));
         let pending = declarations
             .link_dispatch(ModelNormalizationLimits::default())
             .expect("dispatch links");

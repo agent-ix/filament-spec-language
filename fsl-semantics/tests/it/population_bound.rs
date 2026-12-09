@@ -123,7 +123,7 @@ fn an_unresolved_alias_or_population_or_an_oversized_maximum_refuses() {
         ),
     ] {
         let (text, refusal) = assembly_refusal(&[], declaration);
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("{declaration}: one error: {refusal:?}");
         };
         assert_eq!(error.cause.code(), code, "{declaration}");
@@ -173,8 +173,8 @@ fn a_shared_label_or_two_bounds_on_one_population_refuse_at_each_declaration() {
         ),
     ] {
         let (text, refusal) = assembly_refusal(&[], declarations);
-        assert_eq!(refusal.errors.len(), 2, "{declarations}: {refusal:?}");
-        for error in &refusal.errors {
+        assert_eq!(refusal.errors().len(), 2, "{declarations}: {refusal:?}");
+        for error in refusal.errors() {
             assert_eq!(
                 error.cause.code(),
                 Code::AmbiguousDeclaration,
@@ -193,7 +193,7 @@ fn a_shared_label_or_two_bounds_on_one_population_refuse_at_each_declaration() {
             assert!(spans.contains(&error.span), "{declarations}");
         }
         let mut located: Vec<&str> = refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| &text[error.span.start..error.span.end])
             .collect();
@@ -287,7 +287,7 @@ fn a_second_bounded_population_of_one_type_still_refuses_ambiguous_name() {
         let declarations = format!("bound OrdersBound on M::orders [3]\n{staff_bound}{NO_LOOP}");
         let (text, assembled) = unit(&[("staff", "Order")], &declarations);
         let refusal = assembled.expect_err("the clause's context is ambiguous");
-        let [error] = refusal.errors.as_slice() else {
+        let [error] = refusal.errors() else {
             panic!("{declarations}: one error: {refusal:?}");
         };
         let AssemblyCause::AmbiguousPopulation {

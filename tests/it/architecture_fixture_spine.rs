@@ -425,21 +425,24 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
         let refusal = spine_check(&text, &packages)
             .err()
             .unwrap_or_else(|| panic!("M::{record} is not a value type"));
-        let fsl_replay::spine::CompileRefusal::Assembly { refusal, regions } = refusal.as_ref()
+        let fsl_replay::spine::CompileRefusal::Assembly { refusal } = refusal.as_ref()
         else {
             panic!("M::{record} refuses at the assembler: {refusal:?}");
         };
-        let Some(region) = regions.first().and_then(Option::as_ref) else {
+        let [pair] = refusal.pairs().as_slice() else {
+            panic!("M::{record} refuses at the assembler: {refusal:?}");
+        };
+        let Some(region) = pair.second().as_ref() else {
             panic!("M::{record} refuses at the assembler: {refusal:?}");
         };
         let written = format!("M::{record}");
         assert!(
             matches!(
-                refusal.errors.as_slice(),
-                [fsl_semantics::check::AssemblyError {
+                pair.first(),
+                fsl_semantics::check::AssemblyError {
                     cause: fsl_semantics::check::AssemblyCause::UnresolvedTypeName { name },
                     ..
-                }] if *name == written
+                } if *name == written
             ),
             "M::{record} is an unresolved type name: {refusal:?}"
         );

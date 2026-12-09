@@ -288,7 +288,7 @@ fn duplicate_source_time_dimensions_refuse_at_assembly() {
         body,
     )
     .expect_err("S2 assembly rejects a duplicate source dimension");
-    assert!(refusal.errors.iter().any(|error| matches!(& error.cause, AssemblyCause::DuplicateQuantityName { name, spans } if name == "Time" && spans.len() == 2) && error.cause.catalog_code().to_string() == "ambiguous_declaration/ambiguous-name"), "{refusal:?}");
+    assert!(refusal.errors().iter().any(|error| matches!(& error.cause, AssemblyCause::DuplicateQuantityName { name, spans } if name == "Time" && spans.len() == 2) && error.cause.catalog_code().to_string() == "ambiguous_declaration/ambiguous-name"), "{refusal:?}");
 }
 
 #[trace("TC-685", "FR-230-AC-38")]

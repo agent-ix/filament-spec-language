@@ -21,25 +21,28 @@ use fsl_replay::{
 
 use super::model_graph::{self, charge, tick, Built, Question, Reading, Scope};
 
+test_support_public!(pub(super),
 /// Whether `system`'s model graph from its one initial state is acyclic.
 ///
 /// # Errors
 /// The exhausted state, edge, storage or scalar ceiling; the key owner's or
 /// accounting refusal; an expansion or undecided-successor stop; or the
 /// cancellation cause.
-pub fn acyclic_model_graph(
+fn acyclic_model_graph(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
     acyclic_model_graph_with_identity(system, limits, cancel, IdentityLimits::default())
 }
+);
 
+test_support_public!(pub(super),
 /// [`acyclic_model_graph`] under an explicit owner identity ceiling.
 ///
 /// # Errors
 /// As [`acyclic_model_graph`].
-pub fn acyclic_model_graph_with_identity(
+fn acyclic_model_graph_with_identity(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
@@ -99,6 +102,7 @@ pub fn acyclic_model_graph_with_identity(
         Err(error) => Err(error),
     }
 }
+);
 
 /// A graph stop of the acyclicity reading: a ceiling reached, or a shape
 /// outside the native profile.

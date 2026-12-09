@@ -7003,7 +7003,8 @@ fn rebuild_model_trace(
                     findings.push(StateFindings {
                         state: state_key,
                         depth: index,
-                        findings: state_findings,
+                        findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                            .expect("state findings are guarded by a non-empty check"),
                     });
                 }
                 stopped = Some(StopReason::Stopped(stop.cause));
@@ -7022,7 +7023,8 @@ fn rebuild_model_trace(
             findings.push(StateFindings {
                 state: state_key,
                 depth: index,
-                findings: at_state,
+                findings: fsl_foundation::NonEmptyVec::try_from_vec(at_state)
+                    .expect("state findings are guarded by a non-empty check"),
             });
         }
         if index == requested.len() {

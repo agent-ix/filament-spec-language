@@ -92,6 +92,30 @@ pub(super) fn cash_value_type(document: &mut Value) -> Value {
     cash
 }
 
+/// An alias and member with their authored Decimal policy removed.
+pub(crate) fn policy_less_cash_alias_document() -> Value {
+    let mut document = golden();
+    let cash_identity = "ix://test/decimal/Cash";
+    let mut cash = type_mut(&mut document, "Rate").clone();
+    cash["identity"] = cash_identity.into();
+    cash["displayName"] = "Cash".into();
+    cash["constraints"] = json!([]);
+    cash.as_object_mut().expect("Cash").remove("decimal");
+    cash["origin"]["generated"]["generatorIdentity"] = cash_identity.into();
+    cash["origin"]["generated"]["inputIdentities"] = json!([cash_identity]);
+    document["types"].as_array_mut().expect("types").push(cash);
+
+    let mut cash_field = field_mut(&mut document, "price").clone();
+    cash_field["identity"] = "ix://test/decimal/Meter/cash".into();
+    cash_field["name"] = "cash".into();
+    cash_field["typeRef"] = cash_identity.into();
+    type_mut(&mut document, "Meter")["fields"]
+        .as_array_mut()
+        .expect("Meter fields")
+        .push(cash_field);
+
+    document
+}
 /// The existing independently authored producer and semantic defect rows.
 pub(super) fn policy_defects() -> Vec<(&'static str, Value, &'static str, &'static str, bool)> {
     let mut cases: Vec<(&str, Value, &str, &str, bool)> = Vec::new();

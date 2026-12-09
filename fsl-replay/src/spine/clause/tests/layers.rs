@@ -81,10 +81,10 @@ fn layer_refusal(
     let CompileRefusal::Assembly { refusal: found, .. } = &refusal else {
         panic!("an assembly refusal, not {refusal:?}");
     };
-    let [error] = found.errors.as_slice() else {
+    let [pair] = found.pairs().as_slice() else {
         panic!("one error, not {found:?}");
     };
-    let error = error.clone();
+    let error = pair.first().clone();
     let located = unit[error.span.start..error.span.end].to_owned();
     (refusal, error, located)
 }
@@ -459,9 +459,9 @@ fn every_form_under(identity: &str) {
         let (unit, compiled) = compile(&[("v", identity), ("w", VALUE)], &declarations);
         let found: Vec<AssemblyError> = match compiled {
             Err(refusal) => match *refusal {
-                CompileRefusal::Assembly { refusal, .. } => refusal
-                    .errors
-                    .into_iter()
+                CompileRefusal::Assembly { refusal } => refusal
+                    .errors()
+                    .cloned()
                     .filter(|error| {
                         matches!(error.cause, AssemblyCause::UnsupportedLayerForm { .. })
                     })

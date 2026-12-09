@@ -2387,7 +2387,7 @@ fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
     };
     let refused = |declarations: &str| -> bool {
         match assemble(declarations) {
-            Err(refusal) => refusal.errors.iter().any(|error| {
+            Err(refusal) => refusal.errors().iter().any(|error| {
                 error.cause.code() == Code::IllTyped
                     && error
                         .cause
@@ -2750,9 +2750,10 @@ mod float_members {
     fn check_clause(clause: &str) -> Result<(), Vec<(Code, Option<String>)>> {
         let body =
             format!("invariant I using v on Config::ConfigVersion at current {{ {clause} }}\n");
-        let declarations = admit_and_assemble_with_body(&rule_document(), &body).map_err(
-            |AssemblyRefusal { errors, .. }| {
-                errors
+        let declarations =
+            admit_and_assemble_with_body(&rule_document(), &body).map_err(|refusal| {
+                refusal
+                    .errors()
                     .iter()
                     .map(|error| {
                         (
@@ -2761,8 +2762,7 @@ mod float_members {
                         )
                     })
                     .collect::<Vec<_>>()
-            },
-        )?;
+            })?;
         declarations
             .check(
                 CheckMode::Linked,
@@ -3058,8 +3058,11 @@ fn unbounded_multiplicity_with_nonzero_lower_bound_is_unsupported_feature() {
         serde_json::json!({"lower": 1, "ordered": false, "unique": true});
     let refusal = assemble_model_document(package, &document, "unbounded-positive-lower")
         .expect_err("an unbounded positive lower bound has no kernel collection type");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one unsupported model field refusal: {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!(
+            "one unsupported model field refusal: {:?}",
+            refusal.errors()
+        );
     };
     assert_eq!(
         error.cause.catalog_code().to_string(),

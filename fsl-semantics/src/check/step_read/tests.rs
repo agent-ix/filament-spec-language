@@ -64,7 +64,7 @@ fn refusals(declarations: &str) -> Vec<(String, Option<String>)> {
         Ok(assembled) => assembled,
         Err(refusal) => {
             return refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| {
                     let found = error.cause.catalog_code();

@@ -216,7 +216,8 @@ fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
     )
     .map(|_| ())
     .expect_err("the assembler refuses")
-    .errors
+    .errors()
+    .to_vec()
 }
 
 /// The one refusal `declarations` checks to, expecting exactly one.
