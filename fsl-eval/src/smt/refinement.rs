@@ -37,12 +37,11 @@
 use std::ops::Not;
 use std::rc::Rc;
 
+use filament_checked::model::observation::Observation;
+use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{
-    CheckedRefinement, CheckedRow, CheckedStateClause, StepClass, StepTarget,
-};
+use fsl_semantics::source::{CheckedRefinement, CheckedRow, StepClass, StepTarget};
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -501,7 +500,7 @@ impl Sides<'_, '_> {
             for (index, object) in subject.objects.iter().enumerate() {
                 if !subject
                     .types
-                    .conforms(object.type_id.clone(), clause.context())
+                    .conforms(object.type_id.clone(), clause.context().clone())
                 {
                     continue;
                 }
@@ -514,7 +513,7 @@ impl Sides<'_, '_> {
                     &views,
                     vec![Some(Sym::Object(index))],
                 )
-                .boolean(clause.body())?;
+                .boolean(clause.body().root())?;
                 hypotheses.push(Term::all([defined, value]));
             }
         }

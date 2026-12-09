@@ -25,8 +25,9 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
-use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{CheckedTemporalClause, TemporalClauseNode};
+use filament_checked::model::observation::Observation;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::CheckedNode;
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
@@ -122,7 +123,7 @@ enum Property {
 /// What reading an item's atoms needs: the clause node that holds the atoms'
 /// conditions and the objects its instances bind.
 struct Atoms<'q, 'a> {
-    node: &'q TemporalClauseNode,
+    node: &'q CheckedTemporalClauseNode,
     clause: &'q str,
     layout: &'q StateLayout,
     subject: &'q SymbolicSubject<'a>,
@@ -138,7 +139,7 @@ impl Atoms<'_, '_> {
         copy: &StateCopy,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let (condition, _): (CheckedNode<'_>, usize) =
-            fsl_semantics::source::temporal_condition(self.node, atom.index())
+            self.node.conditions().get(&atom.index()).map(|(body, slots)| (body.root(), *slots))
                 .ok_or(SmtEncodingRefusal::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
         Reader::new(
@@ -154,9 +155,10 @@ impl Atoms<'_, '_> {
     }
 
     fn guard(&self, instance: usize, copy: &StateCopy) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let (guard, _): (CheckedNode<'_>, usize) = self.node.guard().ok_or_else(|| {
+        let (guard, _) = self.node.guard().ok_or_else(|| {
             SmtEncodingRefusal::fault("a guarded activation has its checked condition")
         })?;
+        let guard = guard.root();
         let trigger_type = self
             .node
             .clause()
@@ -317,7 +319,7 @@ pub fn encode_smt_query(
     let mut bounded = None;
     let mut monitor = None;
     if let Some(clause) = clause {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         // Row 1: item-form.
         let form = clause.property_form().ok_or(Refusal::ItemForm {
             form: "a clause with no recorded property form",
@@ -544,7 +546,7 @@ pub fn encode_smt_query(
             indexed: clause.activation() != Activation::Origin || instances.len() > 1,
         },
         (Some(clause), None) => {
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             match (bounded, invariant_atom(&evaluator_clause)) {
                 (Some((shape, upper, atom)), _) => Property::Bounded(shape, upper, atom),
                 (None, Some(atom)) => {

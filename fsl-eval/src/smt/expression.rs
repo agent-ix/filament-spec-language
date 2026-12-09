@@ -18,7 +18,7 @@ use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
-use fsl_semantics::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
 use filament_checked::CheckedNode;
 use filament_checked::node::NodeId;
 use ix_trace_rs::implements;
@@ -832,7 +832,7 @@ mod tests {
     use fsl_forms::{BinaryOperator, Expression};
     use fsl_package::CheckedPackage;
     use fsl_semantics::check::PackageDeclarations;
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     use filament_checked::CheckedNode;
     use filament_checked::node::NodeId;
     use ix_trace_rs::trace;
@@ -1375,10 +1375,9 @@ mod tests {
                 2 => held.extend((0..4).map(|at| Some(Sym::Int(Term::constant(format!("h{at}")))))),
                 _ => {}
             }
-            let expected = read_with(&package, checked.root(), held.clone(), recursive);
-            let actual = read_with(&package, checked.root(), held, |reader, root| {
-                reader.value(root)
-            });
+            let root = checked.term().body().root();
+            let expected = read_with(&package, root, held.clone(), recursive);
+            let actual = read_with(&package, root, held, |reader, root| reader.value(root));
             assert_eq!(actual, expected, "{expression:?}");
             compared += 1;
             unbound += usize::from(round % 3 == 1 && expected.0.contains("binding with no value"));
@@ -1445,11 +1444,11 @@ mod tests {
                         CheckingLimits::default(),
                     )
                     .expect("the chain checks");
-                let expected = read_with(&package, checked.root(), slots(), recursive);
+                let root = checked.term().body().root();
+                let expected = read_with(&package, root, slots(), recursive);
                 assert!(expected.0.starts_with("Ok"), "{}", expected.0);
                 assert_eq!(
-                    read_with(&package, checked.root(), slots(), |reader, root| reader
-                        .value(root)),
+                    read_with(&package, root, slots(), |reader, root| reader.value(root)),
                     expected
                 );
             })
@@ -1475,7 +1474,8 @@ mod tests {
                     .graph()
                     .check_expression(parameters(), &chain(DEPTH), None, CheckMode::Linked, limits)
                     .expect("the chain checks");
-                let (text, _) = read_with(&package, checked.root(), slots(), |reader, root| {
+                let root = checked.term().body().root();
+                let (text, _) = read_with(&package, root, slots(), |reader, root| {
                     let encoded = reader.value(root)?;
                     let Sym::Bool(term) = &encoded.sym else {
                         panic!("a comparison reads as a Boolean");

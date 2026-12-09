@@ -3,14 +3,15 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::hyper::CheckedModelRelation;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::OperationKey;
-use fsl_semantics::source::{self, CheckedModelRelation};
+use fsl_semantics::source::{self, RelationFacts};
 
 /// The admitted identity and ordered execution facts of an HP-1 model claim.
 ///
@@ -57,19 +58,21 @@ impl ModelRelationDescriptor {
     pub fn of_source(
         package: &CheckedPackage,
         relation: &CheckedModelRelation,
+        facts: &RelationFacts,
     ) -> Result<Self, InternalFault> {
         let fault = || InternalFault::new("S6a", "relation-descriptor-owned-by-package");
-        let selected = package
+        let (selected, selected_facts) = package
             .graph()
             .step_relations()
             .iter()
-            .find(|candidate| match relation.occurrence() {
+            .zip(package.graph().step_relation_facts())
+            .find(|(candidate, _)| match relation.occurrence() {
                 Some(key) => candidate.occurrence() == Some(key),
                 None => candidate.name() == relation.name(),
             })
             .ok_or_else(fault)?;
         if selected.executions() != relation.executions()
-            || selected.execution_aliases() != relation.execution_aliases()
+            || selected_facts.execution_aliases() != facts.execution_aliases()
             || selected.aliases() != relation.aliases()
             || selected.body() != relation.body()
         {
@@ -89,11 +92,15 @@ impl ModelRelationDescriptor {
         Ok(Self::from_parts(RelationDescriptorParts {
             occurrence: selected.occurrence().cloned().ok_or_else(fault)?,
             name: selected.name().to_owned(),
-            executions: selected.executions().to_vec(),
-            execution_aliases: selected.execution_aliases().to_vec(),
+            executions: selected
+                .executions()
+                .iter()
+                .map(|execution| (execution.alias().to_owned(), execution.operation().clone()))
+                .collect(),
+            execution_aliases: selected_facts.execution_aliases().to_vec(),
             aliases: selected.aliases().to_vec(),
             identities,
-            parameters: selected.body_parameters().to_vec(),
+            parameters: selected.parameters().to_vec(),
         }))
     }
 
@@ -105,9 +112,10 @@ impl ModelRelationDescriptor {
     pub fn of_source_form(
         package: &CheckedPackage,
         relation: &CheckedModelRelation,
+        facts: &RelationFacts,
         form: &fsl_package::PackageModelRelationForm,
     ) -> Result<Self, InternalFault> {
-        let selected = Self::of_source(package, relation)?;
+        let selected = Self::of_source(package, relation, facts)?;
         let aliases: Vec<_> = form
             .subjects()
             .iter()
@@ -219,6 +227,7 @@ impl ModelRelationDescriptor {
         package: &'a CheckedPackage,
     ) -> Result<&'a CheckedModelRelation, InternalFault> {
         source::step_relation(package.graph(), &self.occurrence)
+            .map(|(relation, _facts)| relation)
             .ok_or_else(|| InternalFault::new("S6a", "relation-evaluator-owns-occurrence"))
     }
 }

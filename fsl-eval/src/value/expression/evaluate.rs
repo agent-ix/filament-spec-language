@@ -1088,10 +1088,7 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// `Attribute` node to choose `objects` or `pre_objects`. Empty for the
     /// `Value` family.
     reads: Option<
-        &'a std::collections::BTreeMap<
-            Location,
-            fsl_semantics::model::clause_observation::Observation,
-        >,
+        &'a std::collections::BTreeMap<Location, filament_checked::model::observation::Observation>,
     >,
     /// The declared refinement row whose value is being evaluated, when
     /// supplied by the refinement mapping evaluator.
@@ -1228,10 +1225,7 @@ pub(crate) struct ComponentReads<'a> {
     /// The observation selected for each component read, when the caller has
     /// both pre- and post-state observations.
     pub(crate) observations: Option<
-        &'a std::collections::BTreeMap<
-            Location,
-            fsl_semantics::model::clause_observation::Observation,
-        >,
+        &'a std::collections::BTreeMap<Location, filament_checked::model::observation::Observation>,
     >,
 }
 
@@ -1409,7 +1403,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         reads: Option<
             &'a std::collections::BTreeMap<
                 Location,
-                fsl_semantics::model::clause_observation::Observation,
+                filament_checked::model::observation::Observation,
             >,
         >,
         meter: &'m mut Meter,
@@ -1434,7 +1428,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         reads: Option<
             &'a std::collections::BTreeMap<
                 Location,
-                fsl_semantics::model::clause_observation::Observation,
+                filament_checked::model::observation::Observation,
             >,
         >,
         meter: &'m mut Meter,
@@ -1458,7 +1452,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         reads: Option<
             &'a std::collections::BTreeMap<
                 Location,
-                fsl_semantics::model::clause_observation::Observation,
+                filament_checked::model::observation::Observation,
             >,
         >,
         meter: &'m mut Meter,
@@ -1717,7 +1711,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     fn read_is_pre(&self, node: N) -> Result<bool, Halt> {
-        use fsl_semantics::model::clause_observation::Observation;
+        use filament_checked::model::observation::Observation;
         let Some(location) = node.location() else {
             return Ok(false);
         };
@@ -6371,7 +6365,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 if components
                     .observations
                     .and_then(|observations| observations.get(location))
-                    == Some(&fsl_semantics::model::clause_observation::Observation::Pre)
+                    == Some(&filament_checked::model::observation::Observation::Pre)
                 {
                     if let Some(pre_environments) = components.pre_environments {
                         return pre_environments
@@ -6434,7 +6428,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .reads
             .and_then(|reads| node.location().and_then(|location| reads.get(location)))
             .copied()
-            .unwrap_or(fsl_semantics::model::clause_observation::Observation::Current);
+            .unwrap_or(filament_checked::model::observation::Observation::Current);
         log.record(ObservedRead::Field {
             observation,
             object: reference.clone(),
@@ -6458,8 +6452,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         log.record(ObservedRead::Membership {
             observation: match self.anchor {
-                Anchor::Pre => fsl_semantics::model::clause_observation::Observation::Pre,
-                Anchor::Post => fsl_semantics::model::clause_observation::Observation::Post,
+                Anchor::Pre => filament_checked::model::observation::Observation::Pre,
+                Anchor::Post => filament_checked::model::observation::Observation::Post,
             },
             population: key.clone(),
             object,
@@ -6483,8 +6477,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .and_then(|reads| node.location().and_then(|location| reads.get(location)))
             .copied()
             .unwrap_or(match self.anchor {
-                Anchor::Pre => fsl_semantics::model::clause_observation::Observation::Pre,
-                Anchor::Post => fsl_semantics::model::clause_observation::Observation::Post,
+                Anchor::Pre => filament_checked::model::observation::Observation::Pre,
+                Anchor::Post => filament_checked::model::observation::Observation::Post,
             });
         for population in populations {
             log.record(ObservedRead::Membership {
@@ -7565,7 +7559,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         let pre = self.reads.is_some_and(|reads| {
             node.location().and_then(|location| reads.get(location))
-                == Some(&fsl_semantics::model::clause_observation::Observation::Pre)
+                == Some(&filament_checked::model::observation::Observation::Pre)
         });
         if let Some(trail) = self.trail.as_mut() {
             if trail.receiver_unlocated
@@ -7641,7 +7635,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         let under_pre = self.reads.is_some_and(|reads| {
             node.location().and_then(|location| reads.get(location))
-                == Some(&fsl_semantics::model::clause_observation::Observation::Pre)
+                == Some(&filament_checked::model::observation::Observation::Pre)
         });
         if let (true, Some(pre)) = (under_pre, trail.pre.as_ref()) {
             path.observation = pre.clone();
@@ -8115,7 +8109,8 @@ mod clock_reference_tests {
         let mut nodes = vec![graph
             .state_clause("Stored")
             .expect("checked invariant")
-            .body()];
+            .body()
+            .root()];
         let (node, place) = loop {
             let node = nodes
                 .pop()

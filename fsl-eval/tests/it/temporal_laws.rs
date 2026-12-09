@@ -269,6 +269,7 @@ mod operator_laws {
     //! the full outcome (pending and undefined included) at every represented position.
     //! The laws run under event-position, timestamped finite-window, and infinite-trace
     //! profiles, including closed traces, finite prefixes and lassos where admitted.
+    use filament_checked::model::temporal::FormulaNode;
     use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::Meter;
     use fsl_eval::temporal::{
@@ -279,7 +280,7 @@ mod operator_laws {
         WindowVerdict,
     };
     use fsl_proptest_policy as prop;
-    use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     use ix_trace_rs::trace;
     use proptest::prelude::*;
 

@@ -10,11 +10,11 @@
 //! order.
 
 use super::{Occurrence, Provenance, Short, Walk};
+use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::node::NodeKind;
 use filament_checked::node::Visit;
 use filament_checked::CheckedNode;
 use filament_exact::Value;
-use fsl_semantics::source::Written;
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -55,13 +55,13 @@ impl Walk<'_, '_, '_> {
     /// The recursive body [`Walk::occurrences`] replaced.
     pub(super) fn occurrences_recursive(
         &mut self,
-        written: &Written,
+        written: &CheckedClockWritten,
         node: CheckedNode<'_>,
     ) -> Result<Vec<Occurrence>, Short> {
         let shape = || Short::Fault("collection-write-shape");
         match (written, node.kind()) {
-            (Written::Field { pre: false, .. }, _) => Err(Short::PostState),
-            (Written::Field { field, pre: true }, _) => {
+            (CheckedClockWritten::Field { pre: false, .. }, _) => Err(Short::PostState),
+            (CheckedClockWritten::Field { field, pre: true }, _) => {
                 let Value::Collection(collection) = self.value(node)? else {
                     return Err(shape());
                 };
@@ -80,7 +80,10 @@ impl Walk<'_, '_, '_> {
                     })
                     .collect())
             }
-            (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) => {
+            (
+                CheckedClockWritten::Literal { occurrences, .. },
+                NodeKind::Collection { elements, .. },
+            ) => {
                 if occurrences.len() != elements.len() {
                     return Err(shape());
                 }
@@ -90,10 +93,12 @@ impl Walk<'_, '_, '_> {
                     .map(|(written, element)| self.element(written, node.at(*element)))
                     .collect()
             }
-            (Written::Flatten(inner), NodeKind::Flatten(operand)) => {
+            (CheckedClockWritten::Flatten(inner), NodeKind::Flatten(operand)) => {
                 let operand = node.at(*operand);
-                let (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) =
-                    (&**inner, operand.kind())
+                let (
+                    CheckedClockWritten::Literal { occurrences, .. },
+                    NodeKind::Collection { elements, .. },
+                ) = (&**inner, operand.kind())
                 else {
                     return Err(shape());
                 };
@@ -106,11 +111,11 @@ impl Walk<'_, '_, '_> {
                 }
                 Ok(flat)
             }
-            (Written::Convert(inner), NodeKind::ConvertCollection { operand, .. }) => {
+            (CheckedClockWritten::Convert(inner), NodeKind::ConvertCollection { operand, .. }) => {
                 self.occurrences_recursive(inner, node.at(*operand))
             }
             (
-                Written::Filter(source),
+                CheckedClockWritten::Filter(source),
                 NodeKind::Query {
                     visit: Visit::Filter,
                     slot,
@@ -131,7 +136,7 @@ impl Walk<'_, '_, '_> {
                 Ok(kept)
             }
             (
-                Written::Map { source, body },
+                CheckedClockWritten::Map { source, body },
                 NodeKind::Query {
                     visit: Visit::Map,
                     slot,

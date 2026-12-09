@@ -14,8 +14,11 @@ use ix_trace_rs::trace;
 use std::collections::HashMap;
 
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
 use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
 use fsl_eval::temporal::{
@@ -24,8 +27,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, FormulaNode, ModelTimeSource, PackageDeclarations,
-    TimeSourceKind, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, ModelTimeSource, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;

@@ -7,6 +7,9 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
@@ -20,14 +23,12 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{
     derive_atom_reads, derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::check::{FormulaNode, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
-use fsl_semantics::model::operation::OperationLookup;
 use fsl_semantics::model::population::{
     decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
 };

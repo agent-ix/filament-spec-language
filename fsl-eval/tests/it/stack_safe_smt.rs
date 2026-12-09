@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Integer, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
@@ -19,7 +20,7 @@ use fsl_eval::smt::script::Term;
 use fsl_eval::smt::{encode_smt_query, SmtEncodingLimits, SmtItem, SmtQueryKind};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};

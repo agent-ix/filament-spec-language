@@ -1049,7 +1049,6 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         program: &'data super::super::program::Program<'data>,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
-        use fsl_semantics::source::StatePredicate;
         let owner = self.owner;
         let mut graph_index = 0usize;
         loop {
@@ -1063,23 +1062,21 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                 let Some(function) = graph.function_state(function_index) else {
                     break;
                 };
-                self.source_body(function.body.body(), producers)?;
+                self.source_body(function.body().body(), producers)?;
                 function_index = function_index.checked_add(1).ok_or_else(point_overflow)?;
             }
             visit_program_rows(
                 owner,
                 || graph.state_clauses().iter(),
-                &mut |clause: &fsl_semantics::source::CheckedStateClause| {
-                    self.source_body(clause.body().body(), producers)
+                &mut |clause: &filament_checked::model::state_clause::CheckedStateClause| {
+                    self.source_body(clause.body(), producers)
                 },
             )?;
             visit_program_rows::<_, _, super::native::Stop>(
                 owner,
                 || graph.operation_clauses().iter(),
-                &mut |clause: &fsl_semantics::source::CheckedOperationClause| {
-                    if let Some(body) = clause.body() {
-                        self.source_body(body.body(), producers)?;
-                    }
+                &mut |clause: &filament_checked::model::operation_clause::CheckedOperationClause| {
+                    self.source_body(clause.body(), producers)?;
                     Ok(())
                 },
             )?;

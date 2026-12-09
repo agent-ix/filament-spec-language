@@ -74,7 +74,7 @@ fn with_source_absent(use_value: impl FnOnce(&Value)) {
         .function_by_identity(identity)
         .expect("actual checked function");
     let filament_checked::node::NodeKind::Literal(filament_checked::node::CheckedLiteral(value)) =
-        function.body.kind()
+        function.body().kind()
     else {
         panic!("the authored absent is an original checked literal");
     };

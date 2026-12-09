@@ -8,6 +8,7 @@
 //! (FR-487); these tests' letter still reads each atom from its source text
 //! over the components' observations, as it did before the lowering.
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::smt::{MonitorTable, SmtEncodingLimits};
@@ -18,8 +19,8 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, FormulaNode,
-    PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, PackageDeclarations,
+    SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;

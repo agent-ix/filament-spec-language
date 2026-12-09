@@ -14,6 +14,7 @@
 //! evaluate. The window, `min_count` and threshold comparison, the
 //! insufficient-data report and its precedence are the evaluator's.
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Meter, Rational, Undefined};
 use filament_semantic_value::catalog::Category;
@@ -22,7 +23,7 @@ use fsl_eval::temporal::{
     SampledWindow, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace,
     UndefinedCause, UndefinedEvaluation, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
 };
-use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_laws::assert_temporal_outcome;

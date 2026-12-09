@@ -21,7 +21,6 @@ pub(super) fn prepare_source_points<'a>(
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
-    use fsl_semantics::source::StatePredicate;
 
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
@@ -49,7 +48,7 @@ pub(super) fn prepare_source_points<'a>(
             add_source_body_points(
                 &mut points,
                 source,
-                callable.body.body(),
+                callable.body().body(),
                 owner,
                 producers,
                 session,
@@ -61,7 +60,7 @@ pub(super) fn prepare_source_points<'a>(
             add_source_body_points(
                 &mut points,
                 source,
-                clause.body().body(),
+                clause.body(),
                 owner,
                 producers,
                 session,
@@ -69,16 +68,14 @@ pub(super) fn prepare_source_points<'a>(
         }
         for clause in source.operation_clauses() {
             super::driver::work(owner, 1)?;
-            if let Some(body) = clause.body() {
-                add_source_body_points(
-                    &mut points,
-                    source,
-                    body.body(),
-                    owner,
-                    producers,
-                    session,
-                )?;
-            }
+            add_source_body_points(
+                &mut points,
+                source,
+                clause.body(),
+                owner,
+                producers,
+                session,
+            )?;
         }
         index = index.checked_add(1).ok_or_else(point_overflow)?;
     }

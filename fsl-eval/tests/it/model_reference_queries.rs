@@ -17,6 +17,7 @@
 //! the object type's `EffectiveId` exactly as `crate::value::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
+use fsl_semantics::ExpressionRecord;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
@@ -47,9 +48,7 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    AdmittedModel, CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AdmittedModel, CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
@@ -751,7 +750,7 @@ fn check(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> CheckedExpression {
+) -> ExpressionRecord {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -806,7 +805,7 @@ fn check_postcondition(
     package: &CheckedPackage,
     parameters: &[(&str, ValueType)],
     expression: &Expression,
-) -> CheckedExpression {
+) -> ExpressionRecord {
     let parameters = parameters
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
@@ -4956,7 +4955,7 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
     ] {
         let package = package_with_size_function(&scenario, declared);
         let key = package.graph().callable("F").unwrap().identity;
-        let closure = PackageClosure::<&CheckedPackage, &CheckedExpression>::new(&package);
+        let closure = PackageClosure::<&CheckedPackage, &ExpressionRecord>::new(&package);
         assert_eq!(
             closure.admit_request(&key, &[Value::Population(argument)], &environment),
             expected,

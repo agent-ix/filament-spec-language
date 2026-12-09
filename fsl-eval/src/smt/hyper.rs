@@ -18,13 +18,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Not;
 
 use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::{
     CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
 use filament_exact::{Integer, Meter};
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::model::clause_observation::Observation;
 
 use crate::hyper::{CheckedStepMatch, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use crate::model_subject::ModelSubject;
@@ -106,7 +106,17 @@ pub fn encode_hyper_script(
         .ok_or_else(|| FAULT("hyper-encoding-reads-source-forms"))?;
     let source_graph = first_package.graph();
     let aliases = clause.identity().aliases();
-    let parameter_aliases = fsl_semantics::source::hyper_parameter_aliases(source_graph, name)
+    let parameter_aliases = source_graph
+        .hyper_clauses()
+        .iter()
+        .find(|candidate| candidate.name() == name)
+        .map(|candidate| {
+            candidate
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.alias().to_owned())
+                .collect::<Vec<String>>()
+        })
         .ok_or_else(|| FAULT("source parameter aliases resolve by clause name"))?;
 
     // A subject FR-120 does not admit is `subject-binding` at its alias.
@@ -567,9 +577,13 @@ impl Product<'_, '_> {
         let (condition, slots) =
             fsl_semantics::source::hyper_condition(graph, clause.name(), atom.index())
                 .ok_or_else(|| FAULT("a holds atom has a condition"))?;
-        let reads =
-            fsl_semantics::source::hyper_component_reads(graph, clause.name(), atom.index())
-                .ok_or_else(|| FAULT("a holds atom has component reads"))?;
+        let reads = graph
+            .hyper_clauses()
+            .iter()
+            .find(|candidate| candidate.name() == clause.name())
+            .and_then(|candidate| candidate.condition(atom))
+            .map(|condition| condition.components())
+            .ok_or_else(|| FAULT("a holds atom has component reads"))?;
         if slots != clause.atom_slots().len() {
             return Err(FAULT("a condition binds one value for each atom slot"));
         }

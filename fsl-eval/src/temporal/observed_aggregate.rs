@@ -8,7 +8,8 @@
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
 use fsl_package::CheckedPackage;
-use fsl_semantics::source::{CheckedAggregateConditionsRef, StatePredicate};
+use filament_checked::model::temporal::CheckedAggregateConditionsRef;
+use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 

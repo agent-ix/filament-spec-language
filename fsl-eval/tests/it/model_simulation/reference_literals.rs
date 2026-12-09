@@ -17,7 +17,7 @@ use super::*;
 fn hyper_fixture(
     body: &str,
     operations: Vec<serde_json::Value>,
-) -> (World, fsl_semantics::check::CheckedHyperClause) {
+) -> (World, filament_checked::model::hyper::CheckedHyperClause) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let clause = format!(
         "hyper H using inf over behaviours (c: M::Counter) \
