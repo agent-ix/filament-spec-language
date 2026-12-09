@@ -574,7 +574,7 @@ impl Letters {
     /// translation's letter order (`PropertyAutomaton::atoms`).
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
         let holds = translate(
-            &clause.evaluator_view(),
+            &clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

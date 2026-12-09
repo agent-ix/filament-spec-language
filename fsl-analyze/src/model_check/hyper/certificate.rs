@@ -372,7 +372,7 @@ fn fairness_graph(
         let system = systems
             .get(component)
             .ok_or(ProductClosureRefusal::Input("component-system"))?;
-        for constraint in &quantifier.fairness {
+        for constraint in &quantifier.fairness() {
             let operation = constraint.operation();
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())

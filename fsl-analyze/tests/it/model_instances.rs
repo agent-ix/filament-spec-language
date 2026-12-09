@@ -760,7 +760,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     );
     let clauses = package.graph().hyper_clauses();
     assert_eq!(clauses.len(), 2);
-    let thing_clause = clauses[0].evaluator_view();
+    let thing_clause = clauses[0];
     let thing_index = thing_clause
         .formula()
         .nodes()
@@ -783,7 +783,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
-    let lamp_clause = clauses[1].evaluator_view();
+    let lamp_clause = clauses[1];
     let lamp_index = lamp_clause
         .formula()
         .nodes()
@@ -1705,7 +1705,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 })
                 .collect::<Vec<_>>()
             };
-        let source_clause = node.clause().evaluator_view();
+        let source_clause = node.clause();
         let from_source = read("source", &source_letters, &source_system, &source_clause);
         let from_bytes = read(
             "package",
@@ -2499,7 +2499,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     let limits = ModelCheckLimits::default();
     let system =
         ModelSystem::new(world.subject(&package, both()).simulation).expect("the subject admits");
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let letters = CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system])
         .expect("the letters build");
     let run = check_single_existential(

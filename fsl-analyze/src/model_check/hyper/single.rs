@@ -767,7 +767,7 @@ impl<'a> Run<'_, 'a, '_> {
             .clause
             .quantifiers()
             .first()
-            .map_or(&[], |quantifier| quantifier.fairness.as_slice())
+            .map_or(&[], |quantifier| quantifier.fairness().as_slice())
     }
 
     /// Explore `instance`'s product under the limits `shared` leaves, adding

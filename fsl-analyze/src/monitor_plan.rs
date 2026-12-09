@@ -276,7 +276,7 @@ pub fn produce(
         intervals.push((id, tick_interval));
     }
     let source_formula = clause.formula();
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let shape = TickShape::of(
         evaluator_clause.formula(),
         &tick_bounds,
@@ -424,7 +424,7 @@ fn call_closure<'b>(
                 let callee = owner
                     .function_state(index)
                     .ok_or(missing)?
-                    .body
+                    .body()
                     .body()
                     .clone();
                 helpers.insert(identity, callee.clone());

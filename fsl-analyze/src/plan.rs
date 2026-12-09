@@ -858,7 +858,7 @@ impl Execution<'_> {
             .graph()
             .temporal_clauses()
             .iter()
-            .find(|clause| clause.identity() == *key.node() && clause.claim() == key.origin())
+            .find(|clause| clause.identity() == key.node() && clause.claim() == key.origin())
             .map(|clause| clause.clause().fairness().to_vec())
             .unwrap_or_default();
         if let Some(ItemForm::Temporal(temporal)) = &mut form {
@@ -1221,7 +1221,7 @@ fn value_clause_consumes_bits(
                 .ok_or_else(|| plan_fault("value-clause-callable"))?;
             return types_consume_value_bits(
                 callable
-                    .parameters
+                    .parameters()
                     .iter()
                     .map(|(_, ty)| ty.clone())
                     .collect(),

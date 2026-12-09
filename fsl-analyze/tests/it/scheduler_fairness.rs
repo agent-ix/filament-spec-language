@@ -200,7 +200,7 @@ impl Chatter {
 
     /// The clause's fairness set over the subject (FR-212).
     fn fairness(&self) -> Vec<ProtocolFairness> {
-        let evaluator_clause = self.clause().evaluator_view();
+        let evaluator_clause = self.clause();
         let targets: Vec<_> = evaluator_clause.protocol_fairness().to_vec();
         sc_system(&self.subject())
             .fairness_set_with_targets(self.clause().fairness(), &targets)
@@ -1161,7 +1161,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         assert_eq!(actual, expected, "{name}: typed source/package targets");
         let runtime_checked = package_with(&compensation_fairness_profiles(), &protocol_body);
         let documents = crate::fill::documents();
-        let evaluator = source_clause.evaluator_view();
+        let evaluator = source_clause;
         crate::package_protocol_forms::with_routes(
             &runtime_checked,
             || subject(&runtime_checked, &documents, Vec::new(), "Pay", "c"),
@@ -1302,7 +1302,7 @@ pub(crate) fn chatter_without_clause_and_its_authored_target() -> (
     );
     let target = with_target
         .clause()
-        .evaluator_view()
+        
         .protocol_fairness()
         .first()
         .expect("the clause carries one protocol target")
@@ -1583,7 +1583,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         } => certificate,
         other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
-    let evaluator_clause = chatter.clause().evaluator_view();
+    let evaluator_clause = chatter.clause();
     let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause)
         .expect("the package declares the authored temporal clause")
         .occurrence()
@@ -1657,7 +1657,7 @@ fn clause_constraints_include_the_authored_protocol_target() {
             }
         }
     }
-    let evaluator = chatter.clause().evaluator_view();
+    let evaluator = chatter.clause();
     let targets = evaluator.protocol_fairness().to_vec();
     assert_eq!(targets.len(), 1);
     let numbering = |transition: &ProtocolTransition| {

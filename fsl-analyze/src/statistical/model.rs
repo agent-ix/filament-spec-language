@@ -970,7 +970,7 @@ fn compile<'c>(
     profile: TemporalProfile,
     meter: filament_exact::Meter,
 ) -> Result<Compiled<'c>, SampleHalt> {
-    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_formula = formula.formula();
     let evaluator_profile = profile;
     let automaton = translate_body(
         &evaluator_formula,

@@ -602,7 +602,7 @@ pub(super) fn holds(
     let model = system.clause_letters(node).expect("the clause has letters");
     let instance = instance(system, node);
     let outcome = evaluate_timed_at(
-        &node.clause().evaluator_view(),
+        node.clause(),
         &behaviour.trace(),
         TemporalPosition::new(0),
         &mut Letters {
@@ -631,7 +631,7 @@ pub(super) fn truths(
     let node = node(world, name);
     let model = system.clause_letters(node).expect("the clause has letters");
     let instance = instance(system, node);
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     let root = evaluator_clause
         .formula()
         .node_id(evaluator_clause.formula().root().index())

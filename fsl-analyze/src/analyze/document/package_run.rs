@@ -1591,7 +1591,7 @@ fn owner_of_graph(
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
 ) -> Option<String> {
     match claim.over() {
-        Some(over) => Some(over.object.original().package().to_owned()),
+        Some(over) => Some(over.object().original().package().to_owned()),
         None => sole_model(package),
     }
 }

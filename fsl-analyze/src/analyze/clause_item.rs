@@ -216,7 +216,7 @@ impl<'a> ClauseSubject<'a> {
             .graph()
             .temporal_clauses()
             .iter()
-            .find(|node| node.identity() == *key.node() && node.claim() == key.origin())
+            .find(|node| node.identity() == key.node() && node.claim() == key.origin())
             .ok_or(ClauseItemRefusal::UnknownClause)?;
         clause_name(node)?;
         Ok(Self {
@@ -248,7 +248,7 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-621-AC-37")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
-        let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
+        let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
         let output_claim = claim.clone();
         AnalyzeItem::new_with_output_admission(
             index,
@@ -433,7 +433,7 @@ impl<'a> ClauseSubject<'a> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let name = clause_name(self.node).map_err(|_| fault("clause-name"))?;
-        let identity = self.node.identity();
+        let identity = self.node.identity().clone();
         let inputs = ReplayInputs {
             cancel,
             reference_budget: replay_budget(&self.input),
@@ -452,7 +452,7 @@ impl<'a> ClauseSubject<'a> {
             target: RequestTargetWire::state_clause(name.clone()),
             members: ReplayTargetMembers::state_clause(name),
             node: identity,
-            occurrence: OccurrenceKey::new(self.node.identity(), self.node.claim().clone()),
+            occurrence: OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone()),
             transcript: CLAUSE_TRANSCRIPT,
         };
         let retained = if self.input.source_read.is_none() {
@@ -490,7 +490,6 @@ fn clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
     node: &CheckedTemporalClauseNode,
 ) -> bool {
-    let clause = node.clause();
     let contains = |root: filament_checked::CheckedNode<'_>| {
         let mut visited_functions = std::collections::BTreeSet::new();
         let mut pending = vec![root];
@@ -498,7 +497,7 @@ fn clause_has_reference_literal(
             if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
                 if visited_functions.insert(*function) {
                     if let Some(function) = graph.function_state(*function) {
-                        pending.push(function.body);
+                        pending.push(function.body());
                     }
                 }
             }
@@ -512,22 +511,22 @@ fn clause_has_reference_literal(
         }
         false
     };
-    let formula = clause.formula();
-    (0..formula.nodes().len()).any(|index| {
-        let Some(atom) = formula.node_id(index) else {
-            return false;
-        };
-        node.condition(atom).is_some_and(|(root, _)| contains(root))
-            || node.aggregate_conditions(atom).is_some_and(|conditions| {
-                [conditions.value, conditions.filter, conditions.predicate]
-                    .into_iter()
-                    .flatten()
-                    .chain([conditions.threshold])
-                    .any(|(root, _)| contains(root))
-            })
-    }) || node.guard().is_some_and(|(root, _)| contains(root))
-        || (0..clause.captures().len())
-            .any(|index| node.capture(index).is_some_and(|(root, _)| contains(root)))
+    let conditions = node
+        .conditions()
+        .values()
+        .any(|(body, _)| contains(body.root()));
+    let aggregates = node.aggregates().values().any(|conditions| {
+        let read = conditions.read();
+        [read.value, read.filter, read.predicate]
+            .into_iter()
+            .flatten()
+            .chain([read.threshold])
+            .any(|(root, _)| contains(root))
+    });
+    conditions
+        || aggregates
+        || node.guard().is_some_and(|(body, _)| contains(body.root()))
+        || node.captures().iter().any(|(body, _)| contains(body.root()))
 }
 
 /// What a replay of an EN-1 counterexample reads of the run: the checked
@@ -1187,6 +1186,7 @@ pub(crate) fn replay_protocol_over(
 pub struct PackageClauseSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     source_clause: filament_checked::model::temporal::CheckedTemporalClause,
+    facts: fsl_semantics::source::TemporalClauseFacts,
     key: filament_exact::NodeKey,
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
@@ -1259,19 +1259,20 @@ impl<'a> PackageClauseSubject<'a> {
         input
             .admitted_package()
             .ok_or(ClauseItemRefusal::UnknownClause)?;
-        let (source_clause, evaluator_clause) = package
+        let (source_clause, facts) = package
             .temporal_clause_with_source(
                 claim,
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
             .map_err(ClauseItemRefusal::from)?;
         let identity =
-            fsl_replay::ClauseIdentity::of_admitted(package.package(), &evaluator_clause)
+            fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
                 .map_err(|_| ClauseItemRefusal::UnknownClause)?;
-        named(evaluator_clause.name())?;
+        named(source_clause.name())?;
         Ok(Self {
             input,
             source_clause,
+            facts,
             key: key.clone(),
             occurrence: identity.occurrence().clone(),
             binding,
@@ -1350,7 +1351,7 @@ impl<'a> PackageClauseSubject<'a> {
             en6::BACKEND_ID,
             move |cancel, _engine, request_claim, _diagnostic, output_owner| {
                 let subject = &self;
-                let Some(binding) = subject.source_clause.time_binding() else {
+                let Some(binding) = subject.facts.time_binding() else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let form = subject.temporal.clone().unwrap_or_default();
@@ -1360,7 +1361,7 @@ impl<'a> PackageClauseSubject<'a> {
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed = match TimedSystem::with_max_clocks(&system, &binding.model, max_clocks)
+                let timed = match TimedSystem::with_max_clocks(&system, &binding.model(), max_clocks)
                 {
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
@@ -1396,7 +1397,7 @@ impl<'a> PackageClauseSubject<'a> {
                         },
                         certificate: fsl_replay::ZoneCertificateRequest {
                             subject: certificate_subject,
-                            model: &binding.model,
+                            model: &binding.model(),
                             max_clocks,
                             item: fsl_replay::CertifiedItem::Clause {
                                 claim: subject.occurrence.clone(),
@@ -1616,10 +1617,10 @@ impl<'a> PackageClauseSubject<'a> {
     }
 
     fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
-        self.source_clause
+        self.facts
             .time_binding()
             .map(|binding| fsl_replay::TimedReplay {
-                model: binding.model.clone(),
+                model: binding.model().clone(),
                 exploration: ExplorationLimits::default(),
                 max_clocks: self
                     .temporal

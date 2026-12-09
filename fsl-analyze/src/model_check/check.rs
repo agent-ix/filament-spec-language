@@ -3980,7 +3980,7 @@ fn prepare(
             return Err(ModelCheckRefusal::FormNotDecided { form });
         }
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     // Translate once, retaining one work ledger. Rebuilding after `prepare`
     // would give the lane automaton a fresh WorkUnits allowance.
     let lanes = !letters.captured_reads().is_empty() || on_each && letters.step_reads().reads_any();

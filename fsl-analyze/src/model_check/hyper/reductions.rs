@@ -56,7 +56,7 @@ fn preserves(reduction: ReductionKind, row: Row, clause: &CheckedHyperClause) ->
             one_subject
                 && clause.quantifiers().iter().all(|quantifier| {
                     quantifier
-                        .fairness
+                        .fairness()
                         .iter()
                         .all(|constraint| constraint.granularity() == FairnessGranularity::Whole)
                 })

@@ -23,7 +23,7 @@
 //! no open node.
 
 use filament_checked::model::state_graph::CheckedStatePredicate;
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -52,10 +52,10 @@ pub(super) fn decide_with_replay(
     replay: Option<&StateReplay>,
 ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
     let reader = Reader::new(graph, view, system, replay);
-    match form {
-        StateGraphForm::Possible { .. } => reader.possible(sampled),
-        StateGraphForm::AlwaysPossible { .. } => reader.always_possible(),
-        StateGraphForm::UniquePath { .. } => reader.unique_path(),
+    match form.view() {
+        StateGraphFormView::Possible { .. } => reader.possible(sampled),
+        StateGraphFormView::AlwaysPossible { .. } => reader.always_possible(),
+        StateGraphFormView::UniquePath { .. } => reader.unique_path(),
     }
 }
 
@@ -818,7 +818,7 @@ mod tests {
             subject_undefined: None,
             fingerprint: None,
         };
-        let form = StateGraphForm::Possible {
+        let form = StateGraphFormView::Possible {
             target: CheckedStatePredicate::ConstantTrue,
         };
         let paths = vec![GraphWitness {
@@ -1098,7 +1098,7 @@ mod tests {
             ],
             ..view(0)
         };
-        let form = StateGraphForm::UniquePath {
+        let form = StateGraphFormView::UniquePath {
             from: CheckedStatePredicate::ConstantTrue,
             to: CheckedStatePredicate::ConstantTrue,
         };

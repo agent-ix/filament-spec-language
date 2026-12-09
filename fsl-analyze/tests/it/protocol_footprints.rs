@@ -189,7 +189,7 @@ fn bounded(
 ) -> ClaimReads {
     let clause = &unit.checked.graph().temporal_clauses()[0];
     let atoms = translate(
-        &clause.clause().evaluator_view(),
+        clause.clause(),
         1 << 20,
         filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
     )

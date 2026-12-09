@@ -1087,7 +1087,7 @@ impl Shared<'_, '_, '_> {
                 }
             }
         });
-        let evaluator_formula = formula.formula().evaluator_view();
+        let evaluator_formula = formula.formula();
         let outcome = evaluate_timed_formula_at(
             &evaluator_formula,
             &timed,

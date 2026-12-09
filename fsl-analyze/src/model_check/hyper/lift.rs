@@ -84,7 +84,7 @@ impl Run<'_, '_> {
         let names: Vec<&str> = quantifiers
             .iter()
             .take(components)
-            .map(|quantifier| quantifier.variable.as_str())
+            .map(|quantifier| quantifier.variable().as_str())
             .collect();
         names
             .iter()

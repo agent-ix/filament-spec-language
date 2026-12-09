@@ -11,7 +11,7 @@
 //! The suite also replays selected witnesses through FR-170. It does not
 //! cover the terminal record each outcome settles to (FR-169).
 
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -802,7 +802,7 @@ fn game_and_job_state_graph_claims_check_at_s3() {
     let game = game_world(false, false, CAN_STILL_WIN);
     assert!(matches!(
         game.claim("CanStillWin").form(),
-        StateGraphForm::AlwaysPossible { from, target }
+        StateGraphFormView::AlwaysPossible { from, target }
             if from.is_constant_true()
                 && target.body().is_some_and(|body| body.value_type() == &filament_exact::ValueType::Boolean)
     ));
@@ -810,7 +810,7 @@ fn game_and_job_state_graph_claims_check_at_s3() {
     let job = job_world(false, false);
     assert!(matches!(
         job.claim("InOneWay").form(),
-        StateGraphForm::UniquePath { from, to }
+        StateGraphFormView::UniquePath { from, to }
             if from.body().is_some_and(|body| body.value_type() == &filament_exact::ValueType::Boolean)
                 && to.body().is_some_and(|body| body.value_type() == &filament_exact::ValueType::Boolean)
     ));

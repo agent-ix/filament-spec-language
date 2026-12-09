@@ -1154,7 +1154,7 @@ fn reads_unreduced_graph<S>(
         ZoneCheckItem::TimeLockFreedom => true,
         ZoneCheckItem::DeadlockFreedom => false,
         ZoneCheckItem::Clause { clause, .. } => {
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             if !clause.fairness().is_empty() {
                 states_non_zeno(clause)
             } else if fsl_eval::automaton::invariant_atom(&evaluator_clause).is_some() {
@@ -1206,7 +1206,7 @@ fn judge_plan<'r, S>(
     let mut live = None;
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             // The search reads no fairness: a clause declaring one is
             // decided on the liveness product, whatever its form.
             let fair = !clause.fairness().is_empty();
@@ -3551,7 +3551,7 @@ fn flat_window(
     ) {
         return Ok(None);
     }
-    let formula = clause.formula().evaluator_view();
+    let formula = clause.formula();
     match WindowClaim::new(&formula, instances, period, max_states) {
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),

@@ -254,7 +254,7 @@ pub(super) fn protocol_clause_item<'a>(
         match form.item_kind {
             ItemKind::Formula => {
                 Some(package.graph().temporal_clauses().iter().find(|node| {
-                    node.identity() == *claim.node() && node.claim() == claim.origin()
+                    node.identity() == claim.node() && node.claim() == claim.origin()
                 })?)
             }
             _ => return None,
@@ -482,7 +482,7 @@ pub(super) fn protocol_clause_item<'a>(
 fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) -> OccurrenceKey {
     node.map_or_else(
         || claim.clone(),
-        |node| OccurrenceKey::new(node.identity(), node.claim().clone()),
+        |node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
     )
 }
 
@@ -611,8 +611,8 @@ fn replay_protocol(
         let shape = ReplayShape {
             target: RequestTargetWire::state_clause(name.clone()),
             members: ReplayTargetMembers::state_clause(name),
-            node: node.identity(),
-            occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+            node: node.identity().clone(),
+            occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             transcript: CLAUSE_TRANSCRIPT,
         };
         let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;

@@ -1197,7 +1197,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
             .expect("the fixture native initial domain constructs")[1],
         1,
     );
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause;
     let atom = fsl_eval::automaton::translate_negation(
         evaluator_clause.formula(),
         evaluator_clause.profile(),

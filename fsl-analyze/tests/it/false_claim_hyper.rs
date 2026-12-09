@@ -59,7 +59,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause;
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system; world.extra.clause.quantifiers().len()],
         instance: &instance,

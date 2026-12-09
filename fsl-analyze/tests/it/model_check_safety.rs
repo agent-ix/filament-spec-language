@@ -287,7 +287,7 @@ struct CountingLetters {
 impl CountingLetters {
     fn new(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Self {
         let atoms = translate(
-            &clause.evaluator_view(),
+            &clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )
@@ -640,7 +640,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             reads: Vec::new(),
         };
         let outcome = evaluate(
-            &node.clause().evaluator_view(),
+            node.clause(),
             trace,
             &mut recorded,
             &mut Meter::new(UNLIMITED),
@@ -1403,7 +1403,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let letters = system
         .clause_letters(node)
         .expect("the production letters build");
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     let automaton = translate(
         &evaluator_clause,
         1 << 20,

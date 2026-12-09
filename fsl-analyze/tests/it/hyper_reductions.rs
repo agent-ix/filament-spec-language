@@ -641,7 +641,7 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
     let seams = world.seams();
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 0;
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause;
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
             fingerprint: None,
@@ -688,7 +688,7 @@ fn finite_with_limits(
     cancel: &Cancel,
 ) -> HyperOutcome {
     let seams = world.seams();
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause;
     fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
             fingerprint: None,
@@ -1157,7 +1157,7 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
         cancel: &cancel,
         matches: std::cell::Cell::new(0),
     };
-    let evaluator_clause = world.extra.clause.evaluator_view();
+    let evaluator_clause = world.extra.clause;
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
             fingerprint: None,

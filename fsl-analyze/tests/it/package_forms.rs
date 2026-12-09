@@ -7,7 +7,7 @@
 mod hyper;
 
 use filament_checked::model::operation::OperationLookup;
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
@@ -1638,10 +1638,10 @@ fn graph_predicates(
     form: &filament_checked::model::state_graph::StateGraphForm,
 ) -> Vec<&filament_checked::model::state_graph::CheckedStatePredicate> {
 
-    match form {
-        StateGraphForm::Possible { target } => vec![target],
-        StateGraphForm::AlwaysPossible { from, target } => vec![from, target],
-        StateGraphForm::UniquePath { from, to } => vec![from, to],
+    match form.view() {
+        StateGraphFormView::Possible { target } => vec![target],
+        StateGraphFormView::AlwaysPossible { from, target } => vec![from, target],
+        StateGraphFormView::UniquePath { from, to } => vec![from, to],
     }
 }
 

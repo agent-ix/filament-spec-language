@@ -232,7 +232,7 @@ impl Bounded {
             identity.over().expect("an over node"),
             "c",
         )];
-        let evaluator_clause = fixture.clauses[0].evaluator_view();
+        let evaluator_clause = fixture.clauses[0];
         let context =
             StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
         BoundedTranslation::clause(&evaluator_clause, &context).expect("translates")

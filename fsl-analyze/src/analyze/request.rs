@@ -1551,7 +1551,7 @@ fn work<'a>(
                     .graph()
                     .hyper_clauses()
                     .iter()
-                    .any(|clause| clause.assembled_occurrence() == Some(&item.claim)) =>
+                    .any(|clause| clause.occurrence() == Some(&item.claim)) =>
         {
             super::hyper_route::hyper_item(
                 analysis,
@@ -2159,7 +2159,7 @@ fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &Occurrenc
         graph
             .temporal_clauses()
             .iter()
-            .filter(|clause| clause.identity() == *claim.node())
+            .filter(|clause| clause.identity() == claim.node())
     };
     let probabilistic = || {
         graph

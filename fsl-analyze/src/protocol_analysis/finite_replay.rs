@@ -393,8 +393,8 @@ enum RequiredClause<'a> {
 impl RequiredClause<'_> {
     fn clause(&self) -> filament_checked::model::temporal::CheckedTemporalClause {
         match self {
-            Self::Source(node) => node.clause().evaluator_view(),
-            Self::Package { clause, .. } => clause.evaluator_view(),
+            Self::Source(node) => node.clause(),
+            Self::Package { clause, .. } => clause,
         }
     }
 }
@@ -1097,8 +1097,8 @@ impl Run<'_, '_> {
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
-                    node: node.identity(),
-                    occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+                    node: node.identity().clone(),
+                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
                     transcript: TRANSCRIPT,
                 }
             }

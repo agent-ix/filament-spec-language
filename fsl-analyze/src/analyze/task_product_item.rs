@@ -269,14 +269,14 @@ pub(super) fn item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let task_sets = analysis.package.graph().task_sets();
     let checked_claim = task_sets.claims().iter().find(|checked| {
-        matches!(checked.claim, ScheduleClaim::Schedulable(_))
+        matches!(checked.claim(), ScheduleClaim::Schedulable(_))
             && checked.occurrence().as_ref() == Some(claim)
     })?;
     let task_set = task_sets.task_set_of(checked_claim)?;
     let releases: Vec<_> = task_sets
         .releases()
         .iter()
-        .filter(|release| release.task_set() == task_set.name)
+        .filter(|release| release.task_set() == task_set.name())
         .collect();
     let first_release = releases.first()?;
     let model = first_release.operation().model();
@@ -288,7 +288,7 @@ pub(super) fn item<'a>(
     }
     let model = model.to_owned();
     let package = package.to_owned();
-    let claim_name = checked_claim.name.clone();
+    let claim_name = checked_claim.name().clone();
     let checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim = checked_claim;
     let claim = claim.clone();
     let max_work = options.max_task_product_work;

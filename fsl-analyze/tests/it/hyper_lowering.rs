@@ -111,7 +111,7 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
     let environments = [ObjectEnvironment::default(), ObjectEnvironment::default()];
     let mut untouched = Meter::new(UNLIMITED);
     let fault = world.package.evaluate_hyper_holds(
-        &world.extra.clause.evaluator_view(),
+        &world.extra.clause,
         at,
         vec![HyperSlot::Bound(filament_exact::Value::Boolean(true))],
         &[&environments[0], &environments[1]],
@@ -239,7 +239,7 @@ fn universal(
     labels: &[StepLabel<'_>],
     meter: &mut Meter,
 ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-    CheckedStepMatch::new(&world.package, &world.extra.clause.evaluator_view()).universal(
+    CheckedStepMatch::new(&world.package, &world.extra.clause).universal(
         &instance(),
         labels,
         meter,

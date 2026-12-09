@@ -217,7 +217,7 @@ impl<'a> SourcePlan<'a> {
         let canonical_policies = positive_policies
             && policies
                 .iter()
-                .all(|node| StepPolicy::new(&node.clause().evaluator_view()).is_some());
+                .all(|node| StepPolicy::new(node.clause()).is_some());
         if positive_length && !positive_policies {
             return Err(PlanSourceError::UnsupportedForm {
                 form:
@@ -404,8 +404,8 @@ impl<'a> SourcePlan<'a> {
                     .iter()
                     .map(|guard| {
                         (
-                            guard.operation().declaring.clone(),
-                            guard.operation().declaration.name().to_owned(),
+                            guard.operation().declaring().clone(),
+                            guard.operation().declaration().name().to_owned(),
                             guard.clause().to_owned(),
                         )
                     })
@@ -1065,7 +1065,7 @@ impl<'a> SourcePlan<'a> {
             let policy = self
                 .policies
                 .get(self.policy_cache.len())
-                .and_then(|node| StepPolicy::new(&node.clause().evaluator_view()))
+                .and_then(|node| StepPolicy::new(node.clause()))
                 .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
             let mut cache = std::mem::take(&mut self.policy_cache);
             self.policy_capacity(&mut cache, 1)?;

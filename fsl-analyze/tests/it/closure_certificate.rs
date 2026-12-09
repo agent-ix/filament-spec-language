@@ -403,14 +403,14 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let evaluator_clause = self.clause.evaluator_view();
+        let evaluator_clause = self.clause;
         let context = StateContext::clause(
             &evaluator_clause,
             self.identity.occurrence().clone(),
             binding,
         );
         SafetyStates::clause(
-            &self.clause.evaluator_view(),
+            &self.clause,
             &context,
             SubjectKind::Ordinary,
         )
@@ -428,7 +428,7 @@ impl Invariant {
         truths: &[bool],
     ) -> ClosureCertificate {
         let keys = self.monitor_keys(object);
-        let evaluator_clause = self.clause.evaluator_view();
+        let evaluator_clause = self.clause;
         let mut monitor = Monitor::bad_prefix(
             translate(
                 &evaluator_clause,
@@ -471,7 +471,7 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let evaluator_clause = self.clause.evaluator_view();
+        let evaluator_clause = self.clause;
         let context = StateContext::clause(
             &evaluator_clause,
             self.identity.occurrence().clone(),

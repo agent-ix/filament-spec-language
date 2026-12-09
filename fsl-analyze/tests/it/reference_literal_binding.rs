@@ -249,7 +249,7 @@ fn hyper_letters_refuse_disagreeing_reference_bindings() {
     let fixed_system = ModelSystem::new(fixed.subject().simulation).expect("the subject admits");
     let created_system =
         ModelSystem::new(created.subject().simulation).expect("the subject admits");
-    let evaluator_clause = fixed.extra.clause.evaluator_view();
+    let evaluator_clause = fixed.extra.clause;
     let refusal = CheckedHyperLetters::new(
         &fixed.package,
         &evaluator_clause,

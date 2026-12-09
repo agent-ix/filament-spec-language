@@ -306,7 +306,7 @@ impl<'w> Atoms<'w> {
     /// Letters for `world`'s first clause: instances are the universe's.
     pub(crate) fn new(world: &World, reads: Vec<Read<'w>>) -> Self {
         let automaton = translate(
-            &world.extra.clauses[0].evaluator_view(),
+            &world.extra.clauses[0],
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

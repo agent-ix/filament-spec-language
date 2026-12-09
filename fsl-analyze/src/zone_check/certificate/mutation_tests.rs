@@ -3,7 +3,7 @@
 //! `ZoneCertificate` values through a typed adapter because the zone wire
 //! reader does not read the `state_graph` member.
 
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use filament_exact::{Cancel, ValueType};
 use fsl_certificate_mutation::{
     check_typed_with_adapter, AllowedMutation, MutationCheckVerdict, MutationId, MutationKind,
@@ -161,10 +161,10 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
     let crate::zone_check::TimedStateGraphDecision::Holds { ef_nodes, .. } = decision else {
         panic!("fixture claim {claim_name} must hold");
     };
-    let form = match claim.form() {
-        StateGraphForm::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
-        StateGraphForm::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
-        StateGraphForm::Possible { .. } => StateGraphCertificateForm::Possible,
+    let form = match claim.form().view() {
+        StateGraphFormView::AlwaysPossible { .. } => StateGraphCertificateForm::AlwaysPossible,
+        StateGraphFormView::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
+        StateGraphFormView::Possible { .. } => StateGraphCertificateForm::Possible,
     };
     let obligation = ItemObligation {
         subject: (),

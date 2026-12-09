@@ -168,10 +168,10 @@ fn subject_of(
         .find(|checked| checked.occurrence().as_ref() == Some(claim))
         .ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
-    let name = QualifiedName::new(vec![identifier(&set.name)?]).map_err(|_| Lowering::Absent)?;
-    let tasks = set.tasks.iter().map(task).collect::<Result<Vec<_>, _>>()?;
+    let name = QualifiedName::new(vec![identifier(&set.name())?]).map_err(|_| Lowering::Absent)?;
+    let tasks = set.tasks().iter().map(task).collect::<Result<Vec<_>, _>>()?;
     let task_set = admission::task_set(name, tasks).map_err(Lowering::Refused)?;
-    let claim = match &checked.claim {
+    let claim = match &checked.claim() {
         filament_checked::model::task::ScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
             filament_checked::model::task::SchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
             filament_checked::model::task::SchedulingPolicy::Edf => SchedulingPolicy::Edf,
@@ -184,11 +184,11 @@ fn subject_of(
     };
     let subject = admission::subject(task_set, claim).map_err(Lowering::Refused)?;
     let unit = set
-        .unit
+        .unit()
         .as_ref()
         .map(|unit| unit.name.clone())
         .unwrap_or_default();
-    Ok((subject, checked.name.clone(), unit))
+    Ok((subject, checked.name().clone(), unit))
 }
 
 fn identifier(name: &str) -> Result<Identifier, Lowering> {

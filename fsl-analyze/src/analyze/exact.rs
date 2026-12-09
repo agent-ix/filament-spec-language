@@ -886,7 +886,7 @@ fn try_early_bounded_always_refutation(
         Err(error) => return Some(graph_failure_at_claim(error, limits, subject, Some(claim))),
     };
     let qualified_monitor = match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
-        &formula.formula().evaluator_view(),
+        formula.formula(),
         &context,
         monitor,
         limits.model.max_automaton_states,
@@ -3777,7 +3777,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
     if let Some(formula) = shape.bounded_formula {
         let profile = temporal_profile_of(claim)?;
         if !fsl_eval::automaton::QualifiedBoundedMonitor::supports_observations(
-            &formula.formula().evaluator_view(),
+            formula.formula(),
             profile,
         ) {
             return stop(not_yet(NOT_YET));
@@ -4012,7 +4012,7 @@ fn prepare(
     if let Some(formula) = bounded_formula {
         let profile = temporal_profile_of(claim)?;
         if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
-            &formula.formula().evaluator_view(),
+            formula.formula(),
             profile,
         ) {
             return stop(not_yet(NOT_YET));
@@ -4696,7 +4696,7 @@ fn qualified_monitor(
         }
     };
     match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
-        &formula.formula().evaluator_view(),
+        formula.formula(),
         &context,
         monitor,
         cx.limits.model.max_automaton_states,
