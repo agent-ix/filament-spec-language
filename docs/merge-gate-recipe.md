@@ -118,9 +118,10 @@ bounded `qualification_adapters` target. Run the printed commands in that order.
 only lists tests; it does not execute them. For spec-only changes it prints
 `NO CARGO: spec-only change.`
 
-`fsl-analyze` integration tests are split across the `it` (analysis and package
-API), `it_monitor_protocol`, `it_probabilistic`, `it_model_check`,
-`it_refinement`, and `it_refinement_cx1` (the one heavy CX-1 refinement
+`fsl-analyze` integration tests are split across the `it` (analysis API and CLI),
+`it_package`, `it_oracle`, `it_monitor_protocol`, `it_probabilistic`,
+`it_statistical`, `it_hyper`, `it_model_check`, `it_state_graph`, `it_timed`,
+`it_zone`, `it_protocol`, `it_refinement`, and `it_refinement_cx1` (the one heavy CX-1 refinement
 liveness test, isolated) Cargo targets; `fsl-bench` runs its `tests/it` tree as
 `property_generators`, with that target's required features. A normal
 `cargo test -p fsl-analyze` runs every target. An analyzer target-root change
