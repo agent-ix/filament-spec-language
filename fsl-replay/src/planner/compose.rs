@@ -300,10 +300,10 @@ fn work_limited(
     max_work: u64,
     slots: Vec<SlotOutcome>,
     entries: Vec<DischargeEntry>,
-) -> PlannerResult {
-    PlannerResult {
+) -> Result<PlannerResult, SettleRefusal> {
+    Ok(PlannerResult {
         item,
-        request: request.original_request.clone(),
+        request: request.result_request()?,
         value: PlannerValue::Incomplete,
         cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
         certification: None,
@@ -315,7 +315,7 @@ fn work_limited(
             iterations: Vec::new(),
         }),
         mismatch: None,
-    }
+    })
 }
 
 /// Settle an `assume-guarantee` composition from its admitted request.
@@ -385,7 +385,7 @@ pub(super) fn settle_composition(
     if exhausted {
         return Ok(PlannerResult {
             item,
-            request: request.original_request.clone(),
+            request: request.result_request()?,
             value: PlannerValue::Incomplete,
             cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
             certification: None,
@@ -398,7 +398,7 @@ pub(super) fn settle_composition(
     if let Some(mismatch) = declaration.mismatch.clone() {
         return Ok(PlannerResult {
             item,
-            request: request.original_request.clone(),
+            request: request.result_request()?,
             value: PlannerValue::Refuted,
             cause: None,
             certification: None,
@@ -412,7 +412,7 @@ pub(super) fn settle_composition(
     let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
     Ok(PlannerResult {
         item,
-        request: request.original_request.clone(),
+        request: request.result_request()?,
         value,
         cause,
         certification,
@@ -445,14 +445,21 @@ fn settle_fixed_point(
     };
     let item = (declaration.role, declaration.node.clone());
     if meter.exhausted_n(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
-        return Ok(work_limited(
-            declaration,
-            request,
+        return Ok(PlannerResult {
             item,
-            max_work,
-            Vec::new(),
-            Vec::new(),
-        ));
+            request: request.result_request()?,
+            value: PlannerValue::Incomplete,
+            cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
+            certification: None,
+            slots: Vec::new(),
+            conclusion: None,
+            discharge: Some(DischargeRecord {
+                entries: Vec::new(),
+                composition_profile: declaration.composition_profile.clone(),
+                iterations: Vec::new(),
+            }),
+            mismatch: None,
+        });
     }
     let mut slots = Vec::with_capacity(declaration.slots.len());
     let mut entries = Vec::new();
@@ -464,14 +471,7 @@ fn settle_fixed_point(
             }
             Err(Exhausted::Original(error)) => return Err(error.into()),
             Err(Exhausted::Planner) => {
-                return Ok(work_limited(
-                    declaration,
-                    request,
-                    item,
-                    max_work,
-                    slots,
-                    entries,
-                ));
+                return work_limited(declaration, request, item, max_work, slots, entries);
             }
         }
     }
@@ -482,7 +482,7 @@ fn settle_fixed_point(
     if mismatch.is_some() {
         return Ok(PlannerResult {
             item,
-            request: request.original_request.clone(),
+            request: request.result_request()?,
             value: PlannerValue::Refuted,
             cause: None,
             certification: None,
@@ -720,7 +720,7 @@ fn settle_fixed_point(
     let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
     Ok(PlannerResult {
         item,
-        request: request.original_request.clone(),
+        request: request.result_request()?,
         value,
         cause,
         certification,

@@ -517,6 +517,62 @@ pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::e
     Ok((pair.to_wire(), reference))
 }
 
+/// Settle the same request written twice: members in the producer's order
+/// and members in reverse order. Returns both byte strings and both pairs.
+pub fn produce_with_reordered_members(
+) -> Result<(Vec<u8>, Vec<u8>, PlannerResultPair, PlannerResultPair), Box<dyn std::error::Error>> {
+    fn reversed(value: &Value) -> String {
+        match value {
+            Value::Object(members) => {
+                let members: Vec<String> = members
+                    .iter()
+                    .rev()
+                    .map(|(name, member)| {
+                        format!("{}:{}", Value::from(name.as_str()), reversed(member))
+                    })
+                    .collect();
+                format!("{{{}}}", members.join(","))
+            }
+            Value::Array(items) => {
+                let items: Vec<String> = items.iter().map(reversed).collect();
+                format!("[{}]", items.join(","))
+            }
+            other => other.to_string(),
+        }
+    }
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let reordered = reversed(&serde_json::from_slice::<Value>(&request_bytes)?).into_bytes();
+    let settle_bytes = |bytes: &[u8]| {
+        PlannerResultPair::settle_pair(
+            &package,
+            &dependencies,
+            bytes,
+            &ReadLimits::default(),
+            Budget::default(),
+            CertificationPolicy::AdmitAny,
+        )
+    };
+    let (first, second) = (settle_bytes(&request_bytes)?, settle_bytes(&reordered)?);
+    Ok((request_bytes, reordered, first, second))
+}
+
+/// Emit a pair whose first pool entry has a bounded extent with bounds.
+pub fn produce_bounded_pool_entry() -> Result<Value, Box<dyn std::error::Error>> {
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let mut request: Value = serde_json::from_slice(&request_bytes)?;
+    request["guarantees"][0]["request"]["extent"] =
+        json!({"classification": "bounded", "bounds": [{"max_depth": 3}]});
+    let pair = PlannerResultPair::settle_pair(
+        &package,
+        &dependencies,
+        &serde_json::to_vec(&request)?,
+        &ReadLimits::default(),
+        Budget::default(),
+        CertificationPolicy::AdmitAny,
+    )?;
+    Ok(pair.to_wire())
+}
+
 /// Admit a consumer-supplied pair against the producer package and the
 /// planner's selected FR-489 guarantee evidence.
 pub fn validate_pair(document: Value) -> Result<(), Box<dyn std::error::Error>> {

@@ -64,6 +64,30 @@ impl SettlementRequest {
         self.original_request = document;
         self
     }
+
+    /// The complete request for a result's `request` member, charged to the
+    /// settlement's accounting context like the other request copies.
+    pub(super) fn result_request(&self) -> Result<Value, SettleRefusal> {
+        self.account_json(&self.original_request, "planner_result_request_copy")?;
+        Ok(self.original_request.clone())
+    }
+}
+
+/// Copy the admitted request object for retention, charged to the admission
+/// context. A caller that replaces it afterwards (`with_original`) gets `Null`
+/// instead of a copy that would be dropped.
+pub(super) fn retain_original(
+    top: &Map<String, Value>,
+    replaced: bool,
+    context: Option<&super::accounting::Context>,
+) -> Result<Value, RequestRefusal> {
+    if replaced {
+        return Ok(Value::Null);
+    }
+    if let Some(context) = context {
+        context.json(top, "planner_request_copy")?;
+    }
+    Ok(Value::Object(top.clone()))
 }
 
 impl PlannerResultPair {
@@ -176,12 +200,7 @@ impl PlannerResultPair {
         Ok(request)
     }
 
-    #[implements(
-        "FR-530-AC-15",
-        "FR-530-AC-16",
-        "FSpec-FR-492-AC-20",
-        "FSpec-FR-492-AC-21"
-    )]
+    #[implements("FR-530-AC-15", "FR-530-AC-16", "FSpec-FR-492-AC-20")]
     fn from_documents(request: Value, result: Value) -> Result<Self, PlannerResultPairError> {
         if request.get("format").and_then(Value::as_str) != Some("filament.planner-settlement/v1") {
             return Err(PlannerResultPairError::Invalid("/request/format"));
@@ -198,12 +217,7 @@ impl PlannerResultPair {
     }
 }
 
-#[implements(
-    "FR-530-AC-15",
-    "FR-530-AC-16",
-    "FSpec-FR-492-AC-20",
-    "FSpec-FR-492-AC-21"
-)]
+#[implements("FR-530-AC-15", "FR-530-AC-16", "FSpec-FR-492-AC-20")]
 fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerResultPairError> {
     let result_request = result
         .get("request")
@@ -769,7 +783,6 @@ fn valid_utf8_hex_identity(identity: &str) -> bool {
     std::str::from_utf8(&decoded).is_ok()
 }
 
-#[implements("FR-530-AC-18")]
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -778,7 +791,6 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-#[implements("FR-530-AC-18")]
 fn canonical_u64_text(value: &str) -> bool {
     value
         .parse::<u64>()
@@ -991,7 +1003,33 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
             }
         }
     }
+    // A proved rely or liveness-dependency slot was discharged by a row.
+    for slot in result_slots(result)? {
+        let proved = slot.get("value").and_then(Value::as_str) == Some("proved");
+        let index = slot.get("slot").and_then(Value::as_u64);
+        let role = index
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| slots.get(index))
+            .and_then(|request_slot| request_slot.get("role"))
+            .and_then(Value::as_str);
+        if proved
+            && matches!(role, Some("rely" | "liveness-dependency"))
+            && !index.is_some_and(|index| seen_result_slots.contains(&index))
+        {
+            return Err(PlannerResultPairError::Invalid(
+                "/result/discharge/discharges",
+            ));
+        }
+    }
     Ok(())
+}
+
+fn result_slots(result: &Value) -> Result<&[Value], PlannerResultPairError> {
+    result
+        .get("slots")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or(PlannerResultPairError::Invalid("/result/slots"))
 }
 
 #[implements("FR-530-AC-16", "FSpec-FR-492-AC-21")]
@@ -1027,6 +1065,33 @@ fn validate_selected_guarantee_links(
         if selected.and_then(|index| u64::try_from(index).ok()) != Some(guarantee) {
             return Err(PlannerResultPairError::Invalid(
                 "/result/discharge/discharges/by/guarantee",
+            ));
+        }
+    }
+    // The other direction, over the emitted slots only: a slot the planner's
+    // discharge rule selects a pool entry for carries a row naming it.
+    for emitted in result_slots(result)? {
+        let Some(slot) = emitted
+            .get("slot")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+        else {
+            continue;
+        };
+        let Some(selected) = super::compose::selected_guarantee(request, slot)? else {
+            continue;
+        };
+        let named = entries.iter().any(|entry| {
+            entry.get("slot").and_then(Value::as_u64) == u64::try_from(slot).ok()
+                && entry
+                    .get("by")
+                    .and_then(|by| by.get("guarantee"))
+                    .and_then(Value::as_u64)
+                    == u64::try_from(selected).ok()
+        });
+        if !named {
+            return Err(PlannerResultPairError::Invalid(
+                "/result/discharge/discharges",
             ));
         }
     }

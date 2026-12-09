@@ -31,6 +31,7 @@ use super::json::{
     array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
 };
 use super::key::{read_node, ItemKey, KeyWireError, SlotKey};
+use super::result_pair::retain_original;
 use super::settle::Budget;
 use crate::bounds::DEFAULT_REPLAY_INPUT_BYTES;
 use crate::outcome::ItemLabel;
@@ -1162,7 +1163,7 @@ fn admit_parsed(
             )
         }),
         package: declaration.package.clone(),
-        original_request: Value::Object(top.clone()),
+        original_request: retain_original(top, held.is_none() && bound_graphs.is_some(), context)?,
         item,
         slots: request_slots,
         fixed_point,

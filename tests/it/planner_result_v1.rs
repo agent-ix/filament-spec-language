@@ -4,6 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::SymmetryClass;
+use fsl_foundation::canonical_json::encode_value;
 use fsl_replay::planner::{PairFreshness, PlannerResultPair, PAIR_FORMAT};
 use fsl_replay::{
     AppliedReduction, BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds,
@@ -50,6 +51,19 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
 #[test]
 fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let pair = PlannerResultPair::read(pair_document()).expect("the pair is valid");
+    let (bytes, reordered_bytes, first, second) =
+        runtime_example::produce_with_reordered_members().expect("both orders settle");
+    assert_ne!(
+        bytes, reordered_bytes,
+        "the member order differs on the wire"
+    );
+    assert_eq!(
+        encode_value(first.request()).expect("canonical bytes encode"),
+        encode_value(second.request()).expect("canonical bytes encode")
+    );
+    assert!(first
+        .same_request(second.request())
+        .expect("canonical bytes encode"));
     let reordered = pair.request().clone();
     assert!(pair
         .same_request(&reordered)
@@ -537,4 +551,62 @@ fn stale_classification_never_rewrites_the_retained_result() {
     );
     assert_eq!(pair.result(), &result);
     assert_eq!(pair.result()["value"], "proved");
+}
+
+#[trace("FR-530-AC-16", "FSpec-FR-492-AC-20")]
+#[test]
+fn a_selected_guarantee_discharge_row_must_be_present_and_name_the_guarantee() {
+    let valid = pair_document();
+    let rows = valid["result"]["discharge"]["discharges"]
+        .as_array()
+        .expect("discharge rows");
+    let slot_three = rows
+        .iter()
+        .position(|row| row["slot"] == 3)
+        .expect("slot 3 is discharged by the pool");
+
+    let mut deleted = valid.clone();
+    deleted["result"]["discharge"]["discharges"]
+        .as_array_mut()
+        .expect("discharge rows")
+        .remove(slot_three);
+    assert!(PlannerResultPair::read(deleted.clone()).is_err());
+    assert!(runtime_example::validate_pair(deleted).is_err());
+
+    let mut environment = valid.clone();
+    environment["result"]["discharge"]["discharges"][slot_three]["by"] =
+        json!({"environment": "x"});
+    assert!(runtime_example::validate_pair(environment).is_err());
+
+    runtime_example::validate_pair(valid).expect("the unmodified pair is admitted");
+}
+
+#[trace("FR-530-AC-18")]
+#[test]
+fn bounded_extent_and_bounds_survive_the_pair_round_trip() {
+    let document = runtime_example::produce_bounded_pool_entry().expect("the pool entry settles");
+    let pair = PlannerResultPair::read(document.clone()).expect("the pair is admitted");
+    assert_eq!(pair.to_wire(), document);
+    let bounds = json!([{"max_depth": 3}]);
+    assert_eq!(
+        pair.request()["guarantees"][0]["request"]["extent"]["bounds"],
+        bounds
+    );
+    let slot = document["result"]["slots"]
+        .as_array()
+        .expect("result slots")
+        .iter()
+        .find(|slot| slot["slot"] == 3)
+        .expect("slot 3 is settled");
+    assert_eq!(slot["extent"], "bounded");
+    assert_eq!(slot["bounds"], bounds);
+    let row = document["result"]["discharge"]["discharges"]
+        .as_array()
+        .expect("discharge rows")
+        .iter()
+        .find(|row| row["slot"] == 3)
+        .expect("slot 3 has a discharge row");
+    assert_eq!(row["extent"], "bounded");
+    assert_eq!(row["bounds"], bounds);
+    runtime_example::validate_pair(document).expect("the consumer admits the bounded pair");
 }

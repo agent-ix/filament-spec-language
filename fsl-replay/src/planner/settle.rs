@@ -417,7 +417,7 @@ pub(crate) fn settle_declared(
     {
         return Ok(PlannerResult {
             item,
-            request: request.original_request.clone(),
+            request: request.result_request()?,
             value: PlannerValue::Inconclusive,
             cause: Some(
                 PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
@@ -443,7 +443,7 @@ pub(crate) fn settle_declared(
         if u64::try_from(index).unwrap_or(u64::MAX) >= max_work {
             return Ok(PlannerResult {
                 item,
-                request: request.original_request.clone(),
+                request: request.result_request()?,
                 value: PlannerValue::Incomplete,
                 cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
                 certification: None,
@@ -469,7 +469,7 @@ pub(crate) fn settle_declared(
         (value == PlannerValue::Proved).then(|| conclusion(declaration, request, &slots));
     Ok(PlannerResult {
         item,
-        request: request.original_request.clone(),
+        request: request.result_request()?,
         value,
         cause,
         certification,
