@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
+#[cfg(test)]
+use fsl_route::CandidateOutcome;
 use serde_json::Value;
 
 use super::{analyze, RunResult};
@@ -133,7 +135,6 @@ impl Negotiate for Supported {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_route::CandidateOutcome;
     use ix_trace_rs::trace;
     use serde_json::json;
     use std::collections::BTreeSet;

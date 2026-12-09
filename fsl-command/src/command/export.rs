@@ -595,8 +595,8 @@ fn population_bound_region(
         })
         .find(|(_, line)| line.trim_start().starts_with(&declaration))?;
     let (line_start, line) = start_line;
-    let start = line_start + line.find('[')?;
-    let end = line_start + line.find(']')? + 1;
+    let start = line_start.checked_add(line.find('[')?)?;
+    let end = line_start.checked_add(line.find(']')?)?.checked_add(1)?;
     Some(format!("{authority}/{identity}:{start}-{end}"))
 }
 
@@ -649,7 +649,14 @@ fn compile_and_map(
         extensions: compile.extensions.len(),
     };
     let mut intake = intake_with_bytes(directory, counts, limits.dependent_bytes)?;
-    let selection = &compile.program.sources[0];
+    let selection = compile
+        .program
+        .sources
+        .first()
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: "program".to_owned(),
+            reason: "an export names one program source".to_owned(),
+        })?;
     let source = intake.source(selection, "program.sources[0].source")?;
     super::require_native_header(source.source())?;
     let program = Program {
