@@ -13,16 +13,15 @@ const NATIVE_STRING: &str = "ix://filament/native/String";
 const GENERATOR: &str = "ix://filament-spec-language/FR-821";
 const MAX_GENERATED_ITEMS: usize = 4096;
 
-/// A malformed report or a generated-item bound refusal.
-#[derive(Debug, thiserror::Error)]
-pub enum FlowReportError {
-    /// The report cannot be lowered under FR-821.
-    #[error("invalid flow report: {0}")]
-    Invalid(String),
-}
+/// The shared model-intake refusal returned for an invalid flow report.
+pub type FlowReportError = fsl_semantics::model::normalize::ModelRefusal;
 
 fn invalid_report(reason: impl Into<String>) -> FlowReportError {
-    FlowReportError::Invalid(reason.into())
+    FlowReportError {
+        code: fsl_foundation::Code::InvalidRuntimeInput,
+        cause: fsl_semantics::model::normalize::ModelRefusalCause::MalformedDeclaration,
+        detail: reason.into(),
+    }
 }
 
 #[derive(Deserialize)]

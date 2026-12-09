@@ -48,7 +48,7 @@ pub fn analyze_flow_report(
     cancel: &Cancel,
 ) -> Result<RunResult, FlowAnalyzeError> {
     let generated = fsl_model_intake::flow_report::lower(report_bytes)
-        .map_err(|error| invalid_report(error.to_string()))?;
+        .map_err(|error| invalid_report(error.detail))?;
     run_generated(&generated, negotiate, cancel)
 }
 
