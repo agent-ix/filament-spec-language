@@ -945,8 +945,8 @@ mod tests {
             )
         };
         let (_, group) = run(0, 2, 2_000, 1_000_000).expect("a small atom-free swap admits");
-        assert_eq!(group.classes, [vec!["t0".to_owned(), "t1".to_owned()]]);
-        assert_eq!(group.generators.len(), 1);
+        assert_eq!(group.classes(), [vec!["t0".to_owned(), "t1".to_owned()]]);
+        assert_eq!(group.generators().len(), 1);
         assert!(
             run(64, 1, 1_000_000, 1_000_000).is_ok(),
             "the formula itself is valid"

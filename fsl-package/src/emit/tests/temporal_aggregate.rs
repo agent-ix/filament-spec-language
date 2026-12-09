@@ -200,7 +200,7 @@ fn the_aggregate_bindings_decide_the_node_identity() {
         };
         (
             aggregate(wire)["body"].clone(),
-            clause.identity(),
+            clause.identity().clone(),
             wire["semantic_graph"].clone(),
         )
     };
@@ -401,7 +401,7 @@ fn emit_with_clock(
     let [temporal] = probe.temporal_clauses() else {
         panic!("one clause");
     };
-    let span = crate::emit::tests::temporal_span(&graph, temporal);
+    let span = crate::emit::tests::temporal_span(&probe, temporal);
     let declarations =
         assembled().with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,

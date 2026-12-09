@@ -4525,7 +4525,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
     let clauses = graph
         .state_clauses()
         .iter()
-        .map(|clause| clause.identity())
+        .map(|clause| clause.identity().clone())
         .collect();
     let frame = attempt.frame.clone();
     let frame_records = graph

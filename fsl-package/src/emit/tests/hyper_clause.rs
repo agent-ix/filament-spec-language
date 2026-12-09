@@ -1045,7 +1045,7 @@ fn a_forall_exists_package_hyper_form_rebuilds_the_source_copy_group() {
             .hyper_clause_form(root.occurrence())
             .expect("package hyper form");
         assert!(
-            !form.copy_group.classes.is_empty(),
+            !form.copy_group.classes().is_empty(),
             "the fixture's package facts hold a swap to leave out"
         );
         let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
@@ -1399,14 +1399,14 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
         ] {
             let mut changed = form.clone();
             match defect {
-                "ghost" => changed.copy_group.classes[0][1] = "ghost".to_owned(),
+                "ghost" => changed.copy_group.classes()[0][1] = "ghost".to_owned(),
                 "overlap" => changed
                     .copy_group
                     .classes
                     .push(vec!["a".to_owned(), "b".to_owned()]),
-                "missing" => changed.copy_group.generators.clear(),
-                "reversed" => changed.copy_group.classes[0].reverse(),
-                "extra" => changed.copy_group.classes.clear(),
+                "missing" => changed.copy_group.generators().clear(),
+                "reversed" => changed.copy_group.classes()[0].reverse(),
+                "extra" => changed.copy_group.classes().clear(),
                 "cross-alias" => {
                     changed.aliases.push("W".to_owned());
                     changed.quantifiers[1].alias = "W".to_owned();
@@ -1966,8 +1966,8 @@ fn a_package_hyper_let_with_symmetric_slot_reads_stays_opaque() {
         let form = bare
             .hyper_clause_form(root.occurrence())
             .expect("opaque let form");
-        assert!(form.copy_group.classes.is_empty());
-        assert!(form.copy_group.generators.is_empty());
+        assert!(form.copy_group.classes().is_empty());
+        assert!(form.copy_group.generators().is_empty());
         let rebuilt = fsl_semantics::check::CheckedHyperClause::of_package_form(
             form,
             &built.types,

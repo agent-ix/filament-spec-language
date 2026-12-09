@@ -67,7 +67,7 @@ fn rooted(selected: usize) -> Rooted {
         .iter()
         .map(|c| {
             (
-                c.identity(),
+                c.identity().clone(),
                 c.claim().ordinal(),
                 c.clause().name().to_owned(),
             )

@@ -1212,11 +1212,11 @@ pub(in crate::emit::tests) fn tc134_selections(
             crate::emit::tests::temporal_span(&graph, temporal),
         ));
     }
-    for hyper in graph.hyper_clauses() {
-        let Some(occurrence) = hyper.assembled_occurrence() else {
+    for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        let Some(occurrence) = hyper.occurrence() else {
             continue;
         };
-        selections.push((crate::emit::tests::node_id(occurrence.node()), hyper.span()));
+        selections.push((crate::emit::tests::node_id(occurrence.node()), facts.span()));
     }
     for protocol in graph.protocols() {
         let Some(keys) = graph.protocol_node_keys(&protocol.name) else {

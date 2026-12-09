@@ -35,7 +35,7 @@ struct Fixture {
     text: String,
     source: fsl_foundation::source::provenance::RawSourceRef,
     written: Vec<Vec<(u64, fsl_foundation::Span, fsl_foundation::Span)>>,
-    clauses: Vec<fsl_semantics::check::CheckedTemporalClause>,
+    clauses: Vec<fsl_semantics::source::ClauseCheck>,
     types: TypeEnvironment,
     documents: fsl_semantics::model::intake::ModelPackageInput,
 }
@@ -163,7 +163,8 @@ fn fixture(
     let clauses = graph
         .temporal_clauses()
         .iter()
-        .map(|clause| clause.clause().clone())
+        .zip(graph.temporal_clause_facts())
+        .map(|(clause, facts)| (clause.clause().clone(), facts.clone()))
         .collect();
     let types = graph.scope().types().clone();
     let package = CheckedPackage::link_prepared(graph, owner).unwrap();
@@ -223,15 +224,15 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                     bare.node_key(&name.declaration).unwrap(),
                     filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence));
                 let form = bare.temporal_clause_run_form_for_use(&claim, &mut budget).unwrap();
-                let source = &fixture.clauses[clause_index];
-                let binding = source.time_binding().unwrap().clone();
-                let checked = fsl_semantics::check::CheckedTemporalClause::of_package_model_time_form(
+                let (source, source_facts) = &fixture.clauses[clause_index];
+                let binding = source_facts.time_binding().unwrap().clone();
+                let (checked, checked_facts) = fsl_semantics::source::package_model_time_clause(
                     form.clone(), &fixture.types, 1000, binding).unwrap();
                 assert_eq!(checked.timed_form(), source.timed_form());
                 // An embedded body keeps the wrapper's original coordinates, so its package
                 // punctual span is in wrapper coordinates and the body-local source span is
                 // not comparable; the reversed-embedded case asserts the span below instead.
-                if !embedded { assert_eq!(checked.unsupported_punctual(), source.unsupported_punctual()); }
+                if !embedded { assert_eq!(checked_facts.unsupported_punctual(), source_facts.unsupported_punctual()); }
                 let mut retained = Vec::new();
                 for (visit, pair) in form.temporal_intervals.iter().enumerate() {
                     let Some(pair) = pair else { continue };
@@ -256,7 +257,7 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                 if reversed {
                     assert_eq!(retained, [4, 2], "formula visits differ from original arena ordinals");
                     let expected = fixture.written[clause_index].iter().min_by_key(|(ordinal, _, _)| *ordinal).unwrap();
-                    assert_eq!(checked.unsupported_punctual(), Some(expected.1));
+                    assert_eq!(checked_facts.unsupported_punctual(), Some(expected.1));
                     assert!(expected.1.start > fixture.text.find(PUNCTUAL).unwrap());
                 }
             }

@@ -40,7 +40,7 @@ fn clause_ids(package: &CheckedPackageV2) -> Vec<CheckedNodeId> {
 }
 
 /// A clock of its own for each clause name.
-fn authority(clause: &fsl_semantics::check::CheckedTemporalClause) -> Option<ClockConfiguration> {
+fn authority(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Option<ClockConfiguration> {
     Some(ClockConfiguration::EventPosition {
         sequence_authority: format!("authority-{}", clause.name()).into(),
     })

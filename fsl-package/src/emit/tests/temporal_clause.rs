@@ -88,7 +88,7 @@ fn reaches_two(fair: &str) -> String {
 /// One compiled temporal unit: the checked graph's clauses, the emission
 /// and its wire.
 pub(super) struct Compiled {
-    pub(super) clauses: Vec<fsl_semantics::check::TemporalClauseNode>,
+    pub(super) clauses: Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>,
     pub(super) emission: Emission,
     pub(super) wire: Value,
 }
@@ -103,7 +103,7 @@ pub(super) fn compile(unit: &str) -> Compiled {
 pub(super) fn compile_with(
     unit: &str,
     clock: &dyn Fn(
-        &fsl_semantics::check::CheckedTemporalClause,
+        &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Option<filament_contract_model::ClockConfiguration>,
 ) -> Compiled {
     let (graph, owner) = prepared_graph(
@@ -699,7 +699,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         .temporal_clauses()
         .iter()
         .filter(|node| fixture_clock(node.clause().profile()).is_some())
-        .map(|node| node.identity())
+        .map(|node| node.identity().clone())
         .collect();
     let selections: Vec<_> = graph
         .temporal_clauses()
@@ -1792,10 +1792,10 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
     let clause = clause_node(&compiled.wire);
     assert_eq!(
         node_key(&compiled.wire, &clause["node_id"]),
-        checked.identity()
+        checked.identity().clone()
     );
     let over = node_with(&compiled.wire, target(&clause["body"]["arguments"][0]));
-    assert_eq!(node_key(&compiled.wire, &over["node_id"]), checked.over());
+    assert_eq!(node_key(&compiled.wire, &over["node_id"]), checked.over().clone());
 
     let admitted = admit(&compiled);
     let [root] = clause_roots(&admitted)
@@ -1803,10 +1803,10 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
         .try_into()
         .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
     let triple = root.occurrence().clone();
-    assert_eq!(triple.node(), &checked.identity());
+    assert_eq!(triple.node(), checked.identity());
     assert_eq!(triple.origin().role().as_str(), "claim");
     assert_eq!(triple.origin(), checked.claim());
-    assert_eq!(root.over(), Some(&checked.over()));
+    assert_eq!(root.over(), Some(checked.over()));
 
     let recompiled = admit(&compile(&text));
     assert_eq!(resolve_clause_root(&recompiled, &triple), Ok(root));
@@ -1843,7 +1843,7 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
     let triples: Vec<&OccurrenceKey> = roots.iter().map(ClauseRoot::occurrence).collect();
     let declared: Vec<OccurrenceKey> = [first, second]
         .iter()
-        .map(|declaration| OccurrenceKey::new(declaration.identity(), declaration.claim().clone()))
+        .map(|declaration| OccurrenceKey::new(declaration.identity().clone(), declaration.claim().clone()))
         .collect();
     assert_eq!(triples, declared.iter().collect::<Vec<_>>());
     for (root, declaration) in roots.iter().zip([first, second]) {
@@ -1851,7 +1851,7 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
             resolve_clause_root(&admitted, root.occurrence()),
             Ok(root.clone())
         );
-        assert_eq!(root.over(), Some(&declaration.over()));
+        assert_eq!(root.over(), Some(declaration.over()));
     }
 }
 
@@ -1866,7 +1866,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
         panic!("one emitted clause");
     };
     let admitted = admit(&compiled);
-    let node = checked.identity();
+    let node = checked.identity().clone();
     let ordinal = checked.claim().ordinal();
     let claim = |ordinal| Origin::new(Role::new("claim"), ordinal);
     let foreign = [
@@ -1874,7 +1874,7 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
             NodeKey::new("pkg", vec![PathSegment::Text("missing".into())], 0).unwrap(),
             claim(ordinal),
         ),
-        OccurrenceKey::new(checked.over(), claim(0)),
+        OccurrenceKey::new(checked.over().clone(), claim(0)),
         OccurrenceKey::new(node.clone(), Origin::new(Role::new("invariant"), ordinal)),
         OccurrenceKey::new(node, claim(ordinal + 1)),
     ];
@@ -2126,8 +2126,8 @@ fn an_on_each_clause_emits_its_trigger_and_guard() {
             .expect("the roots read")
             .try_into()
             .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
-        assert_eq!(root.occurrence().node(), &checked.identity());
-        assert_eq!(root.over(), Some(&checked.over()));
+        assert_eq!(root.occurrence().node(), checked.identity());
+        assert_eq!(root.over(), Some(checked.over()));
     }
 }
 
@@ -2418,17 +2418,22 @@ fn s3_checks_and_keeps_each_capture() {
         let [node] = compiled.clauses.as_slice() else {
             panic!("one clause");
         };
-        let names: Vec<_> = node.clause().captures().map(|(name, _)| name).collect();
+        let names: Vec<_> = node
+            .clause()
+            .captures()
+            .iter()
+            .map(|(name, _)| name)
+            .collect();
         assert_eq!(names, ["n", "m"], "{activation}");
         for (index, expected) in slots.into_iter().enumerate() {
-            let (_, found) = node.capture(index).expect("a typed initializer");
-            assert_eq!(found, expected, "{activation} capture {index}");
+            let (_, found) = node.captures().get(index).expect("a typed initializer");
+            assert_eq!(*found, expected, "{activation} capture {index}");
         }
-        assert!(node.capture(2).is_none());
+        assert!(node.captures().get(2).is_none());
         let counts: Vec<usize> = (0..node.clause().formula().nodes().len())
             .filter_map(|index| node.clause().formula().node_id(index))
-            .filter_map(|atom| node.condition(atom))
-            .map(|(_, count)| count)
+            .filter_map(|atom| node.conditions().get(&atom.index()))
+            .map(|(_, count)| *count)
             .collect();
         assert_eq!(counts, [holds, holds], "{activation}");
     }
@@ -2674,8 +2679,8 @@ fn the_captures_aggregate_and_nodes_are_emitted() {
             .expect("the roots read")
             .try_into()
             .unwrap_or_else(|roots: Vec<ClauseRoot>| panic!("one root: {roots:?}"));
-        assert_eq!(root.occurrence().node(), &checked.identity());
-        assert_eq!(root.over(), Some(&checked.over()));
+        assert_eq!(root.occurrence().node(), checked.identity());
+        assert_eq!(root.over(), Some(checked.over()));
     }
 }
 
@@ -2702,7 +2707,7 @@ fn the_requirement_node_is_the_clause_node_and_changes_with_the_captures() {
         let [checked] = graph.temporal_clauses() else {
             panic!("one emitted clause");
         };
-        assert_eq!(*checked.identity(), compiled.clauses[0].identity());
+        assert_eq!(checked.identity(), compiled.clauses[0].identity());
         assert_eq!(*checked.identity(), node_key(&compiled.wire, &key));
         clause
     };
