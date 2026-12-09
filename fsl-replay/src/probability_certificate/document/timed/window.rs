@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::MeasureComparison;
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::{Bound};
 use ix_trace_rs::implements;
 
 /// The window query of a checked claim.
@@ -624,10 +624,7 @@ use crate::probability_certificate::{
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Cancel, Identifier, Value};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
-use fsl_semantics::check::{
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event,
-    FractionMeasure, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler};
 use serde_json::{json, Value as JsonValue};
 
 /// FR-196's reward descriptor of an `accumulate` or a weighted fraction, as
@@ -688,7 +685,7 @@ pub(super) fn claim_measure(
     fn weighted(
         fraction: &FractionMeasure,
     ) -> Option<(FractionWeight, Option<&Identifier>, &Rational)> {
-        match (&fraction.weight, &fraction.timed_window) {
+        match (&fraction.weight(), &fraction.timed_window()) {
             (Some(Weighting::Reward(name)), Some(h)) => {
                 Some((FractionWeight::Reward, Some(name), h))
             }
@@ -703,7 +700,7 @@ pub(super) fn claim_measure(
         Bound::AtLeast(c) if quantile => (MeasureComparison::Lt, c.clone()),
         Bound::AtLeast(c) => (MeasureComparison::Ge, c.clone()),
     };
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Quantile {
             measure:
                 BoundedMeasure::Steps {
@@ -811,7 +808,7 @@ pub(super) fn claim_measure(
                     MeasureReads {
                         from: None,
                         until: None,
-                        holds: Some(&fraction.predicate),
+                        holds: Some(&fraction.predicate()),
                         reward: name,
                     },
                     bound.clone(),
@@ -831,7 +828,7 @@ pub(super) fn claim_measure(
                 MeasureReads {
                     from: None,
                     until: None,
-                    holds: Some(&fraction.predicate),
+                    holds: Some(&fraction.predicate()),
                     reward: name,
                 },
                 bound.clone(),
@@ -962,7 +959,7 @@ pub(super) fn window_claim<'a>(
             holds: reads.holds,
             reward_name: reads.reward,
             reward,
-            guard: claim.activation.guard(),
+            guard: claim.activation().guard(),
             instance: RefCell::new(None),
             undefined: RefCell::new(BTreeSet::new()),
             open: RefCell::new(BTreeMap::new()),
@@ -1544,7 +1541,7 @@ pub(super) fn rebuild(
     ),
     ProbabilityDocumentError,
 > {
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let binding = match binding_override {
@@ -1583,10 +1580,7 @@ pub(super) fn rebuild(
     )?;
     // One activation's window product (FR-196): the key also carries the
     // instance and activation phase members, as the producer writes them.
-    let unbound = matches!(
-        claim.activation,
-        fsl_semantics::check::ClaimActivation::Each { .. }
-    ) && claim.over.is_none();
+    let unbound = claim.activation().is_each() && claim.over().is_none();
     let instance = activation.or(binding_override.filter(|_| unbound));
     if let Some(activation) = instance {
         let rekey = |key: &ProbabilityProductKey| {
@@ -1921,7 +1915,7 @@ fn check_with_options(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let initial = graph.initial.clone();
-    let every = matches!(claim.scheduler, ProbScheduler::Every);
+    let every = matches!(claim.scheduler(), ProbScheduler::Every);
     // Over every scheduler a `>=` bound reads the minimum and a `<=` bound
     // the maximum (FSpec FR-420 "The race"); a workload states its own.
     let optimization = if every {
@@ -2084,7 +2078,7 @@ pub(in crate::probability_certificate) fn replay(
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         _ => unsupported(),
     };
-    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
@@ -2105,9 +2099,9 @@ pub(in crate::probability_certificate) fn replay(
     if binding != witness.binding {
         return Err(Error::Refused);
     }
-    let activation = match &claim.activation {
-        fsl_semantics::check::ClaimActivation::Origin if witness.instance.is_none() => None,
-        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
+    let activation = match &claim.activation() {
+        filament_checked::model::probabilistic::ClaimActivation::Origin if witness.instance.is_none() => None,
+        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => {
             let Some(instance) = witness.instance.as_ref() else {
                 return Err(Error::Refused);
             };
@@ -2245,10 +2239,10 @@ pub(in crate::probability_certificate) fn replay_undefined(
     let [path] = evidence.paths.as_slice() else {
         return Err(Error::Refused);
     };
-    if !matches!(claim.activation, ClaimActivation::Origin) || evidence.instance.is_some() {
+    if claim.activation().is_each() || evidence.instance.is_some() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| unsupported())?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
@@ -2404,7 +2398,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         ProbabilityWitnessError as Error, ProbabilityWitnessReplay as Replay,
     };
     let subsystem = witness.subsystem.as_ref().ok_or(Error::Refused)?;
-    let every = matches!(claim.scheduler, ProbScheduler::Every);
+    let every = matches!(claim.scheduler(), ProbScheduler::Every);
     if !witness.paths.is_empty() || (!every && !witness.scheduler.is_empty()) {
         return Err(Error::Refused);
     }
@@ -2437,7 +2431,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     let Some(objective) = document.timed.clone() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective").into());
     };
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route =
         super::admission::certificate_route(system, &timed, claim, document_limits, cancel)?;

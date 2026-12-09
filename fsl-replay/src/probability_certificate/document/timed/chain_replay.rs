@@ -92,7 +92,7 @@ fn branches_of(
 pub(super) fn solve(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     chain: &TimedChain,
     limits: ProbabilityDocumentLimits,

@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 /// Authenticated claim identity and original timed document metadata.
 pub(super) struct Subject<'a> {
     pub(super) identity: fsl_package::ObligationIdentity,
-    pub(super) claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    pub(super) claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     pub(super) unit: filament_exact::NodeKey,
     pub(super) scale: u64,
     pub(super) residual_choice: bool,

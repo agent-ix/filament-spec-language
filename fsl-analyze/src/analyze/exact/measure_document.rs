@@ -32,9 +32,7 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -220,7 +218,7 @@ fn measure_objective(
 
 enum Measured<'a> {
     Bounded(&'a BoundedMeasure),
-    Fraction(&'a fsl_semantics::check::FractionMeasure),
+    Fraction(&'a filament_checked::model::probabilistic::FractionMeasure),
 }
 
 /// FR-196's `[model_node, identifier]` and unit of the claim's reward.

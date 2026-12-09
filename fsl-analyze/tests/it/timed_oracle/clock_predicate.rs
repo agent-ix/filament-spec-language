@@ -29,10 +29,8 @@ use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
 };
 use fsl_semantics::check::SemanticCheckRefusal;
-use fsl_semantics::check::{
-    BoundedMeasure, CheckCause, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
-    TemporalCause, TimedConstruct,
-};
+use fsl_semantics::check::{CheckCause, TemporalCause, TimedConstruct};
+use filament_checked::model::probabilistic::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm};
 use ix_trace_rs::trace;
 
 use super::clock_readers::{after_go, settle, verdict};

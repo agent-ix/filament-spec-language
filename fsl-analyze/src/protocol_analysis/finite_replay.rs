@@ -30,7 +30,7 @@ use fsl_replay::{
     ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
     RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CheckedProtocol};
+use filament_checked::model::protocol::{CheckedProtocol};
 use ix_trace_rs::implements;
 use serde_json::Value;
 

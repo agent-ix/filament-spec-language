@@ -10,10 +10,7 @@ use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
-    ReachTarget,
-};
+use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm, ReachTarget};
 
 use crate::model_check::false_extension::false_extension_rejects;
 

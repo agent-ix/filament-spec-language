@@ -32,7 +32,7 @@ use fsl_replay::statistical::{
     StatisticalMethod, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, TimedSampling, WitnessReplay,
 };
-use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, FractionMeasure, ProbForm};
+use filament_checked::model::probabilistic::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, FractionMeasure, ProbForm};
 use ix_trace_rs::trace;
 
 use super::clock_predicate::{body, document};

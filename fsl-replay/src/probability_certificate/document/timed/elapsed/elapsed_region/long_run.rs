@@ -27,7 +27,7 @@ use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, GuardedSteps, ModelSimState, ScheduledIdentity, TimedState,
     TimedSystem,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
@@ -1454,7 +1454,7 @@ impl SourceGraph {
             nodes.push(fairness::FairGraphState { actions, enabled });
         }
         let mut obligations = Vec::new();
-        for constraint in &claim.fairness {
+        for constraint in claim.fairness() {
             budget.work(1)?;
             let operation = constraint.operation();
             let operation = timed
@@ -1913,7 +1913,7 @@ fn enumerate_stages(
         predicate: _,
         weight: Some(Weighting::Delay),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(Error::ObjectiveMismatch);
     };
@@ -1927,10 +1927,10 @@ fn enumerate_stages(
         return Err(unavailable());
     }
     let source = SourceContext::new(timed_system, caps, scale);
-    let bindings = match &claim.over {
+    let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
-            let filament_exact::ValueType::Reference(object) = &over.value_type else {
+            let filament_exact::ValueType::Reference(object) = over.1 else {
                 return Err(
                     crate::probability_certificate::ExactProbabilityGraphError::UnsupportedBinding
                         .into(),
@@ -1938,7 +1938,7 @@ fn enumerate_stages(
             };
             let instances = timed_system
                 .system()
-                .claim_instances(&over.value_type)
+                .claim_instances(over.1)
                 .map_err(|error| match error {
                     fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                         crate::probability_certificate::instance_graph_error(error)
@@ -1959,7 +1959,7 @@ fn enumerate_stages(
             bindings
         }
     };
-    let instances = match &claim.activation {
+    let instances = match &claim.activation() {
         ClaimActivation::Origin => vec![None],
         ClaimActivation::Each { value_type, .. } => {
             activation::references(timed_system.system(), value_type, budget)?

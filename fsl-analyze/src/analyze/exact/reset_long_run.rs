@@ -16,7 +16,7 @@ use fsl_replay::{
     ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
     ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
 };
-use fsl_semantics::check::ClaimActivation;
+use filament_checked::model::probabilistic::{ClaimActivation};
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -372,12 +372,12 @@ type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
 pub(super) fn bindings(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
     let Some(over) = &claim.over else {
         return Ok(vec![(None, None)]);
     };
-    let ValueType::Reference(object) = &over.value_type else {
+    let ValueType::Reference(object) = over.1 else {
         return Err(ProductRefusal::Internal(
             filament_semantic_value::catalog::InternalFault::new(
                 "reset-long-run",
@@ -386,7 +386,7 @@ pub(super) fn bindings(
         ));
     };
     system
-        .claim_bindings(&over.value_type)
+        .claim_bindings(over.1)
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances()
         .into_iter()

@@ -3,7 +3,7 @@
 //! statistical verdict (FR-410) both carry.
 
 use filament_exact::Rational;
-use fsl_semantics::check::{Bound, ProbForm};
+use filament_checked::model::probabilistic::{Bound, ProbForm};
 use serde::de::{Deserialize, Deserializer, Error as _};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
@@ -196,7 +196,7 @@ mod tests {
     use super::ProbabilisticBound;
     use crate::shared_wire::{WireDefect, WireDefectKind};
     use filament_exact::{Integer, Rational};
-    use fsl_semantics::check::Bound;
+    use filament_checked::model::probabilistic::{Bound};
 
     #[trace("FR-1042-AC-11", "FSpec-FR-413-AC-20")]
     #[test]

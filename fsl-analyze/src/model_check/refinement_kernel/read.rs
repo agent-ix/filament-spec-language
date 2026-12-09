@@ -7,9 +7,8 @@ use fsl_replay::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, StepMapping,
 };
-use fsl_semantics::check::{
-    AbstractSide, AbstractStepClass, HistoryRow, RefinementFairness, StepTarget,
-};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
+use filament_checked::model::refinement::{CheckedHistoryRow as HistoryRow, CheckedStepTarget as StepTarget};
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]

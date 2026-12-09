@@ -10,10 +10,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    AbstractSide, AbstractStepClass, CheckedRefinement, CheckedRow, FieldRow, HistoryRow,
-    ObjectRow, PopulationRow, StepClass, StepRow, StepTarget,
-};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass};
+use filament_checked::model::refinement::{CheckedRefinement, CheckedRow, CheckedFieldRow as FieldRow, CheckedHistoryRow as HistoryRow, CheckedObjectRow as ObjectRow, CheckedPopulationRow as PopulationRow, CheckedStepClass as StepClass, CheckedStepRow as StepRow, CheckedStepTarget as StepTarget};
 use ix_trace_rs::implements;
 
 pub(crate) mod sealed {
@@ -114,13 +112,13 @@ pub trait PopulationMapping: sealed::Sealed {
 
 impl PopulationMapping for PopulationRow {
     fn abstract_population(&self) -> &DeclarationKey {
-        &self.abstract_population
+        &self.abstract_population()
     }
     fn concrete_population(&self) -> &DeclarationKey {
-        &self.concrete_population
+        &self.concrete_population()
     }
     fn order_key(&self) -> &NodeKey {
-        &self.order_key
+        &self.order_key()
     }
 }
 
@@ -134,10 +132,10 @@ pub trait FieldMapping: sealed::Sealed {
 
 impl FieldMapping for FieldRow {
     fn field(&self) -> &DeclarationKey {
-        &self.field
+        &self.field()
     }
     fn expression(&self) -> &dyn MappingExpression {
-        &self.expression
+        self.expression()
     }
 }
 
@@ -168,16 +166,16 @@ impl ObjectMapping for ObjectRow {
         ObjectMappingView::Source(self)
     }
     fn abstract_type(&self) -> &DeclarationKey {
-        &self.abstract_type
+        &self.abstract_type()
     }
     fn concrete_type(&self) -> &DeclarationKey {
-        &self.concrete_type
+        &self.concrete_type()
     }
     fn fields(&self) -> Box<dyn Iterator<Item = &dyn FieldMapping> + '_> {
-        Box::new(self.fields.iter().map(|row| row as &dyn FieldMapping))
+        Box::new(self.fields().iter().map(|row| row as &dyn FieldMapping))
     }
     fn hidden(&self) -> &[DeclarationKey] {
-        &self.hidden
+        &self.hidden()
     }
 }
 
@@ -235,10 +233,10 @@ impl StepMapping for StepRow {
         StepMappingView::Source(self)
     }
     fn class(&self) -> &StepClass {
-        &self.class
+        &self.class()
     }
     fn target(&self) -> MappingTarget<'_> {
-        match &self.target {
+        match &self.target() {
             StepTarget::Abstract {
                 operation,
                 target_type,
@@ -383,14 +381,14 @@ impl RefinementRead for CheckedRefinement {
             .first()
             .map(|row| {
                 (
-                    &*row.concrete_population.package,
-                    &*row.abstract_population.package,
+                    &*row.concrete_population().package,
+                    &*row.abstract_population().package,
                 )
             })
             .or_else(|| {
                 self.objects()
                     .first()
-                    .map(|row| (&*row.concrete_type.package, &*row.abstract_type.package))
+                    .map(|row| (&*row.concrete_type().package, &*row.abstract_type().package))
             })
     }
     fn selected_model_packages(&self) -> Option<(&str, &str)> {

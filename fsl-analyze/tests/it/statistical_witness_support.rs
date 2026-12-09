@@ -8,7 +8,7 @@ use fsl_replay::statistical::{
     replay_sampled_witness, SampledWitness, SampledWitnessRefusal, SampledWitnessReplay,
     StatisticalProvenance, WitnessReplay,
 };
-use fsl_semantics::check::ProbScheduler;
+use filament_checked::model::probabilistic::{ProbScheduler};
 
 use crate::prob_world::World;
 

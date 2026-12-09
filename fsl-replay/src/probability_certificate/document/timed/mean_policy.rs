@@ -59,7 +59,7 @@ pub(in crate::probability_certificate) fn replay(
     if document.identity != witness.item {
         return Err(Error::Refused);
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| Error::Refused)?;
+    let timed = TimedSystem::new(system, &claim.subject().alias).map_err(|_| Error::Refused)?;
     let route = admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(map)?;
     let scale = certificate_scale(system, &timed, claim, route).map_err(map)?;
@@ -236,8 +236,8 @@ fn verify(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
     if route != TimedProbabilityRoute::Digital
-        || !claim.fairness.is_empty()
-        || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+        || !claim.fairness().is_empty()
+        || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
         || document.optimization != ProbabilityObjective::Maximum
         || document.cyclic_dtmc
         || document.event.is_some()

@@ -17,7 +17,7 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProofDocument, ProofProfile,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};

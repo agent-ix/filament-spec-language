@@ -25,9 +25,7 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use fsl_semantics::check::{
-    CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::{CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler};
 
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,

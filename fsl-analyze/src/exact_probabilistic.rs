@@ -34,7 +34,7 @@ pub(crate) mod digital_grid;
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Result<(fsl_replay::TimedProbabilityObjective, u64), ProductRefusal> {
     digital::timed_measure_objective(system, claim)
 }
@@ -79,7 +79,7 @@ pub(crate) struct TimedRoots {
 pub(crate) fn build_digital_from_timed_roots(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
@@ -105,7 +105,7 @@ pub(crate) fn build_digital_from_timed_roots(
 pub(crate) fn build_activation_frontier(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
@@ -207,7 +207,7 @@ pub(crate) fn observe_path_search() {
 pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     cancel: &filament_exact::Cancel,
 ) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
 {
@@ -374,7 +374,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;
 

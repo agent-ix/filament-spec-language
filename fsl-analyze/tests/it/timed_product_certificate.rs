@@ -338,7 +338,7 @@ pub(crate) fn check(
 /// [`check`] with `claims` given to `world`'s checker in place of its own.
 fn check_over(
     world: &World,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claims: &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
@@ -348,7 +348,7 @@ fn check_over(
 /// [`check_over`] under the caller's explicit scalar accounting allowance.
 fn check_over_with_accounting(
     world: &World,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claims: &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     claim: &str,
     document: &Value,
     accounting: filament_exact::ScalarLimits,
@@ -3687,7 +3687,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     };
     let solved = fsl_analyze::exact_probabilistic::decide_bounded_event(
         &high,
-        &fsl_semantics::check::Bound::AtLeast(ratio(4, 5)),
+        &filament_checked::model::probabilistic::Bound::AtLeast(ratio(4, 5)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )

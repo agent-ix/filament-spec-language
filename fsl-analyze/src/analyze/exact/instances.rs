@@ -61,11 +61,11 @@ pub(super) fn run(
     };
     let checker = check_subject(&simulation, cancel);
     let delay_window = match &claim.form {
-        fsl_semantics::check::ProbForm::MeanOfFraction { fraction, .. }
-        | fsl_semantics::check::ProbForm::Probability {
+        filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. }
+        | filament_checked::model::probabilistic::ProbForm::Probability {
             event:
-                fsl_semantics::check::Event::Compare {
-                    measure: fsl_semantics::check::BoundedMeasure::Fraction(fraction),
+                filament_checked::model::probabilistic::Event::Compare {
+                    measure: filament_checked::model::probabilistic::BoundedMeasure::Fraction(fraction),
                     ..
                 },
             ..
@@ -92,7 +92,7 @@ pub(super) fn run(
     };
     if matches!(
         &claim.form,
-        fsl_semantics::check::ProbForm::LongRunFraction {
+        filament_checked::model::probabilistic::ProbForm::LongRunFraction {
             weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
             ..
         }
@@ -320,7 +320,7 @@ pub(super) fn run(
 fn finish_undefined(
     replayed: Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError>,
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
@@ -483,7 +483,7 @@ struct WindowResetBoundary<'a> {
 fn reset_certificate(
     system: &ModelSystem<'_>,
     boundary: WindowResetBoundary<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -502,10 +502,10 @@ fn reset_certificate(
         });
     };
     let objective = match &claim.form {
-        fsl_semantics::check::ProbForm::Probability { bound, .. }
-        | fsl_semantics::check::ProbForm::MeanOfFraction { bound, .. } => match bound {
-            fsl_semantics::check::Bound::AtLeast(_) => UnboundedObjective::Min,
-            fsl_semantics::check::Bound::AtMost(_) => UnboundedObjective::Max,
+        filament_checked::model::probabilistic::ProbForm::Probability { bound, .. }
+        | filament_checked::model::probabilistic::ProbForm::MeanOfFraction { bound, .. } => match bound {
+            filament_checked::model::probabilistic::Bound::AtLeast(_) => UnboundedObjective::Min,
+            filament_checked::model::probabilistic::Bound::AtMost(_) => UnboundedObjective::Max,
         },
         _ => return Err(fsl_replay::ProbabilityDocumentError::Unsupported),
     };
@@ -603,14 +603,14 @@ fn reset_certificate(
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     item: &fsl_package::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     accounting: &mut accounting::Capture,
 ) -> Result<WindowDocument, WindowDocumentFailure> {
-    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } = &claim.activation else {
+    let filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } = &claim.activation else {
         return Err(WindowDocumentFailure::Document(
             fsl_replay::ProbabilityDocumentError::Unsupported,
         ));

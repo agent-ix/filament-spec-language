@@ -43,7 +43,7 @@ use fsl_eval::smt::{RefinementCertificateRequest, RefinementQueryKind};
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedRefinement, CheckedRow, StepClass, StepTarget};
+use filament_checked::model::refinement::{CheckedRefinement, CheckedRow, CheckedStepClass as StepClass, CheckedStepTarget as StepTarget};
 
 use super::expression::{Encoded, Reader, Sym, Views};
 use super::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};
@@ -136,28 +136,28 @@ pub(crate) fn encode_refinement_query(
     if let Some(hidden) = refinement
         .objects()
         .iter()
-        .find_map(|object| object.hidden.first())
+        .find_map(|object| object.hidden().first())
     {
         return Err(out_of_fragment(&hidden.node, "a hidden field"));
     }
     if let Some(history) = refinement.history().first() {
-        return Err(out_of_fragment(&history.field, "a history field"));
+        return Err(out_of_fragment(&history.field(), "a history field"));
     }
     // Refusals 2 to 5, for the row of a step query.
     let operation = match row {
         None => None,
         Some((position, row)) => {
-            if matches!(row.target, StepTarget::Any) {
+            if matches!(row.target(), StepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
-            let StepClass::Operation(operation) = &row.class else {
+            let StepClass::Operation(operation) = &row.class() else {
                 return Err(out_of_fragment(row.spelling(), "a protocol step class"));
             };
             if let StepTarget::Abstract {
                 binds_result,
                 arguments,
                 ..
-            } = &row.target
+            } = &row.target()
             {
                 if *binds_result {
                     return Err(out_of_fragment(
@@ -276,8 +276,8 @@ fn preimages(
             let population = refinement
                 .populations()
                 .iter()
-                .find(|row| row.abstract_population == object.population)
-                .map(|row| &row.concrete_population)
+                .find(|row| *row.abstract_population() == object.population)
+                .map(|row| &row.concrete_population())
                 .ok_or_else(|| fault("every abstract population has a population row"))?;
             concrete
                 .objects
@@ -405,26 +405,26 @@ impl Sides<'_, '_> {
                 .refinement
                 .objects()
                 .iter()
-                .find(|row| row.concrete_type == source.type_key)
+                .find(|row| *row.concrete_type() == source.type_key)
                 .ok_or_else(|| {
                     out_of_fragment(
                         &source.key,
                         "a concrete object whose type no object row maps",
                     )
                 })?;
-            if row.abstract_type != object.type_key {
+            if *row.abstract_type() != object.type_key {
                 return Err(fault("an object maps to the abstract object of its key"));
             }
             let layout = &abstract_layout.objects()[index];
             for (field, declared) in object.fields.iter().enumerate() {
                 let mapping = row
-                    .fields
+                    .fields()
                     .iter()
-                    .find(|mapping| mapping.field == declared.key)
+                    .find(|mapping| *mapping.field() == declared.key)
                     .ok_or_else(|| fault("a refinement with no hidden field maps every field"))?;
                 let site = format!("{}.{}", object.key, declared.name);
                 let encoded = self.read_row(
-                    &mapping.expression,
+                    &mapping.expression(),
                     &site,
                     copy,
                     vec![Some(Sym::Object(preimage))],
@@ -529,14 +529,14 @@ impl Sides<'_, '_> {
     /// rows' definedness, over `from` then `to`.
     fn rule(
         &self,
-        row: &fsl_semantics::source::StepRow,
+        row: &filament_checked::model::refinement::CheckedStepRow,
         application: &Application<'_, '_>,
         (from, to): (&StateCopy, &StateCopy),
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let before = self.map(from)?;
         let after = self.map(to)?;
         let mapped = || before.defined.iter().chain(&after.defined).cloned();
-        match &row.target {
+        match &row.target() {
             StepTarget::Stutter => {
                 let mut conjuncts = Vec::new();
                 for (at, later) in &after.fields {

@@ -24,7 +24,7 @@ use fsl_eval::simulation::model::{
     operation_identity_text, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
 use fsl_replay::RefinementRead;
-use fsl_semantics::check::HistoryRow;
+use filament_checked::model::refinement::{CheckedHistoryRow as HistoryRow};
 use fsl_semantics::model::state::ModelState;
 
 use super::map::{
@@ -110,7 +110,7 @@ fn update_of<'r>(
     row: &'r HistoryRow,
     transition: &ModelTransition,
 ) -> Result<
-    Option<&'r fsl_semantics::check::HistoryUpdate>,
+    Option<&'r filament_checked::model::refinement::CheckedHistoryUpdate>,
     filament_semantic_value::catalog::CatalogCode,
 > {
     for update in &row.updates {

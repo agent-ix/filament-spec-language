@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
 use ix_trace_rs::implements;
 
 /// Preserve the active source or package value owners when writing evidence.
@@ -90,11 +90,11 @@ pub(super) fn claim_bindings(
     let Some(over) = &claim.over else {
         return Ok(Vec::new());
     };
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let filament_exact::ValueType::Reference(object) = over.1 else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let listed = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(|refusal| match refusal {
             NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
                 ExactProbabilityGraphError::RequiresBound
@@ -133,10 +133,10 @@ pub(super) fn claim_bindings(
 pub(super) fn claim_workload<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
-) -> Result<Option<&'a fsl_semantics::check::Workload>, ExactProbabilityGraphError> {
+) -> Result<Option<&'a filament_checked::model::task::Workload>, ExactProbabilityGraphError> {
     match &claim.scheduler {
-        fsl_semantics::check::ProbScheduler::Every => Ok(None),
-        fsl_semantics::check::ProbScheduler::Workload(name) => system
+        filament_checked::model::probabilistic::ProbScheduler::Every => Ok(None),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(name) => system
             .input()
             .source_probabilistic
             .and_then(|model| model.workload(name))
@@ -149,7 +149,7 @@ pub(super) fn claim_workload<'a>(
 /// Resolve a source workload to its field-for-field evaluator projection.
 pub(super) fn evaluator_workload<'a>(
     system: &ModelSystem<'a>,
-    source: &fsl_semantics::check::Workload,
+    source: &filament_checked::model::task::Workload,
 ) -> Option<&'a filament_checked::model::task::Workload> {
     system
         .input()

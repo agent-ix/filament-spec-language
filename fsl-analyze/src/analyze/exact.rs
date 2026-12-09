@@ -72,7 +72,7 @@ use fsl_replay::{
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -652,7 +652,7 @@ fn require_witness<T>(witness: Option<T>) -> Result<T, Box<EngineReport>> {
     witness.ok_or_else(|| Box::new(witness_absent()))
 }
 
-fn is_unbounded_eventually_formula(formula: &fsl_semantics::check::CheckedTemporalFormula) -> bool {
+fn is_unbounded_eventually_formula(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let Some(FormulaNode::Unary {
         operator: UnaryTemporal::Eventually,
@@ -669,16 +669,16 @@ fn is_unbounded_eventually_formula(formula: &fsl_semantics::check::CheckedTempor
 }
 
 fn is_origin_bounded_always_formula(
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> bool {
     if !matches!(
         &claim.activation,
-        fsl_semantics::check::ClaimActivation::Origin
+        filament_checked::model::probabilistic::ClaimActivation::Origin
     ) || !claim.fairness.is_empty()
     {
         return false;
     }
-    let fsl_semantics::check::ProbForm::Probability {
+    let filament_checked::model::probabilistic::ProbForm::Probability {
         bound: Bound::AtLeast(_),
         event:
             Event::Formula {
@@ -1027,7 +1027,7 @@ fn broken() -> EngineReport {
     EngineReport::Refused(Refusal::Failed(BROKEN))
 }
 
-fn is_nested_timed_profile(formula: &fsl_semantics::check::CheckedTemporalFormula) -> bool {
+fn is_nested_timed_profile(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
     let nodes = formula.formula().nodes();
     let Some(FormulaNode::Unary {
         operator: UnaryTemporal::Eventually,
@@ -1134,7 +1134,7 @@ pub(super) fn graph_failure_at_claim(
     error: ExactProbabilityGraphError,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
-    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
+    claim: Option<&filament_checked::model::probabilistic::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     if let Some(report) = unsupported_graph_failure(&error, claim) {
         return report;
@@ -1217,7 +1217,7 @@ pub(super) fn graph_failure_at_claim(
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 fn unsupported_graph_failure(
     error: &ExactProbabilityGraphError,
-    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
+    claim: Option<&filament_checked::model::probabilistic::CheckedProbabilisticClaim>,
 ) -> Option<EngineReport> {
     let unsupported_form = match error {
         ExactProbabilityGraphError::Cycle => Some("cycle-product"),
@@ -1280,7 +1280,7 @@ fn claim_form_name(form: &ProbForm) -> &'static str {
 fn bounded_monitor_failure(
     error: fsl_eval::automaton::QualifiedBoundedError,
     subject: SubjectLimits<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> EngineReport {
     use fsl_eval::automaton::QualifiedBoundedError;
     match error {
@@ -1369,11 +1369,11 @@ fn run_timed(
             event:
                 Event::Compare {
                     measure:
-                        fsl_semantics::check::BoundedMeasure::Steps {
+                        filament_checked::model::probabilistic::BoundedMeasure::Steps {
                             timed_within: Some(_),
                             ..
                         }
-                        | fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                        | filament_checked::model::probabilistic::BoundedMeasure::Elapsed { .. },
                     ..
                 },
         } => bound,
@@ -1411,12 +1411,12 @@ fn run_timed(
     // "Route").
     let timed_steps_each = matches!(
         claim.activation,
-        fsl_semantics::check::ClaimActivation::Each { .. }
+        filament_checked::model::probabilistic::ClaimActivation::Each { .. }
     ) && matches!(
         &claim.form,
         ProbForm::Probability {
             event: Event::Compare {
-                measure: fsl_semantics::check::BoundedMeasure::Steps {
+                measure: filament_checked::model::probabilistic::BoundedMeasure::Steps {
                     timed_within: Some(_),
                     ..
                 },
@@ -1442,7 +1442,7 @@ fn run_timed(
         &claim.form,
         ProbForm::Probability {
             event: Event::Compare {
-                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { .. },
                 ..
             },
             ..
@@ -1579,7 +1579,7 @@ fn run_timed(
     };
     let each = matches!(
         claim.activation,
-        fsl_semantics::check::ClaimActivation::Each { .. }
+        filament_checked::model::probabilistic::ClaimActivation::Each { .. }
     );
     let start_values = starts
         .iter()
@@ -1774,7 +1774,7 @@ fn run_timed(
                         ProbForm::Probability {
                             event:
                                 Event::Compare {
-                                    measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                                    measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { .. },
                                     ..
                                 },
                             ..
@@ -2246,7 +2246,7 @@ fn window_witness_rows(
 struct RefuteWindowSubsystem<'a, 'model> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     identity: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
@@ -3045,7 +3045,7 @@ fn region_not_built(
         || matches!(
             request.claim.form,
             ProbForm::Quantile {
-                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { .. },
                 ..
             }
         )
@@ -3132,7 +3132,7 @@ fn region_of(
     decided: Option<bool>,
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
     _accounting: &mut accounting::Capture,
@@ -3263,7 +3263,7 @@ fn run(
     // empty instance set is `no-instance` whatever the form.
     if matches!(
         request.claim.activation,
-        fsl_semantics::check::ClaimActivation::Each { .. }
+        filament_checked::model::probabilistic::ClaimActivation::Each { .. }
     ) {
         // A timed Steps claim is first tried on the path-witness route (its
         // refutations replay as Paths, QSL-3838); when that route does not
@@ -3274,7 +3274,7 @@ fn run(
             &request.claim.form,
             ProbForm::Probability {
                 event: Event::Compare {
-                    measure: fsl_semantics::check::BoundedMeasure::Steps {
+                    measure: filament_checked::model::probabilistic::BoundedMeasure::Steps {
                         timed_within: Some(_),
                         ..
                     },
@@ -3315,7 +3315,7 @@ fn run(
     if matches!(
         &request.claim.form,
         ProbForm::Quantile {
-            measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+            measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { .. },
             ..
         }
     ) {
@@ -3325,7 +3325,7 @@ fn run(
         &request.claim.form,
         ProbForm::Probability {
             event: Event::Compare {
-                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { .. },
                 ..
             },
             ..
@@ -3546,7 +3546,7 @@ impl ProductCx<'_> {
 /// it takes, and the limits its documents are written under.
 struct Shape<'a> {
     bound: &'a Bound,
-    bounded_formula: Option<&'a fsl_semantics::check::CheckedTemporalFormula>,
+    bounded_formula: Option<&'a filament_checked::model::probabilistic::CheckedTemporalFormula>,
     state_predicate: bool,
     expected_reward: bool,
     bounded_fair: bool,
@@ -4678,7 +4678,7 @@ fn verdict(
 /// product kept (FR-1042), or the report of why the claim has none.
 fn qualified_monitor(
     cx: &ProductCx<'_>,
-    formula: &fsl_semantics::check::CheckedTemporalFormula,
+    formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
     monitor: PropertyMonitor,
     reference: Option<&ObjectReference>,
 ) -> Step<fsl_eval::automaton::QualifiedBoundedMonitor> {
@@ -4711,7 +4711,7 @@ fn qualified_monitor(
 /// no monitor.
 fn optional_monitor(
     cx: &ProductCx<'_>,
-    formula: Option<&fsl_semantics::check::CheckedTemporalFormula>,
+    formula: Option<&filament_checked::model::probabilistic::CheckedTemporalFormula>,
     monitor: Option<PropertyMonitor>,
     reference: Option<&ObjectReference>,
 ) -> Step<Option<fsl_eval::automaton::QualifiedBoundedMonitor>> {
@@ -5655,7 +5655,7 @@ fn checked_report_at_claim(
     binding: Option<fsl_replay::ClaimBinding>,
     extremum: Option<Extremum>,
     subject: SubjectLimits<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> EngineReport {
     checked_report_with_claim(
         checked,
@@ -5674,7 +5674,7 @@ fn checked_report_with_claim(
     binding: Option<fsl_replay::ClaimBinding>,
     extremum: Option<Extremum>,
     subject: SubjectLimits<'_>,
-    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
+    claim: Option<&filament_checked::model::probabilistic::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match checked {
         Ok(check) => match &check {
@@ -5867,7 +5867,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
 pub(super) fn document_failure_at_claim(
     error: ProbabilityDocumentError,
     subject: SubjectLimits<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> EngineReport {
     match error {
         ProbabilityDocumentError::Graph(error) => unsupported_graph_failure(&error, Some(claim))
@@ -5898,8 +5898,8 @@ fn complement_dyadic(
 struct IntervalSubject<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
-    claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     reference: Option<&'a ObjectReference>,
@@ -6129,7 +6129,7 @@ fn interval_failure_at_claim(
     error: ProbabilityDocumentError,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> EngineReport {
     if matches!(
         &error,
@@ -6156,7 +6156,7 @@ type IntervalDocument = Result<
 struct IntervalSettlement<'a> {
     bound: &'a Bound,
     limits: &'a crate::exact_probabilistic::ExactProbLimits,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     lower: IntervalDocument,
     upper: IntervalDocument,
     binding: Option<&'a fsl_replay::ClaimBinding>,
@@ -6584,7 +6584,7 @@ fn witness_charge(
 struct ReplayRefutation<'a, 'model> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
     policy: &'a [Option<usize>],
     initial: crate::exact_probabilistic::ProbStateId,
@@ -6926,7 +6926,7 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 struct ReplayFairRefutation<'a, 'model> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
     policy: &'a [Option<crate::exact_probabilistic::SchedulerChoice>],
     initial: crate::exact_probabilistic::ProbStateId,
@@ -7079,7 +7079,7 @@ fn replay_fair_refutation(request: ReplayFairRefutation<'_, '_>) -> EngineReport
 struct ReplayProducedWitness<'a, 'model, Produced> {
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
     produced: Produced,
     initial: crate::exact_probabilistic::ProbStateId,
@@ -7580,7 +7580,7 @@ struct ReplayWitness<'a> {
 #[implements("FR-940-AC-61")]
 fn finish_replay(
     replayed: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     system: &ModelSystem<'_>,
     evidence: ReplayWitness<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -7765,7 +7765,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
 fn replay_timed_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
     initial: crate::exact_probabilistic::ProbStateId,
@@ -7865,7 +7865,7 @@ fn replay_timed_refutation(
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     produced: crate::exact_probabilistic::ProducedWitness,
     initial: crate::exact_probabilistic::ProbStateId,
@@ -8191,13 +8191,13 @@ fn replay_timed_paths(
 #[implements("FR-875-AC-11")]
 fn activation_reference(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     state: &crate::exact_probabilistic::ProbKey,
 ) -> Result<Option<ObjectReference>, ProbabilityDocumentError> {
     let Some(instance) = state.activation_binding.as_ref() else {
         return Ok(None);
     };
-    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } = &claim.activation else {
+    let filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } = &claim.activation else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let filament_exact::ValueType::Reference(object) = &**value_type else {
@@ -8257,7 +8257,7 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 #[allow(clippy::too_many_arguments)]
 fn timed_step_for(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     state: &fsl_eval::simulation::model::ModelSimState,
     previous: &ProbabilityProductKey,
     threaded: Option<&fsl_eval::simulation::model::ClockValuation>,

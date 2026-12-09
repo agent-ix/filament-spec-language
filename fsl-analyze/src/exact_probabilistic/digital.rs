@@ -46,7 +46,7 @@ use fsl_replay::{
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
     RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
-use fsl_semantics::check::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -405,13 +405,13 @@ fn configured_with_starts<'s, 'a, 'c>(
                 // FR-125-AC-13: the empty claim (no initial state, no instance)
                 // is settled by the caller before this build reads a product,
                 // so only the instances of a non-empty claim are read here.
-                instance_bindings(&over.value_type)?
+                instance_bindings(over.1)?
             }
         }
     };
     let each_bindings = match &claim.activation {
         _ if window_instance => vec![None],
-        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
+        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => {
             let ValueType::Reference(object) = &**value_type else {
                 return Err(fault("on-each-activation-is-an-object-type"));
             };
@@ -428,7 +428,7 @@ fn configured_with_starts<'s, 'a, 'c>(
                 })
                 .collect::<Result<Vec<_>, ProductRefusal>>()?
         }
-        fsl_semantics::check::ClaimActivation::Origin => vec![None],
+        filament_checked::model::probabilistic::ClaimActivation::Origin => vec![None],
     };
     let bindings = over_bindings
         .into_iter()
@@ -888,13 +888,13 @@ impl WindowForm<'_> {
 #[implements("FR-204-AC-59")]
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
     use filament_checked::model::probabilistic::Weighting;
-    use fsl_semantics::check::ClaimActivation;
+    use filament_checked::model::probabilistic::{ClaimActivation};
     let timed_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
             == Some(filament_checked::model::temporal::TemporalProfile::Timed);
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
-    let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (
+    let weighted = |fraction: &'_ filament_checked::model::probabilistic::FractionMeasure| match (
         &fraction.weight,
         &fraction.timed_window,
     ) {
@@ -1337,8 +1337,8 @@ impl<'c> Form<'c> {
         match &claim.form {
             ProbForm::MeanTime { bound, until } => Ok(Self::MeanTime {
                 bound: match bound {
-                    fsl_semantics::check::Bound::AtLeast(value)
-                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                    filament_checked::model::probabilistic::Bound::AtLeast(value)
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
                 },
                 reads: vec![(UndefinedRead::Predicate(super::PredicateRole::Until), until)],
             }),
@@ -1438,10 +1438,10 @@ impl<'c> Form<'c> {
                 ..
             } => Ok(Self::Elapsed {
                 threshold: match threshold {
-                    fsl_semantics::check::Bound::AtLeast(value)
-                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                    filament_checked::model::probabilistic::Bound::AtLeast(value)
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
                 },
-                strict: matches!(threshold, fsl_semantics::check::Bound::AtLeast(_)),
+                strict: matches!(threshold, filament_checked::model::probabilistic::Bound::AtLeast(_)),
                 event_at_least: None,
                 window: within.clone(),
                 reads: vec![
@@ -1464,11 +1464,11 @@ impl<'c> Form<'c> {
                 ..
             } => Ok(Self::Elapsed {
                 threshold: match bound {
-                    fsl_semantics::check::Bound::AtLeast(value)
-                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                    filament_checked::model::probabilistic::Bound::AtLeast(value)
+                    | filament_checked::model::probabilistic::Bound::AtMost(value) => value.clone(),
                 },
                 strict: false,
-                event_at_least: Some(matches!(bound, fsl_semantics::check::Bound::AtLeast(_))),
+                event_at_least: Some(matches!(bound, filament_checked::model::probabilistic::Bound::AtLeast(_))),
                 window: within.clone(),
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
@@ -2072,7 +2072,7 @@ pub(super) fn strict_reading(
             &claim.form,
             ProbForm::Quantile {
                 measure: BoundedMeasure::Elapsed { .. },
-                threshold: fsl_semantics::check::Bound::AtLeast(_),
+                threshold: filament_checked::model::probabilistic::Bound::AtLeast(_),
                 ..
             }
         )

@@ -5,15 +5,16 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
-use fsl_semantics::check::{CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode};
+use fsl_semantics::check::{PackageFormulaNode};
+use filament_checked::model::probabilistic::{CheckedPredicate, CheckedTemporalFormula};
 use ix_trace_rs::trace;
 
 // Retained parent body; only its name and recursive call are renamed.
 fn prior_window_written<'a>(
-    formula: &'a fsl_semantics::check::CheckedTemporalFormula,
+    formula: &'a filament_checked::model::probabilistic::CheckedTemporalFormula,
     index: usize,
     base: u64,
-    predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
+    predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>,
 ) -> Option<residual::Written> {
     use filament_checked::model::temporal::BinaryTemporal;
     use filament_checked::model::temporal::CheckedInterval;
@@ -29,7 +30,7 @@ fn prior_window_written<'a>(
         })
     };
     let sub = |at: filament_checked::model::temporal::FormulaNodeId,
-               predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>| {
+               predicates: &mut Vec<&'a filament_checked::model::probabilistic::CheckedPredicate>| {
         prior_window_written(formula, at.index(), base, predicates).map(Box::new)
     };
     Some(match formula.formula().nodes().get(index)? {

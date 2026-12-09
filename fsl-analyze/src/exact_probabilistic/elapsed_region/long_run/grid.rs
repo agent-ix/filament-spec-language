@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;

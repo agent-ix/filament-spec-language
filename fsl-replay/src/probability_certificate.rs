@@ -5,7 +5,7 @@
 
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::{Bound};
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +14,7 @@ use filament_exact::ObjectReference;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
 use serde_json::{json, Value};
 
 use fsl_package::ObligationIdentity;
@@ -1732,7 +1732,7 @@ fn claim_workload<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<&'a Workload>, ExactProbabilityGraphError> {
-    match &claim.scheduler {
+    match &claim.scheduler() {
         ProbScheduler::Every => Ok(None),
         ProbScheduler::Workload(name) => system
             .input()
@@ -1748,7 +1748,7 @@ fn claim_workload<'a>(
                             .map(|(operation, _)| operation.key())
                     })
                     .map(|key| key.package.as_str());
-                package.is_some_and(|package| claim.subject.owns(workload.model(), package))
+                package.is_some_and(|package| claim.subject().owns(workload.model(), package))
             })
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
@@ -1825,11 +1825,11 @@ pub(crate) fn check_claim_exact_reachability(
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(predicate),
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
     };
-    let objective = claim_objective(&claim.scheduler, bound);
+    let objective = claim_objective(&claim.scheduler(), bound);
     let instance = claim_binding(system, claim)?;
     check_model_exact_reachability(
         system,
@@ -1939,14 +1939,14 @@ pub(crate) fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
-    let Some(over) = &claim.over else {
+    let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let filament_exact::ValueType::Reference(object) = over.1 else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(|refusal| match refusal {
             fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                 instance_graph_error(error)
@@ -2009,8 +2009,8 @@ pub(crate) fn instancing_outcome(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ExactProbabilityGraphError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    let each = match &claim.activation {
-        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
+    let each = match &claim.activation() {
+        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
         _ => None,
     };
     let mut no_initial = false;
@@ -2018,14 +2018,14 @@ pub(crate) fn instancing_outcome(
     let mut typed = false;
     // A required bound of any of the claim's types precedes every other
     // outcome of any of them.
-    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+    for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         if let filament_exact::ValueType::Reference(object) = value_type {
             system
-                .check_parameter_bound(object)
+                .check_parameter_bound(&object)
                 .map_err(instance_graph_error)?;
         }
     }
-    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+    for value_type in claim.over().iter().map(|over| over.1).chain(each) {
         typed = true;
         match system.claim_instances(value_type) {
             Ok(_) => {}

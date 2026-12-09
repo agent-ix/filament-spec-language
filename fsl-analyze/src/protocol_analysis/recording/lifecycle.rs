@@ -1996,8 +1996,8 @@ fn inspect_origin<'p, M: MemoryModel>(
                     "original checked template slot",
                 ))?;
             let closes = match compensation.commit() {
-                fsl_semantics::check::CheckedCommit::Never => false,
-                fsl_semantics::check::CheckedCommit::Node(node) => {
+                filament_checked::model::protocol::CheckedCommit::Never => false,
+                filament_checked::model::protocol::CheckedCommit::Node(node) => {
                     native_control_node(system, prefix, protocol, step)? == Some(node)
                 }
             };
@@ -3216,7 +3216,7 @@ fn inspect_effect_sources<M: MemoryModel>(
             .edges
             .iter()
             .find(|edge| {
-                edge.kind == fsl_semantics::check::EdgeKind::Effect
+                edge.kind == filament_checked::model::protocol::EdgeKind::Effect
                     && Some(edge.to.node) == observation.checked_node
             })
             .map(|edge| edge.from.node)

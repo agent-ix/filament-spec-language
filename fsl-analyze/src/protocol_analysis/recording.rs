@@ -3865,7 +3865,7 @@ fn observation_subject(
 #[implements("FR-990-AC-13", "FR-990-AC-14")]
 pub(super) fn edge_publication_key(
     protocol: &CheckedProtocol<'_>,
-    edge: &fsl_semantics::check::CausalEdge,
+    edge: &filament_checked::model::protocol::CausalEdge,
     occurrence: Occurrence,
 ) -> Result<PublicationKey, RecordingRefusal> {
     Ok(PublicationKey::new(
@@ -4031,7 +4031,7 @@ fn compiled_edge_obligations(
     for edge in &protocol.edges {
         if !matches!(
             edge.kind,
-            fsl_semantics::check::EdgeKind::Message | fsl_semantics::check::EdgeKind::Effect
+            filament_checked::model::protocol::EdgeKind::Message | filament_checked::model::protocol::EdgeKind::Effect
         ) {
             continue;
         }
@@ -4061,7 +4061,7 @@ fn compiled_edge_obligations(
                 })
                 .collect::<Vec<_>>();
             let pairs = match edge.kind {
-                fsl_semantics::check::EdgeKind::Message => document
+                filament_checked::model::protocol::EdgeKind::Message => document
                     .correlations
                     .iter()
                     .filter_map(|pair| {
@@ -4074,7 +4074,7 @@ fn compiled_edge_obligations(
                             .then_some((pair.send, pair.receive))
                     })
                     .collect::<Vec<_>>(),
-                fsl_semantics::check::EdgeKind::Effect => targets
+                filament_checked::model::protocol::EdgeKind::Effect => targets
                     .iter()
                     .filter_map(|(target_pos, target)| {
                         sources
@@ -4130,7 +4130,7 @@ fn compiled_edge_obligations(
                 continue;
             }
             for (source_pos, target_pos) in pairs {
-                let send_receive_mismatch = edge.kind == fsl_semantics::check::EdgeKind::Message
+                let send_receive_mismatch = edge.kind == filament_checked::model::protocol::EdgeKind::Message
                     && !correlation_matches(
                         protocol,
                         &document.observations[source_pos],
@@ -4383,7 +4383,7 @@ fn control_obligations(
                         .filter(|completed| completed.is_none())
                         .count();
                     let policy_holds = match &parallel.policy {
-                        fsl_semantics::check::CheckedJoinPolicy::All => {
+                        filament_checked::model::protocol::CheckedJoinPolicy::All => {
                             if completed_branches == branch_names.len() {
                                 Some(true)
                             } else if completed_branches + undecided_branches < branch_names.len() {
@@ -4392,7 +4392,7 @@ fn control_obligations(
                                 None
                             }
                         }
-                        fsl_semantics::check::CheckedJoinPolicy::Any => {
+                        filament_checked::model::protocol::CheckedJoinPolicy::Any => {
                             if completed_branches > 0 {
                                 Some(true)
                             } else if undecided_branches == 0 {
@@ -4401,7 +4401,7 @@ fn control_obligations(
                                 None
                             }
                         }
-                        fsl_semantics::check::CheckedJoinPolicy::Quorum(count) => {
+                        filament_checked::model::protocol::CheckedJoinPolicy::Quorum(count) => {
                             usize::try_from(*count).ok().and_then(|required| {
                                 if completed_branches >= required {
                                     Some(true)
@@ -4412,7 +4412,7 @@ fn control_obligations(
                                 }
                             })
                         }
-                        fsl_semantics::check::CheckedJoinPolicy::Predicate { function } => {
+                        filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } => {
                             let mut labels = parallel.joined.clone();
                             labels.sort();
                             let arguments = labels
@@ -4839,8 +4839,8 @@ fn compensation_registration_obligations(
                     .is_some_and(|maximum| count <= maximum)
             });
             let commit_position = match template.commit() {
-                fsl_semantics::check::CheckedCommit::Never => None,
-                fsl_semantics::check::CheckedCommit::Node(node) => {
+                filament_checked::model::protocol::CheckedCommit::Never => None,
+                filament_checked::model::protocol::CheckedCommit::Node(node) => {
                     let commit_name = protocol_node_name(protocol, node.index());
                     document
                         .observations
@@ -4930,7 +4930,7 @@ fn compensation_registration_obligations(
                 }
                 if matches!(
                     template.commit(),
-                    fsl_semantics::check::CheckedCommit::Node(_)
+                    filament_checked::model::protocol::CheckedCommit::Node(_)
                 ) && commit_position.is_none()
                 {
                     awaiting.push("commit".to_owned());
@@ -6938,7 +6938,7 @@ fn earlier_steps_precede(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     position: usize,
-    ancestry: &[&fsl_semantics::check::CheckedControl],
+    ancestry: &[&filament_checked::model::protocol::CheckedControl],
 ) -> Option<bool> {
     let observation = &document.observations[position];
     let order = causal_topological_order(protocol, document);
@@ -7079,7 +7079,7 @@ enum Predecessor {
 /// The qualified name of `control`.
 fn qualified_name(
     protocol: &CheckedProtocol,
-    control: &fsl_semantics::check::CheckedControl,
+    control: &filament_checked::model::protocol::CheckedControl,
 ) -> String {
     format!("{}::{}", protocol.name, control.path.join("::"))
 }
@@ -7102,7 +7102,7 @@ fn choice_observations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     position: usize,
-    choice: &fsl_semantics::check::CheckedControl,
+    choice: &filament_checked::model::protocol::CheckedControl,
 ) -> Vec<usize> {
     let cases: Vec<String> = choice
         .children
@@ -7221,7 +7221,7 @@ fn last_iteration(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     position: usize,
-    repeat: &fsl_semantics::check::CheckedControl,
+    repeat: &filament_checked::model::protocol::CheckedControl,
     out: &mut Vec<Predecessor>,
 ) {
     let mut walk = Predecessors {
@@ -7279,9 +7279,9 @@ enum Reach<'r> {
     Node(ProtocolNodeId, Option<usize>),
     /// A case a `choice` took, read without an iteration: its `case`
     /// observation, then its children's predecessors.
-    Case(&'r fsl_semantics::check::CheckedControl),
+    Case(&'r filament_checked::model::protocol::CheckedControl),
     /// A branch of a `parallel`: its children's predecessors.
-    Branch(&'r fsl_semantics::check::CheckedControl, Option<usize>),
+    Branch(&'r filament_checked::model::protocol::CheckedControl, Option<usize>),
 }
 
 /// What an open node of the [`Predecessors`] walk does after its children.
@@ -7295,7 +7295,7 @@ enum Gather<'r> {
     /// A `parallel`: its branches' steps start at `start` on `out`, and
     /// `ends` holds where each finished branch's steps end.
     Parallel {
-        control: &'r fsl_semantics::check::CheckedControl,
+        control: &'r filament_checked::model::protocol::CheckedControl,
         labels: Vec<String>,
         start: usize,
         ends: Vec<usize>,
@@ -7316,7 +7316,7 @@ struct Predecessors<'r, 'p, 'o, 'tables> {
 impl<'r> Predecessors<'r, '_, '_, '_> {
     /// The node of the last iteration of `repeat` begun causally before the
     /// step: its body with that iteration, or `None` for zero iterations.
-    fn last_iteration(&self, repeat: &fsl_semantics::check::CheckedControl) -> Option<Reach<'r>> {
+    fn last_iteration(&self, repeat: &filament_checked::model::protocol::CheckedControl) -> Option<Reach<'r>> {
         let body = repeat.children.first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
         (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
@@ -7559,10 +7559,10 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
 fn join_reached(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
-    control: &fsl_semantics::check::CheckedControl,
+    control: &filament_checked::model::protocol::CheckedControl,
     branches: &[BranchSteps],
 ) -> bool {
-    use fsl_semantics::check::CheckedJoinPolicy;
+    use filament_checked::model::protocol::{CheckedJoinPolicy};
     let completed = branches.iter().filter(|branch| branch.done).count();
     let policy = protocol
         .parallels
@@ -7620,7 +7620,7 @@ fn subtree_nodes(protocol: &CheckedProtocol, node: ProtocolNodeId, out: &mut BTr
 fn repeat_control_verdict(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
-    control: &fsl_semantics::check::CheckedControl,
+    control: &filament_checked::model::protocol::CheckedControl,
     maximum: Option<u64>,
     instance: &Option<WorkflowInstanceKey>,
 ) -> (RecordingVerdict, Option<RecordingCause>, Vec<usize>) {
@@ -7751,7 +7751,7 @@ fn repeat_iteration(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     index: usize,
-    ancestry: &[&fsl_semantics::check::CheckedControl],
+    ancestry: &[&filament_checked::model::protocol::CheckedControl],
     repeat_level: usize,
 ) -> Option<usize> {
     let instance = &document.observations[index].instance;
@@ -7806,7 +7806,7 @@ fn after_cancel(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     position: usize,
-    ancestry: &[&fsl_semantics::check::CheckedControl],
+    ancestry: &[&filament_checked::model::protocol::CheckedControl],
 ) -> bool {
     let instance = &document.observations[position].instance;
     let Some(root) = protocol.controls.root() else {
@@ -7817,7 +7817,7 @@ fn after_cancel(
         let cancels = parallel.kind.label() == "parallel"
             && protocol.parallels.iter().any(|entry| {
                 entry.node == parallel.node
-                    && entry.outstanding == Some(fsl_semantics::check::CheckedOutstanding::Cancel)
+                    && entry.outstanding == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
             });
         if !cancels {
             return false;
@@ -7916,7 +7916,7 @@ fn predicate_join_tables(
 ) -> Result<JoinTables, RecordingRefusal> {
     let mut tables = BTreeMap::new();
     for parallel in &protocol.parallels {
-        let fsl_semantics::check::CheckedJoinPolicy::Predicate { function } = &parallel.policy
+        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } = &parallel.policy
         else {
             continue;
         };
@@ -7972,7 +7972,7 @@ fn predicate_join_tables(
 #[implements("FR-895-AC-1", "FR-990-AC-12")]
 fn control_repeat_limit(
     protocol: &CheckedProtocol,
-    target: &fsl_semantics::check::CheckedControl,
+    target: &filament_checked::model::protocol::CheckedControl,
 ) -> u64 {
     protocol
         .controls
@@ -8084,7 +8084,7 @@ fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -
 
     if owner.is_none() && observation.kind == ObservationKind::Effect {
         let attempt = protocol.edges.iter().find(|edge| {
-            edge.kind == fsl_semantics::check::EdgeKind::Effect && edge.to.node == node
+            edge.kind == filament_checked::model::protocol::EdgeKind::Effect && edge.to.node == node
         });
         if let Some(attempt) = attempt {
             owner = protocol
@@ -8107,7 +8107,7 @@ fn control_path<'protocol>(
     protocol: &'protocol CheckedProtocol,
     current: ProtocolNodeId,
     target: ProtocolNodeId,
-    path: &mut Vec<&'protocol fsl_semantics::check::CheckedControl>,
+    path: &mut Vec<&'protocol filament_checked::model::protocol::CheckedControl>,
 ) -> bool {
     let Some(control) = protocol.controls.control(current) else {
         return false;
@@ -8339,7 +8339,7 @@ mod walk_tests {
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use filament_semantic_value::protocol::ProtocolNodeKind;
-    use fsl_semantics::check::{CheckedControl, CheckedControlTree};
+    use filament_checked::model::protocol::{CheckedControl, CheckedControlTree};
     use ix_trace_rs::trace;
 
     #[trace("FR-990-AC-12")]
@@ -9567,7 +9567,7 @@ fn recording_clock_funding_error(
 #[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn recording_clock_within(
     value: Option<&serde_json::Value>,
-    within: fsl_semantics::check::CheckedDeadline,
+    within: filament_checked::model::protocol::CheckedDeadline,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -9667,7 +9667,7 @@ mod exact_clock_funding_tests {
             };
             let error = recording_clock_within(
                 Some(&value),
-                fsl_semantics::check::CheckedDeadline { lower: 0, upper: 1 },
+                filament_checked::model::protocol::CheckedDeadline { lower: 0, upper: 1 },
                 &mut charge,
             )
             .unwrap_err();
@@ -9691,7 +9691,7 @@ mod exact_clock_funding_tests {
             cancel.cancel(filament_exact::CancelCause::Requested);
             let repeated = recording_clock_within(
                 Some(&value),
-                fsl_semantics::check::CheckedDeadline { lower: 0, upper: 1 },
+                filament_checked::model::protocol::CheckedDeadline { lower: 0, upper: 1 },
                 &mut charge,
             )
             .unwrap_err();

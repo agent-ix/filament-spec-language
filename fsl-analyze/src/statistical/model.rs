@@ -52,10 +52,7 @@ use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
     DEFAULT_MAX_AUTOMATON_STATES,
 };
-use fsl_semantics::check::{
-    Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-};
+use filament_checked::model::probabilistic::{Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 use super::claim::{reduce_quantile, Bound, Comparison, MeasureEvent, QuantileComparison};
@@ -764,13 +761,13 @@ fn bindings(
     let Some(over) = &claim.over else {
         return Ok(vec![(None, None)]);
     };
-    let ValueType::Reference(object) = &over.value_type else {
+    let ValueType::Reference(object) = over.1 else {
         return Err(crate::statistical::internal_refusal(
             "over-is-an-object-type",
         ));
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(instancing_refusal)?;
     instances
         .as_slice()

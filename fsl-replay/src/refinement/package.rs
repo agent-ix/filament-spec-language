@@ -10,7 +10,8 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
-use fsl_semantics::check::{AbstractSide, AbstractStepClass, HistoryRow, StepClass};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass};
+use filament_checked::model::refinement::{CheckedHistoryRow as HistoryRow, CheckedStepClass as StepClass};
 use ix_trace_rs::implements;
 
 use super::read::{

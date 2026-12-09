@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
     GeneralLongRunDocument, LongRunPolicyChoice, LongRunPolicyRow, ProbabilityConditional,
 };
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
 
 #[derive(Debug)]
 pub(super) enum Failure {

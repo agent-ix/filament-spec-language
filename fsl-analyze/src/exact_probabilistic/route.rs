@@ -22,7 +22,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
-use fsl_semantics::check::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
@@ -637,10 +637,10 @@ fn holds_at_every_initial(
     let bindings = match &claim.over {
         None => vec![None],
         Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
+            let ValueType::Reference(object) = over.1 else {
                 return Ok(false);
             };
-            let Ok(instances) = system.instances(&over.value_type) else {
+            let Ok(instances) = system.instances(over.1) else {
                 return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());

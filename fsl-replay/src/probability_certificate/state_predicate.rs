@@ -52,7 +52,7 @@ pub(super) fn enumerate(
     };
     let mut graph = enumerate_model_graph_with_keys(
         system,
-        None::<&fsl_semantics::check::CheckedPredicate>,
+        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
         binding,
         workload,
         limits.states,

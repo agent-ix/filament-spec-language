@@ -2331,7 +2331,7 @@ pub(crate) fn global_behavior_item<'a>(
     analysis: &crate::analyze::RunInput<'a>,
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
-    protocol: &'a fsl_semantics::check::CheckedProtocol,
+    protocol: &'a filament_checked::model::protocol::CheckedProtocol,
     form: &crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);

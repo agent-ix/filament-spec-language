@@ -101,7 +101,7 @@ pub(super) fn qualify_every(
     caps: &[u64],
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let race = (!matches!(claim.scheduler, ProbScheduler::Workload(_))).then_some(caps);
+    let race = (!matches!(claim.scheduler(), ProbScheduler::Workload(_))).then_some(caps);
     qualify_with(graph, timed, scale, race, budget)
 }
 

@@ -5,7 +5,7 @@ use filament_checked::key::DeclarationKey;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, RefinementView};
-use fsl_semantics::check::StepClass;
+use filament_checked::model::refinement::{CheckedStepClass as StepClass};
 use ix_trace_rs::implements;
 
 use fsl_replay::refinement_data::{

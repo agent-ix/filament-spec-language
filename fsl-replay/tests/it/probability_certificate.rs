@@ -15,7 +15,7 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ReachTarget};
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm, ReachTarget};
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};

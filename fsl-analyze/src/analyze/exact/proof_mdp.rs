@@ -20,9 +20,7 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityObjective, ProbabilityProductKey,
 };
-use fsl_semantics::check::{
-    Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
-};
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};

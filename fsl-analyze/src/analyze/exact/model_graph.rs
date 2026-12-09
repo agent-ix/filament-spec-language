@@ -15,7 +15,8 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{CheckedPredicate, Workload};
+use filament_checked::model::probabilistic::{CheckedPredicate};
+use filament_checked::model::task::{Workload};
 use ix_trace_rs::implements;
 
 /// One positive-probability successor.

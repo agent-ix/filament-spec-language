@@ -30,10 +30,8 @@ use fsl_replay::{
     ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
     ProbabilityStateEvent, ProofProfile,
 };
-use fsl_semantics::check::{
-    Bound, CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
-    Workload,
-};
+use filament_checked::model::probabilistic::{Bound, CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::task::{Workload};
 use ix_trace_rs::implements;
 
 use super::model_graph::{self, charge, poll, tick, Graph, Question, Reading, Scope};

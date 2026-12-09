@@ -8,7 +8,7 @@ use filament_exact::Rational;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Confidence, MeasureValue, StatisticalRefusal, VerdictBound,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbScheduler};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbScheduler};
 
 use super::bounds::int;
 

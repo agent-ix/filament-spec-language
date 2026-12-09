@@ -545,8 +545,8 @@ pub(super) fn run_in_scope(
 struct EveryScheduler<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     predicate: &'a [bool],
@@ -1001,7 +1001,7 @@ fn every_scheduler(
 fn worst_initial_value<'a>(
     product: &crate::exact_probabilistic::ProbProduct,
     values: &'a [crate::exact_probabilistic::ExtRational],
-    bound: &fsl_semantics::check::Bound,
+    bound: &filament_checked::model::probabilistic::Bound,
 ) -> Result<
     Option<(
         crate::exact_probabilistic::ProbStateId,
@@ -1021,10 +1021,10 @@ fn worst_initial_value<'a>(
         return Ok(None);
     }
     let worst = match bound {
-        fsl_semantics::check::Bound::AtLeast(_) => initial_values
+        filament_checked::model::probabilistic::Bound::AtLeast(_) => initial_values
             .iter()
             .min_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
-        fsl_semantics::check::Bound::AtMost(_) => initial_values
+        filament_checked::model::probabilistic::Bound::AtMost(_) => initial_values
             .iter()
             .max_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
     };
@@ -1036,7 +1036,7 @@ fn worst_initial_value<'a>(
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
     predicate: &[bool],

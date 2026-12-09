@@ -167,7 +167,7 @@ impl Fold for Direction<'_> {
 mod tests {
     use ix_trace_rs::trace;
 
-    use fsl_semantics::check::Bound;
+    use filament_checked::model::probabilistic::{Bound};
 
     use super::*;
     use crate::statistical::claim::{Comparison, MeasureEvent};

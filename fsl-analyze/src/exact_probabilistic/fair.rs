@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, VecDeque};
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use fsl_replay::ExactProbLimits;
-use fsl_semantics::check::Bound;
+use filament_checked::model::probabilistic::{Bound};
 use ix_trace_rs::implements;
 
 use super::rows::Evaluation;

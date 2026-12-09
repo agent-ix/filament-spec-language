@@ -842,7 +842,7 @@ impl Execution<'_> {
                         claim.occurrence() == Some(&key)
                             && matches!(
                                 claim.form,
-                                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
                             )
                     })
             {

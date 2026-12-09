@@ -22,9 +22,8 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{
-    CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, Workload,
-};
+use filament_checked::model::probabilistic::{CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::task::{Workload};
 
 use ix_trace_rs::implements;
 

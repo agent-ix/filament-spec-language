@@ -38,7 +38,9 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use fsl_semantics::check::{ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ReachTarget, Workload};
+use fsl_semantics::check::{ActivationGuard};
+use filament_checked::model::probabilistic::{Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ReachTarget};
+use filament_checked::model::task::{Workload};
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -205,7 +207,7 @@ impl Instances {
         };
         let overs = match &claim.over {
             None => vec![None],
-            Some(over) => references(system, &over.value_type)?
+            Some(over) => references(system, over.1)?
                 .into_iter()
                 .map(Some)
                 .collect(),

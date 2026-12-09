@@ -1232,22 +1232,22 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
         })
         .collect();
     for protocol in graph.protocols() {
-        if let Some(keys) = graph.protocol_node_keys(&protocol.name) {
-            for control in protocol.controls.controls.iter().filter(|control| {
-                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+        if let Some(keys) = graph.protocol_node_keys(&protocol.name()) {
+            for control in protocol.controls().controls().iter().filter(|control| {
+                control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
             }) {
-                let Some(node) = keys.nodes.get(&control.node) else {
+                let Some(node) = keys.nodes().get(&control.node()) else {
                     continue;
                 };
                 let Some(body) = protocol
-                    .slots
-                    .bodies
+                    .slots()
+                    .bodies()
                     .iter()
-                    .find(|body| body.node == control.node)
+                    .find(|body| body.node() == control.node())
                 else {
                     continue;
                 };
-                let location = body.body.root().location();
+                let location = body.body().root().location();
                 let Some(region) = regions(location) else {
                     continue;
                 };
@@ -1273,8 +1273,8 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
                 });
             }
         }
-        for requirement in &protocol.requirements {
-            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal) else {
+        for requirement in protocol.requirements() {
+            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal()) else {
                 continue;
             };
             let key = temporal.identity();
@@ -1330,25 +1330,25 @@ fn protocol_check_sites(
                 return None;
             };
             let protocol = graph.protocol(&protocol_form.name.name)?;
-            let keys = graph.protocol_node_keys(&protocol.name)?;
+            let keys = graph.protocol_node_keys(&protocol.name())?;
             Some(
                 protocol
-                    .controls
-                    .controls
+                    .controls()
+                    .controls()
                     .iter()
                     .filter(|control| {
-                        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
                     })
                     .filter_map(|control| {
-                        let key = keys.nodes.get(&control.node)?;
+                        let key = keys.nodes().get(&control.node())?;
                         let obligation = report.obligations.iter().find(|obligation| {
                             &obligation.node == key
                                 && obligation.capability_kind
                                     == capability_wire(filament_checked::model::capability::Capability::GlobalConformance)
                         })?;
                         Some(ProtocolCheckSite {
-                            protocol: protocol.name.clone(),
-                            clause: control.name.clone(),
+                            protocol: protocol.name().to_string(),
+                            clause: control.name().to_string(),
                             region: obligation.span,
                         })
                     })

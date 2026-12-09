@@ -164,10 +164,10 @@ struct WireTarget<'a> {
 
 #[implements("FR-1051-AC-25")]
 pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), ProbabilityDocumentError> {
-    if matches!(claim.form, ProbForm::MeanTime { .. }) {
-        return if !claim.fairness.is_empty()
-            && matches!(claim.scheduler, ProbScheduler::Every)
-            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    if matches!(claim.form(), ProbForm::MeanTime { .. }) {
+        return if !claim.fairness().is_empty()
+            && matches!(claim.scheduler(), ProbScheduler::Every)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
                 == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         {
             Ok(())
@@ -176,15 +176,15 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
         };
     }
     if matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
         }
     ) {
-        return if !claim.fairness.is_empty()
-            && matches!(claim.scheduler, ProbScheduler::Every)
-            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        return if !claim.fairness().is_empty()
+            && matches!(claim.scheduler(), ProbScheduler::Every)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
                 == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         {
             Ok(())
@@ -193,17 +193,17 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
         };
     }
     if matches!(
-        &claim.form,
+        &claim.form(),
         ProbForm::Quantile { .. }
             | ProbForm::MeanOfFraction { .. }
             | ProbForm::Probability {
-                event: fsl_semantics::check::Event::Compare { .. },
+                event: filament_checked::model::probabilistic::Event::Compare { .. },
                 ..
             }
     ) {
-        return if !claim.fairness.is_empty()
-            && matches!(claim.scheduler, ProbScheduler::Every)
-            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        return if !claim.fairness().is_empty()
+            && matches!(claim.scheduler(), ProbScheduler::Every)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
                 == Some(
                     filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,
                 )
@@ -215,20 +215,20 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     }
     let ProbForm::Probability {
         event:
-            fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::Event::Formula {
                 formula,
                 timed_horizon: None,
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
-    if claim.fairness.is_empty()
-        || !matches!(claim.scheduler, ProbScheduler::Every)
+    if claim.fairness().is_empty()
+        || !matches!(claim.scheduler(), ProbScheduler::Every)
         || !super::super::bounded_monitor::BoundedMonitor::supports(&formula.formula(), profile)
         || !matches!(
             formula
@@ -432,7 +432,7 @@ pub(super) fn records(
         storage,
     };
     let mut rows: Vec<(Vec<u8>, Record)> = Vec::new();
-    for constraint in &claim.fairness {
+    for constraint in claim.fairness() {
         cx.work(1)?;
         control.phase(BoundedFairProbabilityPhase::Declaration)?;
         let operation = constraint.operation();
@@ -535,7 +535,7 @@ pub(super) fn non_target_fair_end_component_states(
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -548,7 +548,7 @@ pub(super) fn non_target_fair_end_component_states(
         Some(predicate),
         reference,
         workload,
-        &claim.fairness,
+        &claim.fairness(),
         true,
         limits,
         cancel,
@@ -570,7 +570,7 @@ pub(super) fn non_target_fair_end_component_states(
 pub(super) fn fair_end_component_keys(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
-    target: Option<&fsl_semantics::check::CheckedPredicate>,
+    target: Option<&filament_checked::model::probabilistic::CheckedPredicate>,
     reference: Option<&ObjectReference>,
     workload: Option<&Workload>,
     constraints: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -588,7 +588,7 @@ pub(super) fn fair_end_component_keys(
 
     let captured = super::cyclic::CapturedStates::default();
     let expanded =
-        super::cyclic::enumerate_graph_expanding::<fsl_semantics::check::CheckedPredicate>(
+        super::cyclic::enumerate_graph_expanding::<filament_checked::model::probabilistic::CheckedPredicate>(
             system,
             target,
             reference,

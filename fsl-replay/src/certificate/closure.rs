@@ -101,7 +101,7 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
-use fsl_semantics::source::CheckedActivation;
+use filament_checked::model::protocol::{CheckedActivation};
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
@@ -585,7 +585,7 @@ pub(crate) fn admit_capacity_rule(
     // A source protocol's activation is read from its checked form; a
     // package protocol's from its admitted trigger.
     let on_each = match &definition {
-        ProtocolDefinition::Source(source) => on_each_activation(&source.obligations.activation),
+        ProtocolDefinition::Source(source) => on_each_activation(&source.obligations().activation()),
         ProtocolDefinition::Package(form) => input
             .admitted_package()
             .and_then(|package| {
@@ -2789,7 +2789,7 @@ mod tests {
     };
     use crate::CheckItem;
     use filament_checked::model::protocol::ProtocolNodeId;
-    use fsl_semantics::source::CheckedActivation;
+    use filament_checked::model::protocol::{CheckedActivation};
 
     /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
     /// `activation on origin` does not; an `on each` activation with no guard
