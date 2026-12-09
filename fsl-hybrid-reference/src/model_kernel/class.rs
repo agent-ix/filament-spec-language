@@ -10,10 +10,8 @@ use super::source::Source;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_exact::{ArithmeticOperator, Cancel, Value, ValueType};
 use fsl_replay::{ExpansionGap, ExpressionSite, TermLocus, UnsupportedConstruct};
-use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, CheckedNode, HybridTerm, ModeIndex,
-    VariableIndex,
-};
+use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use std::time::Instant;

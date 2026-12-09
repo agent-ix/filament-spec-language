@@ -18,7 +18,7 @@ use ix_trace_rs::implements;
 /// The checker-only walks over a checked node's subtree, as methods so the
 /// call sites read as they did on the FSL node. The provider owns the node
 /// type, so these live in a local trait.
-pub(crate) trait NodeWalk<'a> {
+pub trait NodeWalk<'a> {
     /// Every node of the tree under this one in pre-order.
     fn descendants(self) -> Vec<CheckedNode<'a>>;
     /// Every `convert` loss in pre-order.
@@ -160,7 +160,7 @@ pub(crate) fn protocol_references(root: CheckedNode<'_>) -> Vec<usize> {
 /// dispatched call through this table contributes, from every candidate, not
 /// only the one a particular receiver's runtime type would select, and
 /// regardless of runtime short-circuiting (TC-196 D08).
-pub(crate) fn dispatch_callees(table: &DispatchTable) -> BTreeSet<usize> {
+pub fn dispatch_callees(table: &DispatchTable) -> BTreeSet<usize> {
     let mut callees = BTreeSet::new();
     for (_, candidate) in table.entries() {
         callees.insert(candidate.body());

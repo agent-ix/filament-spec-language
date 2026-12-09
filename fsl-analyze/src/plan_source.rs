@@ -31,11 +31,10 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckedNode, CheckedPlan, CheckedSynthesis, PlanOperation, TemporalClauseNode,
-};
+use fsl_semantics::check::{CheckedPlan, CheckedSynthesis, PlanOperation, TemporalClauseNode};
+use filament_checked::CheckedNode;
 use fsl_semantics::model::state::StateObject;
-use fsl_semantics::CheckedBody;
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;

@@ -11,7 +11,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::source::footprint::{
     FootprintDerivationError, FootprintObject, PackageOperation, ReferenceLiterals,
 };
-use fsl_semantics::source::{CheckedBody, CheckedProtocol};
+use fsl_semantics::source::CheckedProtocol;
+use filament_checked::CheckedBody;
 
 use ix_trace_rs::implements;
 

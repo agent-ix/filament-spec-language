@@ -16,7 +16,7 @@ use super::producer::Producers;
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn prepare_source_points<'a>(
     graph: &'a fsl_semantics::CheckedGraph,
-    bodies: &[&'a fsl_semantics::source::CheckedBody],
+    bodies: &[&'a filament_checked::CheckedBody],
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
@@ -128,7 +128,7 @@ fn add_recorded_source_points<'a>(
 pub(super) fn add_source_body_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
     graph: &'a fsl_semantics::CheckedGraph,
-    body: &'a fsl_semantics::source::CheckedBody,
+    body: &'a filament_checked::CheckedBody,
     owner: &DiagnosticBudget,
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,

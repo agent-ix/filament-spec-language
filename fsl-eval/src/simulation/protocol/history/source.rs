@@ -11,7 +11,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
-use fsl_semantics::source::{CheckedBody, CheckedProtocolNodeKeys};
+use fsl_semantics::source::CheckedProtocolNodeKeys;
+use filament_checked::CheckedBody;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;

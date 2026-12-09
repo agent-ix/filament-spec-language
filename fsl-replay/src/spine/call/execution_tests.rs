@@ -988,7 +988,7 @@ impl Translator {
     fn refusal(
         &self,
         graph: &fsl_semantics::CheckedGraph,
-        node: fsl_semantics::check::CheckedNode<'_>,
+        node: filament_checked::CheckedNode<'_>,
     ) -> Option<UntranslatableConstruct> {
         use filament_checked::node::NodeKind;
         if matches!(node.kind(), NodeKind::Let { .. }) {

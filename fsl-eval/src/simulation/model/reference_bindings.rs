@@ -11,7 +11,8 @@ use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::state::{StateModel, StatePopulation};
-use fsl_semantics::source::{CheckedLifetime, CheckedNode, FormulaNode, TemporalClauseNode};
+use fsl_semantics::source::{CheckedLifetime, FormulaNode, TemporalClauseNode};
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

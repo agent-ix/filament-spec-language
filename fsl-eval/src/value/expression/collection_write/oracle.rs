@@ -14,7 +14,7 @@ use filament_checked::node::NodeKind;
 use filament_checked::node::Visit;
 use filament_exact::Value;
 use fsl_semantics::source::Written;
-use fsl_semantics::CheckedNode;
+use filament_checked::CheckedNode;
 use std::cell::{Cell, RefCell};
 
 thread_local! {

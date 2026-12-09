@@ -15,7 +15,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::source::{CheckedNode, CheckedStateClause};
+use fsl_semantics::source::CheckedStateClause;
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 
 use fsl_eval::value::{ClauseEvaluation, StopReport};

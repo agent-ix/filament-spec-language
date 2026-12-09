@@ -22,11 +22,8 @@ use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::protocol::{
     AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
 };
-use fsl_semantics::source::{
-    CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy, CheckedLifetime,
-    CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember, ControlStep,
-    EdgeKind, Port,
-};
+use fsl_semantics::source::{CheckedActivation, CheckedCommit, CheckedJoinPolicy, CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember, ControlStep, EdgeKind, Port};
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 use super::{Capacities, ProtocolRefusal, Unsupported};

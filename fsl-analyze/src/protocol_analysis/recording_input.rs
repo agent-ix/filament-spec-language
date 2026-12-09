@@ -12,7 +12,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
 use fsl_semantics::check::{self, CheckedControl, CheckedControlTree};
-use fsl_semantics::CheckedBody;
+use filament_checked::CheckedBody;
 
 use super::obligation_order::{Member, NodeSubject};
 use super::recording::RecordingRefusal;

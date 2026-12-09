@@ -30,7 +30,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
+use fsl_semantics::source::TemporalClauseNode;
+use filament_checked::CheckedNode;
 use fsl_semantics::source::{CheckedTemporalClause, StatePredicate};
 use ix_trace_rs::implements;
 

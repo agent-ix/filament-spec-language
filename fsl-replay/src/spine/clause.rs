@@ -575,7 +575,7 @@ pub struct TemporalValuation {
     /// let command adapters render a package-independent canonical label.
     pub checked_conditions: Vec<(
         filament_checked::model::temporal::FormulaNodeId,
-        fsl_semantics::CheckedBody,
+        filament_checked::CheckedBody,
     )>,
     /// Alias-free declaration spellings referenced by the checked conditions.
     /// Structural package keys never provide surface labels by themselves.
@@ -664,7 +664,7 @@ impl TemporalValuation {
 
 fn canonical_condition_record_fields(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
     let mut records = BTreeMap::new();
     for root in conditions {
@@ -701,7 +701,7 @@ fn canonical_condition_record_fields(
 
 fn canonical_condition_union_members(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, Vec<String>> {
     let mut unions = BTreeMap::new();
     for root in conditions {
@@ -743,7 +743,7 @@ fn canonical_condition_union_members(
 
 fn canonical_condition_functions(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<usize, String> {
     let mut functions = BTreeMap::new();
     for root in conditions {
@@ -775,7 +775,7 @@ fn canonical_condition_functions(
 
 fn canonical_condition_declarations(
     graph: &CheckedGraph,
-    conditions: &[fsl_semantics::check::CheckedNode<'_>],
+    conditions: &[filament_checked::CheckedNode<'_>],
 ) -> BTreeMap<filament_exact::NodeKey, String> {
     let mut declarations = BTreeMap::new();
     for (key, declaration) in graph.semantic_graph().source_enum_declarations() {
@@ -3711,7 +3711,7 @@ struct SourceConsequentNodes<'g, 'e> {
 }
 
 impl<'g> ConsequentNodes for SourceConsequentNodes<'g, '_> {
-    type Node = fsl_semantics::source::CheckedNode<'g>;
+    type Node = filament_checked::CheckedNode<'g>;
 
     fn root(&self) -> Self::Node {
         self.clause.body()

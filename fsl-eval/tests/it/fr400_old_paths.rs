@@ -39,7 +39,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     );
 
     let old_paths = [
-        ("fsl_semantics", "fsl_semantics::check::CheckedBody"),
+        ("fsl_semantics", "filament_checked::CheckedBody"),
         ("fsl_semantics", "fsl_semantics::check::CheckedGraph"),
         ("fsl_semantics", "fsl_semantics::model::key::DeclarationKey"),
         // The FSL-specific bound kind remains in F: its `finite_kind` method

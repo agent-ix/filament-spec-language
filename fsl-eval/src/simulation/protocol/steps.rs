@@ -25,7 +25,8 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
-use fsl_semantics::source::{CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep};
+use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 use super::access::{

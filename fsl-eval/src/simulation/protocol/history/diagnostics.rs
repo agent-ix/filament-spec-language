@@ -538,7 +538,7 @@ pub(super) fn prepare_program_source_points<'a>(
 fn visit_program_source_bodies<'a>(
     program: &super::super::program::Program<'a>,
     owner: &DiagnosticBudget,
-    add: &mut impl FnMut(&'a fsl_semantics::source::CheckedBody) -> Result<(), super::native::Stop>,
+    add: &mut impl FnMut(&'a filament_checked::CheckedBody) -> Result<(), super::native::Stop>,
 ) -> Result<(), super::native::Stop> {
     use super::super::program::{
         ActivationGuard, Attempt, Capture, CaptureInitializer, Channel, ChannelKey, ChoiceGuard,
@@ -1155,7 +1155,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
     #[implements("FR-226-AC-13")]
     fn source_body(
         &mut self,
-        body: &'data fsl_semantics::source::CheckedBody,
+        body: &'data filament_checked::CheckedBody,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;

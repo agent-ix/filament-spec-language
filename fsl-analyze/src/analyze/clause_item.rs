@@ -490,7 +490,7 @@ fn clause_has_reference_literal(
     node: &TemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
-    let contains = |root: fsl_semantics::check::CheckedNode<'_>| {
+    let contains = |root: filament_checked::CheckedNode<'_>| {
         let mut visited_functions = std::collections::BTreeSet::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {

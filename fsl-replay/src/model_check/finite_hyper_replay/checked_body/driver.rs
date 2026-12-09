@@ -26,7 +26,7 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::source::CheckedNode;
+use filament_checked::CheckedNode;
 use fsl_semantics::{CheckedExpression, CheckedGraph};
 use std::mem;
 

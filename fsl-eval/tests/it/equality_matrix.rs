@@ -3658,7 +3658,7 @@ fn x05_ieee_arithmetic_records_flags_and_float_ordering_composes() {
 
 /// The connectives under `node`: whether each is one the checker synthesized
 /// (true) or one the source wrote (false), by the origin the node carries.
-fn connective_sites(node: fsl_semantics::check::CheckedNode<'_>, found: &mut Vec<bool>) {
+fn connective_sites(node: filament_checked::CheckedNode<'_>, found: &mut Vec<bool>) {
     use filament_checked::node::{ConnectiveOrigin, NodeKind};
     match node.kind() {
         NodeKind::Connective(_, origin, left, right) => {

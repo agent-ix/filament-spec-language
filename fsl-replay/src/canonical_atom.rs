@@ -11,7 +11,8 @@ use filament_checked::node::{
 use filament_exact::IeeeWidth;
 use filament_exact::{CollectionKind, Integer, NodeKey, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
-use fsl_semantics::check::{CheckedNode, NodeId};
+use filament_checked::CheckedNode;
+use filament_checked::node::NodeId;
 
 /// A checked-expression shape the printer refuses as malformed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

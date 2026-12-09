@@ -11,7 +11,7 @@ use super::super::native::Stop;
 use super::super::producer::Producers;
 use super::PreparedDataRoots;
 
-fn with_body(run: impl FnOnce(&fsl_semantics::CheckedBody)) {
+fn with_body(run: impl FnOnce(&filament_checked::CheckedBody)) {
     let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
@@ -86,7 +86,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
 }
 
 fn inspect(
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     bytes: u64,
     work: u64,
     prefix: u64,

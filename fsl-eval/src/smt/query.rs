@@ -26,7 +26,8 @@ use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{CheckedNode, CheckedTemporalClause, TemporalClauseNode};
+use fsl_semantics::source::{CheckedTemporalClause, TemporalClauseNode};
+use filament_checked::CheckedNode;
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::model_subject::ModelSubject;

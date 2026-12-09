@@ -19,8 +19,8 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids};
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::CheckedNode;
-use fsl_semantics::source::NodeId;
+use filament_checked::CheckedNode;
+use filament_checked::node::NodeId;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -779,7 +779,7 @@ fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
 }
 
 /// The name a refusal gives the construct `kind`.
-fn form_name(kind: &NodeKind<fsl_semantics::source::NodeId>) -> &'static str {
+fn form_name(kind: &NodeKind<filament_checked::node::NodeId>) -> &'static str {
     match kind {
         NodeKind::IntegerDivision { .. } => "integer division",
         NodeKind::Divide { .. } => "division",

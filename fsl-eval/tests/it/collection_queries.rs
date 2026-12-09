@@ -29,10 +29,9 @@ use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{Accumulation, BinaryOperator, BinderQuery, Expression, FunctionDeclaration};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckCause, CollectionLoss, CollectionProperty, Obligation, OperandText, PackageDeclarations,
-    ProvedInterval, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{CheckCause, Obligation, OperandText, PackageDeclarations, ProvedInterval, SemanticCheckRefusal};
+use filament_checked::node::CollectionLoss;
+use filament_checked::node::CollectionProperty;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 

@@ -20,7 +20,7 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::source::Written;
 use fsl_semantics::CheckedGraph;
-use fsl_semantics::CheckedNode;
+use filament_checked::CheckedNode;
 use std::marker::PhantomData;
 
 use super::evaluate::Machine;

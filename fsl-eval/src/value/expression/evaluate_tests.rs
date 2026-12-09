@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn observed_unlocated_body_refuses_attribution_without_changing_native_evaluation() {
         use super::super::ConsequentObservationLimits;
-        use fsl_semantics::CheckedBody;
+        use filament_checked::CheckedBody;
         let package = fsl_package::CheckedPackage::link(
             {
                 let mut declarations = PackageDeclarations::new(
@@ -1377,7 +1377,7 @@ mod tests {
     #[trace("TC-1091", "FR-397-AC-12", "FR-265-AC-10")]
     #[test]
     fn a_connective_records_a_decision_by_its_origin_not_its_location() {
-        use fsl_semantics::CheckedBody;
+        use filament_checked::CheckedBody;
         let package = fsl_package::CheckedPackage::link(
             {
                 let mut declarations = PackageDeclarations::new(

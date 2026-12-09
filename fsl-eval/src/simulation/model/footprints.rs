@@ -26,7 +26,7 @@ use fsl_semantics::source::footprint::{
     derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
     FootprintRefusal, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::source::CheckedNode;
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 
 use crate::model_subject::ModelInstance;
@@ -924,7 +924,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         name: &str,
         parameters: &[(String, ValueType)],
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
     ) -> Result<BTreeSet<Location>, FootprintError> {
         let symbolic = self
             .evaluator()
@@ -992,7 +992,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         name: &str,
         parameters: &[(String, ValueType)],
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         over: Option<&ObjectReference>,
     ) -> Result<Option<BTreeSet<Location>>, FootprintError> {
         let symbolic = self

@@ -151,7 +151,8 @@ use filament_eval::{
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_package::CheckedPackage;
 use fsl_semantics::source::CheckedModelRelation;
-use fsl_semantics::{CheckedExpression, CheckedNode};
+use fsl_semantics::CheckedExpression;
+use filament_checked::CheckedNode;
 
 fn protocol_reference_failure(
     authority: &fsl_package::AdmittedProtocolObservation<'_>,
@@ -245,7 +246,7 @@ fn unsupported_projection(unsupported: &fsl_package::UnsupportedView) -> CallFai
 #[implements("FR-400-AC-2")]
 pub fn evaluate_closed_with_frame(
     package: &CheckedPackage,
-    node: fsl_semantics::CheckedNode<'_>,
+    node: filament_checked::CheckedNode<'_>,
     slots: usize,
     arguments: Vec<Value>,
     formed_units: &fsl_semantics::FormedUnits,
@@ -1931,7 +1932,7 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
 /// observes `current`.
 pub fn evaluate_protocol_slot(
     package: &CheckedPackage,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     mut frame: Vec<Option<Value>>,
     current: &ObjectEnvironment,
     meter: &mut Meter,
@@ -1956,7 +1957,7 @@ pub fn evaluate_protocol_slot(
 #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 pub(crate) fn evaluate_protocol_slot_native_frame(
     package: &CheckedPackage,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
     meter: &mut Meter,
@@ -2009,7 +2010,7 @@ pub(crate) fn evaluate_protocol_slot_native_frame(
 #[implements("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 pub(crate) fn evaluate_protocol_slot_diagnostic(
     package: &CheckedPackage,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
     session: SessionLimits,
@@ -2034,7 +2035,7 @@ pub(crate) fn evaluate_protocol_slot_diagnostic(
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(crate) fn evaluate_protocol_slot_with_points_diagnostic(
     package: &CheckedPackage,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
     current: &ObjectEnvironment,
     invocation: (
@@ -2084,7 +2085,7 @@ pub(crate) fn evaluate_protocol_slot_with_points_diagnostic(
 fn evaluate_protocol_slot_diagnostic_using(
     package: &CheckedPackage,
     body: (
-        &fsl_semantics::CheckedBody,
+        &filament_checked::CheckedBody,
         Option<&filament_checked::model::function::FormedUnits>,
     ),
     frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
@@ -2234,7 +2235,7 @@ fn evaluate_protocol_slot_diagnostic_using(
 pub fn evaluate_plan_body(
     package: &CheckedPackage,
     scope: &fsl_semantics::source::Scope,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     frame: Vec<Option<Value>>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -2251,7 +2252,7 @@ pub fn evaluate_plan_body(
 pub fn evaluate_plan_node(
     package: &CheckedPackage,
     scope: &fsl_semantics::source::Scope,
-    node: fsl_semantics::CheckedNode<'_>,
+    node: filament_checked::CheckedNode<'_>,
     mut frame: Vec<Option<Value>>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -3748,8 +3749,8 @@ fn resolve_quantifier<'g>(
     clause: &'g fsl_semantics::source::CheckedStateClause,
     quantifier: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Option<(
-    Vec<fsl_semantics::source::CheckedNode<'g>>,
-    fsl_semantics::source::CheckedNode<'g>,
+    Vec<filament_checked::CheckedNode<'g>>,
+    filament_checked::CheckedNode<'g>,
 )> {
     let key = quantifier.node();
     let location = graph.occurrence(key.clone(), quantifier.origin())?;

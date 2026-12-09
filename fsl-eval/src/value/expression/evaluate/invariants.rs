@@ -6,7 +6,7 @@ use filament_checked::node::{CheckedLiteral, RecordSlot};
 use filament_exact::{IntegerInterval, ValueArc};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_semantics::source::CheckedBody;
+use filament_checked::CheckedBody;
 use ix_trace_rs::trace;
 
 #[path = "../../../../../tests/support/admitted_charge.rs"]
@@ -89,7 +89,7 @@ type SourceCheckedBody = CheckedBody;
 
 fn evaluator_body(
     operands: Vec<ValueType>,
-    kind: impl FnOnce(&[fsl_semantics::check::NodeId]) -> NodeKind<fsl_semantics::check::NodeId>,
+    kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
     result: ValueType,
 ) -> filament_checked::CheckedBody {
     SourceCheckedBody::fixture(operands, kind, result)
@@ -98,7 +98,7 @@ fn evaluator_body(
 }
 
 fn body(
-    kind: impl FnOnce(&[fsl_semantics::check::NodeId]) -> NodeKind<fsl_semantics::check::NodeId>,
+    kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
 ) -> filament_checked::CheckedBody {
     evaluator_body(
         vec![ValueType::Boolean, ValueType::Boolean],
@@ -289,7 +289,7 @@ fn finish_tasks(machine: &mut CheckedMachine<'_, '_>) -> Result<(), Halt> {
 }
 
 fn checked_dispatch_package() -> fsl_package::CheckedPackage {
-    checked_dispatch_package_with_candidate(fsl_semantics::check::DispatchCandidate {
+    checked_dispatch_package_with_candidate(filament_checked::model::dispatch::DispatchCandidate {
         body: 0,
         precondition: Some(1),
         precondition_clauses: vec![1],
@@ -297,12 +297,11 @@ fn checked_dispatch_package() -> fsl_package::CheckedPackage {
 }
 
 fn checked_dispatch_package_with_candidate(
-    candidate: fsl_semantics::check::DispatchCandidate,
+    candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> fsl_package::CheckedPackage {
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
-    use fsl_semantics::check::{
-        DispatchOperation, DispatchTable as SourceDispatchTable, PackageDeclarations,
-    };
+    use fsl_semantics::check::{DispatchOperation, PackageDeclarations};
+    use filament_checked::model::dispatch::DispatchTable as SourceDispatchTable;
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let owner = reference().object_type().clone();
     let (types, model) = admitted_owner_fixture(vec![]);
@@ -366,7 +365,7 @@ fn checked_dispatch_package_with_candidate(
 }
 
 fn evaluator_dispatch_table_with_candidate(
-    candidate: fsl_semantics::check::DispatchCandidate,
+    candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> Vec<filament_checked::model::dispatch::DispatchTable> {
     let receiver = reference().object_type().clone();
     vec![filament_checked::construct::dispatch_table(
@@ -403,7 +402,7 @@ fn set_frames(machine: &mut CheckedMachine<'_, '_>, frames: Vec<Vec<Option<Value
 #[test]
 #[trace("TC-917", "FR-090-AC-15", "FR-090-AC-16")]
 fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
-    use fsl_semantics::check::DispatchCandidate;
+    use filament_checked::model::dispatch::DispatchCandidate;
     let node = body(|ids| NodeKind::Dispatch {
         receiver: ids[0],
         operation: 0,
@@ -519,7 +518,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
 #[test]
 #[trace("TC-917", "FR-090-AC-16")]
 fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
-    use fsl_semantics::check::DispatchCandidate;
+    use filament_checked::model::dispatch::DispatchCandidate;
     let objects = ObjectEnvironment::default();
     let receiver = reference();
     let node = evaluator_body(
@@ -2922,7 +2921,7 @@ fn a_seq_integer_after_the_first_keeps_its_bounds_owner_not_the_merged_results()
 #[test]
 #[trace("FR-520-AC-11", "TC-1315")]
 fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
-    use fsl_semantics::check::DispatchCandidate;
+    use filament_checked::model::dispatch::DispatchCandidate;
     let objects = ObjectEnvironment::default();
     let receiver = reference();
     let node = evaluator_body(

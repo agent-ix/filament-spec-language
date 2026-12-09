@@ -31,9 +31,8 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StateObjects};
-use fsl_semantics::source::{
-    CheckedNode, CheckedOperationClause, CheckedStateClause, StatePredicate,
-};
+use fsl_semantics::source::{CheckedOperationClause, CheckedStateClause, StatePredicate};
+use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 
 pub(super) mod judge;

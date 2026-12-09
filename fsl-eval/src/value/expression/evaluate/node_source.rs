@@ -6,7 +6,10 @@ use filament_checked::node::{CheckedLiteral, CheckedNode as EvaluatorCheckedNode
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::source::{CheckedChildren, CheckedNode, NodeChildIds, NodeId};
+use filament_checked::node::CheckedChildren;
+use filament_checked::CheckedNode;
+use filament_checked::node::NodeChildIds;
+use filament_checked::node::NodeId;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

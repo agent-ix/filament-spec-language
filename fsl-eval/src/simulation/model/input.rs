@@ -40,7 +40,9 @@ use fsl_semantics::source::footprint::{
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
     FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::source::{CheckedBody, CheckedNode, CheckedProtocolNodeKeys};
+use fsl_semantics::source::CheckedProtocolNodeKeys;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use fsl_semantics::StatePredicate;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.

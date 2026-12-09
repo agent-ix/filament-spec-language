@@ -26,7 +26,8 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{CheckedOperator, CheckedTemporalClause};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::{CheckedBody, CheckedGraph};
+use fsl_semantics::CheckedGraph;
+use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 /// The FR-251 default event rate, `one event / microsecond`, expressed per

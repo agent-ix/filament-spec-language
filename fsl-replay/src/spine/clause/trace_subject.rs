@@ -21,10 +21,8 @@ use fsl_eval::temporal::{
     DEFAULT_MAX_WINDOW_VALUES,
 };
 use fsl_foundation::source_map::NativeLanguage;
-use fsl_semantics::check::{
-    CheckedAggregateConditionsRef, CheckedNode, FormulaNode, StatePredicate, TemporalClauseNode,
-    UnaryTemporal,
-};
+use fsl_semantics::check::{CheckedAggregateConditionsRef, FormulaNode, StatePredicate, TemporalClauseNode, UnaryTemporal};
+use filament_checked::CheckedNode;
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
 use ix_trace_rs::implements;
 

@@ -27,7 +27,8 @@ use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
+use fsl_semantics::source::TemporalClauseNode;
+use filament_checked::CheckedNode;
 
 use super::expression::{Reader, Sym, Views};
 use super::layout::{StateCopy, StateLayout, StateRef};

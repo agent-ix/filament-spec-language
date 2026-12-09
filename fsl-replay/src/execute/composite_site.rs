@@ -17,7 +17,7 @@ use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::evaluate_closed_with_frame;
-use fsl_semantics::check::CheckedNode;
+use filament_checked::CheckedNode;
 
 use super::operator_parity::ScalarIdentityMismatch;
 use super::refusal::fault;

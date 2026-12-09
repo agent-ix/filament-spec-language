@@ -304,7 +304,7 @@ pub mod test_support {
     }
 }
 
-mod node_walk;
+pub(crate) mod node_walk;
 mod settings;
 mod source_facts;
 mod source_model;

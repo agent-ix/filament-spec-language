@@ -6,7 +6,8 @@
 use filament_checked::node::{NodeKind, Visit};
 use filament_exact::{NodeKey, ValueType};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedNode, NodeId};
+use filament_checked::CheckedNode;
+use filament_checked::node::NodeId;
 
 /// The typed proof-transfer outcome for a selected checked clause.
 #[derive(Clone, Debug, Eq, PartialEq)]

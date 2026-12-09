@@ -1618,12 +1618,12 @@ const CAPTURE_CODES: [&str; 2] = [
 
 /// One capture's initializer as a predicate of the clause evaluator.
 struct Capture<'n> {
-    body: fsl_semantics::source::CheckedNode<'n>,
+    body: filament_checked::CheckedNode<'n>,
     slots: usize,
 }
 
 impl fsl_semantics::source::StatePredicate for Capture<'_> {
-    fn body(&self) -> Option<fsl_semantics::source::CheckedNode<'_>> {
+    fn body(&self) -> Option<filament_checked::CheckedNode<'_>> {
         Some(self.body)
     }
 

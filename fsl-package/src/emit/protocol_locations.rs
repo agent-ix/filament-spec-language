@@ -22,11 +22,9 @@ use filament_exact::NodeKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_semantics::check::{
-    BodyTerm, CheckedActivation, CheckedLifetime, CheckedNode, CheckedOrdering, CheckedProtocol,
-    CheckedTerminalMember, LeafTerm, NodeTag, Operator,
-};
-use fsl_semantics::CheckedBody;
+use fsl_semantics::check::{BodyTerm, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol, CheckedTerminalMember, LeafTerm, NodeTag, Operator};
+use filament_checked::CheckedNode;
+use filament_checked::CheckedBody;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

@@ -11,7 +11,7 @@ use fsl_semantics::check::{
     protocol_site, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
     CheckedRetry, CheckedSlots, ProtocolSite, RelatedSide,
 };
-use fsl_semantics::CheckedBody;
+use filament_checked::CheckedBody;
 
 /// Plain-data request for one protocol expression member.
 #[derive(Clone, Debug, Eq, PartialEq)]

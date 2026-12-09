@@ -60,7 +60,7 @@ fn graph_with_mode(body: &str, guard: bool, mode: CheckMode) -> (CheckedGraph, E
     )
 }
 
-fn function<'a>(graph: &'a CheckedGraph, name: &str) -> fsl_semantics::check::CheckedNode<'a> {
+fn function<'a>(graph: &'a CheckedGraph, name: &str) -> filament_checked::CheckedNode<'a> {
     graph
         .function_by_identity(graph.function_identity(name).unwrap())
         .unwrap()

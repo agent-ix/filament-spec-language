@@ -16,9 +16,8 @@ use std::{fmt, marker::PhantomData};
 use filament_exact::{ArithmeticOperator, Integer, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
-use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedNode, CompareOp, HybridTerm, LogicOp,
-};
+use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

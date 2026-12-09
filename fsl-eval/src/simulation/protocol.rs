@@ -3536,7 +3536,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// One slot body at the observation `observed`, over `frame`.
     fn evaluate(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
@@ -3551,7 +3551,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-090-AC-27")]
     fn evaluate_loop_value(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
@@ -3650,7 +3650,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// observation is built once however many bodies read it.
     fn evaluate_observed(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &Observed<'_>,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
@@ -3661,7 +3661,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-226-AC-13")]
     fn evaluate_in(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
@@ -3682,7 +3682,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-226-AC-13")]
     fn evaluate_value_in(
         &self,
-        body: &fsl_semantics::source::CheckedBody,
+        body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observation: &Observation,
     ) -> Result<Result<Value, ClauseOutcome>, ExpansionStop> {

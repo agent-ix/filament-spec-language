@@ -152,7 +152,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
 
 fn evaluate_actual_points(
     evaluator: &dyn ModelEvaluator,
-    body: &fsl_semantics::CheckedBody,
+    body: &filament_checked::CheckedBody,
     frame: ProtocolFrame<fsl_semantics::model::object_environment::ReferenceOrigins>,
     current: &ObjectEnvironment,
     invocation: (filament_eval::SessionLimits, IdentityLimits),

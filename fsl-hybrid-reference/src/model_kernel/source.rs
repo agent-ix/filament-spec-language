@@ -13,9 +13,8 @@ use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use filament_exact::{ArithmeticOperator, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_replay::{ExpansionGap, TermLocus};
-use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedNode, CompareOp, HybridTerm, LogicOp,
-};
+use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 
 use super::interval;

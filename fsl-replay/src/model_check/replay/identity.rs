@@ -283,7 +283,7 @@ fn read_back(
 
 fn node_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    root: fsl_semantics::check::CheckedNode<'_>,
+    root: filament_checked::CheckedNode<'_>,
 ) -> bool {
     let mut visited_functions = std::collections::BTreeSet::new();
     let mut pending = vec![root];

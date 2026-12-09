@@ -812,7 +812,7 @@ fn a_swapped_atom_or_guard_body_changes_the_plan_id() {
     let other_guard = premise_plan_on(&formula(2), &guarded(7), &base_target());
     let program = plan.program();
     let (guard, guard_slots) = program.guard().expect("a guarded clause");
-    let rebuild = |atoms: Vec<MonitorAtom>, guard: &fsl_semantics::CheckedBody| {
+    let rebuild = |atoms: Vec<MonitorAtom>, guard: &filament_checked::CheckedBody| {
         TimedMonitorPlan::new(
             plan.subject().clone(),
             plan.binding().clone(),

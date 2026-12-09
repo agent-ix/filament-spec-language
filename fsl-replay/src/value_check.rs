@@ -294,7 +294,7 @@ impl<'p> ValueTarget<'p> {
         &self,
     ) -> Option<(
         &'p fsl_semantics::check::FslCheckedGraph,
-        fsl_semantics::source::CheckedNode<'p>,
+        filament_checked::CheckedNode<'p>,
     )> {
         let Evaluator::Source(package) = self.evaluator else {
             return None;

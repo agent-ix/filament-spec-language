@@ -15,7 +15,8 @@ use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, LoadBufferingWarning};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::Observation;
-use fsl_semantics::source::{CheckedBody, CheckedJoinPolicy, CheckedProtocol};
+use fsl_semantics::source::{CheckedJoinPolicy, CheckedProtocol};
+use filament_checked::CheckedBody;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;

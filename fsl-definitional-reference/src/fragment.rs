@@ -16,10 +16,8 @@ use fsl_semantics::check::{
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::source::{
-    CheckedFormula, CheckedNode, CheckedStatePredicate, FormulaNode, ProbForm, StateGraphForm,
-    TimedModel, UnaryTemporal,
-};
+use fsl_semantics::source::{CheckedFormula, CheckedStatePredicate, FormulaNode, ProbForm, StateGraphForm, TimedModel, UnaryTemporal};
+use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

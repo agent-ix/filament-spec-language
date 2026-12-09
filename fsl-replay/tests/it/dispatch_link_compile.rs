@@ -32,7 +32,8 @@ use filament_semantic_value::location::{
 use fsl_model_intake::package_input;
 use fsl_replay::spine::{self, CheckedUnit, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
-use fsl_semantics::check::{CheckCause, CheckedNode};
+use fsl_semantics::check::CheckCause;
+use filament_checked::CheckedNode;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
