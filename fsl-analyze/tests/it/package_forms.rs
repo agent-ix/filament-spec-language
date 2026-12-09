@@ -6,13 +6,18 @@
 
 mod hyper;
 
+use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeMap;
 
 use filament_exact::{LimitKind, Meter, ScalarLimits, Value};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_trace_snapshot, DocumentRef, ObservationLimits};
@@ -626,7 +631,7 @@ fn counter(objects: &ObjectEnvironment) -> filament_exact::ObjectReference {
         .clone()
 }
 
-fn clause(handoff: &Handoff, index: usize) -> &TemporalClauseNode {
+fn clause(handoff: &Handoff, index: usize) -> &CheckedTemporalClauseNode {
     handoff
         .compiled
         .checked()
@@ -636,7 +641,7 @@ fn clause(handoff: &Handoff, index: usize) -> &TemporalClauseNode {
         .expect("the declared clause")
 }
 
-fn holds_atoms(clause: &TemporalClauseNode) -> Vec<HoldsAtom> {
+fn holds_atoms(clause: &CheckedTemporalClauseNode) -> Vec<HoldsAtom> {
     let formula = clause.clause().formula();
     formula
         .nodes()
@@ -810,7 +815,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     use filament_checked::model::temporal::CheckedInterval;
     use filament_checked::model::temporal::TemporalProfile;
     use fsl_package::{EmitLimits, V2ReadLimits};
-    use fsl_semantics::check::{CheckedTemporalClause, PackageClauseRefusal, PackageFormulaNode};
+    use fsl_semantics::check::{PackageClauseRefusal, PackageFormulaNode};
 
     let world = crate::zone_search::rpc_claim(
         3,
@@ -1600,7 +1605,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         if let filament_exact::ValueType::Reference(object) = &form.over.1 {
             form.populations = model.overlapping_populations(object.clone());
         }
-        let package = fsl_semantics::check::CheckedTemporalClause::of_package_form(
+        let package = filament_checked::model::temporal::CheckedTemporalClause::of_package_form(
             form,
             world.types(),
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1630,9 +1635,9 @@ const STATE_GRAPH_CLAIMS: &str = "\
 
 /// The predicates of `form` in order `from`, `target`.
 fn graph_predicates(
-    form: &fsl_semantics::check::StateGraphForm,
-) -> Vec<&fsl_semantics::check::CheckedStatePredicate> {
-    use fsl_semantics::check::StateGraphForm;
+    form: &filament_checked::model::state_graph::StateGraphForm,
+) -> Vec<&filament_checked::model::state_graph::CheckedStatePredicate> {
+
     match form {
         StateGraphForm::Possible { target } => vec![target],
         StateGraphForm::AlwaysPossible { from, target } => vec![from, target],
@@ -1667,7 +1672,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         let form = bare
             .state_graph_claim_form(&occurrence)
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", source.name()));
-        let package = fsl_semantics::check::CheckedStateGraphClaim::of_package_form(
+        let package = filament_checked::model::state_graph::CheckedStateGraphClaim::of_package_form(
             form,
             world.types(),
             filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1890,7 +1895,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
 fn the_port_derives_the_package_footprints_the_source_derives() {
     use fsl_eval::simulation::model::ModelEvaluator;
     use fsl_semantics::check::footprint::{derive_atom_reads, derive_guard_reads};
-    use fsl_semantics::model::operation::OperationLookup;
+
     let (_ws, handoff, mut budget) = handoff_of(
         "package-forms-footprints",
         "function underBound using v(x: Integer): Boolean pure { x <= 3 }\n\

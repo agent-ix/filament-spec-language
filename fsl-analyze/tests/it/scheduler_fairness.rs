@@ -9,6 +9,7 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
@@ -39,7 +40,7 @@ use fsl_replay::{
     ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::check::{
     CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause,
     SemanticCheckRefusal, TemporalCause,

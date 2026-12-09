@@ -13,6 +13,7 @@
 //! FR-168-AC-9's `Fork` ([`fork_world`]); FR-168-AC-10's `Ladder`
 //! ([`ladder_world`]) and `Detour` ([`detour_world`]).
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -31,7 +32,7 @@ use fsl_replay::{
     ModelTraceSubject, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, WitnessPath, WitnessSource,
 };
-use fsl_semantics::check::CheckedStateGraphClaim;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{

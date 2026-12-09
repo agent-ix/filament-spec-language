@@ -4,10 +4,12 @@
 // Preserve inline authority refusals without allocating on a budget-denial path.
 #![allow(clippy::result_large_err)]
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{NodeKey, Rational};
 use fsl_semantics::check::wire_id::structural_id;
-use fsl_semantics::check::{ModelTimeSource, TemporalClauseNode, TimeSourceKind};
+use fsl_semantics::check::{ModelTimeSource};
 
 use super::PlanRoot;
 
@@ -96,7 +98,7 @@ pub(super) fn refuse(code: ModelStepOrderRefusalCode) -> ModelStepOrderRefusal {
 /// This selection is shared by order encoding and progress-field comparison.
 pub(super) fn selected_time_source(
     root: &PlanRoot,
-) -> Result<(&TemporalClauseNode, &ModelTimeSource, usize), ModelStepOrderRefusal> {
+) -> Result<(&CheckedTemporalClauseNode, &ModelTimeSource, usize), ModelStepOrderRefusal> {
     select_time_source(root, &mut OriginalSelection)
 }
 
@@ -178,14 +180,14 @@ impl Selection for super::progress::charge::Charge<'_> {
 pub(super) fn selected_time_source_charged<'a>(
     root: &'a PlanRoot,
     charge: &mut super::progress::charge::Charge<'_>,
-) -> Result<(&'a TemporalClauseNode, &'a ModelTimeSource, usize), super::PlanAuthorityRefusal> {
+) -> Result<(&'a CheckedTemporalClauseNode, &'a ModelTimeSource, usize), super::PlanAuthorityRefusal> {
     select_time_source(root, charge)
 }
 
 fn select_time_source<'a, Policy: Selection>(
     root: &'a PlanRoot,
     policy: &mut Policy,
-) -> Result<(&'a TemporalClauseNode, &'a ModelTimeSource, usize), Policy::Error> {
+) -> Result<(&'a CheckedTemporalClauseNode, &'a ModelTimeSource, usize), Policy::Error> {
     let graph = root.checked_unit().package().graph();
     let subject = root.plan().subject();
     let mut selected = None;

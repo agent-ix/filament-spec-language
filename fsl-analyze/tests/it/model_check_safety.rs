@@ -285,7 +285,7 @@ struct CountingLetters {
 }
 
 impl CountingLetters {
-    fn new(clause: &fsl_semantics::check::CheckedTemporalClause) -> Self {
+    fn new(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Self {
         let atoms = translate(
             &clause.evaluator_view(),
             1 << 20,
@@ -891,7 +891,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     ));
 }
 
-fn occurrence(node: &fsl_semantics::check::TemporalClauseNode) -> OccurrenceKey {
+fn occurrence(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> OccurrenceKey {
     OccurrenceKey::new(node.identity().clone(), node.claim().clone())
 }
 

@@ -5,6 +5,7 @@
 //! over several claim instances"). Every expected value is read from those
 //! requirements and worked by hand over the fixtures here.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use std::collections::BTreeSet;
@@ -29,7 +30,7 @@ use fsl_replay::{
     UndecidedCause,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::CheckedHyperClause;
+
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};

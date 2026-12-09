@@ -419,7 +419,7 @@ fn duration_case() -> (ModelDocuments, Compiled) {
         .iter()
         .enumerate()
         .find_map(|(index, node)| match node {
-            fsl_semantics::check::FormulaNode::Holds { span } => Some((index, span)),
+            filament_checked::model::temporal::FormulaNode::Holds { span } => Some((index, span)),
             _ => None,
         })
         .expect("the unrelated, true holds leaf survives checking");

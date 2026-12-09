@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-163: HP-1 certificates checked independently of retained engine graphs.
 
+use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
@@ -14,7 +15,7 @@ use fsl_replay::{
     ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRequest,
     ProofBasis, RunStats, TerminalValue,
 };
-use fsl_semantics::check::CheckedModelRelation;
+
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::trace;

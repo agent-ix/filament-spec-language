@@ -72,6 +72,8 @@
 //! the clause reads. A clause with no instance is `Undecided(NoInstance)`
 //! before any state is explored (FR-125).
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
@@ -140,7 +142,7 @@ use fsl_replay::{
     SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
+
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
@@ -264,7 +266,7 @@ impl<'a> ModelCheckRequest<'a> {
     /// by. `None` on the package route, or when no node holds `clause`.
     pub fn clause_claim(
         subject: &ModelSubject<'_>,
-        clause: &fsl_semantics::check::CheckedTemporalClause,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Option<OccurrenceKey> {
         subject
             .simulation

@@ -9,6 +9,7 @@
 //! written here. Each is compiled through S1 to S4 as `crate::counter`'s
 //! units are, and read through the test's own letters.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
@@ -21,7 +22,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

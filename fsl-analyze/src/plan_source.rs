@@ -11,6 +11,7 @@
 //! undefined does not reach the goal and ranks no plan (FSpec FR-800, FR-802);
 //! one the meter denies stops the search `incomplete` (FSpec FR-801).
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
@@ -31,7 +32,7 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedPlan, CheckedSynthesis, PlanOperation, TemporalClauseNode};
+use fsl_semantics::check::{CheckedPlan, CheckedSynthesis, PlanOperation};
 use filament_checked::CheckedNode;
 use fsl_semantics::model::state::StateObject;
 use filament_checked::CheckedBody;
@@ -142,7 +143,7 @@ pub struct SourcePlan<'a> {
     objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
-    policies: Vec<&'a TemporalClauseNode>,
+    policies: Vec<&'a CheckedTemporalClauseNode>,
     /// The states of each full-prefix policy trace, by monitor id. The
     /// history adapter preserves activation positions and captures for source
     /// policies outside the compact canonical monitor fragment.
@@ -174,7 +175,7 @@ impl<'a> SourcePlan<'a> {
         "FSpec-FR-803-AC-3",
         "FSpec-FR-803-AC-5"
     )]
-    pub fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
+    pub fn supports_positive_policy(node: &CheckedTemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
             && node.clause().profile() == TemporalProfile::InfiniteTrace
     }
@@ -202,7 +203,7 @@ impl<'a> SourcePlan<'a> {
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
         system: &'a ModelSystem<'a>,
-        policies: Vec<&'a TemporalClauseNode>,
+        policies: Vec<&'a CheckedTemporalClauseNode>,
         limits: ScalarLimits,
     ) -> Result<Self, PlanSourceError> {
         let plan = synthesis
@@ -720,8 +721,8 @@ impl<'a> SourcePlan<'a> {
             .iter()
             .try_fold(Rational::from_integer(Integer::zero()), |sum, step| {
                 let duration = match &time_source.source {
-                    fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
-                    fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                    filament_checked::model::temporal::TimeSourceKind::Dense => step.delay().clone(),
+                    filament_checked::model::temporal::TimeSourceKind::Tick { .. } => {
                         self.timed.as_ref()?.tick_of(step.invocation().operation())
                     }
                 };
@@ -1078,7 +1079,7 @@ impl<'a> SourcePlan<'a> {
     fn prepared_policy_letters(
         &mut self,
         index: usize,
-        node: &'a TemporalClauseNode,
+        node: &'a CheckedTemporalClauseNode,
     ) -> Result<Option<PreparedClauseLetters<'a, 'a>>, RuleStop> {
         self.policy_charge(
             filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
@@ -1444,7 +1445,7 @@ impl<'a> SourcePlan<'a> {
 }
 
 #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-fn delay_grid_scale(model: &fsl_semantics::check::TimedModel) -> BigInt {
+fn delay_grid_scale(model: &filament_checked::model::timed::CheckedTimedModel) -> BigInt {
     let mut scale = BigInt::one();
     let mut parts = Vec::new();
     for guard in model.guards() {
@@ -1720,7 +1721,7 @@ impl PlanRules for SourcePlan<'_> {
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
         let timed = match &source.source {
-            fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+            filament_checked::model::temporal::TimeSourceKind::Tick { .. } => {
                 let Some(timed) = self.timed.as_ref() else {
                     self.fault.get_or_insert_with(|| {
                         "a timed plan has no resolved timed source".to_owned()
@@ -1730,7 +1731,7 @@ impl PlanRules for SourcePlan<'_> {
                 let elapsed = timed.tick_of(step.invocation().operation());
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
-            fsl_semantics::source::TimeSourceKind::Dense => {
+            filament_checked::model::temporal::TimeSourceKind::Dense => {
                 let current = self
                     .timed_state_of_prefix(prefix)
                     .map_err(RuleStop::NativeConstruction)?;

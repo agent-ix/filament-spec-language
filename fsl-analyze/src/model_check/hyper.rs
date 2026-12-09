@@ -103,6 +103,7 @@ mod instance_tuples;
 mod lift;
 mod reductions;
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
@@ -150,7 +151,7 @@ use fsl_replay::{
     IncompleteCause, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckLimit,
     ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats, UndecidedCause,
 };
-use fsl_semantics::check::CheckedHyperClause;
+
 use ix_trace_rs::implements;
 
 use super::check::{
@@ -166,13 +167,13 @@ use super::graph::{
 use super::reduce;
 use crate::analyze::EngineBounds;
 
-fn source_copy_group(copy: &CopyGroup) -> fsl_semantics::check::CopyGroup {
-    fsl_semantics::check::CopyGroup {
+fn source_copy_group(copy: &CopyGroup) -> filament_checked::model::hyper::CopyGroup {
+    filament_checked::model::hyper::CopyGroup {
         classes: copy.classes().to_vec(),
         generators: copy
             .generators()
             .iter()
-            .map(|generator| fsl_semantics::check::CopyGenerator {
+            .map(|generator| filament_checked::model::hyper::CopyGenerator {
                 first: generator.first(),
                 second: generator.second(),
                 atoms: generator.atoms().to_vec(),

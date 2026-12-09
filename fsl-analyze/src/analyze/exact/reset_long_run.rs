@@ -424,7 +424,7 @@ pub(super) fn outside_stage(
             claim
                 .subject
                 .owns(&source.model, source.model_node.package())
-                && matches!(source.source, fsl_semantics::source::TimeSourceKind::Dense)
+                && matches!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense)
         });
     if native_origin {
         return super::long_run::run_delay_general_in_scope(

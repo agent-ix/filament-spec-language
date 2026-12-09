@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine joint-state evaluation of a package atom through the shared machine.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use super::*;
 use fsl_eval::hyper::HyperSlot;
-use fsl_semantics::check::CheckedHyperClause;
+
 
 const ASYMMETRIC: &str = "hyper Equal using t0 over behaviours (c: M::Counter) \
     forall trace a of M forall trace b of M \

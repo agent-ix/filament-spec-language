@@ -16,6 +16,7 @@
 //! target of the clause's declared name, the clause node's obligation
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::capability::Capability;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
@@ -40,7 +41,7 @@ use fsl_replay::{
     WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::TemporalClauseNode;
+
 use ix_trace_rs::implements;
 
 use super::items::{
@@ -168,7 +169,7 @@ pub struct ClauseSubject<'a> {
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
     provision: &'a super::SourceProvision,
-    node: &'a TemporalClauseNode,
+    node: &'a CheckedTemporalClauseNode,
     run: ClauseLimits,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     temporal: Option<super::TemporalItem>,
@@ -487,7 +488,7 @@ pub(super) fn selects_stutter_closure(temporal: Option<&super::TemporalItem>) ->
 
 fn clause_has_reference_literal(
     graph: &fsl_semantics::CheckedGraph,
-    node: &TemporalClauseNode,
+    node: &CheckedTemporalClauseNode,
 ) -> bool {
     let clause = node.clause();
     let contains = |root: filament_checked::CheckedNode<'_>| {
@@ -1028,7 +1029,7 @@ fn retained_replay_envelope(
 }
 
 /// The `state_clause` target of a temporal clause: its declared name.
-pub(super) fn clause_name(node: &TemporalClauseNode) -> Result<QualifiedName, ClauseItemRefusal> {
+pub(super) fn clause_name(node: &CheckedTemporalClauseNode) -> Result<QualifiedName, ClauseItemRefusal> {
     let segment =
         Identifier::new(node.clause().name()).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
@@ -1185,7 +1186,7 @@ pub(crate) fn replay_protocol_over(
 /// source provision.
 pub struct PackageClauseSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
-    source_clause: fsl_semantics::check::CheckedTemporalClause,
+    source_clause: filament_checked::model::temporal::CheckedTemporalClause,
     key: filament_exact::NodeKey,
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
@@ -1286,7 +1287,7 @@ impl<'a> PackageClauseSubject<'a> {
     }
 
     /// The package form of the clause the item checks.
-    pub fn clause(&self) -> &fsl_semantics::check::CheckedTemporalClause {
+    pub fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
         &self.source_clause
     }
 
@@ -1709,7 +1710,7 @@ impl<'a> PackageClauseSubject<'a> {
 /// or a derived protocol freedom item.
 struct PackageProtocolWork<'a> {
     input: ModelCheckInput<'a>,
-    clause: Option<fsl_semantics::check::CheckedTemporalClause>,
+    clause: Option<filament_checked::model::temporal::CheckedTemporalClause>,
     key: filament_exact::NodeKey,
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,

@@ -9,8 +9,9 @@
 //! that model only, so [`alias_provisions`] reads each document down to them
 //! and [`alias_system`] builds the system over the result.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
-use fsl_semantics::check::CheckedHyperClause;
+
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision};
 use ix_trace_rs::implements;
 use serde_json::Value;

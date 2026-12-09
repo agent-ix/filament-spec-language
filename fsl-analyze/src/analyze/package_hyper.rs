@@ -28,7 +28,7 @@ use crate::model_check::{check_hyper_capturing_reductions, manifest, HyperCheckR
 /// again by the independent checker before its proof can settle.
 pub(super) struct PackageHyperSubject<'a> {
     input: ModelCheckInput<'a>,
-    source_clause: fsl_semantics::check::CheckedHyperClause,
+    source_clause: filament_checked::model::hyper::CheckedHyperClause,
     evaluator_clause: CheckedHyperClause,
     source: fsl_semantics::source::HyperClauseMetadata,
     binding: SubjectBinding<'a>,
@@ -39,7 +39,7 @@ pub(super) struct PackageHyperSubject<'a> {
 impl<'a> PackageHyperSubject<'a> {
     pub(super) fn new(
         input: &'a PackageModelInput<'a>,
-        source_clause: fsl_semantics::check::CheckedHyperClause,
+        source_clause: filament_checked::model::hyper::CheckedHyperClause,
         clause: CheckedHyperClause,
         source: fsl_semantics::source::HyperClauseMetadata,
         binding: SubjectBinding<'a>,
@@ -312,7 +312,7 @@ impl<'a> PackageHyperSubject<'a> {
     fn single_existential(
         &self,
         certificate: &fsl_replay::PackageHyperClosureRequest<'_>,
-        source_clause: &fsl_semantics::check::CheckedHyperClause,
+        source_clause: &filament_checked::model::hyper::CheckedHyperClause,
         evaluator_clause: &CheckedHyperClause,
         simulation: ModelSimulationRequest<'_>,
         systems: &[&ModelSystem<'_>],

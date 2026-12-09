@@ -278,7 +278,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     for left in &reachable[0] {
         for right in &reachable[1] {
             for (index, formula) in package_source_clause.body().nodes().iter().enumerate() {
-                if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
+                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
                     continue;
                 }
                 let atom =

@@ -11,6 +11,8 @@
 //! decides the item is the first refuted one, else the first that is not
 //! proved, else the first.
 
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use filament_checked::model::state_graph::StateGraphForm;
 use std::num::NonZeroUsize;
 
 use super::accounting;
@@ -41,7 +43,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StateGraphForm};
+use fsl_semantics::check::{PredicateRole};
 use ix_trace_rs::implements;
 
 use super::instance_records::{decisive, undecided};
@@ -767,7 +769,7 @@ type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined
 fn digital_predicate_values(
     system: &ModelSystem<'_>,
     nodes: &[TimedState],
-    predicate: &fsl_semantics::check::CheckedStatePredicate,
+    predicate: &filament_checked::model::state_graph::CheckedStatePredicate,
     role: PredicateRole,
     over: Option<&ObjectReference>,
     cancel: &Cancel,

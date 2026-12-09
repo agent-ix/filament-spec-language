@@ -30,6 +30,7 @@
 //! permutation maps it to. A counterexample is lifted back to concrete
 //! states through the permutations, as FR-161 lifts EN-1's.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
@@ -57,7 +58,7 @@ use fsl_replay::{
     InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryBrokenCause, SymmetryRefusal,
     TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 
@@ -3427,7 +3428,7 @@ fn scaled_bounds(
     // Every guard part, and every part of a quantifier family below one
     // (FR-230 "Quantified reads"): a family's template constrains each slot
     // place of its clock.
-    let mut parts: Vec<&fsl_semantics::check::ConvexPart> = model
+    let mut parts: Vec<&filament_checked::model::timed::CheckedClockGuardPart> = model
         .guards()
         .iter()
         .flat_map(|guard| guard.parts())
@@ -3539,7 +3540,7 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
 /// instances that nests no interval operator under another; `None` for any
 /// other clause, which the liveness product reads.
 fn flat_window(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     instances: usize,
     period: Option<Rational>,
     max_states: u64,

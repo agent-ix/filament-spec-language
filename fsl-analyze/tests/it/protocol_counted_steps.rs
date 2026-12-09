@@ -8,6 +8,7 @@
 //! atom through the state and each step's `counts` flag, and EN-1 checks the
 //! same claim forms on the product with the claim's counted monitor.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::fill::CellStarts as _;
 use crate::protocol_counted_support::tp3;
 use crate::shared_world::ModelDocuments;
@@ -40,7 +41,7 @@ use fsl_replay::{
     ProtocolTraceSubject, ReplayLimits, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 

@@ -7,6 +7,7 @@
 //! step records. It builds no transition system of its own; the one
 //! `fsl-eval` protocol system steps the trace.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use crate::analyze::NoLetters;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -29,7 +30,7 @@ use fsl_replay::{
     ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
     RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
+use fsl_semantics::check::{CheckedProtocol};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -382,9 +383,9 @@ struct Formula<'c, 'a> {
 /// One required clause from the selected intake, evaluated by the shared
 /// temporal engine with that intake's admitted expression letters.
 enum RequiredClause<'a> {
-    Source(&'a TemporalClauseNode),
+    Source(&'a CheckedTemporalClauseNode),
     Package {
-        clause: Box<fsl_semantics::check::CheckedTemporalClause>,
+        clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
         occurrence: OccurrenceKey,
     },
 }
@@ -792,7 +793,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
     /// FR-941: the required temporal clauses in the admitted set's structural-key order.
     #[implements("FR-941-AC-7", "FR-850-AC-17")]
-    pub(crate) fn required(&self) -> Result<Vec<&'a TemporalClauseNode>, ReplayFault> {
+    pub(crate) fn required(&self) -> Result<Vec<&'a CheckedTemporalClauseNode>, ReplayFault> {
         let mut required = self
             .protocol
             .requirements
@@ -1033,7 +1034,7 @@ impl Run<'_, '_> {
         &self,
         over: ModelInstance,
         counterexample: TemporalCounterexample<ProtocolTransition>,
-        clause: Option<&TemporalClauseNode>,
+        clause: Option<&CheckedTemporalClauseNode>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
     ) -> Result<RefutedClaim, RefutationRefusal> {

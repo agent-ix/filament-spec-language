@@ -3,6 +3,9 @@
 //! FR-290 kind `schedulability`, and FR-075's request writer routes it to EN-7,
 //! the backend for claims without a checked release-backed task product.
 
+use filament_checked::model::task::CheckedScheduleClaim;
+use filament_checked::model::task::ScheduleClaim;
+use filament_checked::model::task::SchedulingPolicy;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::capability::Capability;
 use filament_exact::{Origin, Role};
@@ -11,10 +14,7 @@ use fsl_analyze::schedulability::manifest;
 use fsl_foundation::Span;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
-use fsl_semantics::check::{
-    CheckedScheduleClaim, RequirementMap, RequirementRecord, ScheduleClaim, SchedulingPolicy,
-    SemanticCheckRefusal,
-};
+use fsl_semantics::check::{RequirementMap, RequirementRecord, SemanticCheckRefusal};
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;

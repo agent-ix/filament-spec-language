@@ -13,6 +13,7 @@
 //! `fsl-replay`'s own unit tests, and FR-339-AC-7's protocol vectors, which
 //! QSL-1060 owns over this producer.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -30,7 +31,7 @@ use fsl_replay::{
     ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits, TemporalCertificateCheck,
     TerminalValue,
 };
-use fsl_semantics::check::TemporalClauseNode;
+
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -1071,7 +1072,7 @@ fn guarded_world(fairness: &str, formula: &str, guard: &str) -> World {
 /// `world`'s first clause and its production letters.
 struct Production<'p> {
     world: &'p World,
-    node: &'p TemporalClauseNode,
+    node: &'p CheckedTemporalClauseNode,
     claim: &'p filament_semantic_value::provenance::OccurrenceKey,
     letters: &'p dyn ModelLetters,
 }

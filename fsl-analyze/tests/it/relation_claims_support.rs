@@ -5,11 +5,12 @@
 )]
 //! Shared model-relation fixture helpers for integration targets.
 
+use filament_checked::model::hyper::CheckedModelRelation;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, CheckedModelRelation};
+use fsl_semantics::check::{check_hyper_clauses, CheckedHyper};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};

@@ -3,6 +3,7 @@
 //! beside its mapping rows: each step row's concrete operation and each
 //! generated occurrence's FR-146 extent. No checker reads either.
 
+use filament_checked::model::operation::OperationLookup;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::node::NodeKind;
@@ -18,7 +19,7 @@ use fsl_package::{BarePackage, ReaderProtocolProjection, RefinementView};
 use fsl_replay::contract_check::ContractOperationIdentity;
 use fsl_replay::RefinementRead;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::model::operation::OperationLookup;
+
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 

@@ -56,7 +56,7 @@ pub(crate) type Certificate = ZoneCertificate<OccurrenceKey>;
 pub(crate) fn claim_of<'a>(
     world: &'a World,
     name: &str,
-) -> &'a fsl_semantics::check::CheckedScheduleClaim {
+) -> &'a filament_checked::model::task::CheckedScheduleClaim {
     world
         .package
         .graph()

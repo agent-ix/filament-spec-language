@@ -10,6 +10,8 @@
 //! cite it, so `retained_positions` and `retained_identities` bound the
 //! session's memory. A settled clause's state is dropped.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -33,7 +35,7 @@ use fsl_replay::spine::{
     TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
     TimestampedWindow, TraceBinding, TraceInput,
 };
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
+
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, document_reference, AdmissionFailure,
@@ -565,7 +567,7 @@ impl<'a> MonitorSession<'a> {
         Ok(session)
     }
 
-    fn node_in(package: &'a CheckedPackage, name: &str) -> Option<&'a TemporalClauseNode> {
+    fn node_in(package: &'a CheckedPackage, name: &str) -> Option<&'a CheckedTemporalClauseNode> {
         package
             .graph()
             .temporal_clauses()
@@ -573,7 +575,7 @@ impl<'a> MonitorSession<'a> {
             .find(|node| node.clause().name() == name)
     }
 
-    fn node(&self, name: &str) -> Result<&'a TemporalClauseNode, Failure> {
+    fn node(&self, name: &str) -> Result<&'a CheckedTemporalClauseNode, Failure> {
         Self::node_in(self.package, name).ok_or_else(|| state_fault("session-clause-is-declared"))
     }
 

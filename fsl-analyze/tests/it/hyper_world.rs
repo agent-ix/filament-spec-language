@@ -16,6 +16,8 @@
 //! (`holds(v.l @ x = v.l @ y)`, `holds(v.l @ x = k)`) and `CheckedStepMatch`
 //! for the conjuncts.
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,10 +51,7 @@ use fsl_replay::{
     ModelCheckLimits, ModelTraceSettlement, ReplayRefusal, DEFAULT_MAX_WITNESS_SET,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{
-    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, FormulaNode,
-    PackageDeclarations,
-};
+use fsl_semantics::check::{check_hyper_clauses, CheckCause, CheckedHyper, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

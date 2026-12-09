@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Named timed clauses preserve source results and evaluator accounting from bytes.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -225,7 +227,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         }
         if formula == "always holds(c.phase = 0)" {
             use filament_checked::model::temporal::TemporalProfile;
-            use fsl_semantics::check::{CheckedTemporalClause, PackageClauseRefusal};
+            use fsl_semantics::check::{PackageClauseRefusal};
             let mut form = bare
                 .temporal_clause_run_form(&claim)
                 .expect("canonical form");
@@ -581,7 +583,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-    use fsl_semantics::check::FormulaNode;
+
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     let world = crate::timed_world::world(

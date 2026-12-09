@@ -7,13 +7,14 @@
 mod agreement;
 pub(crate) mod observation;
 
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Origin, Role};
 use filament_observation::authority::{self, progress, SubjectSelection};
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityRefusal, PlanAuthorityRefusalCode, PlanAuthoritySelection,
     PlanAuthorityValidationCaps, PlanRoot, ProgressSelectionRefusalCode,
 };
-use fsl_semantics::check::TimeSourceKind;
+
 use ix_trace_rs::trace;
 
 use crate::monitor_root::{authored, root_of, target, LIMITS};

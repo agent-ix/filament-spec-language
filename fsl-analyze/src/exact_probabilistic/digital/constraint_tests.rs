@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Nested guard constraints retain their recursive pre-order.
 
+use filament_checked::model::timed::CheckedClockConstraint;
+use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::source::Span;
-use fsl_semantics::check::{ClockConstraint, ConvexPart, QuantifiedFamily};
+use fsl_semantics::check::{QuantifiedFamily};
 use ix_trace_rs::trace;
 
-fn part(label: usize, children: Vec<Vec<ConvexPart>>) -> ConvexPart {
-    let constraint = ClockConstraint::from_parts(
+fn part(label: usize, children: Vec<Vec<CheckedClockGuardPart>>) -> CheckedClockGuardPart {
+    let constraint = CheckedClockConstraint::from_parts(
         ClockId::from_index(label),
         Vec::new(),
         Vec::new(),
@@ -22,7 +24,7 @@ fn part(label: usize, children: Vec<Vec<ConvexPart>>) -> ConvexPart {
         },
         None,
     );
-    ConvexPart::from_parts(
+    CheckedClockGuardPart::from_parts(
         None,
         Vec::new(),
         Vec::new(),
@@ -39,7 +41,7 @@ fn part(label: usize, children: Vec<Vec<ConvexPart>>) -> ConvexPart {
 }
 
 /// The recursive body replaced by `constraints_of`.
-fn recursive<'a>(part: &'a ConvexPart, found: &mut Vec<&'a ClockConstraint>) {
+fn recursive<'a>(part: &'a CheckedClockGuardPart, found: &mut Vec<&'a CheckedClockConstraint>) {
     found.extend(part.clocks());
     for family in part.families() {
         for child in family.parts() {

@@ -15,6 +15,9 @@
 //! when given and free delays race together, the scheduler chooses the free
 //! delays after the given draws (FR-204).
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
+use filament_checked::model::timed::CheckedClockGuardPart;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -43,10 +46,7 @@ use fsl_replay::{
     DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
     RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation,
-    ConvexPart, Event, FormulaNode, ProbForm, ProbScheduler, UnaryTemporal,
-};
+use fsl_semantics::check::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -1683,8 +1683,8 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
 /// walks in constant native stack.
 #[implements("FR-356-AC-11")]
 fn constraints_of<'m>(
-    part: &'m ConvexPart,
-    found: &mut Vec<&'m fsl_semantics::check::ClockConstraint>,
+    part: &'m CheckedClockGuardPart,
+    found: &mut Vec<&'m filament_checked::model::timed::CheckedClockConstraint>,
 ) {
     let mut pending = vec![part];
     while let Some(part) = pending.pop() {
@@ -1698,7 +1698,7 @@ fn constraints_of<'m>(
 /// The model's clock constraints in guard-then-invariant declaration order.
 pub(crate) fn model_constraints<'m>(
     timed: &'m TimedSystem<'_, '_>,
-) -> Vec<&'m fsl_semantics::check::ClockConstraint> {
+) -> Vec<&'m filament_checked::model::timed::CheckedClockConstraint> {
     let mut found = Vec::new();
     for guard in timed.model().guards() {
         for part in guard.parts() {

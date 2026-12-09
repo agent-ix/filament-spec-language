@@ -15,7 +15,7 @@ fn world(
     formula: &'static str,
 ) -> (
     fsl_package::CheckedPackage,
-    Vec<fsl_semantics::check::CheckedTemporalClause>,
+    Vec<filament_checked::model::temporal::CheckedTemporalClause>,
     ModelDocuments,
 ) {
     let documents = ModelDocuments::new(crate::counter::document(false));
@@ -26,7 +26,7 @@ fn world(
 
 fn bytes(
     subject: &ModelSubject<'_>,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     kind: SmtQueryKind,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let letters = Letters { atom: |_| None };

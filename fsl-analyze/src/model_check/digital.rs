@@ -45,6 +45,8 @@
 //! never resets is past every constant at its entry, so FR-237's replay
 //! closes it; an idle tail ends in the terminal stutter.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -79,7 +81,7 @@ use fsl_replay::{
     NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
+
 use ix_trace_rs::implements;
 
 /// The budgets of one digital-clock run (FR-625's limits).

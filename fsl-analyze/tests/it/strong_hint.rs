@@ -7,6 +7,7 @@
 //! `Counter` subject (`crate::counter`) and ADR-019 section 6's mutex written
 //! over `Counter`.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -15,7 +16,7 @@ use fsl_replay::{
     ModelCheckRecord, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
     ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample, TerminalValue,
 };
-use fsl_semantics::check::CheckedTemporalClause;
+
 use ix_trace_rs::trace;
 
 use crate::counter::{document, document_with_ranged_parameter, CONTRACT};

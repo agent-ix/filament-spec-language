@@ -172,12 +172,12 @@ fn subject_of(
     let tasks = set.tasks.iter().map(task).collect::<Result<Vec<_>, _>>()?;
     let task_set = admission::task_set(name, tasks).map_err(Lowering::Refused)?;
     let claim = match &checked.claim {
-        checked::ScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
-            checked::SchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
-            checked::SchedulingPolicy::Edf => SchedulingPolicy::Edf,
-            checked::SchedulingPolicy::Amc => SchedulingPolicy::Amc,
+        filament_checked::model::task::ScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
+            filament_checked::model::task::SchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
+            filament_checked::model::task::SchedulingPolicy::Edf => SchedulingPolicy::Edf,
+            filament_checked::model::task::SchedulingPolicy::Amc => SchedulingPolicy::Amc,
         }),
-        checked::ScheduleClaim::Response { task, bound } => ScheduleClaim::Response {
+        filament_checked::model::task::ScheduleClaim::Response { task, bound } => ScheduleClaim::Response {
             task: identifier(task)?,
             bound: bound.clone(),
         },
@@ -195,7 +195,7 @@ fn identifier(name: &str) -> Result<Identifier, Lowering> {
     Identifier::new(name).map_err(|_| Lowering::Absent)
 }
 
-fn task(task: &checked::Task) -> Result<Task, Lowering> {
+fn task(task: &filament_checked::model::task::Task) -> Result<Task, Lowering> {
     Ok(Task {
         name: identifier(&task.name)?,
         arrival: match &task.arrival {
@@ -210,8 +210,8 @@ fn task(task: &checked::Task) -> Result<Task, Lowering> {
         },
         deadline: task.deadline.clone(),
         wcet: match &task.wcet {
-            checked::Wcet::Single(budget) => Wcet::Single(budget.clone()),
-            checked::Wcet::Dual { lo, hi } => Wcet::Dual {
+            filament_checked::model::task::Wcet::Single(budget) => Wcet::Single(budget.clone()),
+            filament_checked::model::task::Wcet::Dual { lo, hi } => Wcet::Dual {
                 lo: lo.clone(),
                 hi: hi.clone(),
             },

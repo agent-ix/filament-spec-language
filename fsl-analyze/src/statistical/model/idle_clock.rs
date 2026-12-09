@@ -8,12 +8,15 @@
 //! enumerate them: each decides from the readings at the tail's first
 //! position and the delays after which a clock-reading predicate holds.
 
+use filament_checked::model::temporal::CheckedFormula;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_replay::statistical::{MeasureHorizon, MeasureValue};
-use fsl_semantics::check::{CheckedFormula, FormulaNode, UnaryTemporal};
+
 use ix_trace_rs::implements;
 
 use super::{judged, MeasureJudge};

@@ -3,6 +3,7 @@
 //! transitions. Each execution ranges over the reachable edges of its named
 //! operation; the tuple product is enumerated in execution and edge order.
 
+use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -21,7 +22,7 @@ use fsl_replay::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, ModelCheckLimit, ModelStep, ReachedLimit,
 };
-use fsl_semantics::check::CheckedModelRelation;
+
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFindi
 
 #[implements("FR-621-AC-37")]
 fn operation_name(
-    operation: &fsl_semantics::check::OperationKey,
+    operation: &filament_checked::model::operation::OperationKey,
 ) -> Result<String, ModelRelationRefusal> {
     fsl_semantics::check::operation_text(operation).map_err(|_| {
         ModelRelationRefusal::Fault(InternalFault::new(
@@ -692,7 +693,7 @@ fn relation_traces(
     cancel: &Cancel,
     execution_subjects: &[usize],
     chosen: &[&RetainedEdge<RelationTransition>],
-    executions: &[(String, fsl_semantics::check::OperationKey)],
+    executions: &[(String, filament_checked::model::operation::OperationKey)],
     aliases: &[String],
 ) -> Result<Vec<HyperTrace>, InternalFault> {
     chosen

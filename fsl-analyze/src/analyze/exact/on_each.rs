@@ -14,6 +14,7 @@
 //! relation and predicate reader, and the S-12 schedule spelling, never a
 //! derivation.
 
+use filament_checked::model::state_graph::StatePredicate;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::num::NonZeroUsize;
@@ -37,10 +38,7 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityProductKey, ProbabilityWitnessPath,
     ProbabilityWitnessStep, ProductAction,
 };
-use fsl_semantics::check::{
-    ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
-    ReachTarget, StatePredicate, Workload,
-};
+use fsl_semantics::check::{ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ReachTarget, Workload};
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;

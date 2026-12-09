@@ -44,7 +44,7 @@ pub(crate) fn obligation_identity() -> fsl_package::ObligationIdentity {
 pub(crate) fn evidence_document(
     package: &fsl_package::CheckedPackage,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
-    claim: &fsl_semantics::check::CheckedStateGraphClaim,
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
     evidence: &fsl_replay::GraphEvidence,
 ) -> Vec<u8> {
     let system =

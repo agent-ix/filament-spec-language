@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent operation-contract case derivation (FSpec FR-485).
 
+use filament_checked::model::operation::OperationKey;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, Identifier, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -14,7 +15,7 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AbstractionKey, OperationKey};
+use fsl_semantics::check::{AbstractionKey};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 

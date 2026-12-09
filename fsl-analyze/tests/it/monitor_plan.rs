@@ -2,6 +2,7 @@
 //! FR-251/FR-252 monitor plan producer tests over QSL-580's checked timed
 //! front end.
 
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
@@ -9,7 +10,7 @@ use fsl_analyze::monitor_plan::produce;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::CheckedPackage;
 use fsl_replay::{MonitorPlanRefusal, MonitorTarget, TimingObligation, TimingObligationSettings};
-use fsl_semantics::check::{ModelTimeSource, PackageDeclarations, TimeSourceKind};
+use fsl_semantics::check::{ModelTimeSource, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
@@ -152,7 +153,7 @@ pub(crate) fn checked_clause_on(
         .formula()
         .nodes()
         .iter()
-        .filter(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .filter(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds { .. }))
         .count();
     (CheckedPackage::link(graph), atom_count)
 }

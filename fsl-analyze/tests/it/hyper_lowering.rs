@@ -3,6 +3,7 @@
 //! clause are checked nodes, evaluated through the one clause evaluator over
 //! ADR-023 section 8's vault (`crate::hyper_world`).
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::hyper::StepRead as EvaluatorStepRead;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{LimitKind, Meter, Refusal, Undefined};
@@ -16,7 +17,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_semantics::check::{operation_text, FormulaNode, StepRead as SourceStepRead};
+use fsl_semantics::check::{operation_text, StepRead as SourceStepRead};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 

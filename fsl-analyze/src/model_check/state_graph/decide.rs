@@ -22,6 +22,8 @@
 //! both is undefined. `Witnessed` and `Holds` need a run that completed with
 //! no open node.
 
+use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::StateGraphForm;
 use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -31,7 +33,7 @@ use fsl_replay::{
     GraphUndefined, GraphWitness, ModelPath, ModelStep, OpenCause, RunEnd, StateGraphCertificate,
     StateGraphOutcome, WitnessSource,
 };
-use fsl_semantics::check::{PredicateRole, StateGraphForm};
+use fsl_semantics::check::{PredicateRole};
 
 use super::explore::StateReplay;
 use super::{ExploredStateGraph, GraphNode, InstanceView, NodeIndex};
@@ -765,7 +767,7 @@ mod tests {
     use fsl_replay::{
         GraphWitness, ModelPath, OpenCause, RunEnd, StateGraphOutcome, WitnessSource,
     };
-    use fsl_semantics::check::{CheckedStatePredicate, PredicateRole, StateGraphForm};
+    use fsl_semantics::check::{PredicateRole};
 
     use super::super::{
         ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,
