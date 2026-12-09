@@ -808,7 +808,9 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let join = match &control.body {
                 ControlBody::Parallel { join, .. } => {
-                    
+                    use filament_checked::model::protocol::{
+                        CheckedJoinPolicy, CheckedOutstanding,
+                    };
                     let policy = match join.policy {
                         ParallelJoinPolicy::All => CheckedJoinPolicy::All,
                         ParallelJoinPolicy::Any => CheckedJoinPolicy::Any,

@@ -2973,7 +2973,7 @@ fn check_document_bytes(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if fairness_records.is_empty() != claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }

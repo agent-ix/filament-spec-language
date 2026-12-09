@@ -9,9 +9,7 @@ use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::{BoundedMeasure, CheckedPredicate, Event};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -353,13 +351,13 @@ pub(super) fn plan<'a>(
             Some(reward),
         ),
         (Some(BoundedMeasure::Fraction(fraction)), _) | (None, Some(fraction)) => {
-            let weight = weight(fraction.weight())?;
+            let weight = weight(&fraction.weight())?;
             (
                 MeasurePlan::Fraction {
                     window: fraction.window(),
                     weight,
                 },
-                vec![fraction.predicate()],
+                vec![&fraction.predicate()],
                 if weight.is_some() {
                     "weighted-fraction"
                 } else {
@@ -2330,7 +2328,7 @@ pub(super) fn check(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(filament_checked::model::temporal::TemporalProfile::Timed)
     {

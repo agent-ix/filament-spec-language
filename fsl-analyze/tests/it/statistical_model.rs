@@ -38,9 +38,7 @@ use fsl_replay::{
 };
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
 use fsl_route::reductions::SymmetryDeclaration;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::{Event, ProbForm, ProbScheduler};
 use ix_trace_rs::trace;
 use serde_json::json;
 

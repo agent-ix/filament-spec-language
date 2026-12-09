@@ -17,7 +17,7 @@ use super::*;
 use filament_exact::{CancelCause, Integer};
 use fsl_eval::simulation::model::TimedState;
 use fsl_replay::{TimedChain, TimedChainBranch, TimedChainState};
-use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::{CheckedPredicate};
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
@@ -750,7 +750,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
     /// The checker's own subject, which reproduces the chain.
     pub(super) checker: &'r ProbabilityCheckSubject<'r>,
     pub(super) timed: &'r TimedSystem<'s, 'a>,
-    pub(super) claim: fsl_replay::ClaimRef<'r>,
+    pub(super) claim: &'r filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     /// The claim's identity, as the caller derived it.
     pub(super) identity: &'r fsl_package::ObligationIdentity,
     /// The reference the claim's `over` parameter binds, if it has one.

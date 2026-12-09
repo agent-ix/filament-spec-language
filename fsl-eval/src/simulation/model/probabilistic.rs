@@ -21,6 +21,7 @@ use filament_checked::model::probabilistic::{CheckedReward};
 use std::collections::BTreeMap;
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
+use filament_checked::model::probabilistic::CheckedReward as Reward;
 use filament_checked::model::task::Workload;
 use filament_exact::{
     EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Value,
@@ -30,7 +31,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
-
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -326,9 +326,9 @@ impl Tables {
     /// The tables of `model`.
     pub(super) fn of(
         model: &CheckedProbabilisticModel,
-        source_model: Option<&filament_checked::model::probabilistic::CheckedProbabilisticModel>,
         read_rewards: Option<&PackageRewards>,
     ) -> Result<Self, AdmissionFailure> {
+        let source_model = Some(model);
         let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>> = BTreeMap::new();
         for parameter in model.random_parameters() {
             let operation = parameter.operation();
@@ -798,7 +798,7 @@ impl ModelSystem<'_> {
             DeclaredReward::at(
                 *slot,
                 self.declarations(),
-                self.input.source_probabilistic,
+                Some(self.input.probabilistic),
                 self.input.read_rewards,
             )
         })

@@ -733,7 +733,7 @@ struct FinishMeasureInterval<'a, 'model> {
     bound: &'a Bound,
     system: &'a ModelSystem<'model>,
     checker: &'a ProbabilityCheckSubject<'model>,
-    claim: fsl_replay::ClaimRef<'a>,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
@@ -900,7 +900,7 @@ struct RefutationContext<'a> {
 fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     context: RefutationContext<'_>,
     accounting: &mut accounting::Capture,
@@ -1120,7 +1120,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 fn refute_mean(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
     initial: crate::exact_probabilistic::ProbStateId,

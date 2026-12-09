@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 #[implements("FR-621-AC-37")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     path: UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -48,7 +48,10 @@ pub(super) fn run(
     ) {
         return not_yet(NOT_YET);
     }
-    let refusal_claim = (!claim.activation().is_each()).then_some(claim);
+    let refusal_claim = match &claim.activation {
+        filament_checked::model::probabilistic::ClaimActivation::Origin => Some(claim),
+        filament_checked::model::probabilistic::ClaimActivation::Each { .. } => None,
+    };
     let checker = check_subject(&simulation, cancel);
     let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
@@ -137,7 +140,7 @@ pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    claim: Option<fsl_replay::ClaimRef<'_>>,
+    claim: Option<&filament_checked::model::probabilistic::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match error {
         ProbabilityWitnessError::Subject(error) => {
@@ -189,7 +192,7 @@ fn retain_scheduler_choice(
 #[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -204,7 +207,7 @@ fn materialize(
 #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -232,10 +235,10 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let instance = match (claim.activation().value_type(), &path.key.activation_binding) {
-        (None, None) => None,
-        (Some(value_type), Some(selected)) => {
-            let filament_exact::ValueType::Reference(object) = value_type else {
+    let instance = match (&claim.activation, &path.key.activation_binding) {
+        (filament_checked::model::probabilistic::ClaimActivation::Origin, None) => None,
+        (filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
+            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system

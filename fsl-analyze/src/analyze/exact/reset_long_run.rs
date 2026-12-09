@@ -16,7 +16,7 @@ use fsl_replay::{
     ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
     ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
 };
-use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::{ClaimActivation};
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -372,7 +372,7 @@ type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
 pub(super) fn bindings(
     system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);

@@ -38,7 +38,7 @@ pub use view::{
     claim_application_location, claim_bounded_measure, claim_declaration_location,
     claim_exact_only, claim_exact_only_form, claim_interval_location, claim_over_location,
     claim_reads_clock, formula_member_path, probabilistic_claim_requirements,
-    timed_form_member_path,
+    probabilistic_declaration_location, timed_form_member_path,
 };
 
 pub use claim::{admit_confidence, weighting_reward, weighting_reward_name};
@@ -62,7 +62,8 @@ pub use model::{
 };
 pub use node_key::{
     claim_reads, claim_reward_read, delay_node_key, random_parameter_node_key, reward_node_key,
-    workload_model_node_key, workload_node_key, ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement,
+    workload_model_node_key, workload_node_key, ClaimReadFault, ClaimReads, FairnessRead,
+    SchedulerRead, Statement,
 };
 
 use filament_exact::Integer;

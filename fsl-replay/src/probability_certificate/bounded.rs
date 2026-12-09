@@ -8,7 +8,7 @@ use fsl_eval::automaton::{
     StateContext,
 };
 use fsl_eval::simulation::model::PredicateReading;
-use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::{CheckedTemporalFormula};
 use ix_trace_rs::implements;
 
 /// Derive FR-338's monitor context from the assembled claim and its actual

@@ -40,10 +40,13 @@ use std::ops::Not;
 use std::rc::Rc;
 
 use filament_checked::model::observation::Observation;
+use filament_checked::model::refinement::{
+    CheckedRefinement, CheckedRow, CheckedStepClass as StepClass, CheckedStepTarget as StepTarget,
+};
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-
+use fsl_semantics::source::RefinementFacts;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -152,13 +155,13 @@ pub fn encode_refinement_query(
     let row = match kind {
         RefinementQueryKind::Initial => None,
         RefinementQueryKind::Step { row } => {
-            let source = usize::try_from(row)
+            let (source, step) = usize::try_from(row)
                 .ok()
-                .and_then(|row| refinement.steps().get(row))
+                .and_then(|row| refinement.steps().get(row).zip(facts.step(row)))
                 .ok_or_else(|| {
                     SmtEncodingRefusal::fault("the step row is a row of the refinement")
                 })?;
-            Some((row, source))
+            Some((row, source, step.spelling()))
         }
     };
     // Refusal 1: a hidden or history field.
@@ -175,12 +178,11 @@ pub fn encode_refinement_query(
     // Refusals 2 to 5, for the row of a step query.
     let operation = match row {
         None => None,
-        Some((position, row)) => {
-            let spelling = step_spelling(facts, position);
-            if matches!(row.target(), CheckedStepTarget::Any) {
+        Some((position, row, spelling)) => {
+            if matches!(row.target(), StepTarget::Any) {
                 return Err(Refusal::RefinementAnyRow { row: position }.into());
             }
-            let CheckedStepClass::Operation(operation) = &row.class() else {
+            let StepClass::Operation(operation) = &row.class() else {
                 return Err(out_of_fragment(spelling, "a protocol step class"));
             };
             if let CheckedStepTarget::Abstract {
@@ -244,8 +246,7 @@ pub fn encode_refinement_query(
         script.assert(&hypothesis.normal());
     }
     let negated = match (row, operation) {
-        (Some((position, row)), Some(operation)) => {
-            let spelling = step_spelling(facts, position);
+        (Some((_, row, spelling)), Some(operation)) => {
             check_domains(&concrete)?;
             let built = applications(&concrete, u64::MAX)?;
             let before = Views::of(StateRef::Copy(first.clone()));
@@ -580,7 +581,7 @@ impl Sides<'_, '_> {
         let after = self.map(to)?;
         let mapped = || before.defined.iter().chain(&after.defined).cloned();
         match &row.target() {
-            CheckedStepTarget::Stutter => {
+            StepTarget::Stutter => {
                 let mut conjuncts = Vec::new();
                 for (at, later) in &after.fields {
                     let earlier = before.terms(*at).ok_or_else(|| {

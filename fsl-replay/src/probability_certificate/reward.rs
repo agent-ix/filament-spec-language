@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_exact::{Identifier, Value as ExactValue, ValueType};
-use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::{CheckedPredicate};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RewardProfile {

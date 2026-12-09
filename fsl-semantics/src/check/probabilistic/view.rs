@@ -95,6 +95,12 @@ pub fn claim_declaration_location(facts: &ClaimFacts) -> Location {
     site_location(facts.declared(), Site::Declaration)
 }
 
+/// The location of the probabilistic declaration at `declared` (a random
+/// parameter, workload, delay or reward): its `declaration` occurrence's site.
+pub fn probabilistic_declaration_location(declared: usize) -> Location {
+    site_location(declared, Site::Declaration)
+}
+
 /// The location of the claim's `over` binding.
 pub fn claim_over_location(facts: &ClaimFacts) -> Location {
     site_location(facts.declared(), Site::Over)

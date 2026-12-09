@@ -6,8 +6,7 @@ use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
 use fsl_semantics::check::{PackageFormulaNode};
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::{CheckedPredicate, CheckedTemporalFormula};
 use ix_trace_rs::trace;
 
 // Retained parent body; only its name and recursive call are renamed.

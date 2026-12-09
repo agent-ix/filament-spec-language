@@ -545,7 +545,7 @@ pub(super) fn run_in_scope(
 struct EveryScheduler<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
-    claim: fsl_replay::ClaimRef<'a>,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     claims: &'a [filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
@@ -1036,7 +1036,7 @@ fn worst_initial_value<'a>(
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
     predicate: &[bool],

@@ -7,7 +7,7 @@
 //! a value the document states.
 
 use fsl_eval::probabilistic::{DeadlineKind, DeadlinePhase};
-use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::{Bound};
 use ix_trace_rs::implements;
 
 /// Whether the scheduler wants acceptance: the claim's bound reads the

@@ -6,14 +6,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::protocol::CheckedProtocol;
+use filament_checked::CheckedBody;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::source::footprint::{
     FootprintDerivationError, FootprintObject, PackageOperation, ReferenceLiterals,
 };
-
-use filament_checked::CheckedBody;
 
 use ix_trace_rs::implements;
 

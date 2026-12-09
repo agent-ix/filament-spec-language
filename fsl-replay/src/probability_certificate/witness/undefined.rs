@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::probability_certificate::bounded_monitor::{BoundedMonitor, Handle, Verdict};
-use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::{Event};
 use ix_trace_rs::implements;
 
 /// Untrusted path and the exact pre-read location it claims is undefined.

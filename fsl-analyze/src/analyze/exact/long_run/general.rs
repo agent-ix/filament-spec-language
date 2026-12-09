@@ -13,7 +13,7 @@ use crate::exact_probabilistic::{ProbProduct, ProductAction};
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubsystemCertificate};
-use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::{ClaimActivation};
 use ix_trace_rs::implements;
 
 #[path = "general/conditional.rs"]
@@ -42,7 +42,7 @@ struct Part {
 fn refine_source_locks(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
@@ -77,7 +77,7 @@ fn complete_source_locks(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     storage_bound: u64,

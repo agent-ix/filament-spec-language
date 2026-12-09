@@ -11,16 +11,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractSide, AbstractStepClass};
-use filament_checked::model::refinement::CheckedRefinement;
-use fsl_semantics::source::RefinementFacts;
-use filament_checked::model::refinement::CheckedRow;
-use filament_checked::model::refinement::CheckedFieldRow;
-use filament_checked::model::refinement::CheckedHistoryRow;
-use filament_checked::model::refinement::CheckedObjectRow;
-use filament_checked::model::refinement::CheckedPopulationRow;
-use filament_checked::model::refinement::CheckedStepClass;
-use filament_checked::model::refinement::CheckedStepRow;
-use filament_checked::model::refinement::CheckedStepTarget;
+use filament_checked::model::refinement::{CheckedRefinement, CheckedRow, CheckedFieldRow as FieldRow, CheckedHistoryRow as HistoryRow, CheckedObjectRow as ObjectRow, CheckedPopulationRow as PopulationRow, CheckedStepClass as StepClass, CheckedStepRow as StepRow, CheckedStepTarget as StepTarget};
 use ix_trace_rs::implements;
 
 pub(crate) mod sealed {
@@ -165,7 +156,7 @@ pub trait FieldMapping: sealed::Sealed {
 
 impl FieldMapping for CheckedFieldRow {
     fn field(&self) -> &DeclarationKey {
-        self.field()
+        &self.field()
     }
     fn expression(&self) -> &dyn MappingExpression {
         self.expression()
@@ -265,12 +256,12 @@ impl StepMapping for CheckedStepRow {
     fn member_view(&self) -> StepMappingView<'_> {
         StepMappingView::Source(self)
     }
-    fn class(&self) -> &CheckedStepClass {
+    fn class(&self) -> &StepClass {
         &self.class()
     }
     fn target(&self) -> MappingTarget<'_> {
         match &self.target() {
-            CheckedStepTarget::Abstract {
+            StepTarget::Abstract {
                 operation,
                 target_type,
                 receiver,

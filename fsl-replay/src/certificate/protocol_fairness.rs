@@ -27,9 +27,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
 use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
-use filament_checked::model::protocol::CheckedProtocol;
-use filament_checked::model::protocol::CheckedScheduling;
-use filament_checked::model::protocol::ControlStep;
+use filament_checked::model::protocol::{CheckedProtocol, CheckedScheduling, ControlStep};
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
@@ -566,7 +564,7 @@ fn route_scheduler(
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
     let adversarial = match route {
         ProtocolRoute::Source(protocol) => {
-            protocol.scheduling() == CheckedScheduling::Adversarial
+            protocol.slots().scheduling == CheckedScheduling::Adversarial
         }
         ProtocolRoute::Package { view, .. } => {
             view.protocol.scheduling() == Some(Scheduling::Adversarial)
@@ -590,7 +588,7 @@ fn route_scheduler(
                     .filter_map(|node| tree.control(*node))
                 {
                     if child.step() == ControlStep::Branch {
-                        members.push(scheduler(branch_target(&parallel, child.name())));
+                        members.push(scheduler(branch_target(&parallel, &child.name())));
                     }
                 }
             }
@@ -659,7 +657,7 @@ fn route_branches(
                         branches.push(MemoryBranch {
                             model: *model,
                             parallel: parallel.clone(),
-                            branch: child.name().to_owned(),
+                            branch: child.name().to_string(),
                         });
                     }
                 }

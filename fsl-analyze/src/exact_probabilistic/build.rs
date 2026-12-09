@@ -26,7 +26,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::ModelCheckLimit;
-use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::{CheckedPredicate};
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
@@ -284,7 +284,7 @@ fn build_configured(
             .into());
         }
     }
-    let (kind, workload) = match &claim.scheduler() {
+    let (kind, workload) = match &claim.scheduler {
         filament_checked::model::probabilistic::ProbScheduler::Workload(name) => {
             let workload = probabilistic.workload(name).ok_or_else(|| {
                 crate::exact_probabilistic::product_fault("claim-workload-is-declared")
@@ -325,14 +325,14 @@ fn build_configured(
         key_policy,
         target_mode: if key_policy.is_some()
             && matches!(
-                claim.form(),
+                claim.form,
                 filament_checked::model::probabilistic::ProbForm::ExpectedReward { .. }
             ) {
             CandidateTargetMode::FirstRewardTarget
         } else if key_policy.is_some()
-            && matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
+            && matches!(claim.scheduler, filament_checked::model::probabilistic::ProbScheduler::Every)
             && matches!(
-                claim.form(),
+                claim.form,
                 filament_checked::model::probabilistic::ProbForm::Reach {
                     target: filament_checked::model::probabilistic::ReachTarget::Eventually(_),
                     ..
@@ -346,7 +346,7 @@ fn build_configured(
         workload,
         kind,
         plan,
-        event_horizon: match &claim.form() {
+        event_horizon: match &claim.form {
             filament_checked::model::probabilistic::ProbForm::Probability {
                 event: filament_checked::model::probabilistic::Event::Formula { horizon, .. },
                 ..

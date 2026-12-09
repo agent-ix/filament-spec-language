@@ -101,7 +101,7 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
-use filament_checked::model::protocol::CheckedActivation;
+use filament_checked::model::protocol::{CheckedActivation};
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
@@ -2789,7 +2789,7 @@ mod tests {
     };
     use crate::CheckItem;
     use filament_checked::model::protocol::ProtocolNodeId;
-    use filament_checked::model::protocol::CheckedActivation;
+    use filament_checked::model::protocol::{CheckedActivation};
 
     /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
     /// `activation on origin` does not; an `on each` activation with no guard

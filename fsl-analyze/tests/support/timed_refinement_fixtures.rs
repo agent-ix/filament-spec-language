@@ -13,7 +13,7 @@ use fsl_replay::ZoneCertificateRequest;
 use fsl_route::deadlock::ItemObligation;
 use fsl_route::deadlock::ObligationKind;
 use fsl_route::reductions::ObligationReductions;
-use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::refinement::{CheckedRefinement};
 
 /// The subject every refinement obligation of these tests names.
 pub(crate) const SUBJECT: &str = "timed-refinement";

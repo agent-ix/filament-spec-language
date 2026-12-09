@@ -27,7 +27,7 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping};
-use filament_checked::model::refinement::CheckedStepClass;
+use filament_checked::model::refinement::{CheckedStepClass as StepClass};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 

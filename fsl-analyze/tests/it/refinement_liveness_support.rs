@@ -11,7 +11,7 @@ use fsl_replay::{
     replay_refinement_trace, LivenessHalf, ModelCheckLimits, ModelCheckOutcome, RefinementOutcome,
     RefinementTraceSettlement, SafetyOutcome, TemporalCounterexample,
 };
-use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::refinement::{CheckedRefinement};
 use fsl_semantics::model::observation::DocumentRef;
 
 use crate::refinement_aux::{World as AuxWorld, UNLIMITED as AUX_UNLIMITED};

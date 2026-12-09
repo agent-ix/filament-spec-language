@@ -21,13 +21,13 @@ use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
+use filament_checked::CheckedBody;
 use filament_exact::Value;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
-
-use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 use super::access::{

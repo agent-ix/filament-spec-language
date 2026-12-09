@@ -136,9 +136,7 @@ impl StepsWatch<'_> {
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
 pub(super) fn steps_watch(claim: &CheckedProbabilisticClaim) -> Option<StepsWatch<'_>> {
-    use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm};
     let ProbForm::Probability {
         event: Event::Compare { measure, bound },
         ..
@@ -312,8 +310,8 @@ fn activation_holds(
         .system
         .state_predicates_bound_with_cancel(
             state,
-            &[(
-                guard,
+            [(
+                &guard,
                 subject.binding,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],
@@ -1236,9 +1234,7 @@ fn holds(
     meter: &mut filament_exact::Meter,
 ) -> Result<bool, ProbabilityDocumentError> {
     use filament_checked::model::probabilistic::Weighting;
-    use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm};
 
     charge_work(meter, cancel, 1)?;
     // The claim clock's kind and whether it runs are all the key writer takes

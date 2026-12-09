@@ -7,6 +7,7 @@ use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::SessionLimits;
 use filament_exact::{NodeKey, ObjectReference, Origin, Value};
@@ -17,7 +18,6 @@ use fsl_foundation::budget::{
 };
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-
 
 use super::super::admission::ProjectionStop;
 use super::super::driver::{self, Completion};

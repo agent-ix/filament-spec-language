@@ -23,11 +23,7 @@ use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget};
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;

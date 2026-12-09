@@ -32,7 +32,7 @@ use super::{
     ProbabilityWitnessSemanticPhase, RewardProbabilityPhase,
 };
 use crate::ExactProbLimits;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
 use ix_trace_rs::implements;
 
 /// What a subject is built from besides the checked package.

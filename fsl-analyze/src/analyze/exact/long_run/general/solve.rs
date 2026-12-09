@@ -11,7 +11,7 @@ use super::*;
 pub(super) fn original(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,

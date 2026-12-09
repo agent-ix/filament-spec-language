@@ -14,8 +14,8 @@
 use filament_checked::model::protocol::{ControlStep};
 use std::ops::ControlFlow;
 
+use filament_checked::model::protocol::ControlStep;
 use filament_checked::model::protocol::ProtocolNodeId;
-
 use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 

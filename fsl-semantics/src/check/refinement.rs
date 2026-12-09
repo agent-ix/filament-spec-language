@@ -1806,7 +1806,9 @@ impl RefinementDraft {
     /// operations and are omitted. Model-refinement engines consume this
     /// iterator while protocol consumers retain the complete set through
     /// [`Self::concrete_fairness`].
-    pub(crate) fn concrete_operation_fairness(&self) -> impl Iterator<Item = &FairnessConstraint> + '_ {
+    pub(crate) fn concrete_operation_fairness(
+        &self,
+    ) -> impl Iterator<Item = &FairnessConstraint> + '_ {
         self.concrete_fairness
             .iter()
             .filter_map(RefinementFairness::operation_constraint)
@@ -1818,7 +1820,9 @@ impl RefinementDraft {
     }
 
     /// The authored operation constraints of `F_A`.
-    pub(crate) fn abstract_operation_fairness(&self) -> impl Iterator<Item = &FairnessConstraint> + '_ {
+    pub(crate) fn abstract_operation_fairness(
+        &self,
+    ) -> impl Iterator<Item = &FairnessConstraint> + '_ {
         self.abstract_fairness
             .iter()
             .filter_map(RefinementFairness::operation_constraint)

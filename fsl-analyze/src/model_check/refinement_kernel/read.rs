@@ -8,8 +8,7 @@ use fsl_replay::{
     RefinementRead, StepMapping,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
-use filament_checked::model::refinement::CheckedHistoryRow;
-use filament_checked::model::refinement::CheckedStepTarget;
+use filament_checked::model::refinement::{CheckedHistoryRow as HistoryRow, CheckedStepTarget as StepTarget};
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]

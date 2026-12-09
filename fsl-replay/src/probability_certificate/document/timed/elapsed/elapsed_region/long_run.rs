@@ -27,9 +27,7 @@ use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, GuardedSteps, ModelSimState, ScheduledIdentity, TimedState,
     TimedSystem,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
@@ -1961,9 +1959,9 @@ fn enumerate_stages(
             bindings
         }
     };
-    let instances = match claim.activation().value_type() {
-        None => vec![None],
-        Some(value_type) => {
+    let instances = match &claim.activation() {
+        ClaimActivation::Origin => vec![None],
+        ClaimActivation::Each { value_type, .. } => {
             activation::references(timed_system.system(), value_type, budget)?
                 .into_iter()
                 .map(|instance| Some((instance, ActivationPhase::Waiting)))

@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim};
 use ix_trace_rs::implements;
 
 /// Preserve the active source or package value owners when writing evidence.
@@ -132,9 +132,9 @@ pub(super) fn claim_bindings(
 /// claim's model.
 pub(super) fn claim_workload<'a>(
     system: &ModelSystem<'a>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<&'a filament_checked::model::task::Workload>, ExactProbabilityGraphError> {
-    match &claim.scheduler() {
+    match &claim.scheduler {
         filament_checked::model::probabilistic::ProbScheduler::Every => Ok(None),
         filament_checked::model::probabilistic::ProbScheduler::Workload(name) => system
             .input()

@@ -11,8 +11,7 @@ use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass};
-use filament_checked::model::refinement::CheckedHistoryRow;
-use filament_checked::model::refinement::CheckedStepClass;
+use filament_checked::model::refinement::{CheckedHistoryRow as HistoryRow, CheckedStepClass as StepClass};
 use ix_trace_rs::implements;
 
 use super::read::{

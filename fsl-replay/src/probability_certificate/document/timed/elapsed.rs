@@ -256,9 +256,7 @@ pub(super) fn check_event(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
+    use filament_checked::model::probabilistic::{Event, ProbForm, ProbScheduler};
     let ProbForm::Probability {
         bound,
         event: Event::Compare { .. },

@@ -40,14 +40,13 @@ use filament_contract_model::{
     ScalarTypeForm, StateForm, ValueForm,
 };
 
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
 };
-use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
-use filament_checked::model::refinement::CheckedRefinement;
-use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -58,12 +57,12 @@ use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
-    FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
-    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
-    Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
+    FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
+    MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, SemanticNode,
+    SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
-use fsl_semantics::source::{ClaimFacts, RefinementFacts};
+use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
     native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
@@ -82,11 +81,11 @@ use crate::checked_v2::{
 use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
+#[cfg(feature = "test-support")]
+use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
 use crate::wire_form::{OperationSuffix, WireForm};
-#[cfg(feature = "test-support")]
-use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -2444,9 +2443,7 @@ impl<'g> Candidate<'g> {
         let mode = match self.source_graph {
             Some(graph) => index
                 .and_then(|index| graph.function_check_mode(index))
-                .or_else(|| {
-                    reward_function_check_mode(graph.probabilistic_model(), &self.key)
-                }),
+                .or_else(|| reward_function_check_mode(graph, &self.key)),
             None => function_modes(index, &self.key),
         }
         .ok_or_else(|| encoding("a function node has no recorded check mode"))?;
@@ -5890,14 +5887,14 @@ fn checked_probabilistic_claims(
 ) -> Result<Vec<filament_contract_model::CheckedProbabilisticClaim>, EmitRefusal> {
     let claims = graph.probabilistic_model().claims();
     let mut rows = Vec::with_capacity(claims.len());
-    for (index, claim) in claims.iter().enumerate() {
+    for (claim_index, claim) in claims.iter().enumerate() {
         let unkeyed = || EmitRefusal::UnkeyedProbabilisticClaim {
             claim: claim.name().to_owned(),
         };
         let occurrence = graph
             .probabilistic_facts()
-            .claim(index)
-            .and_then(ClaimFacts::occurrence)
+            .claim(claim_index)
+            .and_then(|facts| facts.occurrence())
             .ok_or_else(unkeyed)?;
         let declaration = producer_node_ids
             .get(occurrence.node())
@@ -8986,6 +8983,19 @@ fn clock_control_profile(
         .map(|(_, profile)| profile)
 }
 
+/// The mode the reward function `function` was checked under.
+fn reward_function_check_mode(
+    graph: &CheckedGraph,
+    function: &NodeKey,
+) -> Option<filament_semantic_value::checking::CheckMode> {
+    graph
+        .probabilistic_model()
+        .rewards()
+        .iter()
+        .find(|reward| reward.function() == Some(function))
+        .and_then(|reward| reward.function_mode())
+}
+
 /// Keep the temporal semantics of emitted probability claims in the
 /// existing lock selection rows; an unused profile alias selects nothing.
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
@@ -8998,14 +9008,14 @@ fn select_probability_formula_profiles(
         .claims()
         .iter()
         .enumerate()
-        .filter_map(|(index, claim)| {
-            let profile = graph.probabilistic_facts().claim(index)?.profile()?;
+        .filter_map(|(claim_index, claim)| {
+            let profile = graph.probabilistic_facts().claim(claim_index)?.profile()?;
             (fsl_semantics::check::claim_bounded_measure(claim)
                 || matches!(
                     claim.form(),
-                    ProbForm::LongRunFraction { .. }
-                        | ProbForm::Probability {
-                            event: Event::Formula { .. },
+                    filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
+                        | filament_checked::model::probabilistic::ProbForm::Probability {
+                            event: filament_checked::model::probabilistic::Event::Formula { .. },
                             ..
                         }
                 ))
@@ -9249,7 +9259,7 @@ fn emit_package_nodes(
                         candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
                             match index {
                                 Some(index) => graph.function_check_mode(index),
-                                None => reward_function_check_mode(graph.probabilistic_model(), key),
+                                None => reward_function_check_mode(graph, key),
                             }
                         })
                     }
@@ -9980,7 +9990,7 @@ fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSele
 fn lock_profile_selections(
     graph: &CheckedGraph,
     order: &[&Candidate<'_>],
-    emitted_refinements: &[(&CheckedRefinement, &RefinementFacts)],
+    emitted_refinements: &[&RefinementFacts],
     nodes: &[CheckedSemanticNodeV2],
 ) -> (Vec<CheckedSelection>, Vec<DefinitionReference>) {
     let (mut profile_selections, mut laws) = split_laws(order);
@@ -10272,22 +10282,25 @@ fn write_time_source(
                 owner: None,
             };
             let node = match urgency {
-                filament_checked::model::timed::CheckedUrgency::When { .. } => CheckedUrgency::When {
-                    metadata,
-                    predicate: timed
-                        .urgency_predicate_node(at)
-                        .map(|key| node_id(ids, key))
-                        .ok_or(EmitRefusal::TimedModelWriterInvariant(
-                            "an emitted `urgent when` has a lowered predicate",
-                        ))?,
-                },
-                filament_checked::model::timed::CheckedUrgency::Operation { operation_name, .. } => {
-                    CheckedUrgency::Operation {
+                filament_checked::model::timed::CheckedUrgency::When { .. } => {
+                    CheckedUrgency::When {
                         metadata,
-                        model: model.model.clone(),
-                        operation_name: operation_name.clone(),
+                        predicate: timed
+                            .urgency_predicate_node(at)
+                            .map(|key| node_id(ids, key))
+                            .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                                "an emitted `urgent when` has a lowered predicate",
+                            ))?,
                     }
                 }
+                filament_checked::model::timed::CheckedUrgency::Operation {
+                    operation_name,
+                    ..
+                } => CheckedUrgency::Operation {
+                    metadata,
+                    model: model.model.clone(),
+                    operation_name: operation_name.clone(),
+                },
             };
             let span = timed.urgency_facts()[at].span();
             declared.push(((span.start as u64, span.end as u64), node));
@@ -10423,7 +10436,7 @@ fn write_time_source(
 
 /// The refinements written beside the graph's own nodes.
 struct EmittedRefinements<'g> {
-    refinements: Vec<(&'g CheckedRefinement, &'g RefinementFacts)>,
+    refinements: Vec<&'g RefinementFacts>,
     ids: HashMap<OccurrenceKey, CheckedNodeId>,
     step_rows: Vec<filament_contract_model::CheckedRefinementStepRowRegion>,
 }
@@ -10467,7 +10480,7 @@ fn append_refinement_nodes<'g>(
         nodes.insert(insertion, node.clone());
         source_map.extend(entries);
         sources.insert(source_artifact(region.source()));
-        emitted_refinements.push((refinement, facts));
+        emitted_refinements.push(facts);
     }
     // FR-322: the sidecar is ordered by owner node id, then ordinal.
     step_rows
@@ -12835,11 +12848,15 @@ fn temporal_binding_rows(
     // FSpec FR-464: an `await` control reads a clock, so it gets one binding
     // row at its own declaration locus, alongside temporal clauses and
     // compensation templates.
-    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol_index, protocol) in graph.protocols().iter().enumerate() {
         let source = graph.source().clone();
         let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
             continue;
         };
+        let facts = graph
+            .protocol_facts()
+            .get(protocol_index)
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
         for (await_index, awaited) in protocol.awaits().iter().enumerate() {
             let Some(profile) = awaited.profile() else {
                 continue;
@@ -12847,7 +12864,7 @@ fn temporal_binding_rows(
             if profile == TemporalProfile::InfiniteTrace {
                 continue;
             }
-            let span = protocol_facts
+            let span = facts
                 .await_span(await_index)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let key = (source.clone(), span.start, span.end, None);
@@ -12927,8 +12944,12 @@ fn temporal_binding_rows(
         .collect();
     let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
         emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
-    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol_index, protocol) in graph.protocols().iter().enumerate() {
         let source = graph.source().clone();
+        let facts = graph
+            .protocol_facts()
+            .get(protocol_index)
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
         for (template_index, template) in protocol.obligations().compensations().iter().enumerate()
         {
             let Some(profile) = template.temporal_profile() else {
@@ -12942,7 +12963,7 @@ fn temporal_binding_rows(
             else {
                 continue;
             };
-            let span = protocol_facts
+            let span = facts
                 .compensation_span(template_index)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let key = (source.clone(), span.start, span.end, None);

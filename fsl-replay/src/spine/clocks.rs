@@ -591,12 +591,9 @@ fn declarations(
             span: hyper.span(),
         });
     }
-    for (protocol, facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
-        for (index, await_form) in protocol.awaits().iter().enumerate() {
+    for protocol in graph.protocols() {
+        for await_form in protocol.awaits() {
             let Some(profile) = await_form.profile() else {
-                continue;
-            };
-            let Some(span) = facts.await_span(index) else {
                 continue;
             };
             declarations.push(Declaration {
@@ -609,11 +606,8 @@ fn declarations(
                 span,
             });
         }
-        for (index, template) in protocol.obligations().compensations().iter().enumerate() {
+        for template in protocol.obligations().compensations() {
             let Some(profile) = template.temporal_profile() else {
-                continue;
-            };
-            let Some(span) = facts.compensation_span(index) else {
                 continue;
             };
             declarations.push(Declaration {

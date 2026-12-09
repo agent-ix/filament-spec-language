@@ -13,9 +13,8 @@ use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityRewardObjective,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::task::Workload;
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm};
+use filament_checked::model::task::{Workload};
 use ix_trace_rs::implements;
 
 test_support_public!(pub(super),

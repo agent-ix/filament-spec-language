@@ -18,10 +18,7 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, WeightedLongRunProbabilityDocument,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 use super::long_run_subject::{long_run_subject, LongRunSubject};

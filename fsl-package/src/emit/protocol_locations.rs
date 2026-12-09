@@ -13,7 +13,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use filament_checked::model::protocol::{
+    CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol, CheckedTerminalMember,
+};
 use filament_checked::node::{NodeKind, Visit};
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use filament_contract_model::{
     term_ordinals, CheckedKeyOrdinal, CheckedNodeId, CheckedOccurrence, CheckedProtocolLocation,
     CheckedProtocolLocationOrigin, CheckedProtocolSemanticLocation,
@@ -22,12 +27,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use filament_checked::model::protocol::{
-    CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol, CheckedTerminalMember,
-};
 use fsl_semantics::check::{BodyTerm, LeafTerm, NodeTag, Operator};
-use filament_checked::CheckedNode;
-use filament_checked::CheckedBody;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

@@ -17,7 +17,7 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{Setting, SettingLimits};
-use filament_checked::model::protocol::CheckedProtocol;
+use filament_checked::model::protocol::{CheckedProtocol};
 use ix_trace_rs::implements;
 
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};

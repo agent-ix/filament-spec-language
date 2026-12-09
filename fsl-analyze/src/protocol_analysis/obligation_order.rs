@@ -4,8 +4,7 @@
 use std::cmp::Ordering;
 
 use filament_exact::NodeKey;
-use filament_checked::model::protocol::EdgeKind;
-use filament_checked::model::protocol::Port;
+use filament_checked::model::protocol::{EdgeKind, Port};
 use ix_trace_rs::implements;
 
 use super::recording::RecordingRoleInstance;

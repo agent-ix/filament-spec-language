@@ -14,11 +14,11 @@ use crate::exact_probabilistic::fair_elapsed::{admits, Root};
 use crate::exact_probabilistic::reset_long_run::{self as kernel, BuildError};
 use filament_exact::{Charge, ChargePoint, Integer, Rational};
 use fsl_eval::simulation::model::PredicateReading;
-use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::{ClaimActivation};
 
 /// Whether the claim has the shape the profile covers at all.
-pub(super) fn candidate(claim: fsl_replay::ClaimRef<'_>) -> bool {
-    matches!(claim.form(), ProbForm::MeanTime { .. })
+pub(super) fn candidate(claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim) -> bool {
+    matches!(claim.form, ProbForm::MeanTime { .. })
 }
 
 /// `Ok` when every premise holds; otherwise the report to settle.

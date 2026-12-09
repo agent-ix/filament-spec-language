@@ -6,14 +6,14 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::CheckedProtocolNodeKeys;
+use filament_checked::CheckedBody;
 use filament_eval::SessionLimits;
 use filament_exact::{Charge, ChargePoint, Integer};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
-
-use filament_checked::CheckedBody;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;
@@ -146,7 +146,10 @@ impl Source<'_> {
                         owner,
                         unavailable.len().checked_add(1).ok_or_else(overflow)?,
                     )?;
-                    unavailable.insert(binder.level(), (binder.node().clone(), unavailable_marker()));
+                    unavailable.insert(
+                        binder.level(),
+                        (binder.node().clone(), unavailable_marker()),
+                    );
                 }
             }
         }

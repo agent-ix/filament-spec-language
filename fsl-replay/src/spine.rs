@@ -40,7 +40,7 @@ pub use fsl_package::{
 };
 use fsl_package::{ImportViewRefusal, LinkRefusal, OmittedNode};
 use fsl_semantics::check::{AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause, Obligation, ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval, RefinementCause, RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained};
-use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::protocol::{AccessClass};
 use fsl_semantics::check::{AssemblyError, AssemblyLimits};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

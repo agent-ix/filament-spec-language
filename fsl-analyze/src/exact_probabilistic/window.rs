@@ -18,7 +18,7 @@
 use super::ProductRefusal;
 use filament_exact::{Integer, Meter, Outcome, Rational, RationalArithmetic};
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
-use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::{Bound};
 use ix_trace_rs::implements;
 
 /// Duration arithmetic spends the original item's scalar and work allowance.

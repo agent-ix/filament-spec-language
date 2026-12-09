@@ -2303,7 +2303,7 @@ pub fn resolve_items(
                 let on_each = selection.claim.as_deref().and_then(|name| {
                     package.graph().protocol(name).map(|protocol| {
                         matches!(
-                            protocol.obligations().activation(),
+                            protocol.obligations.activation,
                             filament_checked::model::protocol::CheckedActivation::OnEach { .. }
                         )
                     })
@@ -2861,7 +2861,7 @@ fn resolve_one_at_occurrence(
         };
         let long_run = checked.is_some_and(|checked| {
             matches!(
-                checked.form(),
+                checked.form,
                 filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
             )
         });
@@ -7371,9 +7371,8 @@ fn refuse_clock_claim_items(
     let claims = package.graph().probabilistic_model();
     if items.iter().filter_map(named).any(|name| {
         claims
-            .claims()
-            .iter()
-            .any(|claim| claim.name() == name && fsl_semantics::check::claim_reads_clock(claim))
+            .claim(name)
+            .is_some_and(filament_checked::model::probabilistic::CheckedProbabilisticClaim::reads_clock)
     }) {
         return Err(held_identity::HeldIdentityError::NoGraph(
             super::GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),
