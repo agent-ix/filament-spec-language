@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Parsed and validated TLC configuration, excluding tool-controlled entries.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct Config {
+pub struct Config {
     checks: BTreeSet<(String, String)>,
     assignments: Vec<(String, String)>,
     constraints: Vec<(String, String)>,
@@ -15,35 +15,35 @@ pub(super) struct Config {
 
 /// A configuration the closed grammar does not admit.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct InvalidConfig(pub(super) String);
+pub struct InvalidConfig(pub String);
 
 /// One TLC counterexample state, retaining each admitted variable's value.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct TraceState {
-    pub(super) number: u64,
-    pub(super) variables: BTreeMap<String, Value>,
+pub struct TraceState {
+    pub number: u64,
+    pub variables: BTreeMap<String, Value>,
 }
 
 /// The closed TLC JSON trace after checking all variable names against the
 /// re-derived module's name map.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Trace {
-    pub(super) variables: Vec<String>,
-    pub(super) states: Vec<TraceState>,
+pub struct Trace {
+    pub variables: Vec<String>,
+    pub states: Vec<TraceState>,
     /// TLC's action labels, retained and checked against adjacent states.
-    pub(super) actions: Vec<String>,
+    pub actions: Vec<String>,
 }
 
 /// A malformed or non-exhaustive TLC trace. This is an observation that
 /// cannot settle a verdict, rather than evidence of a violation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct InvalidTrace(pub(super) String);
+pub struct InvalidTrace(pub String);
 
 /// Decode TLC's JSON error trace and bind its variables to the re-derived
 /// TLA module. The state values remain JSON until a type-directed native
 /// decoder interprets them.
 #[implements("FR-1022-AC-18")]
-pub(super) fn decode_trace(
+pub fn decode_trace(
     bytes: &[u8],
     target_text: &str,
     name_map: &[Value],
@@ -268,7 +268,7 @@ impl Config {
     /// Parse the closed line grammar and reject anything TLC could interpret
     /// as a caller-selected specification, tool directive, or continuation.
     #[implements("FR-1022-AC-16")]
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self, InvalidConfig> {
+    pub fn parse(bytes: &[u8]) -> Result<Self, InvalidConfig> {
         if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
             return Err(InvalidConfig(
                 "a byte order mark is not admitted".to_owned(),
@@ -362,7 +362,7 @@ impl Config {
 
     /// Require the export's check definition and rebuild a minimal config.
     #[implements("FR-1022-AC-17")]
-    pub(super) fn regenerate(
+    pub fn regenerate(
         &self,
         check: &str,
     ) -> Result<(String, Vec<(String, String)>), InvalidConfig> {

@@ -2,12 +2,12 @@
 //! FR-1022-AC-18: translate TLC states through the export name map, then
 //! require the checked-source replay oracle to reproduce the violation.
 
-use super::tlc;
 use crate::command::export::Assembled;
 use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_export::evidence::tlc;
 use fsl_replay::{
     CounterexampleKind, DeclaredDomain, EnvelopeSource, Lasso, ModelStep, ReplayTarget,
     TemporalCounterexample, TracePosition, WitnessEnvelope, WitnessPacket,

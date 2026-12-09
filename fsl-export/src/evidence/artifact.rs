@@ -14,7 +14,7 @@ use std::{
 
 /// A path or file that cannot be admitted as evidence input.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum AdmissionError {
+pub enum AdmissionError {
     /// The member is not a relative rooted path.
     #[error("{0}")]
     Invalid(String),
@@ -29,7 +29,7 @@ pub(super) enum AdmissionError {
 /// Resolve `path` from a held request directory without following links, then
 /// validate and copy from the same opened regular-file descriptor.
 #[implements("FR-1022-AC-21")]
-pub(super) fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
+pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
     let relative = Path::new(path);
     if relative.is_absolute() {
         return Err(AdmissionError::Invalid(

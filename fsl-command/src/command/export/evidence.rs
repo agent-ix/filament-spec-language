@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1022: admission, binding, and settlement of export evidence.
 
-mod artifact;
 mod binding;
 mod replay;
 mod result;
-mod tlc;
 
 use super::super::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
 use crate::command::export::Assembled;
+use fsl_export::evidence::{artifact, tlc};
 use ix_trace_rs::implements;
 use serde_json::Value;
 use sha2::Digest;
