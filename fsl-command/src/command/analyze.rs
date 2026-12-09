@@ -994,18 +994,9 @@ mod package_intake_tests {
             temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
-        assert!(
-            filament_checked::model::temporal::CheckedTemporalClause::of_package_form(
-                form.clone(),
-                &types,
-                1
-            )
-            .is_ok()
-        );
-        let refusal = filament_checked::model::temporal::CheckedTemporalClause::of_package_form(
-            form, &types, 0,
-        )
-        .expect_err("a real domain traversal exceeds its configured bound");
+        assert!(fsl_semantics::check::package_clause(form.clone(), &types, 1).is_ok());
+        let refusal = fsl_semantics::check::package_clause(form, &types, 0)
+            .expect_err("a real domain traversal exceeds its configured bound");
         let PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)) =
             &refusal
         else {

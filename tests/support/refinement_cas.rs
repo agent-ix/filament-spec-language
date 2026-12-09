@@ -20,6 +20,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_exact::{Integer, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
@@ -27,7 +28,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedRefinement, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
