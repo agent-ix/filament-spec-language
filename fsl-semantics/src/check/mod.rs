@@ -293,7 +293,7 @@ use check::{bind_parameters, reserved_slot_refusal, Typer};
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
 #[cfg(any(test, feature = "test-support"))]
-pub use check::{Signature, Signatures};
+pub(crate) use check::{Signature, Signatures};
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use check::{Signature, Signatures};
 use facts::Definedness;
@@ -328,7 +328,7 @@ pub use profile::{
 };
 // Named only by `fixtures::measure_resolved`'s return type.
 #[cfg(any(test, feature = "test-support"))]
-pub use family::DeclarationMetrics;
+pub(crate) use family::DeclarationMetrics;
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,

@@ -65,7 +65,7 @@ pub use contract::{CheckContext, FamilyContract};
 // `CheckContext` through `check::check_context`; no shipped caller outside
 // layer 3 names them.
 #[cfg(any(test, feature = "test-support"))]
-pub use contract::{DiagnosticSink, FamilyDiagnostic, ScopeStack, StageLimits};
+pub(crate) use contract::{DiagnosticSink, FamilyDiagnostic, ScopeStack, StageLimits};
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use contract::{DiagnosticSink, FamilyDiagnostic, ScopeStack, StageLimits};
 pub use outcome::CheckOutcome;

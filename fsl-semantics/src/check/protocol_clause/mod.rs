@@ -44,12 +44,13 @@ pub(super) use coverage::{content, profile_uses};
 pub(crate) use graph::{dominates, repeat_body};
 use types::PendingPredicateJoin;
 pub use types::{
-    BoundAttempt, CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
+    CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
     CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolExpressionBindings,
     CheckedProtocolNodeKeys, CheckedRecommendation, CheckedRole, CheckedVia, ControlStep, EdgeKind,
     Port, PortRef, ProtocolNodeId,
 };
+pub(crate) use types::BoundAttempt;
 
 use std::collections::{BTreeMap, BTreeSet};
 
