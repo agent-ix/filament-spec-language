@@ -488,10 +488,10 @@ impl<'a> Source<'a> {
                 .function_state(function.get())
                 .ok_or(ExpansionGap::UnreachableFunction(function))?;
             if slot
-                >= state.slots.max(
+                >= state.slots().max(
                     self.graph
-                        .callable(state.name)
-                        .map_or(0, |signature| signature.parameters.len()),
+                        .callable(state.name())
+                        .map_or(0, |signature| signature.parameters().len()),
                 )
             {
                 return Err(ExpansionGap::UnsupportedBodyForm {
@@ -517,7 +517,7 @@ impl<'a> Source<'a> {
             result: Vec::new(),
             node: std::marker::PhantomData,
         };
-        match filament_walk::walk(&mut walk, state.body) {
+        match filament_walk::walk(&mut walk, state.body()) {
             std::ops::ControlFlow::Continue(()) => Ok(walk.result),
             std::ops::ControlFlow::Break(stop) => Err(stop),
         }
@@ -562,23 +562,23 @@ impl<'a> Source<'a> {
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let signature = self
             .graph
-            .callable(state.name)
+            .callable(state.name())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
-        if signature.parameters.len() != arguments.len() {
+        if signature.parameters().len() != arguments.len() {
             return Err(ExpansionGap::UnreachableFunction(function).into());
         }
-        if !matches!(signature.result, ValueType::Boolean)
-            && interval::numeric_bounds(signature.result).is_none()
+        if !matches!(signature.result(), ValueType::Boolean)
+            && interval::numeric_bounds(signature.result()).is_none()
         {
             return Err(ExpansionGap::UnsupportedBodyForm {
                 function,
-                node: state.body.id().index(),
+                node: state.body().id().index(),
             }
             .into());
         }
         let arguments = arguments
             .into_iter()
-            .zip(signature.parameters)
+            .zip(signature.parameters())
             .enumerate()
             .map(|(slot, (argument, (_, ty)))| {
                 self.guard(
@@ -594,17 +594,17 @@ impl<'a> Source<'a> {
                 function,
                 arguments,
                 measured: signature
-                    .parameters
+                    .parameters()
                     .iter()
                     .map(|(_, ty)| matches!(ty, ValueType::Integer | ValueType::Int(_)))
                     .collect(),
-                result: signature.result,
+                result: signature.result(),
             });
         }
         let body = self.body(cursor, function, &arguments)?;
         Ok(Entered::Body(self.guard(
             body,
-            signature.result,
+            signature.result(),
             RangeRole::Result(function),
             cursor.location,
         )))
@@ -628,10 +628,10 @@ impl<'a> Source<'a> {
         }
         let location = self.location(
             cursor.location,
-            Step::Body(function, state.body.id().index()),
+            Step::Body(function, state.body().id().index()),
         );
         Ok(Cursor {
-            origin: Origin::Body(function, state.body),
+            origin: Origin::Body(function, state.body()),
             environment,
             location,
         })
