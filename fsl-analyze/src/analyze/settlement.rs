@@ -174,3 +174,95 @@ pub(crate) fn contract(
         ContractReport::Found(outcome) => settle_contract_outcome(index, backend, outcome),
     }
 }
+
+#[cfg(test)]
+mod zone_document_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-128-AC-20")]
+    fn replay_materialization_denial_keeps_the_analyzer_document() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
+            .expect_err("the request owner denies the first replay document visit");
+        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(original);
+        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
+            .expect("the replay denial serializes through the canonical analyzer writer");
+        assert_eq!(document["last_stage"], "S6c");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(
+            document["diagnostics"][0]["cause"],
+            "insufficient-next-charge"
+        );
+        assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
+        assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
+        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
+        assert_eq!(
+            document["diagnostics"][0]["details"]
+                .as_object()
+                .expect("owner diagnostics use the declared detail object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["consumed", "limit", "limit_kind"],
+        );
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+    }
+
+    #[test]
+    #[trace("FR-286-AC-43")]
+    fn zone_source_key_refusal_keeps_its_analyzer_document() {
+        use filament_semantic_value::semantic_node::IdentityRefusal;
+        use fsl_eval::simulation::model::ModelKeyError;
+        use fsl_foundation::diagnostic::Code;
+
+        let cases = [
+            (ModelKeyError::Denied, Code::ResourceExhausted),
+            (ModelKeyError::SizeOverflow, Code::ResourceExhausted),
+            (
+                ModelKeyError::Unsupported("retained-type"),
+                Code::UnknownRequiredFeature,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical),
+                Code::InvalidRuntimeInput,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {
+                    bound: 17,
+                    required: 29,
+                }),
+                Code::StageLimitExceeded,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { requested: 43 }),
+                Code::ResourceExhausted,
+            ),
+        ];
+        for (original, expected_code) in cases {
+            let allocation = matches!(
+                &original,
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { .. })
+            );
+            let error = crate::analyze::AnalyzeRefusal::ZoneSourceKey {
+                original,
+                code: expected_code,
+            };
+            let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
+                .expect("the source-key refusal serializes through the canonical analyzer writer");
+            assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
+            if allocation {
+                assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+                assert_eq!(
+                    document["diagnostics"][0]["details"],
+                    serde_json::json!({"requested": "43"})
+                );
+            }
+        }
+    }
+}

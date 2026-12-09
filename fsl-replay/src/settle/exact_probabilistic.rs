@@ -134,6 +134,7 @@ impl ExactProbBuildRecord {
     }
 
     /// The FR-331 result kind this stop settles.
+    #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
     pub fn value(&self) -> &TerminalValue {
         &self.value
     }
@@ -144,6 +145,7 @@ impl ExactProbBuildRecord {
     }
 
     /// Build this non-refuted EN-5 result's terminal record.
+    #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
     pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
         let record = match (self.value, self.diagnostic) {
             (TerminalValue::Incomplete(cause), None) => {
@@ -310,6 +312,7 @@ fn predicate_shared(
     })
 }
 
+#[implements("FR-203-AC-2", "FR-090-AC-27")]
 fn predicate(
     outcome: ClauseOutcome,
     incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
