@@ -17,8 +17,8 @@
 
 use crate::check::Edge;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use ix_trace_rs::implements;
 
 use super::ir::{CheckedBody, CheckedNode};
@@ -241,7 +241,7 @@ impl DebugWith for LoweredTypeInvariant {
     }
 }
 
-fsl_foundation::debug_with_struct!(CheckedTypeInvariant, "CheckedTypeInvariant" { clause: plain, owner: plain, applies_to: with, parameters: plain, body: plain, slots: plain, lowered: with });
+filament_semantic_value::debug_with_struct!(CheckedTypeInvariant, "CheckedTypeInvariant" { clause: plain, owner: plain, applies_to: with, parameters: plain, body: plain, slots: plain, lowered: with });
 
 impl CheckedTypeInvariant {
     /// Project evaluator values while retaining the FSL type and source

@@ -19,7 +19,7 @@
 
 use ix_trace_rs::implements;
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeList};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -2222,17 +2222,8 @@ impl WireGraph {
     ///
     /// # Errors
     ///
-    /// The JSON reader's message when the bytes hold no such graph, or the
+    /// [`WireGraphError`] when the bytes hold no such graph, or the
     /// [`WireGraph::new`] refusal.
-    pub fn of_package_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Self::read_package_bytes(bytes).map_err(|error| error.to_string())
-    }
-
-    /// [`WireGraph::of_package_bytes`] with its typed refusal.
-    ///
-    /// # Errors
-    ///
-    /// [`WireGraphError`].
     pub fn read_package_bytes(bytes: &[u8]) -> Result<Self, WireGraphError> {
         let envelope: PackageGraphEnvelope =
             serde_json::from_slice(bytes).map_err(WireGraphError::Document)?;
@@ -2287,7 +2278,7 @@ impl WireGraph {
     ///
     /// # Errors
     ///
-    /// As [`WireGraph::of_package_bytes`].
+    /// As [`WireGraph::read_package_bytes`].
     pub fn of_package_value(envelope: &serde_json::Value) -> Result<Self, WireGraphError> {
         let nodes = envelope["semantic_graph"]["nodes"]
             .as_array()
@@ -2309,7 +2300,7 @@ impl WireGraph {
     ///
     /// # Errors
     ///
-    /// As [`WireGraph::of_package_bytes`].
+    /// As [`WireGraph::read_package_bytes`].
     pub fn of_node_values(nodes: &[serde_json::Value]) -> Result<Self, WireGraphError> {
         let ids = nodes
             .iter()
@@ -2992,7 +2983,7 @@ mod tests {
         });
         let bytes = serde_json::to_vec(&envelope).expect("the package value encodes");
 
-        let from_bytes = WireGraph::of_package_bytes(&bytes).expect("the graph reads from bytes");
+        let from_bytes = WireGraph::read_package_bytes(&bytes).expect("the graph reads from bytes");
         let from_value =
             WireGraph::of_package_value(&envelope).expect("the graph reads from value");
         assert_eq!(from_bytes.keys(), keys);
@@ -3327,7 +3318,7 @@ mod tests {
             filament_specification::published_files("proposals/checked-package-v2/fixtures/")
                 .find(|(path, _)| path.ends_with("positive-dependency-library.json"))
                 .expect("the published library fixture");
-        WireGraph::of_package_bytes(bytes).expect("the library's graph")
+        WireGraph::read_package_bytes(bytes).expect("the library's graph")
     }
 
     const LIBRARY: &str = "test/predicates";

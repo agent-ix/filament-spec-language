@@ -720,7 +720,7 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             ..
         } => Some(json!({"setting":"s1.input_bytes", "bound":byte_bound, "actual":byte_length})),
         ProbabilitySourceError::Document(Document::Accounting(incomplete)) => Some(json!({
-            "setting":fsl_replay::AccountingLimits::setting_of(incomplete.limit_kind).name(),
+            "setting":fsl_replay::AccountingLimits::setting_name(incomplete.limit_kind),
             "bound":incomplete.limit, "consumed":incomplete.consumed, "next_charge":incomplete.next_charge.to_string(),
         })),
         ProbabilitySourceError::Document(Document::IntegerText {

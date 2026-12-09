@@ -300,7 +300,7 @@ fn arc_relation(
             target,
             classes,
         )
-        .map_err(ZoneCheckRefusal::Fault),
+        .map_err(|broken| ZoneCheckRefusal::Fault(broken.invariant())),
         Some(Taken::Stutter | Taken::Failing) | None => {
             if stutters.is_empty() {
                 Ok(candidate_stutter_relation(source, target, classes))
@@ -319,7 +319,7 @@ fn arc_relation(
                     target,
                     classes,
                 )
-                .map_err(ZoneCheckRefusal::Fault)
+                .map_err(|broken| ZoneCheckRefusal::Fault(broken.invariant()))
             }
         }
         Some(Taken::Abstract(_)) => Err(ZoneCheckRefusal::Fault(

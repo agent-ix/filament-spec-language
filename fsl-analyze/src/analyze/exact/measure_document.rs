@@ -283,7 +283,8 @@ pub fn measure_product_key(
                 budget: &budget,
                 max_bytes: identity.input_bytes,
             };
-            key.validate().map_err(ModelKeyError::Unsupported)?;
+            key.validate()
+                .map_err(|defect| ModelKeyError::Unsupported(defect.message()))?;
             encode(&key, identity, &budget).map(ProbabilityProductKey::from_canonical_bytes)
         })()
     };

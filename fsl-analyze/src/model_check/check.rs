@@ -4919,11 +4919,10 @@ where
         instances: &[Instance],
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
         self.capture_search_entry();
-        if self
+        if let Some(ceiling) = self
             .spill_memory_ceiling_bytes
-            .is_some_and(|ceiling| ceiling < 64)
+            .filter(|ceiling| *ceiling < 64)
         {
-            let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
             return Ok(ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: Some(ReachedLimit {
@@ -5166,11 +5165,7 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
-        let start = if self.item.keys_by_lanes() {
-            self.no_lanes()?
-        } else {
-            self.monitor.initial().map_err(Self::automaton)?
-        };
+        let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
         let initial = admit_initial(
@@ -5485,6 +5480,15 @@ where
             Ok(true)
         })?;
         Ok(())
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
+    fn exploration_start_state(&mut self) -> Step<StateId> {
+        if self.item.keys_by_lanes() {
+            self.no_lanes()
+        } else {
+            self.monitor.initial().map_err(Self::automaton)
+        }
     }
 
     /// FR-156: keep of `steps`, the canonical successors of node `at`, those
@@ -6028,15 +6032,14 @@ where
             }
         }
         if spill_exact_key {
-            if self.scratch.is_none() {
-                self.scratch =
-                    Some(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?);
-            }
+            let scratch = match &mut self.scratch {
+                Some(scratch) => scratch,
+                empty => empty
+                    .insert(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?),
+            };
             if self.state_keys.is_none() {
                 self.state_keys = Some(
-                    self.scratch
-                        .as_ref()
-                        .expect("scratch is created above")
+                    scratch
                         .create_state_key_store()
                         .map_err(ModelCheckRefusal::SpillStorage)?,
                 );

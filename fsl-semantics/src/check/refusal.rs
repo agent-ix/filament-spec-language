@@ -4079,7 +4079,7 @@ impl<T: Hollow> Drop for Edge<T> {
         self.hollow_payload(&mut pending);
         // Each cause comes off the stack with its own edges still full: hollow
         // them, then let the cause drop, its edges finding nothing to walk.
-        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+        filament_walk::drop_owned(pending, |mut cause, pending| {
             cause.hollow_edges(pending);
         });
     }
@@ -4223,7 +4223,7 @@ impl Drop for TemporalCause {
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.hollow(&mut pending);
-        fsl_foundation::walk::drop_owned(pending, |mut cause, pending| {
+        filament_walk::drop_owned(pending, |mut cause, pending| {
             cause.hollow_edges(pending);
         });
     }

@@ -25,8 +25,8 @@ use filament_exact::NodeKey;
 use filament_exact::Rational;
 use filament_semantic_value::bound::TemporalInterval;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 
 /// The accepted `ClauseBinding.execution_point` (FSpec FR-322-AC-131) as the
 /// IR's closed four-variant [`ExecutionPoint`], which the IR owns: this

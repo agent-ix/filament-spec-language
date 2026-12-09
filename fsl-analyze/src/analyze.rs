@@ -1690,8 +1690,8 @@ impl DocumentGraphs {
     pub fn of_bytes(
         bytes: &[u8],
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, GraphUnavailable> {
-        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
-            .map_err(GraphUnavailable::Unreadable)
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
+            .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
 
     /// The full canonical graph a result over `package` indexes, from strict

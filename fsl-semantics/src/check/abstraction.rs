@@ -19,7 +19,7 @@
 //! written.
 
 use super::PackageTable;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -246,7 +246,7 @@ pub struct CheckedFrameBinding {
     frame_nodes: Option<FrameNodes>,
 }
 
-fsl_foundation::debug_with_struct!(CheckedFrameBinding, "CheckedFrameBinding" { binding: plain, frame_nodes: with });
+filament_semantic_value::debug_with_struct!(CheckedFrameBinding, "CheckedFrameBinding" { binding: plain, frame_nodes: with });
 
 impl CheckedFrameBinding {
     /// The authored binding.
@@ -297,7 +297,7 @@ pub struct CheckedAbstractionRelation {
     sites: Vec<Location>,
 }
 
-fsl_foundation::debug_with_struct!(CheckedAbstractionRelation, "CheckedAbstractionRelation" { bindings: values, sites: plain });
+filament_semantic_value::debug_with_struct!(CheckedAbstractionRelation, "CheckedAbstractionRelation" { bindings: values, sites: plain });
 
 impl CheckedAbstractionRelation {
     /// This relation read from the declarations located at `sites`: the

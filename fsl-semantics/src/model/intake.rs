@@ -3058,17 +3058,16 @@ fn read_rational_value_type(
         }
     }
 
+    let mut found = Vec::new();
     for keyword in KEYWORDS {
-        if !seen.contains_key(keyword) {
+        let Some(entry) = seen.get(keyword) else {
             return Err(ctx.malformed_in("constraints", format!("{keyword}: missing")));
-        }
+        };
+        found.push((keyword, entry));
     }
 
     let mut bounds = [0_i64; 4];
-    for (index, keyword) in KEYWORDS.into_iter().enumerate() {
-        let (constraint, constraint_at) = seen
-            .get(keyword)
-            .expect("all required Rational constraints were checked above");
+    for (index, (keyword, (constraint, constraint_at))) in found.into_iter().enumerate() {
         let operands = constraint.get("operands");
         let value = operands
             .filter(|operands| {

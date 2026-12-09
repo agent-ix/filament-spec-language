@@ -233,7 +233,14 @@ fn compile_request(stem: &str) -> Value {
     let mut request = request(stem);
     request["format"] = json!("native-compile/1");
     let members = request["request"].as_object_mut().unwrap();
-    for member in ["items", "documents", "clause", "subject"] {
+    for member in [
+        "items",
+        "documents",
+        "clause",
+        "subject",
+        "invocation",
+        "source_observation",
+    ] {
         members.remove(member);
     }
     request
@@ -308,6 +315,18 @@ fn analysis(directory: &Path, stem: &str) -> Result<Vec<String>, String> {
     let (protocol, roles) = protocol_and_roles(stem);
     let mut request = compile_request(stem);
     request["format"] = json!("native-analyze/1");
+    // FR-620-AC-17/22: protocol function-target replay needs caller-selected
+    // invocation and source-observation identities.
+    request["request"]["invocation"] = json!({
+        "authority": "example",
+        "identity": "ix://example/parts-saga/deadlock-invocation",
+        "revision_namespace": "fixture",
+        "revision": "1"
+    });
+    request["request"]["source_observation"] = json!({
+        "authority": "example",
+        "identity": "ix://example/parts-saga/deadlock-observation"
+    });
     request["request"]["documents"] = json!([{"file": corpus().join("data/saga-start.json")}]);
     let binding = json!({"type":"model-binding","selection":"example/parts"});
     request["request"]["subject"] = json!({"protocol":{"protocol":protocol,

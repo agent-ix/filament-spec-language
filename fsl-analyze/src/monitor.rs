@@ -574,7 +574,7 @@ pub fn monitor_with_evaluator(
         MonitorTrace::Document(bytes) => {
             document = read_trace(bytes, limits.observation)
                 .map_err(|defect| {
-                    let (record, pointer) = *defect;
+                    let TraceDefect { record, pointer } = *defect;
                     let record = Box::new(record);
                     StageFailure::Refused(MonitorRefusal::TraceDocument { record, pointer })
                 })?
@@ -1147,22 +1147,30 @@ impl TraceDocument {
     }
 }
 
-type Defect = Box<(AdmissionRecord, String)>;
+/// A trace document's first defect: its catalog record and JSON pointer.
+#[derive(Debug, thiserror::Error)]
+#[error("trace document defect at `{pointer}`")]
+struct TraceDefect {
+    record: AdmissionRecord,
+    pointer: String,
+}
+
+type Defect = Box<TraceDefect>;
 
 fn defect(code: Code, cause: &'static str, field: Option<&str>, pointer: &str) -> Defect {
     let mut fields = BTreeMap::new();
     if let Some(field) = field {
         fields.insert("field", field.to_owned());
     }
-    Box::new((
-        AdmissionRecord {
+    Box::new(TraceDefect {
+        record: AdmissionRecord {
             catalog: CatalogCode::new(code.as_str(), cause),
             fields,
             path: Vec::new(),
             kernel: None,
         },
-        pointer.to_owned(),
-    ))
+        pointer: pointer.to_owned(),
+    })
 }
 
 /// A limit defect of the trace document: `stage_limit_exceeded` with the
@@ -1175,7 +1183,7 @@ fn limit_defect(limit: &LimitExceeded) -> Defect {
         "",
     );
     if let Some(fields) = limit.catalog_fields() {
-        found.0.fields.extend(fields);
+        found.record.fields.extend(fields);
     }
     found
 }
@@ -1383,7 +1391,10 @@ fn read_ref(item: NodeRef<'_>, pointer: &str) -> Result<DocumentRef, Defect> {
             None,
             &identity_pointer,
         );
-        found.0.fields.insert("label", blank.as_str().to_owned());
+        found
+            .record
+            .fields
+            .insert("label", blank.as_str().to_owned());
         return Err(found);
     }
     let reference = DocumentRef {

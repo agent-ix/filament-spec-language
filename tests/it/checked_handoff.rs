@@ -1377,7 +1377,7 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
         // The two JSON parses of package bytes: the corpus mutates them, and
         // the wire-id join reads the node ids; neither admits a package.
         let parses = text.matches("serde_json::from_slice").count()
-            + text.matches("of_package_bytes").count();
+            + text.matches("WireGraph::read_package_bytes(").count();
         let allowed =
             usize::from(file.ends_with("corpus.rs")) + usize::from(file.ends_with("selection.rs"));
         assert_eq!(

@@ -137,6 +137,8 @@ const CLASSES: Classes = Classes {
         "outcome/counterexample.rs",
         "outcome/hint.rs",
         "outcome.rs",
+        "outcome/schema.rs",
+        "outcome/unspelled.rs",
         "planner/admitted_declaration.rs",
         "planner/compose.rs",
         "planner/composition_graph.rs",

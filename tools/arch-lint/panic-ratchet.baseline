@@ -1,0 +1,51 @@
+# Production AST site-count ceilings for QSL-4454, captured from origin/main
+# c1df4767a1. Counts are conservative syntax-site counts, not Clippy diagnostic
+# counts; existing sites consume their per-crate budgets. No location exceptions.
+
+["fsl-semantics"]
+unwrap_used = 1
+expect_used = 102
+panic_macro = 4
+unreachable_macro = 33
+indexing_slicing = 896
+arithmetic_side_effects = 466
+
+["fsl-eval"]
+unwrap_used = 0
+expect_used = 137
+panic_macro = 7
+unreachable_macro = 30
+indexing_slicing = 641
+arithmetic_side_effects = 907
+
+["fsl-replay"]
+unwrap_used = 1
+expect_used = 284
+panic_macro = 4
+unreachable_macro = 133
+indexing_slicing = 2441
+arithmetic_side_effects = 1380
+
+["fsl-analyze"]
+unwrap_used = 2
+expect_used = 160
+panic_macro = 1
+unreachable_macro = 16
+indexing_slicing = 2862
+arithmetic_side_effects = 1257
+
+["fsl-package"]
+unwrap_used = 3
+expect_used = 60
+panic_macro = 2
+unreachable_macro = 46
+indexing_slicing = 433
+arithmetic_side_effects = 220
+
+["fsl-command"]
+unwrap_used = 0
+expect_used = 39
+panic_macro = 0
+unreachable_macro = 8
+indexing_slicing = 401
+arithmetic_side_effects = 184

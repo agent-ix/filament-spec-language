@@ -56,7 +56,8 @@ fn room<T, M: Meter>(
     Ok(())
 }
 
-/// Return all strongly connected components in Tarjan completion order.
+/// Return all strongly connected components in Tarjan completion order, with
+/// each component's members in Tarjan stack-pop order.
 pub(crate) fn components<M: Meter>(
     successors: &[Vec<usize>],
     meter: &mut M,
@@ -167,7 +168,6 @@ pub(crate) fn components<M: Meter>(
                 meter
                     .charge(ChargeKind::WorkOutput, component.len() as u128, Some(node))
                     .map_err(Error::Meter)?;
-                component.sort_unstable();
                 room(meter, &mut components, 1, Some(node))?;
                 components.push(component);
             }

@@ -723,7 +723,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
             .expect("the named source clause in its own checked dependency")
             .identity();
         let emission = emit_checked(&dependency.package).expect("the genuine dependency emits");
-        let graph = WireGraph::of_package_bytes(emission.package().bytes())
+        let graph = WireGraph::read_package_bytes(emission.package().bytes())
             .expect("the dependency's document graph");
         let position = graph
             .keys()
@@ -1395,7 +1395,7 @@ fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling()
         .next()
         .expect("a real dependency node")
         .key();
-    let expected = WireGraph::of_package_bytes(linked.package().bytes())
+    let expected = WireGraph::read_package_bytes(linked.package().bytes())
         .expect("the linked graph")
         .wire_id(&key)
         .expect("the node belongs to the dependency");
@@ -1609,7 +1609,7 @@ fn dependency_positions_read_from_the_bytes_match_the_emitters_own_nodes() {
         let emitted = WireGraph::new(typed.iter().map(|node| &node.node_id))
             .expect("the emitter's document graph");
         let emission = emit_checked(package).expect("the dependency emits");
-        let read = WireGraph::of_package_bytes(emission.package().bytes())
+        let read = WireGraph::read_package_bytes(emission.package().bytes())
             .expect("the dependency's bytes hold a graph");
         assert_eq!(read.keys().len(), typed.len());
         for (position, (read, emitted)) in read.keys().iter().zip(emitted.keys()).enumerate() {

@@ -1400,6 +1400,18 @@ pub(super) fn twins() -> Built {
         }
         rows.sort_by_key(|row| row["occurrence"].as_u64());
     }
+    // The use-location roots repeat the owning claim occurrence. Keep those
+    // associations aligned with the renamed temporal names and restore their
+    // canonical occurrence order, preserving each claim's visit order.
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .unwrap();
+    for row in uses.iter_mut() {
+        if row["root"]["declaration"] == node {
+            row["root"]["occurrence"] = renumber(&row["root"]["occurrence"]);
+        }
+    }
+    uses.sort_by_key(|row| row["root"]["occurrence"].as_u64());
     let bytes = crate::support::slotted_package_bytes(&wire);
     Built {
         emission: built.emission.clone().with_package_bytes(bytes),

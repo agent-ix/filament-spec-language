@@ -36,6 +36,8 @@ filament-observation = { workspace = true }
 filament-checked = { workspace = true }
 # ADR-011 §6.1 layer SV: the shared no_std semantic-value leaf.
 filament-semantic-value = { workspace = true }
+# ADR-011 §6.1 layer W: iterative drop of deep owned values.
+filament-walk = { workspace = true }
 # ADR-011 §6.1 layer E: the evaluation interface and result vocabulary (FR-401).
 filament-eval = { workspace = true }
 unicode-normalization = "0.1.25"
