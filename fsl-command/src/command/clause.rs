@@ -22,7 +22,7 @@ fn observation(intake: &mut Intake<'_>, key: &str, file: &str) -> Result<Supplie
     let remaining = intake.remaining;
     let bytes = intake.file(file, remaining)?;
     let mut observation = SuppliedObservation::from_document(key, bytes)
-        .map_err(|error| invalid(error.member, error.reason))?;
+        .map_err(|error| invalid(error.at, error.reason))?;
     observation.path = Some(file.to_owned());
     Ok(observation)
 }
@@ -140,7 +140,7 @@ pub(super) fn read_observation_inputs(
     let observation_limits = match observation_override {
         Some(limits) => limits,
         None => fsl_replay::spine::ObservationLimitsWire::resolve(requested_limits)
-            .map_err(|error| invalid(error.member, error.reason))?,
+            .map_err(|error| invalid(error.at, error.reason))?,
     };
     let mut by_file = BTreeMap::<String, SuppliedObservation>::new();
     let mut observations = BTreeMap::new();
@@ -188,8 +188,7 @@ fn read_with_source(
         .ledger_path()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            fsl_replay::spine::read_ledger(&bytes)
-                .map_err(|error| invalid(error.member, error.reason))
+            fsl_replay::spine::read_ledger(&bytes).map_err(|error| invalid(error.at, error.reason))
         })
         .transpose()?;
     // The selection is decoded first, so a correction member off a
@@ -198,7 +197,7 @@ fn read_with_source(
     let mut selection = clause
         .selection
         .into_parts()
-        .map_err(|error| invalid(error.member, error.reason))?;
+        .map_err(|error| invalid(error.at, error.reason))?;
     // FR-526, FR-975: the evidence ledger file a prior run wrote, read once
     // here.
     let evidence_ledger = clause
@@ -235,5 +234,5 @@ fn read_with_source(
         request.limits.supplied.unwrap_or_default(),
         filament_exact::Cancel::new(),
     )
-    .map_err(|error| invalid(error.member, error.reason))
+    .map_err(|error| invalid(error.at, error.reason))
 }

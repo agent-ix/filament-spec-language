@@ -3,6 +3,7 @@
 
 use fsl_command::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
+use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::{OutcomeDocumentRead, OutcomeReadError, RecordingResultCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -136,7 +137,7 @@ fn read_failure(error: OutcomeReadError) -> Failure {
             pointer,
             locus,
         } => (cause, format!("{locus}{pointer}")),
-        OutcomeReadError::Schema { pointer, .. }
+        OutcomeReadError::Schema(LocatedReason { at: pointer, .. })
         | OutcomeReadError::Member { path: pointer, .. } => {
             (RecordingResultCause::InvalidValue, pointer)
         }

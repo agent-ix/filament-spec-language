@@ -89,7 +89,7 @@ pub enum NativeRunResultError {
     Correction(#[from] super::clause::CorrectionRefusal),
     /// The report's progress ledger has no document form.
     #[error("cannot write the progress ledger: {0}")]
-    Ledger(#[from] super::clause::LedgerReadError),
+    Ledger(crate::shared_wire::LocatedReason),
     /// An item refusal names a code the catalog does not define.
     #[error("unknown catalog code `{0}`")]
     UnknownCatalogCode(String),
@@ -3884,7 +3884,7 @@ fn write_document(
     let ledger = report
         .ledger
         .as_ref()
-        .map(super::clause::write_ledger)
+        .map(|ledger| super::clause::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the

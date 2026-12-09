@@ -88,7 +88,7 @@ pub use native_fences::{
 pub use relationships::package_selection as relationship_package_selection;
 pub use relationships::{
     invalid_snapshot_relationship_identity, snapshot_relationship_member,
-    unknown_snapshot_relationship, ReadError as RelationshipReadError, RelationshipSelection,
+    unknown_snapshot_relationship, RelationshipSelection,
 };
 mod subject;
 #[cfg(feature = "test-support")]
@@ -279,7 +279,7 @@ pub use clause::{
     CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError,
     FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
     FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs, LedgerBinding,
-    LedgerReadError, NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
+    NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
     PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
     PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
     PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
@@ -348,11 +348,10 @@ pub use request::{
     canonical_function_arguments, read_canonical_clause_run_request, read_clause_run_request,
     read_clause_selection, read_cover, read_lower_boundary, read_progress_assertion,
     read_sample_text, read_trace_binding, AnchorWire, BindingWire, ClauseArgumentWire,
-    ClauseRequestParts, ClauseRequestReadError, ClauseRunSelectionWire, ClauseSelectionParts,
-    ClauseSelectionPartsKind, ClauseSelectionWire, CoverWire, FrameSelectionWire,
-    FunctionSelectionWire, LowerBoundaryWire, ObjectReferenceWire, ObservationLimitsWire,
-    OrderKeyWire, ProgressWire, RelationWire, SuppliedObservation, TemporalTraceParts,
-    TimestampedParts,
+    ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
+    ClauseSelectionWire, CoverWire, FrameSelectionWire, FunctionSelectionWire, LowerBoundaryWire,
+    ObjectReferenceWire, ObservationLimitsWire, OrderKeyWire, ProgressWire, RelationWire,
+    SuppliedObservation, TemporalTraceParts, TimestampedParts,
 };
 // FR-116: FR-115's frame run, shared with the frame replay (`crate::execute`).
 pub(crate) use clause::{check_clause_admitted, check_frame, ClauseCheck, CompiledRun, FrameCheck};

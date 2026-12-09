@@ -4443,7 +4443,7 @@ fn read_backend_provider_envelope_in_context<'a>(
                     );
                 }
             }
-            crate::shared_wire::validate_diagnostic_context(context, |index| {
+            validate_provider_diagnostic_context(context, |index| {
                 source
                     .items
                     .iter()
@@ -4491,6 +4491,64 @@ fn read_backend_provider_envelope_in_context<'a>(
             backend: backend.clone(),
         })
         .collect())
+}
+
+fn validate_provider_diagnostic_context<'a>(
+    context: &crate::DiagnosticReadContext<'_>,
+    mut record: impl FnMut(
+        crate::RequestIndex,
+    ) -> Option<(Option<&'a crate::RecordedDiagnosticStream>, bool)>,
+) -> Result<(), crate::DiagnosticReadError> {
+    let mut previous: Option<(u64, u64)> = None;
+    for (position, item) in context.items.iter().enumerate() {
+        if context.items[..position]
+            .iter()
+            .any(|prior| prior.request_index == item.request_index)
+        {
+            return Err(crate::DiagnosticReadError::ItemContext(item.request_index));
+        }
+        let (stream, legacy_pairs) = record(item.request_index)
+            .ok_or(crate::DiagnosticReadError::ItemContext(item.request_index))?;
+        let required = item.applicable && !item.disposition_settled;
+        if required && context.grant.is_none() {
+            return Err(crate::DiagnosticReadError::GrantRequired);
+        }
+        match (stream, required, context.grant) {
+            (None, true, _) => {
+                return Err(crate::DiagnosticReadError::MissingStream(
+                    item.request_index,
+                ));
+            }
+            (Some(_), false, _) | (Some(_), _, None) => {
+                return Err(crate::DiagnosticReadError::InapplicableStream(
+                    item.request_index,
+                ));
+            }
+            (Some(stream), true, Some(grant)) => {
+                if legacy_pairs {
+                    return Err(crate::DiagnosticReadError::DuplicatedPairs(
+                        item.request_index,
+                    ));
+                }
+                if !stream.usage_within(grant) {
+                    return Err(crate::DiagnosticReadError::UsageExceeded(
+                        item.request_index,
+                    ));
+                }
+                let usage = stream.usage();
+                if previous.is_some_and(|previous| {
+                    usage.work_units < previous.0 || usage.retained_bytes < previous.1
+                }) {
+                    return Err(crate::DiagnosticReadError::UsageDecreased(
+                        item.request_index,
+                    ));
+                }
+                previous = Some((usage.work_units, usage.retained_bytes));
+            }
+            (None, false, _) => {}
+        }
+    }
+    Ok(())
 }
 
 impl ProofResultEnvelope<'_> {

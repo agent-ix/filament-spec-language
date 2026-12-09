@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
 
-use crate::shared_wire::{StateLocus, TransitionIdentity, WireDefectKind};
+use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity, WireDefectKind};
 use filament_canonical::{Node, NodeRef};
 use filament_exact::{CollectionKind, Identifier, Integer, Rational, ScalarLimits};
 use fsl_eval::temporal::{LateCutoff, StampInterval};
@@ -60,7 +60,7 @@ impl SuppliedObservation {
     /// declared format, identity labels and role. `key`
     /// names the observation in a refusal's member path.
     #[ix_trace_rs::string_edge]
-    pub fn from_document(key: &str, bytes: Vec<u8>) -> Result<Self, ClauseRequestReadError> {
+    pub fn from_document(key: &str, bytes: Vec<u8>) -> Result<Self, LocatedReason> {
         let parsed = filament_canonical::read(&bytes, u64::MAX)
             .map_err(|error| invalid(key, error.to_string()))?;
         // Reuse the canonical reader's stack-backed tree. Observation values
@@ -673,7 +673,7 @@ impl ClauseRunSelectionWire {
 
     /// The closed selection this member set names.
     #[ix_trace_rs::string_edge]
-    pub fn into_parts(&self) -> Result<ClauseSelectionPartsKind, ClauseRequestReadError> {
+    pub fn into_parts(&self) -> Result<ClauseSelectionPartsKind, LocatedReason> {
         let count = usize::from(self.clause.is_some())
             + usize::from(self.frame.is_some())
             + usize::from(self.function.is_some());
@@ -758,7 +758,7 @@ pub struct ObservationLimitsWire {
 impl ObservationLimitsWire {
     /// The default observation limits with each stated override applied.
     #[ix_trace_rs::string_edge]
-    pub fn resolve(overrides: Option<&Self>) -> Result<ObservationLimits, ClauseRequestReadError> {
+    pub fn resolve(overrides: Option<&Self>) -> Result<ObservationLimits, LocatedReason> {
         let mut limits = ObservationLimits::default();
         if let Some(overrides) = overrides {
             if let Some(value) = overrides.document_bytes {
@@ -933,7 +933,7 @@ pub struct TimedParts {
 }
 
 /// A sample's canonical JSON object text.
-fn canonical_sample(raw: &RawValue, member: &str) -> Result<String, ClauseRequestReadError> {
+fn canonical_sample(raw: &RawValue, member: &str) -> Result<String, LocatedReason> {
     let document = filament_canonical::read(raw.get().as_bytes(), u64::MAX)
         .map_err(|error| invalid(member, error.to_string()))?;
     if !matches!(document.root().node(), Node::Object(_)) {
@@ -946,7 +946,7 @@ fn canonical_sample(raw: &RawValue, member: &str) -> Result<String, ClauseReques
 }
 
 /// The canonical JSON text of the typed value `raw`.
-fn canonical_text(raw: &RawValue, member: &str) -> Result<String, ClauseRequestReadError> {
+fn canonical_text(raw: &RawValue, member: &str) -> Result<String, LocatedReason> {
     let document = filament_canonical::read(raw.get().as_bytes(), u64::MAX)
         .map_err(|error| invalid(member, error.to_string()))?;
     let bytes =
@@ -961,7 +961,7 @@ fn canonical_text(raw: &RawValue, member: &str) -> Result<String, ClauseRequestR
 fn model_step(
     step: &ModelStepWire,
     member: &str,
-) -> Result<Option<crate::ModelStep>, ClauseRequestReadError> {
+) -> Result<Option<crate::ModelStep>, LocatedReason> {
     let post_member = format!("{member}.post_state");
     let post_state: serde_json::Value =
         serde_json::from_str(&canonical_text(&step.post_state, &post_member)?)
@@ -1011,7 +1011,7 @@ fn model_step(
 
 /// FR-641 `model`: the initial state, universes, and the prefix and loop
 /// steps of a model-arm behaviour.
-fn model_parts(model: &ModelWire) -> Result<ModelParts, ClauseRequestReadError> {
+fn model_parts(model: &ModelWire) -> Result<ModelParts, LocatedReason> {
     let steps = |wire: &[ModelStepWire], member: &str| {
         wire.iter()
             .enumerate()
@@ -1055,10 +1055,7 @@ fn model_parts(model: &ModelWire) -> Result<ModelParts, ClauseRequestReadError> 
     })
 }
 
-fn position_part(
-    position: &PositionWire,
-    member: &str,
-) -> Result<TemporalPosition, ClauseRequestReadError> {
+fn position_part(position: &PositionWire, member: &str) -> Result<TemporalPosition, LocatedReason> {
     Ok(match position {
         PositionWire::Key(key) => TemporalPosition::Key(key.clone()),
         PositionWire::Sample(sample) => TemporalPosition::Sample(canonical_sample(sample, member)?),
@@ -1068,7 +1065,7 @@ fn position_part(
 fn position_parts(
     positions: &[PositionWire],
     member: &str,
-) -> Result<Vec<TemporalPosition>, ClauseRequestReadError> {
+) -> Result<Vec<TemporalPosition>, LocatedReason> {
     positions
         .iter()
         .enumerate()
@@ -1079,7 +1076,7 @@ fn position_parts(
 impl TemporalSelectionWire {
     /// FR-641 "Behavior": the closed `temporal` selection this member set
     /// names.
-    fn selection_parts(&self) -> Result<ClauseSelectionPartsKind, ClauseRequestReadError> {
+    fn selection_parts(&self) -> Result<ClauseSelectionPartsKind, LocatedReason> {
         let trace = &self.trace;
         let members = usize::from(trace.finite.is_some())
             + usize::from(trace.lasso.is_some())
@@ -1138,7 +1135,7 @@ impl TemporalSelectionWire {
                         observation.order_key.clone(),
                     ))
                 })
-                .collect::<Result<Vec<_>, ClauseRequestReadError>>()?;
+                .collect::<Result<Vec<_>, LocatedReason>>()?;
             TemporalTraceParts::Timestamped(TimestampedParts {
                 observations,
                 progress: timestamped.progress.clone(),
@@ -1196,7 +1193,7 @@ impl TemporalSelectionWire {
                             point.stamp.clone(),
                         ))
                     })
-                    .collect::<Result<Vec<_>, ClauseRequestReadError>>()
+                    .collect::<Result<Vec<_>, LocatedReason>>()
             };
             TemporalTraceParts::Timed(TimedParts {
                 prefix: points(&timed.prefix, "trace.timed.prefix")?,
@@ -1293,25 +1290,12 @@ pub struct ClauseRequestParts {
     pub ledger: Option<ProgressLedger>,
 }
 
-/// A closed clause request member that cannot be reconstructed.
-#[derive(Debug, thiserror::Error)]
-#[error("{member}: {reason}")]
-pub struct ClauseRequestReadError {
-    /// The member or selected observation key at fault.
-    pub member: String,
-    /// The typed reason for refusal.
-    pub reason: String,
+fn invalid(member: impl Into<String>, reason: impl Into<String>) -> LocatedReason {
+    LocatedReason::new(member, reason)
 }
 
-fn invalid(member: impl Into<String>, reason: impl Into<String>) -> ClauseRequestReadError {
-    ClauseRequestReadError {
-        member: member.into(),
-        reason: reason.into(),
-    }
-}
-
-fn exact_rational(text: &str, member: &str) -> Result<Rational, ClauseRequestReadError> {
-    let integer = |part: &str| -> Result<Integer, ClauseRequestReadError> {
+fn exact_rational(text: &str, member: &str) -> Result<Rational, LocatedReason> {
+    let integer = |part: &str| -> Result<Integer, LocatedReason> {
         let value = part
             .parse::<Integer>()
             .map_err(|_| invalid(member, "expected a canonical rational"))?;
@@ -1340,14 +1324,14 @@ fn exact_rational(text: &str, member: &str) -> Result<Rational, ClauseRequestRea
 fn named<'a>(
     observations: &'a BTreeMap<String, SuppliedObservation>,
     key: &str,
-) -> Result<&'a SuppliedObservation, ClauseRequestReadError> {
+) -> Result<&'a SuppliedObservation, LocatedReason> {
     observations
         .get(key)
         .ok_or_else(|| invalid(format!("observations.{key}"), "unbound observation key"))
 }
 
 #[ix_trace_rs::string_edge]
-fn snapshot_value(value: NodeRef<'_>) -> Result<SnapshotValue, ClauseRequestReadError> {
+fn snapshot_value(value: NodeRef<'_>) -> Result<SnapshotValue, LocatedReason> {
     // SnapshotValue itself is arena-backed. Build it bottom-up on a heap
     // worklist so a supplied present/sequence tree has no native stack cap.
     enum Work<'a> {
@@ -1505,7 +1489,7 @@ fn selection(
     selected: ClauseSelectionPartsKind,
     observations: &BTreeMap<String, SuppliedObservation>,
     ledger: Option<ProgressLedger>,
-) -> Result<ClauseRunSelection, ClauseRequestReadError> {
+) -> Result<ClauseRunSelection, LocatedReason> {
     match selected {
         ClauseSelectionPartsKind::Clause(clause) => {
             let document = named(observations, &clause.observation)?;
@@ -1538,7 +1522,7 @@ fn selection(
                                     .map_err(|error| invalid("parameters", error.to_string()))?;
                             Ok((name, snapshot_value(document.root())?))
                         })
-                        .collect::<Result<BTreeMap<_, _>, ClauseRequestReadError>>()?;
+                        .collect::<Result<BTreeMap<_, _>, LocatedReason>>()?;
                     ClauseSelectionInput::PreCall {
                         snapshot: document.reference.clone(),
                         self_object: clause.self_object,
@@ -1679,7 +1663,7 @@ fn selection(
                     };
                     Ok(ClauseArgument { parameter, value })
                 })
-                .collect::<Result<Vec<_>, ClauseRequestReadError>>()?;
+                .collect::<Result<Vec<_>, LocatedReason>>()?;
             Ok(ClauseRunSelection::Function {
                 name,
                 arguments,
@@ -1688,7 +1672,7 @@ fn selection(
             })
         }
         ClauseSelectionPartsKind::Temporal { name, trace, over } => {
-            let document = |key: &str| -> Result<DocumentRef, ClauseRequestReadError> {
+            let document = |key: &str| -> Result<DocumentRef, LocatedReason> {
                 let observation = named(observations, key)?;
                 if observation.format != "filament.state.snapshot/v1"
                     || observation.role.as_deref() != Some("current")
@@ -1746,7 +1730,7 @@ fn selection(
                                     )?,
                                 })
                             })
-                            .collect::<Result<Vec<_>, ClauseRequestReadError>>()
+                            .collect::<Result<Vec<_>, LocatedReason>>()
                     };
                     TraceInput::Timed {
                         prefix: timed_positions(&parts.prefix, "trace.timed.prefix")?,
@@ -1778,7 +1762,7 @@ fn selection(
                                 }),
                             })
                         })
-                        .collect::<Result<Vec<_>, ClauseRequestReadError>>()?;
+                        .collect::<Result<Vec<_>, LocatedReason>>()?;
                     TraceInput::Timestamped {
                         observations,
                         progress: progress_assertion(&parts.progress)?,
@@ -1832,18 +1816,18 @@ fn selection(
 ///
 /// # Errors
 ///
-/// [`ClauseRequestReadError`] for a selection that names an unbound
+/// [`LocatedReason`] for a selection that names an unbound
 /// observation or does not fit its role.
 pub fn read_clause_selection(
     selected: ClauseSelectionPartsKind,
     observations: &BTreeMap<String, SuppliedObservation>,
     ledger: Option<ProgressLedger>,
-) -> Result<ClauseRunSelection, ClauseRequestReadError> {
+) -> Result<ClauseRunSelection, LocatedReason> {
     selection(selected, observations, ledger)
 }
 
 /// FR-641 `G` as the progress assertion the spine reads.
-fn progress_assertion(wire: &ProgressWire) -> Result<ProgressAssertion, ClauseRequestReadError> {
+fn progress_assertion(wire: &ProgressWire) -> Result<ProgressAssertion, LocatedReason> {
     let watermark = match wire.watermark {
         WatermarkWire::Inclusive(tick) => tick,
         // FR-501 reads a half-open watermark as the inclusive `end - 1`.
@@ -1895,7 +1879,7 @@ pub fn read_canonical_clause_run_request(
     parts: ClauseRequestParts,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     cancel: filament_exact::Cancel,
-) -> Result<ClauseRunRequest, ClauseRequestReadError> {
+) -> Result<ClauseRunRequest, LocatedReason> {
     let canonical = match &parts.selection {
         ClauseSelectionPartsKind::Function {
             name,
@@ -1935,7 +1919,7 @@ pub fn read_canonical_clause_run_request(
 #[ix_trace_rs::string_edge]
 pub fn read_clause_run_request(
     parts: ClauseRequestParts,
-) -> Result<ClauseRunRequest, ClauseRequestReadError> {
+) -> Result<ClauseRunRequest, LocatedReason> {
     let selection = selection(parts.selection, &parts.observations, parts.ledger)?;
     let mut snapshots = BTreeMap::new();
     let mut invocations = BTreeMap::new();
@@ -1970,9 +1954,7 @@ pub fn read_clause_run_request(
 /// # Errors
 ///
 /// A half-open watermark of 0, which covers no tick.
-pub fn read_progress_assertion(
-    wire: &ProgressWire,
-) -> Result<ProgressAssertion, ClauseRequestReadError> {
+pub fn read_progress_assertion(wire: &ProgressWire) -> Result<ProgressAssertion, LocatedReason> {
     progress_assertion(wire)
 }
 
@@ -2000,7 +1982,7 @@ pub fn read_cover(wire: CoverWire) -> TimestampedCover {
 /// # Errors
 ///
 /// A sample that is not one JSON object.
-pub fn read_sample_text(raw: &RawValue, member: &str) -> Result<String, ClauseRequestReadError> {
+pub fn read_sample_text(raw: &RawValue, member: &str) -> Result<String, LocatedReason> {
     canonical_sample(raw, member)
 }
 
@@ -2035,7 +2017,7 @@ mod tests {
         };
         let refused = super::model_step(&step("closure-stutter"), "trace.steps[0]")
             .expect_err("a closure stutter is not an observed model step");
-        assert_eq!(refused.member, "trace.steps[0].transition.type");
+        assert_eq!(refused.at, "trace.steps[0].transition.type");
         assert!(matches!(
             super::model_step(&step("terminal-stutter"), "trace.steps[0]"),
             Ok(None)
@@ -2106,7 +2088,7 @@ mod tests {
             serde_json::json!([1]),
         ] {
             let refused = read(other).expect_err("not a string");
-            assert_eq!(refused.member, "trace.steps[0].transition.operation");
+            assert_eq!(refused.at, "trace.steps[0].transition.operation");
         }
     }
 
@@ -2157,7 +2139,7 @@ mod tests {
             .expect("the closed step shape");
             let refused = super::model_step(&step, "trace.steps[0]").expect_err("defective");
             assert_eq!(
-                refused.member,
+                refused.at,
                 format!("trace.steps[0].transition.{member}"),
                 "{transition}"
             );
@@ -2266,7 +2248,7 @@ mod tests {
                 r#"{{"temporal":{{"name":"E","trace":{{"model":{{"initial":"s0","universes":[],"prefix":[],"loop":[],{bound}}}}},"over":{{"reference":{{"population":"P","key":"c1"}}}}}}}}"#
             )
         };
-        let bound = |text: String| -> Result<u64, super::ClauseRequestReadError> {
+        let bound = |text: String| -> Result<u64, super::LocatedReason> {
             let wire: ClauseRunSelectionWire = serde_json::from_str(&text).unwrap();
             match wire.into_parts()? {
                 ClauseSelectionPartsKind::Temporal {
@@ -2286,7 +2268,7 @@ mod tests {
         for refused in ["0", "9007199254740992", "\"7\"", "1.5", "-1", "true"] {
             let error = bound(model(&format!(r#""max_candidates":{refused}"#)))
                 .expect_err("the bound is refused");
-            assert_eq!(error.member, "trace.model.max_candidates", "{refused}");
+            assert_eq!(error.at, "trace.model.max_candidates", "{refused}");
         }
     }
 
@@ -2474,7 +2456,7 @@ mod tests {
 #[ix_trace_rs::string_edge]
 pub fn canonical_function_arguments(
     arguments: &[(String, Box<RawValue>)],
-) -> Result<Vec<super::WireArgument>, ClauseRequestReadError> {
+) -> Result<Vec<super::WireArgument>, LocatedReason> {
     arguments
         .iter()
         .enumerate()
