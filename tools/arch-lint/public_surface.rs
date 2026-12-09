@@ -193,6 +193,7 @@ struct Reference {
 }
 
 type Unused = BTreeMap<ApiKey, &'static str>;
+type ItemIndex = BTreeMap<(String, String), Vec<ApiKey>>;
 
 #[implements("FR-060-AC-11")]
 fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
@@ -204,6 +205,7 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
             collect_api_items(&workspace_root, package, root, &mut items)?;
         }
     }
+    let item_index = index_items(&items);
 
     let mut production_uses = BTreeSet::new();
     let mut test_uses = BTreeSet::new();
@@ -236,7 +238,7 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
                 .into_iter()
                 .filter(|reference| reference.package != consumer.name)
             {
-                mark_reference(&items, &reference, &mut production_uses);
+                mark_reference(&item_index, &reference, &mut production_uses);
             }
         }
         for source in source_files(&workspace_root, &consumer.root.join("tests"), true)? {
@@ -245,7 +247,7 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
                 .into_iter()
                 .filter(|reference| reference.package != consumer.name)
             {
-                mark_reference(&items, &reference, &mut test_uses);
+                mark_reference(&item_index, &reference, &mut test_uses);
             }
         }
     }
@@ -1241,38 +1243,37 @@ fn pattern_name(pattern: &syn::Pat) -> Option<String> {
     }
 }
 
-fn mark_reference(
-    items: &BTreeMap<ApiKey, ApiItem>,
-    reference: &Reference,
-    used: &mut BTreeSet<ApiKey>,
-) {
-    for item in items
-        .values()
-        .filter(|item| item.key.package == reference.package)
-    {
-        if reference.glob
-            && reference.path.len() <= item.path.len()
-            && item.path.starts_with(&reference.path)
-        {
-            used.insert(item.key.clone());
-            continue;
+fn index_items(items: &BTreeMap<ApiKey, ApiItem>) -> ItemIndex {
+    let mut index = ItemIndex::new();
+    for item in items.values() {
+        index
+            .entry((item.key.package.clone(), item.key.path.clone()))
+            .or_default()
+            .push(item.key.clone());
+    }
+    index
+}
+
+fn mark_reference(index: &ItemIndex, reference: &Reference, used: &mut BTreeSet<ApiKey>) {
+    if reference.glob {
+        let prefix = reference.path.join("::");
+        for ((package, path), keys) in index {
+            if package == &reference.package
+                && (prefix.is_empty()
+                    || path == &prefix
+                    || path
+                        .strip_prefix(&prefix)
+                        .is_some_and(|suffix| suffix.starts_with("::")))
+            {
+                used.extend(keys.iter().cloned());
+            }
         }
-        if item.path == reference.path {
-            used.insert(item.key.clone());
-        } else if item.key.kind == "module"
-            && item.path.len() < reference.path.len()
-            && reference.path.starts_with(&item.path)
-        {
-            used.insert(item.key.clone());
-        } else if item.owner.is_none()
-            && item.path.len() < reference.path.len()
-            && reference.path.starts_with(&item.path)
-            && matches!(
-                item.key.kind.as_str(),
-                "struct" | "enum" | "union" | "trait" | "type" | "module"
-            )
-        {
-            used.insert(item.key.clone());
+        return;
+    }
+    for length in 1..=reference.path.len() {
+        let path = reference.path[..length].join("::");
+        if let Some(keys) = index.get(&(reference.package.clone(), path)) {
+            used.extend(keys.iter().cloned());
         }
     }
 }
