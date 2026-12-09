@@ -127,7 +127,7 @@ pub(crate) fn refinement_emitting<'g>(
 }
 
 /// A source probabilistic claim with the facts the checker keeps beside it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct ClaimRef<'a> {
     claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     facts: &'a fsl_semantics::source::ClaimFacts,
