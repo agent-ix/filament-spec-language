@@ -41,7 +41,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         let filament_checked::NodeKind::Literal(source) = body.root().kind() else {
             panic!("actual source literal")
         };
-        let native_node = body.root().evaluator_node();
+        let native_node = body.root();
         let filament_checked::NodeKind::Literal(native) = native_node.kind() else {
             panic!("actual native literal")
         };

@@ -224,8 +224,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             Some(allocation) => machine.with_ordinary_allocation(allocation),
             None => machine,
         };
-        let (evaluation, trail) =
-            machine.run_traced(clause.body().evaluator_node(), clause.slots(), bindings)?;
+        let (evaluation, trail) = machine.run_traced(clause.body(), clause.slots(), bindings)?;
         env.trail = Some(trail);
         env.location = evaluation.location;
         env.losses = evaluation.losses;

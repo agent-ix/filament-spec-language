@@ -8115,8 +8115,7 @@ mod clock_reference_tests {
         let mut nodes = vec![graph
             .state_clause("Stored")
             .expect("checked invariant")
-            .body()
-            .evaluator_node()];
+            .body()];
         let (node, place) = loop {
             let node = nodes
                 .pop()

@@ -139,8 +139,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         .graph()
         .state_clause(clause)
         .expect("checked clause")
-        .body()
-        .evaluator_node()];
+        .body()];
     let mut stops = Vec::new();
     while let Some(node) = pending.pop() {
         if matches!(node.kind(), NodeKind::Query { .. }) {

@@ -12,9 +12,9 @@
 use super::{Occurrence, Provenance, Short, Walk};
 use filament_checked::node::NodeKind;
 use filament_checked::node::Visit;
+use filament_checked::CheckedNode;
 use filament_exact::Value;
 use fsl_semantics::source::Written;
-use filament_checked::CheckedNode;
 use std::cell::{Cell, RefCell};
 
 thread_local! {

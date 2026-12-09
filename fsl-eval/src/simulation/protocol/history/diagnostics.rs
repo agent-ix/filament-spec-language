@@ -1159,7 +1159,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        body.try_for_each_evaluator_node_with_work(
+        body.try_for_each_node_with_work(
             &mut |units| {
                 let units = usize::try_from(units).map_err(|_| point_overflow())?;
                 super::driver::work(owner, units).map_err(super::native::Stop::Projection)

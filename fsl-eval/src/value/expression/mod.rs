@@ -145,6 +145,7 @@ pub use value_invariants::{
 // this crate (FR-087-AC-9 as amended): callers name it at
 // `fsl_package::CheckedPackage` and bring `CheckedPackageEvaluation` into
 // scope to call it.
+use filament_checked::CheckedNode;
 use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome,
 };
@@ -152,7 +153,6 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_package::CheckedPackage;
 use fsl_semantics::source::CheckedModelRelation;
 use fsl_semantics::CheckedExpression;
-use filament_checked::CheckedNode;
 
 fn protocol_reference_failure(
     authority: &fsl_package::AdmittedProtocolObservation<'_>,
@@ -252,7 +252,7 @@ pub fn evaluate_closed_with_frame(
     formed_units: &fsl_semantics::FormedUnits,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
-    let evaluator_node = node.evaluator_node();
+    let evaluator_node = node;
     let evaluator_formed_units = formed_units.evaluator_view();
     let objects = ObjectEnvironment::default();
     Machine::new(
@@ -296,11 +296,7 @@ pub(super) fn evaluate_reward_in_graph(
         meter,
         graph.evaluator_dispatch_tables(),
     )
-    .run(
-        reward.expression().evaluator_node(),
-        reward.slots(),
-        arguments,
-    )
+    .run(reward.expression(), reward.slots(), arguments)
 }
 
 /// The S6a reward evaluator supplied to every S3 check by the spine.
@@ -572,7 +568,7 @@ pub fn evaluate_model_relation(
         observations: Some(&observations),
     })
     .run(
-        relation.typed_body().root().evaluator_node(),
+        relation.typed_body().root(),
         relation.body_parameters().len(),
         arguments,
     )
@@ -813,8 +809,7 @@ fn evaluate_checked_state_predicate(
         None => machine,
     };
     machine.run(
-        body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?
-            .evaluator_node(),
+        body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
         slots,
         arguments,
     )
@@ -1119,12 +1114,7 @@ fn evaluate_state_clause_frame_diagnostic_using<
         Some(copies) => machine.with_diagnostic_copies(copies),
         None => machine,
     };
-    let result = machine.run_protocol_frame_diagnostic(
-        body.evaluator_node(),
-        frame,
-        unavailable,
-        binder_slots,
-    );
+    let result = machine.run_protocol_frame_diagnostic(body, frame, unavailable, binder_slots);
     if !caller_capture {
         meter.disable_charge_accounting();
     }
@@ -1309,12 +1299,7 @@ fn evaluate_operation_contract_frame_diagnostic_using<
         Some(copies) => machine.with_diagnostic_copies(copies),
         None => machine,
     };
-    let result = machine.run_protocol_frame_diagnostic(
-        body.evaluator_node(),
-        frame,
-        unavailable,
-        binder_slots,
-    );
+    let result = machine.run_protocol_frame_diagnostic(body, frame, unavailable, binder_slots);
     if !caller_capture {
         meter.disable_charge_accounting();
     }
@@ -1364,8 +1349,7 @@ pub(crate) fn evaluate_activation_guard_with_reference_bindings(
     machine.run(
         guard
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?
-            .evaluator_node(),
+            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
         guard.slots(),
         vec![Value::Reference(bound.clone()), Value::Reference(bound)],
     )
@@ -1427,11 +1411,7 @@ pub(crate) fn evaluate_holds_at_claim(
         meter,
         package.graph().evaluator_dispatch_tables(),
     )
-    .run(
-        condition.evaluator_node(),
-        slots,
-        holds_bindings(clause, over, captures),
-    )
+    .run(condition, slots, holds_bindings(clause, over, captures))
     .map_err(CallFailure::Fault)
 }
 
@@ -1473,11 +1453,7 @@ pub(crate) fn evaluate_model_holds_at_claim(
         }
     }
     machine
-        .run(
-            condition.evaluator_node(),
-            slots,
-            holds_bindings(clause, over, captures),
-        )
+        .run(condition, slots, holds_bindings(clause, over, captures))
         .map_err(CallFailure::Fault)
 }
 
@@ -1511,7 +1487,7 @@ pub fn evaluate_holds_traced_at_claim(
     )
     .with_trail(trail)
     .run_traced(
-        condition.evaluator_node(),
+        condition,
         slots,
         holds_bindings(clause, Value::Reference(over.clone()), captures),
     )
@@ -1547,7 +1523,7 @@ pub(crate) fn evaluate_guard_at_claim(
         meter,
         package.graph().evaluator_dispatch_tables(),
     )
-    .run(guard.evaluator_node(), slots, vec![over.clone(), over])
+    .run(guard, slots, vec![over.clone(), over])
     .map_err(CallFailure::Fault)
 }
 
@@ -1589,7 +1565,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
         }
     }
     machine
-        .run(guard.evaluator_node(), slots, vec![over.clone(), over])
+        .run(guard, slots, vec![over.clone(), over])
         .map_err(CallFailure::Fault)
 }
 
@@ -1807,8 +1783,7 @@ pub(crate) fn evaluate_capture_with_reference_bindings(
     machine.run(
         capture
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-capture-has-checked-body"))?
-            .evaluator_node(),
+            .ok_or_else(|| InternalFault::new("FR-940", "source-capture-has-checked-body"))?,
         capture.slots(),
         bindings,
     )
@@ -1859,8 +1834,7 @@ pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
     machine.with_absent_parameters(vec![0, 1], binding).run(
         guard
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?
-            .evaluator_node(),
+            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
         guard.slots(),
         vec![Value::Reference(key.clone()), Value::Reference(key)],
     )
@@ -1915,8 +1889,7 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
     machine.with_absent_parameter(0, binding).run(
         predicate
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?
-            .evaluator_node(),
+            .ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
         predicate.slots(),
         vec![Value::Reference(key)],
     )
@@ -1948,7 +1921,7 @@ pub fn evaluate_protocol_slot(
         meter,
         package.graph().evaluator_dispatch_tables(),
     )
-    .run_frame(body.root().evaluator_node(), frame)
+    .run_frame(body.root(), frame)
 }
 
 /// Evaluate the checked protocol frame before any result adapter drops its
@@ -1990,12 +1963,7 @@ pub(crate) fn evaluate_protocol_slot_native_frame(
     )
     .with_session_limits(session)
     .with_reference_origins(reference_origins)
-    .run_protocol_frame_preserving::<true>(
-        body.root().evaluator_node(),
-        frame,
-        unavailable,
-        binder_slots,
-    );
+    .run_protocol_frame_preserving::<true>(body.root(), frame, unavailable, binder_slots);
     if !caller_capture {
         meter.disable_charge_accounting();
     }
@@ -2201,12 +2169,9 @@ fn evaluate_protocol_slot_diagnostic_using(
             None => Ok(machine),
         };
         let result = match seeded {
-            Ok(machine) => machine.run_protocol_frame_diagnostic(
-                body.root().evaluator_node(),
-                frame,
-                unavailable,
-                binder_slots,
-            ),
+            Ok(machine) => {
+                machine.run_protocol_frame_diagnostic(body.root(), frame, unavailable, binder_slots)
+            }
             Err(cause) => {
                 // Seeding is preparation before the native body starts. Its
                 // original stop has no detected VM point; no later lookup,
@@ -2270,7 +2235,7 @@ pub fn evaluate_plan_node(
         package.graph().evaluator_dispatch_tables(),
     )
     .for_plan_objective()
-    .run_frame(node.evaluator_node(), frame)
+    .run_frame(node, frame)
 }
 
 /// Evaluate the declared function `function` of `package` on `arguments`,
@@ -3936,7 +3901,7 @@ pub fn evaluate_source_operation_clause(
         graph.evaluator_dispatch_tables(),
     )
     .with_formed_units(&evaluator_formed_units)
-    .run(function.body.evaluator_node(), function.slots, arguments)
+    .run(function.body, function.slots, arguments)
     .map_err(CallFailure::Fault)
 }
 
@@ -4526,12 +4491,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 let body = selected.checked_body();
                 frame.resize(body.frame_slots(frame.len()), None);
                 machine!()
-                    .run_protocol_frame(
-                        body.root().evaluator_node(),
-                        frame,
-                        unavailable,
-                        binder_slots,
-                    )
+                    .run_protocol_frame(body.root(), frame, unavailable, binder_slots)
                     .map_err(CallFailure::Fault)
             }
             Some(fsl_package::ReaderSlot::Projected(projection)) => {
@@ -4588,11 +4548,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             meter,
             self.graph().evaluator_dispatch_tables(),
         )
-        .run(
-            condition.evaluator_node(),
-            slots,
-            holds_bindings(clause, over, captures),
-        )
+        .run(condition, slots, holds_bindings(clause, over, captures))
         .map_err(CallFailure::Fault)
     }
 
@@ -4632,11 +4588,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             }
         }
         machine
-            .run(
-                condition.evaluator_node(),
-                slots,
-                holds_bindings(clause, over, captures),
-            )
+            .run(condition, slots, holds_bindings(clause, over, captures))
             .map_err(CallFailure::Fault)
     }
 
@@ -4666,7 +4618,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         )
         .with_trail(trail)
         .run_traced(
-            condition.evaluator_node(),
+            condition,
             slots,
             holds_bindings(clause, Value::Reference(over.clone()), captures),
         )
@@ -4701,7 +4653,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             meter,
             self.graph().evaluator_dispatch_tables(),
         )
-        .run(guard.evaluator_node(), slots, vec![over.clone(), over])
+        .run(guard, slots, vec![over.clone(), over])
         .map_err(CallFailure::Fault)
     }
 
@@ -4742,7 +4694,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             }
         }
         machine
-            .run(guard.evaluator_node(), slots, vec![over.clone(), over])
+            .run(guard, slots, vec![over.clone(), over])
             .map_err(CallFailure::Fault)
     }
 
@@ -5013,7 +4965,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             .reads()
             .map(|(location, observation)| (location.clone(), observation))
             .collect();
-        let evaluator_lets: Vec<_> = lets.iter().map(|node| node.evaluator_node()).collect();
+        let evaluator_lets = lets;
         Machine::with_pre(
             graph.evaluator_scope(),
             graph,
@@ -5029,7 +4981,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             declaration.slots(),
             setup.bindings,
             &evaluator_lets,
-            quantifier.evaluator_node(),
+            quantifier,
             claim,
         )
         .map_err(CallFailure::Fault)
@@ -5094,7 +5046,7 @@ pub(crate) fn source_post_targets(
         .collect();
     let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
     frame.resize(setup.declaration.slots().max(frame.len()), None);
-    let evaluator_body = setup.declaration.body().body().evaluator_view();
+    let evaluator_body = setup.declaration.body().body();
     post_targets::targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),

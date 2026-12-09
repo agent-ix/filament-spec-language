@@ -12,6 +12,7 @@
 
 use filament_checked::model::timed::ClockId;
 use filament_checked::node::{Connective, NodeKind, Visit};
+use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -20,7 +21,6 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::source::Written;
 use fsl_semantics::CheckedGraph;
-use filament_checked::CheckedNode;
 use std::marker::PhantomData;
 
 use super::evaluate::Machine;
@@ -187,7 +187,7 @@ impl Walk<'_, '_, '_> {
             graph.evaluator_dispatch_tables(),
         )
         .with_reference_origins(self.setup.reference_origins.clone())
-        .run_frame_preserving::<PRESERVE>(node.evaluator_node(), self.frame.clone())
+        .run_frame_preserving::<PRESERVE>(node, self.frame.clone())
         .map_err(|_| Short::Fault("collection-write-evaluation-fault"))?;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok((value, origins)),

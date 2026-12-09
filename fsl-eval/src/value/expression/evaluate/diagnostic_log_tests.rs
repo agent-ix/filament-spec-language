@@ -105,7 +105,7 @@ protocol Frames using p over (c: M::Cell) on origin {
                 );
                 let result = machine
                     .run_protocol_frame_diagnostic(
-                        body.root().evaluator_node(),
+                        body.root(),
                         vec![None],
                         std::collections::BTreeMap::new(),
                         frame_binders,
@@ -232,7 +232,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
         package.graph().evaluator_dispatch_tables(),
     )
     .run_protocol_frame_diagnostic(
-        body.root().evaluator_node(),
+        body.root(),
         vec![None; body.frame_slots(1)],
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
@@ -306,7 +306,7 @@ fn a_disabled_private_loss_log_does_not_call_the_native_loss_copy() {
     else {
         panic!("the authentic decimal conversion retains one original loss");
     };
-    let node = body.root().evaluator_node();
+    let node = body.root();
     let copied = std::cell::Cell::new(0);
     let mut meter = Meter::new(limits);
     let mut machine = Machine::with_pre(

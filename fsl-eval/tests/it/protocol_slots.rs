@@ -219,16 +219,15 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         .dispatch_tables
         .into_iter()
         .map(|table| {
-            let mut candidate = table
+            let original = table
                 .linked_for(&gadget)
-                .expect("Gadget has a linked operation candidate")
-                .clone();
-            candidate.body += offset;
-            candidate.precondition = candidate.precondition.map(|index| index + offset);
-            for index in &mut candidate.precondition_clauses {
-                *index += offset;
-            }
-            DispatchTable::new(vec![(gadget.clone(), candidate)], table.candidate_count())
+                .expect("Gadget has a linked operation candidate");
+            let candidate = filament_checked::construct::dispatch_candidate(
+                original.body() + offset,
+                original.precondition().map(|index| index + offset),
+                original.precondition_clauses().iter().map(|index| index + offset).collect(),
+            );
+            filament_checked::construct::dispatch_table(vec![(gadget.clone(), candidate)], table.candidate_count())
         })
         .collect();
 
@@ -358,9 +357,9 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
                 facts,
                 "dispatch-entry|table={table_index}|entry={entry_index}|receiver={}|body={}|precondition={}|precondition-clauses={}",
                 fr400_ac8_effective_id(receiver),
-                candidate.body,
-                candidate.precondition.map_or_else(|| "none".to_owned(), |index| index.to_string()),
-                candidate.precondition_clauses.iter().map(usize::to_string).collect::<Vec<_>>().join(","),
+                candidate.body(),
+                candidate.precondition().map_or_else(|| "none".to_owned(), |index| index.to_string()),
+                candidate.precondition_clauses().iter().map(usize::to_string).collect::<Vec<_>>().join(","),
             )
             .expect("writing to a string succeeds");
         }

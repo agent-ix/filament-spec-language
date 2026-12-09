@@ -9,14 +9,14 @@
 //! outcome, charge or fault, never message text.
 
 use super::*;
+use filament_checked::node::NodeId as SourceNodeId;
 use filament_checked::node::{CaseArm, CheckedLiteral};
+use filament_checked::CheckedBody;
 use filament_exact::{CollectionType, IntegerInterval, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::union_fixture as fixture;
 use fsl_semantics::check::{scope_with, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
-use filament_checked::node::NodeId as SourceNodeId;
-use filament_checked::CheckedBody;
 use ix_trace_rs::trace;
 
 /// The model object type `T` that `Holder` references; the kernel
@@ -195,7 +195,7 @@ fn run(
 ) -> (Result<Evaluation, InternalFault>, Meter) {
     let objects = ObjectEnvironment::default();
     let mut meter = Meter::new(limits);
-    let evaluator_body = body.evaluator_view();
+    let evaluator_body = &body;
     let result = Machine::new(
         &world.scope,
         &world.graph,

@@ -124,7 +124,7 @@ mod tests {
                 ValueType::Boolean,
             ),
         ]);
-        let evaluator_body = body.evaluator_view();
+        let evaluator_body = &body;
         let run = |limits: Option<ConsequentObservationLimits>| {
             let objects = ObjectEnvironment::default();
             let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
@@ -238,7 +238,7 @@ mod tests {
             checked.root().at(*left).location().clone(),
             fsl_semantics::model::clause_observation::Observation::Pre,
         )]);
-        let evaluator_checked = checked.evaluator_view();
+        let evaluator_checked = &checked;
         let reference = |universe| {
             ObjectReference::new(
                 crate::test_ids::universe_id([universe]),
@@ -565,7 +565,7 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Population(population_id)];
-        let evaluator_expression = expression.evaluator_view();
+        let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
             graph.evaluator_scope(),
             graph,
@@ -644,7 +644,7 @@ mod tests {
                 filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
             )),
         ];
-        let evaluator_expression = expression.evaluator_view();
+        let evaluator_expression = &expression;
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let present = Machine::with_pre(
             graph.evaluator_scope(),
@@ -724,7 +724,7 @@ mod tests {
                 filament_exact::ObjectId::new("root".to_owned()).expect("non-empty key"),
             )),
         ];
-        let evaluator_undefined_expression = undefined_expression.evaluator_view();
+        let evaluator_undefined_expression = &undefined_expression;
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let undefined = Machine::with_pre(
             graph.evaluator_scope(),
@@ -848,7 +848,7 @@ mod tests {
             a,
             filament_exact::ObjectId::new("a1".to_owned()).expect("non-empty key"),
         ))];
-        let evaluator_expression = expression.evaluator_view();
+        let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
             graph.evaluator_scope(),
             &graph,
@@ -985,7 +985,7 @@ mod tests {
         );
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let arguments = vec![Value::Reference(reference)];
-        let evaluator_expression = expression.evaluator_view();
+        let evaluator_expression = &expression;
         let evaluation = Machine::with_pre(
             graph.evaluator_scope(),
             &graph,
@@ -1235,7 +1235,7 @@ mod tests {
         > = std::collections::BTreeMap::new();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let outside = Value::Integer(Integer::from(-1_i64));
-        let evaluator_expression = expression.evaluator_view();
+        let evaluator_expression = &expression;
         let fault = Machine::with_pre(
             graph.evaluator_scope(),
             graph,
@@ -1308,7 +1308,7 @@ mod tests {
                     CheckingLimits::default(),
                 )
                 .unwrap();
-            let evaluator_checked = checked.evaluator_view();
+            let evaluator_checked = &checked;
             let objects = ObjectEnvironment::default();
             let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
             let trail = Trail::new(
@@ -1419,7 +1419,7 @@ mod tests {
                     ValueType::Boolean,
                 ),
             ]);
-            let evaluator_body = body.evaluator_view();
+            let evaluator_body = &body;
             assert_eq!(
                 body.root().at(CheckedBody::id_at(0)).location(),
                 body.root().location()

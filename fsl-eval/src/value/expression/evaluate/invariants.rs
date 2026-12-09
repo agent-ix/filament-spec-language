@@ -3,10 +3,10 @@
 
 use super::*;
 use filament_checked::node::{CheckedLiteral, RecordSlot};
+use filament_checked::CheckedBody;
 use filament_exact::{IntegerInterval, ValueArc};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use filament_checked::CheckedBody;
 use ix_trace_rs::trace;
 
 #[path = "../../../../../tests/support/admitted_charge.rs"]
@@ -92,9 +92,7 @@ fn evaluator_body(
     kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
     result: ValueType,
 ) -> filament_checked::CheckedBody {
-    SourceCheckedBody::fixture(operands, kind, result)
-        .evaluator_view()
-        .clone()
+    SourceCheckedBody::fixture(operands, kind, result).clone()
 }
 
 fn body(
@@ -289,19 +287,19 @@ fn finish_tasks(machine: &mut CheckedMachine<'_, '_>) -> Result<(), Halt> {
 }
 
 fn checked_dispatch_package() -> fsl_package::CheckedPackage {
-    checked_dispatch_package_with_candidate(filament_checked::model::dispatch::DispatchCandidate {
-        body: 0,
-        precondition: Some(1),
-        precondition_clauses: vec![1],
-    })
+    checked_dispatch_package_with_candidate(filament_checked::construct::dispatch_candidate(
+        0,
+        Some(1),
+        vec![1],
+    ))
 }
 
 fn checked_dispatch_package_with_candidate(
     candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> fsl_package::CheckedPackage {
+    use filament_checked::model::dispatch::DispatchTable as SourceDispatchTable;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::{DispatchOperation, PackageDeclarations};
-    use filament_checked::model::dispatch::DispatchTable as SourceDispatchTable;
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let owner = reference().object_type().clone();
     let (types, model) = admitted_owner_fixture(vec![]);
@@ -347,7 +345,7 @@ fn checked_dispatch_package_with_candidate(
             selected_operation: "step".to_owned(),
             table: 0,
         }];
-        declarations.dispatch_tables = vec![SourceDispatchTable::new(
+        declarations.dispatch_tables = vec![filament_checked::construct::dispatch_table(
             vec![(owner.clone(), candidate)],
             1,
         )];
@@ -372,9 +370,9 @@ fn evaluator_dispatch_table_with_candidate(
         vec![(
             receiver,
             filament_checked::construct::dispatch_candidate(
-                candidate.body,
-                candidate.precondition,
-                candidate.precondition_clauses,
+                candidate.body(),
+                candidate.precondition(),
+                candidate.precondition_clauses().to_vec(),
             ),
         )],
         1,
@@ -461,11 +459,9 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
     ] {
         let package = checked_dispatch_package();
         let graph = package.graph();
-        let dispatch_tables = evaluator_dispatch_table_with_candidate(DispatchCandidate {
-            body: selected,
-            precondition,
-            precondition_clauses: vec![],
-        });
+        let dispatch_tables = evaluator_dispatch_table_with_candidate(
+            filament_checked::construct::dispatch_candidate(selected, precondition, vec![]),
+        );
         probe_package_with_dispatch_tables!(
             "evaluation-callable-unresolved",
             m,
@@ -532,11 +528,13 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         ValueType::Boolean,
     );
     for guarded in [true, false] {
-        let package = checked_dispatch_package_with_candidate(DispatchCandidate {
-            body: 0,
-            precondition: guarded.then_some(1),
-            precondition_clauses: guarded.then_some(1).into_iter().collect(),
-        });
+        let package = checked_dispatch_package_with_candidate(
+            filament_checked::construct::dispatch_candidate(
+                0,
+                guarded.then_some(1),
+                guarded.then_some(1).into_iter().collect(),
+            ),
+        );
         let graph = package.graph();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(
@@ -941,7 +939,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             graph.evaluator_dispatch_tables(),
         );
         claim_level(&mut machine);
-        let mut i = iteration(node.evaluator_node());
+        let mut i = iteration(node);
         i.state.next = 1;
         let provenance = Provenance::member(
             ObservationIdentity {
@@ -2080,7 +2078,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         .unwrap_or_else(|_| panic!("typed branch fixture"));
     machine.push_value(Value::Boolean(false), false);
     machine
-        .step(Task::Branch(branch.root().evaluator_node()))
+        .step(Task::Branch(branch.root()))
         .unwrap_or_else(|_| panic!("checked branch"));
     finish_tasks(&mut machine).unwrap_or_else(|_| panic!("branch result"));
     assert!(matches!(
@@ -2935,11 +2933,13 @@ fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
         ValueType::Boolean,
     );
     for guarded in [true, false] {
-        let package = checked_dispatch_package_with_candidate(DispatchCandidate {
-            body: 0,
-            precondition: guarded.then_some(1),
-            precondition_clauses: guarded.then_some(1).into_iter().collect(),
-        });
+        let package = checked_dispatch_package_with_candidate(
+            filament_checked::construct::dispatch_candidate(
+                0,
+                guarded.then_some(1),
+                guarded.then_some(1).into_iter().collect(),
+            ),
+        );
         let graph = package.graph();
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(
