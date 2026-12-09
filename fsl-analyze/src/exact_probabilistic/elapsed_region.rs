@@ -65,7 +65,7 @@ pub(crate) struct Analysis {
 pub(crate) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     region: bool,
@@ -639,7 +639,7 @@ impl SourceGraph {
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
     pub(crate) fn build_admitted(
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
         limits: &ExactProbLimits,
         work: &WorkScope,
         storage: &mut u64,
@@ -889,7 +889,7 @@ impl SourceGraph {
     fn source<'r, 'a, 'c>(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
-        claim: &'c CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'c>,
         workload: Option<&'r filament_checked::model::task::Workload>,
         base_scale: u64,
         subdivisions: u64,

@@ -66,7 +66,7 @@ pub(crate) enum TimedRoute {
 pub(crate) fn timed_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
@@ -80,7 +80,7 @@ pub(crate) fn timed_route(
 pub(crate) fn fairness_free_route(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
@@ -100,7 +100,7 @@ pub(crate) fn fairness_free_route(
 pub(crate) fn timed_route_with_limits(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
@@ -111,7 +111,7 @@ pub(crate) fn timed_route_with_limits(
 fn route_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     fairness_free: bool,
@@ -151,7 +151,7 @@ fn route_of(
 pub(crate) fn region_product(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProductStop> {
@@ -163,7 +163,7 @@ pub(crate) fn region_product(
 pub(crate) fn region_product_with_limits(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
@@ -191,7 +191,7 @@ pub(crate) fn region_product_with_limits(
 pub(crate) fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
     let Some(delays) = delay_class(system, claim) else {
@@ -242,7 +242,7 @@ pub(crate) fn conditions(
 /// that no delay is the scheduler's (FR-204 "Admission").
 pub(crate) fn every_delay_given(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
@@ -250,7 +250,7 @@ pub(crate) fn every_delay_given(
 /// Whether no operation of the subject has a delay line (every delay is free).
 pub(crate) fn every_delay_free(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Free))
 }
@@ -261,7 +261,7 @@ pub(crate) fn every_delay_free(
 #[implements("FR-877-AC-20", "FR-877-AC-21")]
 pub(super) fn delay_class(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Option<DelayClass> {
     delay_class_in(system, claim, None).expect("the unbudgeted classifier has no admission refusal")
 }
@@ -271,7 +271,7 @@ pub(super) fn delay_class(
 #[implements("FR-204-AC-45")]
 pub(super) fn delay_class_with_admission(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     delay_class_in(system, claim, Some(admission))
@@ -280,7 +280,7 @@ pub(super) fn delay_class_with_admission(
 #[implements("FR-204-AC-45")]
 fn delay_class_in(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
@@ -392,7 +392,7 @@ fn delay_class_in(
 
 /// The form of `claim` and whether its value is the maximum of a reach,
 /// until or deadline event (the minimum of the matching `always`).
-fn claim_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
+fn claim_form(claim: fsl_replay::ClaimRef<'_>) -> (ClaimForm, bool) {
     let at_most = |bound: &Bound| matches!(bound, Bound::AtMost(_));
     match &claim.form() {
         ProbForm::Reach { bound, target } => {
@@ -615,7 +615,7 @@ fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
 }
 
 /// `A` of an elapsed measure, whose first position the measure starts at.
-fn elapsed_from(claim: &CheckedProbabilisticClaim) -> Option<&CheckedPredicate> {
+fn elapsed_from(claim: fsl_replay::ClaimRef<'_>) -> Option<&CheckedPredicate> {
     match &claim.form() {
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { from, .. },
@@ -640,7 +640,7 @@ fn elapsed_from(claim: &CheckedProbabilisticClaim) -> Option<&CheckedPredicate> 
 fn holds_at_every_initial(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     from: &CheckedPredicate,
     cancel: &Cancel,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {

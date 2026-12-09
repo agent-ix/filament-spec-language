@@ -30,7 +30,7 @@ use super::proof_document::{charged_members, proof_base, rational, subject, Cx};
 /// the cyclic chain for an `eventually`, the acyclic profile for an expected
 /// reward. A cyclic reward may retry the cyclic chain profile.
 #[implements("FR-1042-AC-11", "FR-1042-AC-25")]
-pub(super) fn chain_of(claim: &CheckedProbabilisticClaim) -> Option<bool> {
+pub(super) fn chain_of(claim: fsl_replay::ClaimRef<'_>) -> Option<bool> {
     match claim.form() {
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
@@ -59,7 +59,7 @@ test_support_public!(pub(super),
     )]
 fn partial_lower_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,

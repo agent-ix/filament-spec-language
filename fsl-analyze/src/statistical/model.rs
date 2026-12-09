@@ -86,7 +86,7 @@ pub struct StatisticalRequest<'a> {
     /// FR-125's model subject.
     pub subject: ModelSubject<'a>,
     /// FR-186's checked claim: under a workload, with confidence parameters.
-    pub claim: &'a CheckedProbabilisticClaim,
+    pub claim: fsl_replay::ClaimRef<'a>,
     /// The method.
     pub method: StatisticalMethod,
     /// The seed.
@@ -117,7 +117,7 @@ pub struct StatisticalRequest<'a> {
 #[implements("FR-875-AC-1", "FR-875-AC-5")]
 fn read_on_each(
     simulation: ModelSimulationRequest<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> OnEachRead {
     if let Err(error) = crate::analyze::claim_identity(claim) {
@@ -521,7 +521,7 @@ fn check_statistical_inner(
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     _package: &'s CheckedPackage,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -594,7 +594,7 @@ fn open<'s, 'a, 'c>(
 #[allow(clippy::too_many_arguments)] // each argument is a distinct shared input; a struct would add churn
 fn open_worker<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -765,7 +765,7 @@ type Binding = (Option<ModelInstance>, Option<ObjectReference>);
 #[implements("FR-125-AC-9")]
 fn bindings(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Vec<Binding>, StatisticalRefusal> {
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
@@ -1115,7 +1115,7 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
 
 /// `claim` as the statistics decide it, and what each sample reads.
 fn reduce(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(StatisticalClaim, Reading<'_>), StatisticalRefusal> {
     let confidence = claim
         .confidence()
@@ -1304,7 +1304,7 @@ fn model_worker_ceiling() -> usize {
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
     scope: filament_exact::WorkScope,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: DefinitionRef,
     timed_sampling: TimedSampling,
@@ -2467,7 +2467,7 @@ pub struct ModelWitnessReader<'s, 'a, 'c> {
 pub fn witness_reader<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     sampler: &DefinitionRef,
     cancel: &'s Cancel,
 ) -> Result<ModelWitnessReader<'s, 'a, 'c>, StatisticalRefusal> {
@@ -2487,7 +2487,7 @@ pub fn witness_reader<'s, 'a, 'c>(
 pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     package: &'s CheckedPackage,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
     cancel: &'s Cancel,

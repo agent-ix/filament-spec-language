@@ -52,7 +52,7 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-45")]
 fn admit_expected_reward_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -74,7 +74,7 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-45")]
 fn admit_expected_reward_subject_with_identity(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,
@@ -128,7 +128,7 @@ fn admit_expected_reward_subject_with_identity(
 #[cfg(feature = "test-support")]
 pub(super) fn admit_cyclic_dtmc_reward_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,
@@ -162,12 +162,12 @@ fn may_retry(error: &ProbabilityDocumentError) -> bool {
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
-fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
+fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
     fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace)
 }
 
-fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
         TimedSystem::for_subject(system, &claim.subject()),
@@ -177,7 +177,7 @@ fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool 
 
 struct Subject<'s, 'm> {
     system: &'s ModelSystem<'m>,
-    claim: &'s CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'s>,
     reward: &'s Identifier,
     until: &'s CheckedPredicate,
     limits: ProbabilityDocumentLimits,
@@ -391,7 +391,7 @@ pub(super) struct RewardSubject {
 #[implements("FSpec-FR-412-AC-5")]
 pub(super) fn reward_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     profile: Profile,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -449,7 +449,7 @@ pub(super) fn reward_subject(
 #[implements("FR-940-AC-39")]
 pub(super) fn reward_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     name: &Identifier,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,

@@ -161,7 +161,7 @@ pub(crate) fn collection_work(
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
-    pub(crate) claim: &'b CheckedProbabilisticClaim,
+    pub(crate) claim: fsl_replay::ClaimRef<'b>,
     pub(crate) instance: Option<ModelInstance>,
     pub(crate) binding: Option<&'b ObjectReference>,
     pub(crate) activation: Option<&'b ObjectReference>,
@@ -491,7 +491,7 @@ struct Builder<'b, 's, 'm, 'a, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
-    claim: &'b CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'b>,
     activation: Option<&'b ObjectReference>,
     binding: Option<&'b ObjectReference>,
     instance: Option<ModelInstance>,

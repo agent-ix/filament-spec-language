@@ -38,7 +38,7 @@ struct Evidence {
 pub(super) fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     policy: &[Option<usize>],
     start: ProbStateId,
@@ -457,7 +457,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 #[implements("FR-940-AC-39")]
 fn subsystem_base(
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     item: &fsl_package::ObligationIdentity,
     start: ProbStateId,

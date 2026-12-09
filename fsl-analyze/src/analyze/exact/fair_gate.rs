@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::PredicateReading;
 use filament_checked::model::probabilistic::ClaimActivation;
 
 /// Whether the claim has the shape the profile covers at all.
-pub(super) fn candidate(claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim) -> bool {
+pub(super) fn candidate(claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(claim.form(), ProbForm::MeanTime { .. })
 }
 

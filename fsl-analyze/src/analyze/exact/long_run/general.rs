@@ -42,7 +42,7 @@ struct Part {
 fn refine_source_locks(
     source: &mut kernel::Source,
     timed: &TimedSystem<'_, '_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     needed: &[bool],
     limits: &ExactProbLimits,
@@ -77,7 +77,7 @@ fn complete_source_locks(
     source: &mut kernel::Source,
     accepting: &[Vec<usize>],
     timed: &TimedSystem<'_, '_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     storage_bound: u64,

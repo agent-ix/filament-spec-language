@@ -78,6 +78,7 @@ macro_rules! test_support_public {
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
 mod source_facts;
+pub use source_facts::ClaimRef;
 
 #[cfg(test)]
 pub(crate) mod test_support;

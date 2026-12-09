@@ -125,3 +125,38 @@ pub(crate) fn refinement_emitting<'g>(
                 .is_ok_and(|emission| emission.identity == *identity)
         })
 }
+
+/// A source probabilistic claim with the facts the checker keeps beside it.
+#[derive(Clone, Copy)]
+pub struct ClaimRef<'a> {
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    facts: &'a fsl_semantics::source::ClaimFacts,
+}
+
+impl<'a> ClaimRef<'a> {
+    /// Pair a claim of a model with its facts (same index in the model).
+    #[must_use]
+    pub const fn new(
+        claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+        facts: &'a fsl_semantics::source::ClaimFacts,
+    ) -> Self {
+        Self { claim, facts }
+    }
+    /// The provider claim.
+    #[must_use]
+    pub const fn claim(&self) -> &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim {
+        self.claim
+    }
+    /// The facts beside the claim.
+    #[must_use]
+    pub const fn facts(&self) -> &'a fsl_semantics::source::ClaimFacts {
+        self.facts
+    }
+}
+
+impl std::ops::Deref for ClaimRef<'_> {
+    type Target = filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+    fn deref(&self) -> &Self::Target {
+        self.claim
+    }
+}

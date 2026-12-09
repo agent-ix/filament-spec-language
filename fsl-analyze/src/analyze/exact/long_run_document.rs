@@ -40,7 +40,7 @@ test_support_public!(pub(super),
 #[allow(clippy::too_many_arguments)]
 fn long_run_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     values: Vec<ExactProbabilityValue>,
     components: Vec<LongRunProbabilityComponent>,
@@ -69,7 +69,7 @@ test_support_public!(pub(super),
 #[allow(clippy::too_many_arguments)]
 fn weighted_long_run_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     values: Vec<ExactProbabilityValue>,
     components: Vec<LongRunProbabilityComponent>,
@@ -103,7 +103,7 @@ pub(super) fn optimization(scheduler: &ProbScheduler, bound: &Bound) -> LongRunO
 #[allow(clippy::too_many_arguments)]
 fn document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     values: Vec<ExactProbabilityValue>,
     components: Vec<LongRunProbabilityComponent>,

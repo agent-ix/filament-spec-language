@@ -36,7 +36,7 @@ test_support_public!(pub(crate),
 /// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
 #[implements("FR-201-AC-87")]
 fn claim_identity(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
         .occurrence()
@@ -68,7 +68,7 @@ test_support_public!(pub(crate),
 #[implements("FR-125-AC-9")]
 fn claim_binding(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
     let mut bindings = claim_bindings(system, claim)?;
     match bindings.len() {
@@ -85,7 +85,7 @@ fn claim_binding(
 #[implements("FR-196-AC-10", "FR-196-AC-15", "FR-203-AC-23", "FR-203-AC-27")]
 pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
     let Some(over) = &claim.over() else {
         return Ok(Vec::new());
@@ -132,7 +132,7 @@ pub(super) fn claim_bindings(
 /// claim's model.
 pub(super) fn claim_workload<'a>(
     system: &ModelSystem<'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Option<&'a filament_checked::model::task::Workload>, ExactProbabilityGraphError> {
     match &claim.scheduler() {
         filament_checked::model::probabilistic::ProbScheduler::Every => Ok(None),
@@ -167,7 +167,7 @@ test_support_public!(pub(super),
 /// `ClaimNotBound` for a claim with no occurrence, temporal profile or
 /// parameter node; `UnsupportedBinding` when `binding` and `over` disagree.
 fn monitor_context(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
     let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())

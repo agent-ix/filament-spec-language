@@ -130,7 +130,7 @@ pub(super) fn prepare(
     originals: Vec<(kernel::Source, Option<ObjectReference>, ObjectReference)>,
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     grid: &kernel::Grid,
     limits: &ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,

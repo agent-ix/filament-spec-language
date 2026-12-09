@@ -372,7 +372,7 @@ type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
 pub(super) fn bindings(
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);

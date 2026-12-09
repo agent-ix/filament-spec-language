@@ -48,7 +48,7 @@ use super::model_graph::{self, charge, poll, tick, Question, Reading, Scope};
 #[cfg(feature = "test-support")]
 pub fn admit_cyclic_eventual_subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -69,7 +69,7 @@ pub fn admit_cyclic_eventual_subject(
 #[cfg(feature = "test-support")]
 pub fn admit_cyclic_eventual_subject_with_identity(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     identity: IdentityLimits,

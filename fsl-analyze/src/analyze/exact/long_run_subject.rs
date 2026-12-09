@@ -49,7 +49,7 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-48")]
 fn long_run_subject<'a>(
     system: &ModelSystem<'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,

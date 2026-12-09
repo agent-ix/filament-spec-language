@@ -41,7 +41,7 @@ fn denied(budget: &mut ProbabilityKeyAdmission<'_>) -> ProbabilityDocumentError 
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
 pub(crate) fn derive(
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &filament_exact::Cancel,
     budget: &mut ProbabilityKeyAdmission<'_>,

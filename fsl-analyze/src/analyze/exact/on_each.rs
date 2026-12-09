@@ -162,7 +162,7 @@ struct Subject<'a> {
 
 fn admit<'a>(
     system: &ModelSystem<'a>,
-    claim: &'a CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'a>,
 ) -> Result<Subject<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     let ProbForm::Reach {
@@ -205,7 +205,7 @@ impl Instances {
     /// Read the populations only; the claim's profile is not consulted.
     fn of(
         system: &ModelSystem<'_>,
-        claim: &CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'_>,
     ) -> Result<Self, ProbabilityDocumentError> {
         let Some(value_type) = claim.activation.value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
@@ -662,7 +662,7 @@ fn values(rows: &Rows) -> Vec<ExactProbabilityValue> {
 #[allow(clippy::too_many_arguments)]
 pub fn on_each_outcome(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     max_paths: u64,

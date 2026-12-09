@@ -320,7 +320,7 @@ pub(super) fn run(
 fn finish_undefined(
     replayed: Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError>,
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     witness: &ProbabilityUndefinedWitness,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
@@ -483,7 +483,7 @@ struct WindowResetBoundary<'a> {
 fn reset_certificate(
     system: &ModelSystem<'_>,
     boundary: WindowResetBoundary<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -603,7 +603,7 @@ fn reset_certificate(
 #[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33", "FR-621-AC-37")]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &fsl_package::ObligationIdentity,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,

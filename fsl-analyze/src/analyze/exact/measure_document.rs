@@ -65,7 +65,7 @@ test_support_public!(pub(super),
 #[implements("FR-203-AC-29")]
 fn measure_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     payoff: MeasurePayoffKind,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -230,7 +230,7 @@ enum Measured<'a> {
 #[implements("FR-940-AC-39")]
 fn reward_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -404,7 +404,7 @@ fn ranking(
 #[implements("FR-203-AC-29")]
 pub(super) fn measure_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     product: &ProbProduct,
     certificate: &ExactProbabilityCertificate,
@@ -443,7 +443,7 @@ pub(super) fn measure_document(
 #[implements("FR-203-AC-29")]
 pub(super) fn vacuous_measure_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,

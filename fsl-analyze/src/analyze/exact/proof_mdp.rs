@@ -61,7 +61,7 @@ struct Mode {
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 pub(super) fn construct(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[ProbabilityProductKey],
@@ -189,7 +189,7 @@ fn members(
 )]
 pub(super) fn partial_lower(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     cx: &mut Cx<'_>,
@@ -273,7 +273,7 @@ struct Found {
 #[implements("FSpec-FR-412-AC-5")]
 fn subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cx: &mut Cx<'_>,
     mode: Mode,
     expand: Option<&BTreeSet<Vec<u8>>>,
@@ -813,7 +813,7 @@ struct FairState {
 #[implements("FR-1041-AC-3", "FR-200-AC-5", "FR-203-AC-38", "FR-203-AC-39")]
 fn fair_zero_states(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     graph: &Graph,
     models: &BTreeMap<Vec<u8>, ModelSimState>,
     cx: &mut Cx<'_>,

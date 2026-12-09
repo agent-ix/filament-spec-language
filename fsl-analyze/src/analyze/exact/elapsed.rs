@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 struct Refutation<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
-    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'a>,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     at_least: bool,
@@ -29,7 +29,7 @@ struct Refutation<'a> {
 
 #[implements("FR-877-AC-19", "FR-920-AC-4")]
 fn objective(
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     product: &ProbProduct,
     at_least: bool,
 ) -> ProbabilityObjective {

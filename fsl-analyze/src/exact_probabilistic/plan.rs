@@ -76,7 +76,7 @@ impl<'c> Plan<'c> {
     ///
     /// The automaton's refusal when a bounded event does not translate.
     pub(crate) fn of(
-        claim: &'c CheckedProbabilisticClaim,
+        claim: fsl_replay::ClaimRef<'c>,
         max_automaton_states: u64,
         meter: Meter,
     ) -> Result<(Self, Reads<'c>), PlanFault> {

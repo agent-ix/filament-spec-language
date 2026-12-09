@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 #[implements("FR-621-AC-37")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     path: UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -137,7 +137,7 @@ pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    claim: Option<&filament_checked::model::probabilistic::CheckedProbabilisticClaim>,
+    claim: Option<fsl_replay::ClaimRef<'_>>,
 ) -> EngineReport {
     match error {
         ProbabilityWitnessError::Subject(error) => {
@@ -189,7 +189,7 @@ fn retain_scheduler_choice(
 #[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -204,7 +204,7 @@ fn materialize(
 #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,

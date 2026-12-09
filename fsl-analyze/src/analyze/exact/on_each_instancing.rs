@@ -31,7 +31,7 @@ pub(crate) enum OnEachInstances {
 /// S3 admits only object types in both places.
 pub(super) fn claim_parameters<'a, 'm>(
     system: &'a ModelSystem<'m>,
-    claim: &'a CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'a>,
 ) -> Vec<ParameterRequest<'a, 'm>> {
     let over = claim
         .over()
@@ -59,7 +59,7 @@ pub(super) fn claim_parameters<'a, 'm>(
 /// are read.
 pub(super) fn instancing(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
     if !claim.activation().is_each() {
@@ -101,7 +101,7 @@ pub(super) fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> Probab
 #[implements("FR-875-AC-1")]
 pub(crate) fn on_each_has_instance(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     poll(cancel)?;

@@ -98,7 +98,7 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -133,7 +133,7 @@ pub(super) fn build<'s, 'a>(
 /// stop it hits (cancellation or a limit) is the build's stop, not a miss.
 fn lattice_undefined(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -175,7 +175,7 @@ pub(super) struct StartSeed {
 pub(super) fn build_with_starts<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     decided: Option<bool>,
@@ -226,7 +226,7 @@ pub struct WindowKeyProbe {
 pub(super) fn probe_window_keys<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     depth: usize,
@@ -283,7 +283,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
 fn configured<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -312,7 +312,7 @@ fn configured<'s, 'a, 'c>(
 fn configured_with_starts<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     decided: Option<bool>,
@@ -893,7 +893,7 @@ impl WindowForm<'_> {
 #[implements("FR-875-AC-11")]
 #[implements("FR-204-AC-55", "FR-204-AC-56")]
 #[implements("FR-204-AC-59")]
-fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
+fn window_form<'c>(claim: fsl_replay::ClaimRef<'c>) -> Option<WindowForm<'c>> {
     use filament_checked::model::probabilistic::Weighting;
     use filament_checked::model::probabilistic::ClaimActivation;
     let timed_profile =
@@ -1138,17 +1138,17 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
 }
 
 /// Whether `claim` is a time-window measure this route decides.
-pub(crate) fn is_window_claim(claim: &CheckedProbabilisticClaim) -> bool {
+pub(crate) fn is_window_claim(claim: fsl_replay::ClaimRef<'_>) -> bool {
     window_form(claim).is_some_and(|form| !form.quantile)
 }
 
 /// Whether `claim` is a `mean of (fraction ...)` time-window measure.
-pub(crate) fn is_window_mean(claim: &CheckedProbabilisticClaim) -> bool {
+pub(crate) fn is_window_mean(claim: fsl_replay::ClaimRef<'_>) -> bool {
     window_form(claim).is_some_and(|form| form.mean)
 }
 
 /// Whether `claim` is an activation-conditioned quantile over a timed window.
-pub(crate) fn is_window_quantile(claim: &CheckedProbabilisticClaim) -> bool {
+pub(crate) fn is_window_quantile(claim: fsl_replay::ClaimRef<'_>) -> bool {
     window_form(claim).is_some_and(|form| form.quantile)
 }
 
@@ -1271,7 +1271,7 @@ fn window_members(
 /// from the checked subject: `[model, name]` and its unit.
 fn window_reward(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     form: &Form<'_>,
 ) -> Result<Option<(JsonValue, JsonValue)>, ProductRefusal> {
     let Form::Window(window) = form else {
@@ -1327,7 +1327,7 @@ impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
     #[implements("FR-204-AC-58")]
-    fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
+    fn of(claim: fsl_replay::ClaimRef<'c>) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
             claim: claim.occurrence().cloned(),
@@ -1766,7 +1766,7 @@ pub(crate) fn model_constraints<'m>(
 #[implements("FR-940-AC-39")]
 fn admit(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(), ProductRefusal> {
     let delays = system.input().probabilistic.delays();
     for delay in delays.iter().filter(|delay| {
@@ -2016,7 +2016,7 @@ fn scale_of_in(
 /// same closed subject and digital scale admission as the product builder.
 pub(super) fn timed_measure_objective(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(TimedProbabilityObjective, u64), ProductRefusal> {
     let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| fault("timed-subject-admitted"))?;
@@ -2051,7 +2051,7 @@ pub(super) fn timed_measure_objective(
 
 /// Whether a product built with no route already read takes the region
 /// successor: a strict reading, or a formula that is not a deadline event.
-pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     strict_reading(timed, claim)
         || matches!(
             &claim.form(),
@@ -2068,7 +2068,7 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
 #[implements("FR-1042-AC-11")]
 pub(super) fn strict_reading(
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     model_constraints(timed)
         .into_iter()
@@ -2107,7 +2107,7 @@ pub(super) fn strict_reading(
 pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
@@ -2132,7 +2132,7 @@ pub(super) fn certificate_scale(
 pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Option<residual::Formula> {
     let form = Form::of(claim).ok()?;
     let Form::WindowFormula { shape, .. } = &form else {
@@ -2143,14 +2143,14 @@ pub(super) fn residual_formula(
 }
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
-pub(super) fn bounded_window_form(claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn bounded_window_form(claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(Form::of(claim), Ok(Form::WindowFormula { .. }))
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
 pub(crate) fn symbolic_elapsed_claim(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> bool {
     matches!(
         claim.form(),
@@ -2162,7 +2162,7 @@ pub(crate) fn symbolic_elapsed_claim(
 }
 
 #[implements("FR-877-AC-8", "FR-877-AC-15")]
-fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+fn free_elapsed_claim(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(
         claim.form(),
         ProbForm::Quantile {
@@ -2543,7 +2543,7 @@ pub(super) mod source_collections;
 use source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 
 struct Builder<'r, 'a, 'c> {
-    claim: &'c CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'c>,
     system: &'r ModelSystem<'a>,
     timed: TimedSystem<'r, 'a>,
     workload: Option<&'r Workload>,

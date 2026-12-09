@@ -42,7 +42,7 @@ test_support_public!(pub(super),
 /// `Unsupported` for any other claim.
 #[implements("FR-201-AC-48")]
 fn admit_fair_profile(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity());
     let fair = !claim.fairness().is_empty() && matches!(claim.scheduler(), ProbScheduler::Every);
@@ -101,7 +101,7 @@ fn admit_fair_profile(
 #[implements("FR-201-AC-48")]
 pub fn fairness_records(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -124,7 +124,7 @@ pub fn fairness_records(
 #[implements("FR-201-AC-48")]
 pub(super) fn fair_records(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -142,7 +142,7 @@ pub(super) fn fair_records(
 /// step, per row comparison, and the retained rows' and records' storage.
 fn rows(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut Meter,
@@ -241,7 +241,7 @@ test_support_public!(pub(super),
 #[implements("FR-201-AC-48")]
 fn write_timed_fair_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     document: &fsl_replay::ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,

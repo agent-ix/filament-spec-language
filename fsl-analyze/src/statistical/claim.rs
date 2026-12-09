@@ -270,7 +270,7 @@ pub fn reduce_quantile(
 ///
 /// [`StatisticalRefusal::EveryScheduler`], [`StatisticalRefusal::ExactOnlyForm`]
 /// or [`StatisticalRefusal::MissingConfidence`].
-pub fn require_statistical(claim: &CheckedProbabilisticClaim) -> Result<(), StatisticalRefusal> {
+pub fn require_statistical(claim: fsl_replay::ClaimRef<'_>) -> Result<(), StatisticalRefusal> {
     if !claim.exact_only() {
         return Ok(());
     }

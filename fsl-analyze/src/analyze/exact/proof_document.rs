@@ -122,7 +122,7 @@ test_support_public!(pub(super),
 #[implements("FR-203-AC-29")]
 fn probability_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
@@ -138,7 +138,7 @@ fn probability_proof_document(
 /// using the checked marker defined by FSpec FR-412.
 pub(super) fn probability_proof_document_with_infinite_values(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
@@ -166,7 +166,7 @@ test_support_public!(pub(super),
 #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
 fn cyclic_mdp_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
@@ -197,7 +197,7 @@ fn cyclic_mdp_proof_document(
 
 pub(super) fn proof_base(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
@@ -272,7 +272,7 @@ pub(super) fn proof_base(
 /// producer's own record derivation.
 pub(super) fn records(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
     super::fairness_records::fair_records(
@@ -296,7 +296,7 @@ pub(super) fn may_retry(error: &ProbabilityDocumentError) -> bool {
             if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
-pub(super) fn is_eventual(claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn is_eventual(claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(
         claim.form(),
         ProbForm::Reach {
@@ -307,7 +307,7 @@ pub(super) fn is_eventual(claim: &CheckedProbabilisticClaim) -> bool {
 }
 
 /// The state-predicate event an `until` or `always` claim names.
-pub(super) fn state_event(claim: &CheckedProbabilisticClaim) -> Option<ProbabilityStateEvent> {
+pub(super) fn state_event(claim: fsl_replay::ClaimRef<'_>) -> Option<ProbabilityStateEvent> {
     match &claim.form() {
         ProbForm::Reach {
             target: ReachTarget::Until(..),
@@ -321,12 +321,12 @@ pub(super) fn state_event(claim: &CheckedProbabilisticClaim) -> Option<Probabili
     }
 }
 
-pub(super) fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
     fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace)
 }
 
-pub(super) fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
+pub(super) fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
         TimedSystem::for_subject(system, &claim.subject()),
@@ -599,7 +599,7 @@ pub(super) struct Subject {
 /// does not hold (FR-201's order).
 fn unbounded_base(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     cx: &mut Cx<'_>,
@@ -625,7 +625,7 @@ fn unbounded_base(
 /// each retained entry charged by FR-203 "Certificate-production charges".
 #[implements("FR-201-AC-11", "FR-203-AC-38", "FR-203-AC-39")]
 fn document(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     subject: Subject,
@@ -679,7 +679,7 @@ fn document(
 }
 
 pub(super) fn claim_bound(
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<&Bound, ProbabilityDocumentError> {
     match &claim.form() {
         ProbForm::Reach { bound, .. } => Ok(bound),
@@ -776,7 +776,7 @@ pub(super) fn violated_values(
 #[implements("FR-1042-AC-11", "FR-1042-AC-25", "FR-201-AC-62")]
 pub(super) fn subject(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     cx: &mut Cx<'_>,
     chain: bool,
     expand: Option<&BTreeSet<Vec<u8>>>,
@@ -1166,7 +1166,7 @@ pub(super) struct StateClasses {
 /// by reverse distance to the union.
 pub(super) fn state_classes(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     binding: Option<&ObjectReference>,
     additional_bindings: &[ObjectReference],
     workload: Option<&Workload>,
@@ -1504,7 +1504,7 @@ fn retain_bounded_state(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bounded_proof_document(
     system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     product: &crate::exact_probabilistic::ProbProduct,
     monitor: &fsl_eval::automaton::QualifiedBoundedMonitor,
