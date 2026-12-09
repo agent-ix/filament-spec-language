@@ -49,7 +49,7 @@ fn compile(text: &str) -> Result<Value, ReplayRefusal> {
         stages,
         ReplayLimits::default(),
     ))?;
-    Ok(serde_json::from_slice(compiled.bytes()).expect("the package bytes are JSON"))
+    Ok(serde_json::from_slice(compiled.package().bytes()).expect("the package bytes are JSON"))
 }
 
 fn refusal_code(result: Result<Value, ReplayRefusal>) -> Code {

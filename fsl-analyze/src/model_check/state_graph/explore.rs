@@ -68,6 +68,34 @@ use crate::model_check::ModelCheckRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 
+/// Lookup-only access to the seen set for the POR C3 freshness preflight.
+/// This interface deliberately has no insertion operation.
+trait PorFreshnessLookup {
+    fn is_fresh(&mut self, identity: &[u8]) -> Result<bool, SpillStorageError>;
+}
+
+impl PorFreshnessLookup for SeenSet {
+    fn is_fresh(&mut self, identity: &[u8]) -> Result<bool, SpillStorageError> {
+        Ok(self.get(identity)?.is_none())
+    }
+}
+
+/// Read every successor's current freshness before ample-set selection.
+/// This C3 preflight cannot admit or store candidates.
+fn por_c3_freshness_preflight<'a>(
+    known: &mut impl PorFreshnessLookup,
+    successors: impl IntoIterator<Item = (&'a ModelTransition, &'a [u8])>,
+) -> Result<BTreeMap<ModelTransition, bool>, ModelCheckRefusal> {
+    let mut freshness = BTreeMap::new();
+    for (transition, identity) in successors {
+        let fresh = known
+            .is_fresh(identity)
+            .map_err(ModelCheckRefusal::SpillStorage)?;
+        freshness.insert(transition.clone(), fresh);
+    }
+    Ok(freshness)
+}
+
 /// Why keying one initial state failed.
 enum Keying {
     /// Canonicalising it stopped.
@@ -773,14 +801,12 @@ impl Exploration<'_, '_, '_> {
                 .map(|(_, _, _, transition, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
-            let mut freshness = BTreeMap::new();
-            for (_, _, identity, transition, _, _) in &successors {
-                let fresh = known
-                    .get(identity)
-                    .map_err(ModelCheckRefusal::SpillStorage)?
-                    .is_none();
-                freshness.insert(transition.clone(), fresh);
-            }
+            let freshness = por_c3_freshness_preflight(
+                known,
+                successors
+                    .iter()
+                    .map(|(_, _, identity, transition, _, _)| (transition, identity.as_slice())),
+            )?;
             let fresh =
                 |transition: &ModelTransition| freshness.get(transition).copied().unwrap_or(false);
             match por.ample(&state, &enabled, &fresh) {

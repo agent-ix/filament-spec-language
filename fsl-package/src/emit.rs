@@ -187,8 +187,6 @@ pub(crate) struct S4RetainedCounts {
 pub(crate) enum EmitProbeEvent<'a> {
     NodeIdSlotVisited,
     ReadIndexWork(usize),
-    WriteIndexDiagnostics(WriteIndexDiagnostics),
-    DocumentNodeDiagnostics(DocumentNodeDiagnostics),
     PhaseStarted(S4Phase),
     PhaseFinished(S4Phase),
     RetainedCounts(S4RetainedCounts),
@@ -14378,7 +14376,6 @@ pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, Mon
 mod request;
 #[cfg(any(test, feature = "test-support"))]
 pub use request::NodeFault;
-#[cfg(any(test, feature = "test-support"))]
 pub use request::{
     emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
     RegionResolver,

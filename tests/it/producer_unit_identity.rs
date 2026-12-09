@@ -12,7 +12,7 @@ use filament_semantic_value::quantity::{
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use filament_semantic_value::unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::{AdmittedCompilation, CompileUnit, ReplayLimits, StageLimits};
+use fsl_replay::{AdmittedContext, CompileUnit, EmittedUnit, ReplayLimits, StageLimits};
 use ix_trace_rs::trace;
 
 const ROOTS: usize = 32;
@@ -39,7 +39,7 @@ fn source(roots: usize, expose_roots: bool) -> String {
     source
 }
 
-fn compile(package_name: String, roots: usize, expose_roots: bool) -> AdmittedCompilation {
+fn compile(package_name: String, roots: usize, expose_roots: bool) -> EmittedUnit<AdmittedContext> {
     compile_with_limits(package_name, roots, expose_roots, StageLimits::default())
 }
 
@@ -48,7 +48,7 @@ fn compile_with_limits(
     roots: usize,
     expose_roots: bool,
     limits: StageLimits,
-) -> AdmittedCompilation {
+) -> EmittedUnit<AdmittedContext> {
     let source = source(roots, expose_roots);
     fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
         CompileUnit {
@@ -67,7 +67,7 @@ fn compile_with_limits(
 
 /// Re-admit the producer's retained nominal facts through FSV's public graph
 /// owner. Every key and original declaration comes from the same FSL context.
-fn graph(compiled: &AdmittedCompilation) -> UnitGraph {
+fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
     let context = compiled.context();
     let table = context.unit_table();
     let mut dimensions = BTreeMap::new();
@@ -170,7 +170,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     assert_eq!(compound.magnitude(), declared.magnitude());
 }
 
-fn conversion_handoff(compiled: &AdmittedCompilation, oversized: bool) {
+fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) {
     let context = compiled.context();
     let graph = graph(compiled);
     let mut roots: Vec<_> = context

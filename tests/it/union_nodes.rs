@@ -73,7 +73,7 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
         ReplayLimits::default(),
     ))
     .expect("the retained source recompiles");
-    assert_eq!(recompiled.bytes(), original.package().bytes());
+    assert_eq!(recompiled.package().bytes(), original.package().bytes());
 }
 
 /// TC-828 step 1: `area`'s one claim, the multiplication in the `Rect` arm,

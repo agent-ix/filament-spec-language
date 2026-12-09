@@ -7,8 +7,8 @@ use filament_eval::{
 use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_replay::{
-    acquire_checked_closure, call_site, ApplicationEnvironment, DependencyInput, Identifier,
-    QualifiedName, ReplayLimits, SourceIdentity, StageLimits,
+    acquire_checked_closure, call_site, AdmittedContext, ApplicationEnvironment, DependencyInput,
+    EmittedUnit, Identifier, QualifiedName, ReplayLimits, SourceIdentity, StageLimits,
 };
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(x: Int[0, 9]): Integer pure { x }\n";
@@ -77,7 +77,24 @@ pub fn run() {
         ReplayLimits::default(),
     )
     .expect("checked closure");
-    assert_eq!(site.package, compilation.package().bytes());
+    assert_eq!(site.package, compilation.package().package().bytes());
+    let admitted = fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
+        fsl_replay::CompileUnit {
+            source: SourceIdentity::new("a", "consumer-admitted"),
+            package_name: "consumer.native".to_owned(),
+            path: "consumer.native",
+            bytes: SOURCE.as_bytes(),
+        },
+        &Default::default(),
+        &DependencyInput::default(),
+        StageLimits::default(),
+        ReplayLimits::default(),
+    ))
+    .expect("admitted compile");
+    let emitted: &EmittedUnit<AdmittedContext> = &admitted;
+    assert_eq!(emitted.context().package_bytes(), emitted.package().bytes());
+    let (package, context) = emitted.clone().into_parts();
+    assert_eq!(package.package().bytes(), context.package_bytes());
     let selection = compilation
         .handle()
         .lookup_callable(compilation.handle().package_name(), &site.site.function)
