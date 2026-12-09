@@ -16,6 +16,9 @@ use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 mod alias_identity;
+mod parameters;
+
+use parameters::{clause_context, first_parameter};
 
 use super::{
     admit_types_with, model_field, model_operation, model_value_type, AssemblyCause, AssemblyError,
@@ -36,8 +39,8 @@ use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::DomainPackageRef;
-use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::domain_package::{DomainPackageRef, OperationEffect};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -666,10 +669,7 @@ fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
             .collect::<Vec<_>>(),
         [
             ("v", None),
-            (
-                "t",
-                Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
-            )
+            ("t", Some(TemporalProfile::InfiniteTrace))
         ]
     );
 
@@ -5300,29 +5300,6 @@ fn two_units_name_one_package_through_their_own_aliases() {
     assert_eq!(checked.model_roots().count(), 1);
 }
 
-/// The object type `function`'s first parameter names, in `checked`.
-fn first_parameter(checked: &crate::check::CheckedGraph, function: &str) -> ValueType {
-    checked
-        .callable(function)
-        .unwrap_or_else(|| panic!("{function} is checked"))
-        .parameters()[0]
-        .1
-        .clone()
-}
-
-/// The object type the invariant `clause` is over, in `checked`.
-fn clause_context(checked: &crate::check::CheckedGraph, clause: &str) -> ValueType {
-    ValueType::Reference(
-        checked
-            .state_clauses()
-            .iter()
-            .find(|checked| checked.name() == clause)
-            .unwrap_or_else(|| panic!("{clause} is checked"))
-            .context()
-            .clone(),
-    )
-}
-
 /// FR-480-AC-18 (QSL-1613): two units that each select one package under
 /// the same alias `M` both name its types through `M`. Whichever unit is
 /// canonically later, and in either request order, its `M::ConfigVersion`
@@ -5701,10 +5678,8 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     let second = assemble(vec![(source_a.clone(), unit_a), (source_b.clone(), unit_b)]);
 
     let callable = first.callable("px").expect("px is checked");
-    assert!(matches!(
-        &callable.parameters()[0].1,
-        ValueType::Composite(_)
-    ));
+    let parameters = callable.parameters();
+    assert!(matches!(&parameters[0].1, ValueType::Composite(_)));
     let region = first
         .region(&Location::root(Origin::TypeDeclaration {
             name: "Point".to_owned(),

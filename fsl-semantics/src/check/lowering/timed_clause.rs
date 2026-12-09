@@ -187,30 +187,22 @@ impl Lowering<'_> {
         // point-bound when any clause it holds is, and then holds every clause
         // of the operation, so the anchor is decided once for each operation
         // over all its clauses; likewise for its resets.
-        let mut guard_anchors: Vec<(NodeKey, NodeKey)> = Vec::new();
-        for (guard, facts) in model.guards().iter().zip(model.facts().guards()) {
-            let location = clause_at(facts.index())?;
-            let operation = self.clause_anchor(guard.operation(), location)?;
-            if guard_anchors.iter().any(|(held, _)| *held == operation) {
-                continue;
-            }
-            if let Some(anchor) = self.point_anchor(guard.operation(), facts.point(), location)? {
-                guard_anchors.push((operation, anchor));
-            }
-        }
-        let mut reset_anchors: Vec<(NodeKey, NodeKey)> = Vec::new();
-        for (written, facts) in model.resets().iter().zip(model.facts().resets()) {
-            let location = clause_at(facts.index())?;
-            let operation = self.clause_anchor(written.operation(), location)?;
-            if reset_anchors.iter().any(|(held, _)| *held == operation) {
-                continue;
-            }
-            if let Some(anchor) =
-                self.point_anchor(written.operation(), facts.point(), location)?
-            {
-                reset_anchors.push((operation, anchor));
-            }
-        }
+        let guard_anchors = self.operation_anchors(
+            model
+                .guards()
+                .iter()
+                .zip(model.facts().guards())
+                .map(|(guard, facts)| (guard.operation(), facts.index(), facts.point())),
+            &clause_at,
+        )?;
+        let reset_anchors = self.operation_anchors(
+            model
+                .resets()
+                .iter()
+                .zip(model.facts().resets())
+                .map(|(written, facts)| (written.operation(), facts.index(), facts.point())),
+            &clause_at,
+        )?;
         let mut guards = Vec::with_capacity(model.guards().len());
         for (at, (guard, guard_facts)) in model
             .guards()
@@ -313,42 +305,7 @@ impl Lowering<'_> {
                 .find(|held: &&mut GuardNodes| held.operation == operation)
             {
                 Some(held) => {
-                    let mut product = Vec::with_capacity(held.parts.len() * parts.len());
-                    for left in &held.parts {
-                        for right in &parts {
-                            let predicate = if self.is_truth(left.predicate.clone()) {
-                                right.predicate.clone()
-                            } else if self.is_truth(right.predicate.clone())
-                                || left.predicate == right.predicate
-                            {
-                                left.predicate.clone()
-                            } else {
-                                self.connective(
-                                    "filament.op.boolean.and",
-                                    left.predicate.clone(),
-                                    right.predicate.clone(),
-                                    location,
-                                )?
-                            };
-                            let mut constraints = left.constraints.clone();
-                            constraints.extend(right.constraints.iter().cloned());
-                            let mut binders = left.binders.clone();
-                            for binder in &right.binders {
-                                if !binders.contains(binder) {
-                                    binders.push(binder.clone());
-                                }
-                            }
-                            let part = PartNodes {
-                                predicate,
-                                binders,
-                                constraints,
-                            };
-                            if !product.contains(&part) {
-                                product.push(part);
-                            }
-                        }
-                    }
-                    held.parts = product;
+                    held.parts = self.guard_product(&held.parts, &parts, location)?;
                 }
                 None => guards.push(GuardNodes {
                     operation,
@@ -527,6 +484,74 @@ impl Lowering<'_> {
             reference: location,
         };
         Ok(self.operation_anchor(&anchor, None, location)?.anchor)
+    }
+
+    /// The parts of two guards of one operation conjoined: each part of the
+    /// first with each of the second, as one guard holding both.
+    fn guard_product(
+        &mut self,
+        held: &[PartNodes],
+        parts: &[PartNodes],
+        location: &Location,
+    ) -> Result<Vec<PartNodes>, SemanticCheckRefusal> {
+        let mut product = Vec::with_capacity(held.len() * parts.len());
+        for left in held {
+            for right in parts {
+                let predicate = if self.is_truth(left.predicate.clone()) {
+                    right.predicate.clone()
+                } else if self.is_truth(right.predicate.clone())
+                    || left.predicate == right.predicate
+                {
+                    left.predicate.clone()
+                } else {
+                    self.connective(
+                        "filament.op.boolean.and",
+                        left.predicate.clone(),
+                        right.predicate.clone(),
+                        location,
+                    )?
+                };
+                let mut constraints = left.constraints.clone();
+                constraints.extend(right.constraints.iter().cloned());
+                let mut binders = left.binders.clone();
+                for binder in &right.binders {
+                    if !binders.contains(binder) {
+                        binders.push(binder.clone());
+                    }
+                }
+                let part = PartNodes {
+                    predicate,
+                    binders,
+                    constraints,
+                };
+                if !product.contains(&part) {
+                    product.push(part);
+                }
+            }
+        }
+        Ok(product)
+    }
+
+    /// The point anchor of each operation among `clauses`, one for each
+    /// operation: the first clause of an operation that binds a point decides
+    /// it.
+    fn operation_anchors<'c>(
+        &mut self,
+        clauses: impl Iterator<Item = (&'c ClauseOperation, usize, Option<&'c AcceptedPoint>)>,
+        clause_at: &dyn Fn(usize) -> Result<&'c Location, SemanticCheckRefusal>,
+    ) -> Result<Vec<(NodeKey, NodeKey)>, SemanticCheckRefusal> {
+        let mut anchors: Vec<(NodeKey, NodeKey)> = Vec::new();
+        for (operation, index, point) in clauses {
+            let location = clause_at(index)?;
+            let node = self.clause_anchor(operation, location)?;
+            if anchors.iter().any(|(held, _)| *held == node) {
+                continue;
+            }
+            if let Some(anchor) = self.point_anchor(operation, point, location)? {
+                anchors.push((node, anchor));
+            }
+        }
+        Ok(anchors)
     }
 
     /// FSpec FR-342-AC-13: the point-qualified `operation_anchor` a

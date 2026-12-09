@@ -427,6 +427,16 @@ pub(crate) fn coerce_builds_narrow(operand: &ValueType, interval: &IntegerInterv
         if interval.contains(source.lower()) && interval.contains(source.upper()))
 }
 
+/// Whether a `Coerce` of `operand` to `interval` builds a narrowing node: the
+/// operand's lowered type is not already contained in the interval.
+pub(crate) fn coerce_narrows(
+    scope: &super::check::Scope,
+    operand: filament_checked::CheckedNode<'_>,
+    interval: &IntegerInterval,
+) -> bool {
+    coerce_builds_narrow(&scope.facts.lowered_value_type(operand), interval)
+}
+
 /// Whether a checked [`NodeKind::Coerce`] around `operand` lowers to a
 /// `filament.op.numeric.narrow` application. Integer division and reads of
 /// its binders lower at Integer, so their bounded coercions remain explicit

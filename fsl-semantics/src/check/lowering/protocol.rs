@@ -1469,6 +1469,7 @@ impl Lowering<'_> {
             .map(|(_, key)| key.clone())
             .ok_or_else(unchecked)?;
 
+        let trigger = checked.trigger();
         let mut binder_levels = BTreeMap::new();
         if let Some(input) = protocol.checked.slots.binders.first() {
             binder_levels.insert(input.name().to_owned(), 0);
@@ -1489,7 +1490,7 @@ impl Lowering<'_> {
             binder_levels.insert(capture, next_level);
             next_level += 1;
         }
-        binder_levels.insert(checked.trigger().name().to_owned(), next_level);
+        binder_levels.insert(trigger.name().to_owned(), next_level);
         next_level += 1;
         for (capture, _) in self.capture_entries(protocol, &checked.activation_captures())? {
             binder_levels.insert(capture, next_level);
@@ -1567,10 +1568,7 @@ impl Lowering<'_> {
             BindingValue::Tuple(TupleTerm::new(registration)),
         ));
 
-        let mut trigger_entries = vec![(
-            checked.trigger().name().to_owned(),
-            checked.trigger().value_type().clone(),
-        )];
+        let mut trigger_entries = vec![(trigger.name().to_owned(), trigger.value_type().clone())];
         trigger_entries.extend(self.protocol_capture_entries(protocol));
         trigger_entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
         let trigger_scope = self.compensation_scope(
@@ -1605,10 +1603,7 @@ impl Lowering<'_> {
                 .captures()
                 .get(capture_index)
                 .ok_or_else(unchecked)?;
-            let mut entries = vec![(
-                checked.trigger().name().to_owned(),
-                checked.trigger().value_type().clone(),
-            )];
+            let mut entries = vec![(trigger.name().to_owned(), trigger.value_type().clone())];
             entries.extend(self.protocol_input_entries(protocol));
             entries.extend(self.protocol_capture_entries(protocol));
             entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
@@ -1707,9 +1702,10 @@ impl Lowering<'_> {
             }
         };
         args.push(MemberTerm::binding("commit", commit));
+        let recover = checked.recover();
         let mut recovery_entries = vec![(
-            checked.recover().binder().name().to_owned(),
-            checked.recover().binder().value_type().clone(),
+            recover.binder().name().to_owned(),
+            recover.binder().value_type().clone(),
         )];
         recovery_entries.extend(self.protocol_capture_entries(protocol));
         recovery_entries.extend(self.capture_entries(protocol, &checked.registration_captures())?);
@@ -1721,13 +1717,9 @@ impl Lowering<'_> {
             &location,
         )?;
         let predicate = self.expression(
-            checked.recover().predicate().root(),
+            recover.predicate().root(),
             &mut Binders::new(
-                checked_slot_names(
-                    &checked.recover().slot_names(),
-                    &recovery_scope.0,
-                    &location,
-                )?,
+                checked_slot_names(&recover.slot_names(), &recovery_scope.0, &location)?,
                 &recovery_scope.1,
             ),
         )?;

@@ -4393,6 +4393,29 @@ fn model_declares_field_path(
     true
 }
 
+/// Record each `Clock` parameter of `operation` once among `ranges`.
+fn note_parameter_ranges(
+    ranges: &mut Vec<CheckedClockParameterRange>,
+    operation: &ClauseOperation,
+    parameters: &[ClockParameter],
+) {
+    for parameter in parameters {
+        let listed = ranges.iter().any(|listed| {
+            listed.position() == parameter.position
+                && listed.operation().declaring() == operation.declaring()
+                && listed.operation().declaration().name() == operation.declaration().name()
+        });
+        if !listed {
+            ranges.push(construct::checked_clock_parameter_range(
+                operation.clone(),
+                parameter.position,
+                parameter.range.clone(),
+                parameter.receiver.clone(),
+            ));
+        }
+    }
+}
+
 #[implements("FR-480-AC-22")]
 #[implements("FR-254-AC-19")]
 fn prepare_models(
@@ -4590,22 +4613,7 @@ fn prepare_models(
             }
             let parameters = clock_parameters(clause, &clocks, &operation_resets);
             if let Some(operation) = &clause.operation {
-                for parameter in &parameters {
-                    let listed = parameter_ranges.iter().any(|listed: &CheckedClockParameterRange| {
-                        listed.position() == parameter.position
-                            && listed.operation().declaring() == operation.declaring()
-                            && listed.operation().declaration().name()
-                                == operation.declaration().name()
-                    });
-                    if !listed {
-                        parameter_ranges.push(construct::checked_clock_parameter_range(
-                            operation.clone(),
-                            parameter.position,
-                            parameter.range.clone(),
-                            parameter.receiver.clone(),
-                        ));
-                    }
-                }
+                note_parameter_ranges(&mut parameter_ranges, operation, &parameters);
             }
             match read_clause(clause, &clocks, parameters, &mut budget)? {
                 ClauseClocks::None => {}
@@ -5103,6 +5111,218 @@ fn empty_part() -> CheckedClockGuardPart {
     )
 }
 
+type UrgencyChecked = (Vec<CheckedUrgency>, Vec<UrgencyFacts>, Vec<Option<UrgencyPredicate>>);
+
+/// Type each `urgent` declaration of the model `model` (FR-230).
+fn check_urgency(
+    drafted: Vec<UrgencyDraft>,
+    model: &str,
+    checking: &Checking<'_, '_>,
+    named: &NamedScope,
+    cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
+    nodes_used: &mut u64,
+) -> Result<UrgencyChecked, SemanticCheckRefusal> {
+    let mut urgency = Vec::with_capacity(drafted.len());
+    let mut urgency_facts = Vec::with_capacity(drafted.len());
+    let mut urgency_predicates = Vec::with_capacity(drafted.len());
+    for declared in drafted {
+        let index = urgency.len();
+        let (declared, facts, predicate) = match declared {
+            UrgencyDraft::When {
+                name,
+                span,
+                source_owner,
+                alternatives,
+            } => {
+                let Some(context) = alternatives
+                    .first()
+                    .map(|alternative| alternative.predicate.context.clone())
+                else {
+                    continue;
+                };
+                // Each alternative's data predicate is typed at its own
+                // site so S3 lowers it located.
+                let mut sites = Vec::with_capacity(alternatives.len());
+                let mut typed = Vec::with_capacity(alternatives.len());
+                for (at, alternative) in alternatives.into_iter().enumerate() {
+                    let site = urgency_site(model, index, at);
+                    let location = site_location(&site);
+                    sites.push((site, alternative.predicate.predicate.spans.clone()));
+                    let declarations = ClauseDeclarations {
+                        location: &location,
+                        ..checking.declarations.at()
+                    };
+                    typed.push(typed_alternative_in(
+                        alternative,
+                        source_owner.as_ref(),
+                        checking,
+                        &declarations,
+                        &named,
+                        cx,
+                        nodes_used,
+                    )?);
+                }
+                let (alternatives, alternative_facts): (Vec<_>, Vec<_>) =
+                    typed.into_iter().unzip();
+                let written = Some(UrgencyPredicate { sites, node: None });
+                (
+                    CheckedUrgency::When {
+                        name,
+                        context,
+                        alternatives,
+                    },
+                    UrgencyFacts::new(span, alternative_facts),
+                    written,
+                )
+            }
+            UrgencyDraft::Operation {
+                name,
+                span,
+                operation,
+                operation_name,
+            } => (
+                CheckedUrgency::Operation {
+                    name,
+                    operation,
+                    operation_name,
+                },
+                UrgencyFacts::new(span, Vec::new()),
+                None,
+            ),
+        };
+        urgency.push(declared);
+        urgency_facts.push(facts);
+        urgency_predicates.push(predicate);
+    }
+    Ok((urgency, urgency_facts, urgency_predicates))
+}
+
+/// Type the data predicate of each reset's slot selection (FR-230).
+fn check_resets(
+    drafted: Vec<ResetsDraft>,
+    checking: &Checking<'_, '_>,
+    cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
+    nodes_used: &mut u64,
+) -> Result<(Vec<CheckedClockResets>, Vec<ResetsFacts>), SemanticCheckRefusal> {
+    let mut resets = Vec::with_capacity(drafted.len());
+    let mut reset_tables = Vec::with_capacity(drafted.len());
+    for written in drafted {
+        let mut checked = Vec::with_capacity(written.resets.len());
+        let mut checked_facts = Vec::with_capacity(written.resets.len());
+        for reset in written.resets {
+            let (selection, selection_facts) = match reset.selection {
+                None => (None, None),
+                Some(SelectionDraft {
+                    path,
+                    name,
+                    binder,
+                    condition: predicate,
+                }) => {
+                    let condition = predicate.as_ref().map(|(form, span)| {
+                        // `present(e)` of the selected element alone.
+                        let presence = form
+                            .expression
+                            .get(form.expression.root_id())
+                            .is_some_and(|root| match root.node() {
+                                ExprNode::Present(operand) => matches!(
+                                    root.at(*operand).node(),
+                                    ExprNode::Name(read)
+                                        if read.segments.len() == 1 && read.name == name
+                                ),
+                                _ => false,
+                            });
+                        (*span, presence)
+                    });
+                    // A presence condition is the element place's
+                    // `presence_read`, not a data predicate to type.
+                    let presence_only = matches!(condition, Some((_, true)));
+                    let predicate = match predicate
+                        .map(|(form, _)| form)
+                        .filter(|_| !presence_only)
+                    {
+                        None => None,
+                        Some(form) => {
+                            let element =
+                                element_type(checking, &written.context, &path, reset.span)?;
+                            let binders = [(name.clone(), element)];
+                            let view = ClauseView {
+                                source_owner: checking
+                                    .state_clauses
+                                    .get(written.index)
+                                    .and_then(|clause| clause.source_owner.as_ref()),
+                                kind: StateClauseKind::Precondition,
+                                complete_value: checking.complete_value,
+                                context: Some(written.context.clone()),
+                                receiver: Some((
+                                    "self",
+                                    ValueType::Reference(written.context.clone()),
+                                )),
+                                operation: None,
+                                authored_operation: None,
+                                context_population: None,
+                                frame_population: None,
+                                binders: &binders,
+                                presence_places: checking.presence_places,
+                                body: &form.expression,
+                            };
+                            let (predicate, used) = typed(&view, &form, checking, cx)?;
+                            *nodes_used = (*nodes_used).max(used);
+                            Some(predicate)
+                        }
+                    };
+                    let (predicate, predicate_facts) = match predicate {
+                        Some((predicate, facts)) => (Some(predicate), Some(facts)),
+                        None => (None, None),
+                    };
+                    (
+                        Some(construct::checked_clock_selection(
+                            path,
+                            name,
+                            binder,
+                            predicate,
+                            matches!(condition, Some((_, true))),
+                        )),
+                        Some(SelectionFacts::new(
+                            condition.map(|(span, _)| span),
+                            predicate_facts,
+                        )),
+                    )
+                }
+            };
+            checked.push(construct::checked_clock_reset(
+                reset.clock,
+                reset.value,
+                selection,
+                reset.parameter,
+                reset.slots.iter().map(|slot| slot.value).collect(),
+            ));
+            checked_facts.push(ResetFacts::new(
+                TimedSite::Source(reset.span),
+                selection_facts,
+            ));
+        }
+        let (writes, write_spans): (Vec<_>, Vec<_>) = written.writes.into_iter().unzip();
+        resets.push(construct::checked_clock_resets(
+            written.clause,
+            written.operation,
+            checked,
+            writes,
+            written.drops,
+            written.requires,
+        ));
+        reset_tables.push(ResetsFacts::new(
+            written.index,
+            written.context,
+            TimedSite::Source(written.span),
+            written.point,
+            checked_facts,
+            write_spans,
+            written.drop_spans,
+        ));
+    }
+    Ok((resets, reset_tables))
+}
+
 #[implements("FR-230-AC-58")]
 pub(crate) fn check(
     drafts: TimedDrafts,
@@ -5243,194 +5463,15 @@ pub(crate) fn check(
                 bound_sites,
             ));
         }
-        let mut urgency = Vec::with_capacity(draft.urgency.len());
-        let mut urgency_facts = Vec::with_capacity(draft.urgency.len());
-        let mut urgency_predicates = Vec::with_capacity(draft.urgency.len());
-        for declared in draft.urgency {
-            let index = urgency.len();
-            let (declared, facts, predicate) = match declared {
-                UrgencyDraft::When {
-                    name,
-                    span,
-                    source_owner,
-                    alternatives,
-                } => {
-                    let Some(context) = alternatives
-                        .first()
-                        .map(|alternative| alternative.predicate.context.clone())
-                    else {
-                        continue;
-                    };
-                    // Each alternative's data predicate is typed at its own
-                    // site so S3 lowers it located.
-                    let mut sites = Vec::with_capacity(alternatives.len());
-                    let mut typed = Vec::with_capacity(alternatives.len());
-                    for (at, alternative) in alternatives.into_iter().enumerate() {
-                        let site = urgency_site(&draft.model, index, at);
-                        let location = site_location(&site);
-                        sites.push((site, alternative.predicate.predicate.spans.clone()));
-                        let declarations = ClauseDeclarations {
-                            location: &location,
-                            ..checking.declarations.at()
-                        };
-                        typed.push(typed_alternative_in(
-                            alternative,
-                            source_owner.as_ref(),
-                            checking,
-                            &declarations,
-                            &named,
-                            cx,
-                            &mut nodes_used,
-                        )?);
-                    }
-                    let (alternatives, alternative_facts): (Vec<_>, Vec<_>) =
-                        typed.into_iter().unzip();
-                    let written = Some(UrgencyPredicate { sites, node: None });
-                    (
-                        CheckedUrgency::When {
-                            name,
-                            context,
-                            alternatives,
-                        },
-                        UrgencyFacts::new(span, alternative_facts),
-                        written,
-                    )
-                }
-                UrgencyDraft::Operation {
-                    name,
-                    span,
-                    operation,
-                    operation_name,
-                } => (
-                    CheckedUrgency::Operation {
-                        name,
-                        operation,
-                        operation_name,
-                    },
-                    UrgencyFacts::new(span, Vec::new()),
-                    None,
-                ),
-            };
-            urgency.push(declared);
-            urgency_facts.push(facts);
-            urgency_predicates.push(predicate);
-        }
-        let mut resets = Vec::with_capacity(draft.resets.len());
-        let mut reset_tables = Vec::with_capacity(draft.resets.len());
-        for written in draft.resets {
-            let mut checked = Vec::with_capacity(written.resets.len());
-            let mut checked_facts = Vec::with_capacity(written.resets.len());
-            for reset in written.resets {
-                let (selection, selection_facts) = match reset.selection {
-                    None => (None, None),
-                    Some(SelectionDraft {
-                        path,
-                        name,
-                        binder,
-                        condition: predicate,
-                    }) => {
-                        let condition = predicate.as_ref().map(|(form, span)| {
-                            // `present(e)` of the selected element alone.
-                            let presence = form
-                                .expression
-                                .get(form.expression.root_id())
-                                .is_some_and(|root| match root.node() {
-                                    ExprNode::Present(operand) => matches!(
-                                        root.at(*operand).node(),
-                                        ExprNode::Name(read)
-                                            if read.segments.len() == 1 && read.name == name
-                                    ),
-                                    _ => false,
-                                });
-                            (*span, presence)
-                        });
-                        // A presence condition is the element place's
-                        // `presence_read`, not a data predicate to type.
-                        let presence_only = matches!(condition, Some((_, true)));
-                        let predicate = match predicate
-                            .map(|(form, _)| form)
-                            .filter(|_| !presence_only)
-                        {
-                            None => None,
-                            Some(form) => {
-                                let element =
-                                    element_type(checking, &written.context, &path, reset.span)?;
-                                let binders = [(name.clone(), element)];
-                                let view = ClauseView {
-                                    source_owner: checking
-                                        .state_clauses
-                                        .get(written.index)
-                                        .and_then(|clause| clause.source_owner.as_ref()),
-                                    kind: StateClauseKind::Precondition,
-                                    complete_value: checking.complete_value,
-                                    context: Some(written.context.clone()),
-                                    receiver: Some((
-                                        "self",
-                                        ValueType::Reference(written.context.clone()),
-                                    )),
-                                    operation: None,
-                                    authored_operation: None,
-                                    context_population: None,
-                                    frame_population: None,
-                                    binders: &binders,
-                                    presence_places: checking.presence_places,
-                                    body: &form.expression,
-                                };
-                                let (predicate, used) = typed(&view, &form, checking, cx)?;
-                                nodes_used = nodes_used.max(used);
-                                Some(predicate)
-                            }
-                        };
-                        let (predicate, predicate_facts) = match predicate {
-                            Some((predicate, facts)) => (Some(predicate), Some(facts)),
-                            None => (None, None),
-                        };
-                        (
-                            Some(construct::checked_clock_selection(
-                                path,
-                                name,
-                                binder,
-                                predicate,
-                                matches!(condition, Some((_, true))),
-                            )),
-                            Some(SelectionFacts::new(
-                                condition.map(|(span, _)| span),
-                                predicate_facts,
-                            )),
-                        )
-                    }
-                };
-                checked.push(construct::checked_clock_reset(
-                    reset.clock,
-                    reset.value,
-                    selection,
-                    reset.parameter,
-                    reset.slots.iter().map(|slot| slot.value).collect(),
-                ));
-                checked_facts.push(ResetFacts::new(
-                    TimedSite::Source(reset.span),
-                    selection_facts,
-                ));
-            }
-            let (writes, write_spans): (Vec<_>, Vec<_>) = written.writes.into_iter().unzip();
-            resets.push(construct::checked_clock_resets(
-                written.clause,
-                written.operation,
-                checked,
-                writes,
-                written.drops,
-                written.requires,
-            ));
-            reset_tables.push(ResetsFacts::new(
-                written.index,
-                written.context,
-                TimedSite::Source(written.span),
-                written.point,
-                checked_facts,
-                write_spans,
-                written.drop_spans,
-            ));
-        }
+        let (urgency, urgency_facts, urgency_predicates) = check_urgency(
+            draft.urgency,
+            &draft.model,
+            checking,
+            &named,
+            cx,
+            &mut nodes_used,
+        )?;
+        let (resets, reset_tables) = check_resets(draft.resets, checking, cx, &mut nodes_used)?;
         models.push(TimedModelDraft {
             model: draft.model,
             model_node: draft.model_node,

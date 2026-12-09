@@ -1815,29 +1815,32 @@ pub(crate) fn check(
                     BinderOrigin::Node(node) => Some(ProtocolNodeId::new(node)),
                     BinderOrigin::Input | BinderOrigin::Activation | BinderOrigin::Capture => None,
                 },
-                match binder.origin {
-                    BinderOrigin::Node(node) => {
-                        protocol.declarations.get(node).is_some_and(|declaration| {
-                            matches!(
-                                declaration.kind,
-                                ProtocolNodeKind::Event
-                                    | ProtocolNodeKind::Effect
-                                    | ProtocolNodeKind::Commit
-                                    | ProtocolNodeKind::Send
-                                    | ProtocolNodeKind::Receive
-                                    | ProtocolNodeKind::Finish
-                            )
-                        })
-                    }
-                    // The activation binder ranges over the trigger records an
-                    // `activate` step enumerates (ADR-027 ST-13, TS-5).
-                    BinderOrigin::Activation => true,
-                    BinderOrigin::Input | BinderOrigin::Capture => false,
-                },
+                binder_ranges(protocol, &binder.origin),
             )
         })
         .collect();
     Slots::Checked(Box::new(slots), checker.nodes)
+}
+
+/// Whether a binder of `origin` ranges over the records its step enumerates.
+fn binder_ranges(protocol: &ProtocolDeclarationForm, origin: &BinderOrigin) -> bool {
+    match *origin {
+        BinderOrigin::Node(node) => protocol.declarations.get(node).is_some_and(|declaration| {
+            matches!(
+                declaration.kind,
+                ProtocolNodeKind::Event
+                    | ProtocolNodeKind::Effect
+                    | ProtocolNodeKind::Commit
+                    | ProtocolNodeKind::Send
+                    | ProtocolNodeKind::Receive
+                    | ProtocolNodeKind::Finish
+            )
+        }),
+        // The activation binder ranges over the trigger records an
+        // `activate` step enumerates (ADR-027 ST-13, TS-5).
+        BinderOrigin::Activation => true,
+        BinderOrigin::Input | BinderOrigin::Capture => false,
+    }
 }
 
 /// The `repeat`s inside the `body` of another `repeat`, at any depth

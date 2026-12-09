@@ -5,8 +5,10 @@
 use super::*;
 use crate::check::node_walk::NodeWalk;
 use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
+use filament_checked::CheckedBody;
 
 mod cx;
+mod graph_parts;
 use crate::check::timed_model::TimedDrafts;
 pub(super) use cx::{Cx, Late};
 use filament_exact::{Meter, ScalarLimits};
@@ -2484,10 +2486,7 @@ pub(super) fn stage_refinements_and_protocols(
                     &self_temporal_clauses,
                     &unit_declarations,
                 ) {
-                    Ok((requirements, spans)) => {
-                        checked.requirements = requirements;
-                        checked.requirement_spans = spans;
-                    }
+                    Ok(found) => (checked.requirements, checked.requirement_spans) = found,
                     Err(requirement_refusals) => refusals.extend(requirement_refusals),
                 }
                 match protocol_memory::check_models(protocol, &checked.controls) {
@@ -2497,10 +2496,7 @@ pub(super) fn stage_refinements_and_protocols(
                     }
                 }
                 match protocol_relationship::check(protocol, &models, &scope) {
-                    Ok((relationships, spans)) => {
-                        checked.relationships = relationships;
-                        checked.relationship_spans = spans;
-                    }
+                    Ok(found) => (checked.relationships, checked.relationship_spans) = found,
                     Err(relationship_refusals) => refusals.extend(
                         relationship_refusals
                             .into_iter()
@@ -3460,10 +3456,7 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         .map(|(signature, body, _)| termination::TerminationSubject {
             name: &signature.name,
             parameters: &signature.parameters,
-            measure: body
-                .measure
-                .as_ref()
-                .map(filament_checked::CheckedBody::root),
+            measure: body.measure.as_ref().map(CheckedBody::root),
             calls: &body.calls,
         })
         .collect();
@@ -3799,10 +3792,7 @@ pub(super) fn stage_lower_in_order(
                     result: &signature.result,
                     body: body.body.root(),
                     body_slots: &body.slot_names,
-                    measure: body
-                        .measure
-                        .as_ref()
-                        .map(filament_checked::CheckedBody::root),
+                    measure: body.measure.as_ref().map(CheckedBody::root),
                     measure_slots: &body.measure_slot_names,
                     population_targets: population_targets
                         .get(index)
@@ -4074,24 +4064,15 @@ pub(super) fn stage_lower_clauses_and_attempts(
                 .zip(relation.execution_aliases())
                 .enumerate()
                 .filter_map(|(execution_index, (execution, alias))| {
+                    use hyper_clause::lowering::{hyper_location, Site};
                     let operation = execution.operation();
-                    let model =
-                        scope.declared_model(models, relation.name.as_str(), alias.as_str())?;
+                    let model = scope.declared_model(models, &relation.name, alias.as_str())?;
                     let declaring = model.effective_id(&operation.declaring)?;
                     let declaration = scope
                         .operation_declaration(declaring.clone(), operation.operation.as_str())?
                         .clone();
-                    Some((
-                        declaring,
-                        declaration,
-                        hyper_clause::lowering::hyper_location(
-                            relation_index,
-                            hyper_clause::lowering::Site::RelationExecution(
-                                relation_index,
-                                execution_index,
-                            ),
-                        ),
-                    ))
+                    let site = Site::RelationExecution(relation_index, execution_index);
+                    Some((declaring, declaration, hyper_location(relation_index, site)))
                 })
                 .collect()
         })
@@ -4439,8 +4420,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
                         location,
                         reference: location,
                     },
-                    frame_population: template
-                        .frame_population().cloned(),
+                    frame_population: template.frame_population().cloned(),
                 };
                 match lowering.protocol_attempt(&input) {
                     Ok(lowered) => *slot = Some(lowered),
@@ -4471,8 +4451,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
             if !seen_aliases.insert(alias) {
                 continue;
             }
-            let Some(model) = scope.declared_model(models, relation.name.as_str(), alias.as_str())
-            else {
+            let Some(model) = scope.declared_model(models, &relation.name, alias.as_str()) else {
                 refusals.push(SemanticCheckRefusal {
                     location: hyper_clause::lowering::hyper_location(
                         index,
@@ -5013,43 +4992,8 @@ pub(super) fn stage_lower_remaining<'a>(
     }
     // FR-230, FSpec FR-322 "Timed-model nodes": each `urgent when`
     // predicate's expression node, which its `urgency` node references.
-    for model in &mut timed_models {
-        let mut lowered = Vec::new();
-        for (index, predicate) in model.urgency_predicates() {
-            let Some(filament_checked::model::timed::CheckedUrgency::When {
-                context,
-                alternatives,
-                ..
-            }) = model.urgency().get(index)
-            else {
-                continue;
-            };
-            let sites: Vec<_> = predicate
-                .sites
-                .iter()
-                .map(|(site, _)| timed_model::site_location(site))
-                .collect();
-            match lowering.timed_state(
-                model.clocks(),
-                context.clone(),
-                alternatives,
-                model
-                    .facts()
-                    .urgency()
-                    .get(index)
-                    .map_or(&[][..], |facts| facts.alternatives()),
-                &sites,
-            ) {
-                Ok(key) => lowered.push((index, key)),
-                Err(refusal) => {
-                    refusals.push(refusal);
-                    if cancel.tripped().is_some() {
-                        return Err(refusals);
-                    }
-                }
-            }
-        }
-        model.set_urgency_predicate_nodes(lowered);
+    if graph_parts::lower_urgency_predicates(lowering, &mut timed_models, &mut refusals, cancel) {
+        return Err(refusals);
     }
     // FR-230, FSpec FR-322 "Clause nodes": the terms of the guards,
     // resets and time invariants of each model S4 writes whole.
@@ -5708,56 +5652,12 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
     // occurrence, the `clause` of FR-315's `HyperProductIdentity`.
     // The sites no declared form spans (slots, conjunct slots, skipped
     // operations) are located at their conjunct or clause.
-    for (index, clause) in checked_hyper.iter().enumerate() {
-        use hyper_clause::lowering::{hyper_site, Site};
-        for slot in 0..clause.atom_slots().len() {
-            type_spans.insert(hyper_site(index, Site::Slot(slot)), clause.span());
-        }
-        for skipped in 0..clause.align_skip().len() {
-            type_spans.insert(hyper_site(index, Site::AlignSkip(skipped)), clause.span());
-        }
-        for (quantifier, spans) in clause.facts.fairness_spans().iter().enumerate() {
-            for (constraint, span) in spans.iter().enumerate() {
-                type_spans.insert(
-                    hyper_site(index, Site::Fairness(quantifier, constraint)),
-                    *span,
-                );
-            }
-        }
-        for (part, at) in clause.facts.conjuncts() {
-            let (conjunct, facts, make): (_, _, fn(usize, usize) -> Site) = match part {
-                hyper_clause::MatchPart::Universal => (
-                    clause.mu_universal().get(at),
-                    clause.facts.mu_universal().get(at),
-                    Site::UniversalSlot,
-                ),
-                hyper_clause::MatchPart::Existential => (
-                    clause.mu_existential().get(at),
-                    clause.facts.mu_existential().get(at),
-                    Site::ExistentialSlot,
-                ),
-            };
-            let (Some(conjunct), Some(facts)) = (conjunct, facts) else {
-                continue;
-            };
-            for slot in 0..conjunct.slots().len() {
-                type_spans.insert(hyper_site(index, make(at, slot)), facts.span());
-            }
-        }
-    }
-    for (finite_index, clause) in checked_finite_hyper.iter().enumerate() {
-        use hyper_clause::lowering::{hyper_site, Site};
-        let index = checked_hyper.len() + finite_index;
-        type_spans.insert(hyper_site(index, Site::Claim), clause.span());
-        type_spans.insert(hyper_site(index, Site::FiniteDomain), clause.span());
-        site_spans.insert(
-            format!("finite hyper {} body", clause.name()),
-            clause.body_spans().clone(),
-        );
-        for slot in 0..clause.body_parameters().len() {
-            type_spans.insert(hyper_site(index, Site::FiniteSlot(slot)), clause.span());
-        }
-    }
+    graph_parts::record_hyper_spans(
+        &checked_hyper,
+        &checked_finite_hyper,
+        &mut type_spans,
+        &mut site_spans,
+    );
     for (index, relation) in checked_relations.iter().enumerate() {
         type_spans.insert(
             hyper_clause::lowering::hyper_site(
@@ -6423,9 +6323,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
                     }]);
                 }
             }
-            bindings.push(filament_checked::construct::checked_operation_nodes(
-                anchor, frame,
-            ));
+            bindings.push(filament_checked::construct::checked_operation_nodes(anchor, frame));
         }
         checked.compensation_operations = bindings;
     }
@@ -6456,38 +6354,13 @@ pub(super) fn stage_assemble_graph(
             })
             .collect(),
     );
-    let mut unwritten = Vec::new();
-    if !self_emit_unwritten_refinements {
-        unwritten.extend(self_refinements.iter().filter_map(|declaration| {
-            // FR-136-AC-12: a subject without exactly one state machine is
-            // refused by name before the generic not-emitted refusal. S3
-            // checked every declaration (an unchecked one refused above
-            // and returned), so a declaration with no checked refinement
-            // is a broken invariant, never a silent not-emitted.
-            let Some(checked) = refinements
-                .iter()
-                .find(|checked| checked.name() == declaration.form.name.name)
-            else {
-                return Some(SemanticCheckRefusal {
-                    location: Location::root(Origin::Expression),
-                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "S3",
-                            "refinement-declaration-checked",
-                        ),
-                    )))),
-                });
-            };
-            (!checked.v2_emittable()).then(|| {
-                refinement::not_emitted(declaration.form.name.name.clone(), declaration.form.span)
-            })
-            // `None` means this checked declaration is included by the
-            // current V2 emission slice.
-        }));
-    }
-    if !self_emit_unwritten_timed_members {
-        unwritten.extend(timed_models.iter().filter_map(timed_model::not_emitted));
-    }
+    let unwritten = graph_parts::unwritten_members(
+        self_emit_unwritten_refinements,
+        self_emit_unwritten_timed_members,
+        &self_refinements,
+        &refinements,
+        &timed_models,
+    );
     if !unwritten.is_empty() {
         return Err(unwritten);
     }
@@ -6495,64 +6368,14 @@ pub(super) fn stage_assemble_graph(
         .into_iter()
         .map(timed_model::TimedModelDraft::publish)
         .unzip();
-    let protocol_classes = self_protocols
-        .iter()
-        .enumerate()
-        .filter_map(|(source_index, form)| {
-            let checked_index = protocol_places.get(source_index).copied().flatten()?;
-            Some((
-                form,
-                protocol_bindings.get(checked_index)?,
-                checked_protocols.get(checked_index)?,
-            ))
-        })
-        .map(|(form, attempts, checked)| {
-            let mut classes =
-                refinement::ProtocolClasses::of(form, checked, attempts, scope.types());
-            if let Some(keys) = lowered_protocol_members
-                .iter()
-                .find(|(name, _)| *name == &form.name.name)
-                .map(|(_, keys)| keys)
-            {
-                let mut binder_type_nodes = BTreeMap::new();
-                for binder in &keys.binders {
-                    if let Some(introducing) = binder.introducing() {
-                        binder_type_nodes
-                            .entry(introducing)
-                            .or_insert_with(Vec::new)
-                            .push(binder.semantic_type().clone());
-                    }
-                }
-                classes.binder_type_nodes = Some(binder_type_nodes);
-                classes.trigger_type_nodes = match &form.activation {
-                    fsl_forms::ActivationForm::Each { parameter, .. } => Some(
-                        keys.binders
-                            .iter()
-                            .filter(|binder| binder.name() == parameter.name.name)
-                            .map(|binder| binder.semantic_type().clone())
-                            .collect(),
-                    ),
-                    fsl_forms::ActivationForm::Origin => None,
-                };
-            }
-            (
-                form.name.name.clone(),
-                refinement::ImportedProtocolClasses {
-                    classes,
-                    model_selections: checked
-                        .roles
-                        .iter()
-                        .filter_map(|role| role.model_selection().map(str::to_owned))
-                        .collect(),
-                    object_types: checked
-                        .roles
-                        .iter()
-                        .filter_map(|role| role.context().cloned())
-                        .collect(),
-                },
-            )
-        })
-        .collect();
+    let protocol_classes = graph_parts::protocol_classes(
+        &self_protocols,
+        &protocol_places,
+        &protocol_bindings,
+        &checked_protocols,
+        &lowered_protocol_members,
+        scope.types(),
+    );
     let mut dependency_references = Vec::new();
     for pending in contract_diagnostics.take_dependency_references() {
         let referring_declaration = match &pending.site.origin {
