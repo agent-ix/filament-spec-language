@@ -22,6 +22,7 @@ use super::{
 use crate::hybrid_replay::TraceRefusal;
 use crate::identity::ProfileSelection;
 use crate::request::ReplayRequestRefusal;
+use crate::shared_wire::LocatedReason;
 use crate::spine::{self, CompileRefusal, DependencyInputRefusal};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{DecodeRefusal, FrameOperation};
@@ -529,13 +530,8 @@ pub enum ReplayRefusal {
         member: &'static str,
     },
     /// FR-331: the observed trace shape or requested position is invalid.
-    #[error("invalid_runtime_input/invalid-value at {pointer}: {reason}")]
-    ObservedTemporalInput {
-        /// The observed-counterexample member that failed.
-        pointer: &'static str,
-        /// Why the member is invalid.
-        reason: &'static str,
-    },
+    #[error("invalid_runtime_input/invalid-value at {0}")]
+    ObservedTemporalInput(LocatedReason),
     /// FR-331: a refusal from the temporal evaluator.
     #[error(transparent)]
     ObservedTemporalRefusal(#[from] TemporalRefusal),
