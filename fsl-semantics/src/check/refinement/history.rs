@@ -26,7 +26,7 @@ use fsl_forms::{
 };
 use fsl_foundation::Span;
 
-use super::{CheckedRow, Checker, RefinementCause, RowContext};
+use super::{Checker, RefinementCause, RowContext, RowDraft};
 use crate::check::check::ScopedHistory;
 use crate::check::refusal::CheckCause;
 use crate::check::state_clause::ClauseDeclarations;
@@ -36,18 +36,18 @@ use filament_checked::key::DeclarationKey;
 
 /// One concrete operation's update of a history field, resolved.
 #[derive(Debug)]
-pub struct HistoryUpdate {
+pub struct HistoryUpdateDraft {
     /// The concrete operation.
     pub operation: DeclarationKey,
     /// The new value over the step: `self` is the receiver, then the
     /// operation's parameters.
-    pub expression: CheckedRow,
+    pub expression: RowDraft,
 }
 
 /// `history C::T.field : Type = initial { on C::T::op : e; ... }`, resolved
-/// (FR-138 `HistoryRow`).
+/// (FR-138 `HistoryRowDraft`).
 #[derive(Debug)]
-pub struct HistoryRow {
+pub struct HistoryRowDraft {
     /// The concrete object type the field is added to.
     pub object_type: DeclarationKey,
     /// The field's name.
@@ -58,7 +58,7 @@ pub struct HistoryRow {
     /// takes.
     pub initial: Value,
     /// The updates, in source order.
-    pub updates: Vec<HistoryUpdate>,
+    pub updates: Vec<HistoryUpdateDraft>,
 }
 
 /// A history row whose type, name and initial literal checked.
@@ -307,7 +307,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         headers: Vec<Header<'c>>,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> Vec<HistoryRow> {
+    ) -> Vec<HistoryRowDraft> {
         let types = self.types();
         let concrete_types = {
             let found = self.concrete_side.object_types(types);
@@ -369,7 +369,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     cx,
                 );
                 match expression {
-                    Some(expression) => updates.push(HistoryUpdate {
+                    Some(expression) => updates.push(HistoryUpdateDraft {
                         operation: key,
                         expression,
                     }),
@@ -377,7 +377,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 }
             }
             if complete {
-                rows.push(HistoryRow {
+                rows.push(HistoryRowDraft {
                     object_type: header.object_key,
                     field: header.form.field.name.clone(),
                     declared: header.declared,

@@ -5,7 +5,7 @@
 //! S4 builds these once every node the rows name is minted: each row
 //! expression as a lowered term over its own `parameter` nodes (FR-341's
 //! binder encoding, one node per binder at levels `0..n`), each declaration
-//! as its node key. [`super::CheckedRefinement::v2_emission`] orders them
+//! as its node key. [`super::RefinementDraft::v2_emission`] orders them
 //! canonically and writes them.
 
 use filament_exact::NodeKey;

@@ -331,18 +331,22 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    admit_confidence, package_claim, package_probabilistic_model, package_temporal_formula,
-    weighting_reward, weighting_reward_name, ClaimMemberPath, ClaimNormalForm, ClaimReadFault,
-    ClaimReads, ConfidenceFault, DelayFault, FairnessRead, OverBinding, PackageDelay,
-    PackageDelayFamily, PackageEachActivation, PackageLiteral, PackageProbabilistic,
-    PackageProbabilisticRefusal, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
-    PackageRandomParameter, PackageReward, PackageSupport, PackageWeight, PackageWorkload,
-    PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
+    admit_confidence, claim_application_location, claim_bounded_measure,
+    claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
+    claim_over_location, claim_reads_clock, formula_member_path, package_claim,
+    package_probabilistic_model, package_temporal_formula, probabilistic_claim_requirements,
+    reward_node_key, timed_form_member_path, weighting_reward, weighting_reward_name,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault,
+    FairnessRead, OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation,
+    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
+    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
+    WeightOwner,
 };
 pub(crate) use probabilistic::{
-    ActivationDraft, ActivationGuard, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft,
-    MeasureDraft, PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
     TemporalFormulaDraft,
 };
 pub use state_model::StateModelRefusal;
@@ -355,15 +359,16 @@ pub mod stratum;
 mod termination;
 pub mod wire_id;
 pub use refinement::{
-    observation, AbstractSide, AbstractStepClass, AbstractStepKind, ChannelStepKind,
-    CheckedRefinement, CheckedRow, FieldRow, HistoryRow, HistoryUpdate, KeyedCatalogClass,
-    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind, MemoryStepKind,
-    ObjectRow, PopulationRow, PopulationUse, PopulationValue, ProtocolStepKind,
+    observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
+    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind,
     RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
     RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
     RefinementStepSource, RefinementSupport, RefinementThreadTarget, RefinementV2Emission,
-    RefinementV2EncodingError, RoleStepKind, RowClass, RowObservation, StepClass, StepLabel,
-    StepRow, StepTarget, UnsupportedFeature,
+    RefinementV2EncodingError, RowClass, RowObservation, StepLabel, UnsupportedFeature,
+};
+pub(crate) use refinement::{
+    FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
+    StepRowDraft, StepTargetDraft, UseDraft,
 };
 pub use terminal::{
     terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalKeys,
@@ -1290,7 +1295,10 @@ pub struct FslCheckedGraph {
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    refinements: std::sync::Arc<Vec<CheckedRefinement>>,
+    refinements: std::sync::Arc<Vec<filament_checked::model::refinement::CheckedRefinement>>,
+    /// The FSL-only facts of each checked refinement, index-aligned with
+    /// `refinements`.
+    refinement_facts: std::sync::Arc<Vec<source_facts::RefinementFacts>>,
     /// FR-304: the unit's `abstraction` declarations, in declaration order,
     /// checked into [`Self::abstraction`].
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
@@ -1529,6 +1537,7 @@ impl DebugWith for FslCheckedGraph {
             source_parameter_nodes,
             clock_declaration_table,
             refinements,
+            refinement_facts: _,
             abstractions,
             model_names,
             abstraction,
@@ -4462,8 +4471,14 @@ impl FslCheckedGraph {
     }
 
     /// FR-135 to FR-137: every checked refinement, in declaration order.
-    pub fn refinements(&self) -> &[CheckedRefinement] {
+    pub fn refinements(&self) -> &[filament_checked::model::refinement::CheckedRefinement] {
         &self.refinements
+    }
+
+    /// FR-135 to FR-137: the FSL-only facts of each checked refinement,
+    /// index-aligned with [`Self::refinements`].
+    pub fn refinement_facts(&self) -> &[source_facts::RefinementFacts] {
+        &self.refinement_facts
     }
 
     /// FR-113: every checked protocol declaration, in declaration order.

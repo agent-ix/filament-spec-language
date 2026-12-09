@@ -50,7 +50,7 @@ use super::refinement::RowRoots;
 use super::refusal::internal::semantic_key as build_fault;
 use super::refusal::{KeyFault, SemanticCheckRefusal};
 use super::state_clause::{classify_refusal, record, PopulationDomain};
-use super::CheckedRefinement;
+use super::RefinementDraft;
 
 /// One per-step simulation record with its ADR-013 O-07 occurrence key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -101,11 +101,11 @@ pub(crate) struct ExtentInputs<'a> {
 
 /// The per-step simulation records of `refinement`, each with its
 /// `operation-contract` requirement record; empty when the refinement
-/// writes none (it has no [`CheckedRefinement::simulation`] roots). The
+/// writes none (it has no [`RefinementDraft::simulation`] roots). The
 /// hypotheses are the invariants among `clauses` whose context is a
 /// concrete-model object type.
 pub(crate) fn simulation_records(
-    refinement: &CheckedRefinement,
+    refinement: &RefinementDraft,
     clauses: &[CheckedStateClause],
     inputs: &ExtentInputs<'_>,
 ) -> Result<Vec<(StepSimulationEntry, RequirementRecord)>, SemanticCheckRefusal> {

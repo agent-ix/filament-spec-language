@@ -180,10 +180,6 @@ impl Drop for PredicateDraft {
 #[derive(Debug)]
 enum PredicateBody {
     Source(CheckedBody),
-    Package {
-        claim: OccurrenceKey,
-        node: NodeKey,
-    },
     /// A clock-reading predicate, read only through its clock parts.
     Clocked,
 }
@@ -207,7 +203,6 @@ impl PredicateDraft {
     pub(crate) fn body(&self) -> Option<CheckedNode<'_>> {
         match &self.body {
             PredicateBody::Source(body) => Some(body.root()),
-            PredicateBody::Package { .. } => None,
             PredicateBody::Clocked => None,
         }
     }
@@ -215,7 +210,6 @@ impl PredicateDraft {
     /// The admitted node of a package predicate, absent for a source body.
     pub(crate) fn package_node(&self) -> Option<&NodeKey> {
         match &self.body {
-            PredicateBody::Package { node, .. } => Some(node),
             PredicateBody::Source(_) => None,
             PredicateBody::Clocked => None,
         }
@@ -224,17 +218,7 @@ impl PredicateDraft {
     /// The admitted occurrence that owns a package predicate.
     pub(crate) fn package_claim(&self) -> Option<&OccurrenceKey> {
         match &self.body {
-            PredicateBody::Package { claim, .. } => Some(claim),
             PredicateBody::Source(_) => None,
-            PredicateBody::Clocked => None,
-        }
-    }
-
-    /// Source-free checked body used by evaluator claim projections.
-    pub(crate) fn evaluator_body(&self) -> Option<&filament_checked::CheckedBody> {
-        match &self.body {
-            PredicateBody::Source(body) => Some(body),
-            PredicateBody::Package { .. } => None,
             PredicateBody::Clocked => None,
         }
     }
@@ -250,12 +234,6 @@ impl PredicateDraft {
     /// a package, which no route evaluates from its clock parts.
     pub(crate) fn clock_parts(&self) -> Option<&[ClockPartDraft]> {
         self.clock.as_deref()
-    }
-
-    /// Whether the predicate reads a clock, so that it is read at a timed
-    /// state's clocks and never at its discrete state alone.
-    pub(crate) fn reads_clock(&self) -> bool {
-        self.clock.is_some()
     }
 
     /// The name each evaluation slot was bound under.
@@ -274,108 +252,6 @@ impl PredicateDraft {
 /// "Windows on an idle tail"): copies of checked claims, and clock-reading
 /// predicates built from checked data predicates and FR-230 clock
 /// constraints. No production route builds one this way.
-#[cfg(any(test, feature = "test-support"))]
-impl PredicateDraft {
-    /// A copy of a source-checked predicate; `None` for a package or a
-    /// clock-reading one.
-    pub(crate) fn copied(&self) -> Option<Self> {
-        let PredicateBody::Source(body) = &self.body else {
-            return None;
-        };
-        Some(Self {
-            body: PredicateBody::Source(body.clone()),
-            slots: self.slots,
-            slot_names: self.slot_names.clone(),
-            normal_form: self.normal_form.clone(),
-            clock: None,
-        })
-    }
-
-    /// The clock-reading predicate whose convex parts are `parts`, each a
-    /// data predicate over the claim's `over` parameter (`None` for `true`)
-    /// and atomic clock constraints over the `over` object's clocks.
-    pub(crate) fn clocked(
-        slots: usize,
-        parts: Vec<(
-            Option<PredicateDraft>,
-            Vec<filament_checked::model::timed::CheckedClockConstraint>,
-        )>,
-    ) -> Self {
-        Self {
-            body: PredicateBody::Clocked,
-            slots,
-            slot_names: Vec::new(),
-            normal_form: None,
-            clock: Some(
-                parts
-                    .into_iter()
-                    .map(|(data, clocks)| ClockPartDraft {
-                        data: data.map(Box::new),
-                        clocks: clocks
-                            .into_iter()
-                            .map(|constraint| {
-                                (
-                                    constraint,
-                                    crate::check::TimedSite::Source(Span { start: 0, end: 0 }),
-                                )
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-            ),
-        }
-    }
-}
-
-#[cfg(feature = "test-support")]
-impl TemporalFormulaDraft {
-    /// The formula with the `holds` atom at each arena index of `conditions`
-    /// read by that predicate, every other atom by its own.
-    pub(crate) fn with_conditions(&self, mut conditions: BTreeMap<usize, PredicateDraft>) -> Self {
-        let conditions = self
-            .conditions
-            .iter()
-            .filter_map(|(node, own)| {
-                Some((*node, conditions.remove(node).or_else(|| own.copied())?))
-            })
-            .collect();
-        Self {
-            formula: self.formula.clone(),
-            conditions,
-            normal_form: self.normal_form.clone(),
-        }
-    }
-}
-
-#[cfg(feature = "test-support")]
-impl ClaimDraft {
-    /// The `on origin` claim with `form` in place of its own; `None` for an
-    /// `on each` claim.
-    pub(crate) fn with_form(&self, form: ProbFormDraft) -> Option<Self> {
-        let ActivationDraft::Origin = self.activation else {
-            return None;
-        };
-        Some(Self {
-            name: self.name.clone(),
-            span: self.span,
-            subject: self.subject.clone(),
-            profile: self.profile.clone(),
-            scheduler: self.scheduler.clone(),
-            fairness: self.fairness.clone(),
-            fairness_declaring: self.fairness_declaring.clone(),
-            activation: ActivationDraft::Origin,
-            form,
-            confidence: self.confidence.clone(),
-            over: self.over.clone(),
-            normal_form: self.normal_form.clone(),
-            declared: self.declared,
-            content: self.content.clone(),
-            occurrence: self.occurrence.clone(),
-            time_unit: self.time_unit.clone(),
-            statement: self.statement.clone(),
-        })
-    }
-}
 
 impl StatePredicate for PredicateDraft {
     fn body(&self) -> Option<CheckedNode<'_>> {
@@ -408,11 +284,6 @@ impl TemporalFormulaDraft {
     /// The checked formula.
     pub(crate) fn formula(&self) -> &CheckedFormula {
         &self.formula
-    }
-
-    /// The predicate of the `holds` atom at arena index `node`.
-    pub(crate) fn condition(&self, node: usize) -> Option<&PredicateDraft> {
-        self.conditions.get(&node)
     }
 
     /// Every `holds` condition by its formula node's arena index.
@@ -702,18 +573,7 @@ pub(crate) enum ActivationDraft {
         guard_slot_names: Vec<String>,
         /// The guard's stable normal-form encoding.
         guard_normal_form: Option<Vec<u8>>,
-        /// The admitted package guard node, when the claim was read from a
-        /// checked package: its source body is then absent.
-        package_guard: Option<Box<PackageGuard>>,
     },
-}
-
-/// An `on each` guard read from an admitted package: the owning claim and
-/// the predicate node, evaluated by its package projection.
-#[derive(Debug)]
-pub(crate) struct PackageGuard {
-    claim: OccurrenceKey,
-    node: NodeKey,
 }
 
 /// The admitted `on each` activation of a package claim.
@@ -727,70 +587,6 @@ pub struct PackageEachActivation {
     pub trigger: NodeKey,
     /// The guard predicate node and its evaluation slots, when written.
     pub guard: Option<(NodeKey, usize)>,
-}
-
-impl ActivationDraft {
-    /// The object type whose population supplies the instances of an
-    /// `on each` activation, absent for `on origin`.
-    pub(crate) fn instance_type(&self) -> Option<&ValueType> {
-        match self {
-            Self::Origin => None,
-            Self::Each { value_type, .. } => Some(value_type),
-        }
-    }
-
-    /// The checked `when` guard of an `on each` activation as a state
-    /// predicate, absent for `on origin` and for an unguarded `on each`.
-    pub(crate) fn guard(&self) -> Option<ActivationGuard<'_>> {
-        match self {
-            Self::Each {
-                guard: Some(body),
-                guard_slots,
-                ..
-            } => Some(ActivationGuard {
-                body: Some(body),
-                package: None,
-                slots: *guard_slots,
-            }),
-            Self::Each {
-                package_guard: Some(package),
-                guard_slots,
-                ..
-            } => Some(ActivationGuard {
-                body: None,
-                package: Some(package),
-                slots: *guard_slots,
-            }),
-            Self::Origin | Self::Each { .. } => None,
-        }
-    }
-}
-
-/// An `on each` activation guard read as a state predicate: its slots are
-/// the claim's `over` parameter, when it has one, and the activation binder.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ActivationGuard<'a> {
-    body: Option<&'a CheckedBody>,
-    package: Option<&'a PackageGuard>,
-    slots: usize,
-}
-
-impl StatePredicate for ActivationGuard<'_> {
-    fn body(&self) -> Option<CheckedNode<'_>> {
-        self.body.map(CheckedBody::root)
-    }
-
-    fn package_claim(&self) -> Option<&OccurrenceKey> {
-        self.package.map(|package| &package.claim)
-    }
-
-    fn package_predicate_node(&self) -> Option<&NodeKey> {
-        self.package.map(|package| &package.node)
-    }
-
-    fn slots(&self) -> usize {
-        self.slots
-    }
 }
 
 /// The admitted facts of an origin-activated exact package claim. Its
@@ -891,72 +687,6 @@ pub enum PackageProbabilityClaimBody {
 }
 
 impl ClaimDraft {
-    /// Whether the claim consumes the shared bounded measure/fraction control.
-    pub(crate) fn bounded_measure(&self) -> bool {
-        matches!(
-            &self.form,
-            ProbFormDraft::Quantile { .. }
-                | ProbFormDraft::MeanOfFraction { .. }
-                | ProbFormDraft::Probability {
-                    event: EventDraft::Compare { .. },
-                    ..
-                }
-        )
-    }
-
-    /// The claim's producer-owned checked-package identity: the `claim`
-    /// occurrence `[node, "claim", ordinal]` of its
-    /// `claim`/`probabilistic_claim` node, whose `node` is the declaration's
-    /// structural `NodeRef` (FR-498). `None` for a claim checked outside an
-    /// assembled package, whose causes keep their span locus.
-    pub(crate) fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
-    }
-
-    /// Whether only exact evidence decides the claim (ADR-028 XF-7): an
-    /// unbounded reachability or expected-reward form, a claim `under every
-    /// scheduler`, or a claim that states no confidence parameters
-    /// (ADR-024 PF-10). Statistical evidence for such a claim is refused at
-    /// negotiation.
-    pub(crate) fn exact_only(&self) -> bool {
-        self.exact_only_form()
-            || self.scheduler == ProbScheduler::Every
-            || self.confidence.is_none()
-    }
-
-    /// The claim's requirement record content (FR-195 "Requirement
-    /// record"): `probabilistic-satisfaction` over an unbounded extent whose
-    /// one domain names the claim's node, as FR-165 names a state-graph
-    /// claim's, with the evidence kind S3 records: `exact` when
-    /// [`Self::exact_only`], `statistical` otherwise. The evidence kind
-    /// enters neither the normal form nor the obligation identity.
-    pub(crate) fn requirements(&self, claim: NodeKey) -> Requirements {
-        let domains = BTreeMap::from([(
-            DomainKey::Node {
-                node: claim,
-                path: Vec::new(),
-            },
-            DomainKind::InfiniteTrace,
-        )]);
-        let evidence = if self.exact_only() {
-            ClaimEvidence::Exact
-        } else {
-            ClaimEvidence::Statistical
-        };
-        Requirements::new(
-            Capability::ProbabilisticSatisfaction,
-            ClaimExtent::from_domains(domains),
-        )
-        .with_evidence(evidence)
-    }
-
-    /// What the claim states in its `form`, `over`, `activation` and
-    /// `confidence` bindings, once lowered.
-    #[must_use]
-    pub(crate) fn statement(&self) -> Option<&super::node_key::Statement> {
-        self.statement.as_ref()
-    }
-
     /// The location of the whole claim declaration: its `claim`
     /// occurrence's site.
     pub(crate) fn declaration_location(&self) -> Location {
@@ -976,61 +706,6 @@ impl ClaimDraft {
     /// The written interval of the operator at arena `node`.
     pub(crate) fn interval_location(&self, node: usize) -> Location {
         site_location(self.declared, Site::Interval(node))
-    }
-
-    /// Every state predicate of the claim's form, in no order.
-    fn predicates(&self) -> Vec<&PredicateDraft> {
-        match &self.form {
-            ProbFormDraft::Probability {
-                event: EventDraft::Formula { formula, .. },
-                ..
-            } => formula.conditions.values().collect(),
-            ProbFormDraft::Probability {
-                event: EventDraft::Compare { measure: m, .. },
-                ..
-            }
-            | ProbFormDraft::Quantile { measure: m, .. } => measure_predicates(m),
-            ProbFormDraft::MeanOfFraction { fraction, .. } => vec![&fraction.predicate],
-            ProbFormDraft::LongRunFraction { predicate, .. } => vec![predicate],
-            ProbFormDraft::Reach { target, .. } => match target {
-                ReachDraft::Eventually(predicate) | ReachDraft::Always(predicate) => {
-                    vec![predicate]
-                }
-                ReachDraft::Until(left, right) => vec![left, right],
-            },
-            ProbFormDraft::ExpectedReward { until, .. } | ProbFormDraft::MeanTime { until, .. } => {
-                vec![until]
-            }
-        }
-    }
-
-    /// Whether a state predicate of the claim reads a clock (FSpec FR-420
-    /// "Windows on an idle tail"), which only the sampled route reads.
-    pub(crate) fn reads_clock(&self) -> bool {
-        self.predicates()
-            .into_iter()
-            .any(PredicateDraft::reads_clock)
-    }
-
-    /// Whether the claim's form is one only exact evidence decides: an
-    /// unbounded reachability or expected-reward form.
-    pub(crate) fn exact_only_form(&self) -> bool {
-        matches!(
-            self.form,
-            ProbFormDraft::Reach { .. }
-                | ProbFormDraft::ExpectedReward { .. }
-                | ProbFormDraft::MeanTime { .. }
-        )
-    }
-}
-
-/// The state predicates of a bounded measure.
-fn measure_predicates(measure: &MeasureDraft) -> Vec<&PredicateDraft> {
-    match measure {
-        MeasureDraft::Accumulate { from, until, .. }
-        | MeasureDraft::Steps { from, until, .. }
-        | MeasureDraft::Elapsed { from, until, .. } => vec![&**from, &**until],
-        MeasureDraft::Fraction(fraction) => vec![&fraction.predicate],
     }
 }
 
@@ -1605,7 +1280,6 @@ impl Pass<'_, '_> {
                 guard_slots: 0,
                 guard_slot_names: Vec::new(),
                 guard_normal_form: None,
-                package_guard: None,
             });
         };
         let location = claim.location(guard)?;
@@ -1661,7 +1335,6 @@ impl Pass<'_, '_> {
             guard: Some(Box::new(body)),
             guard_slots: slots,
             guard_slot_names,
-            package_guard: None,
         })
     }
 
@@ -3581,76 +3254,6 @@ pub struct ClaimMemberPath {
     /// node keys from the one the `formula` binding references down to the
     /// node whose interval operator is unsupported, outermost first.
     pub formulas: Vec<NodeKey>,
-}
-
-impl ClaimDraft {
-    /// The member path of a timed form this claim's exact product does not
-    /// admit, other than an event formula: `[form]`, or the `measure` the form
-    /// holds (`[form, measure]`, `[form, event, measure]`). `None` for a claim
-    /// with no identity.
-    #[must_use]
-    pub(crate) fn timed_form_member_path(&self) -> Option<ClaimMemberPath> {
-        self.occurrence.as_ref()?;
-        let body = match &self.form {
-            ProbFormDraft::Probability {
-                event: EventDraft::Compare { .. },
-                ..
-            } => vec!["form", "event", "measure"],
-            ProbFormDraft::Probability {
-                event: EventDraft::Formula { .. },
-                ..
-            } => vec!["form", "event", "formula"],
-            ProbFormDraft::Quantile { .. } | ProbFormDraft::MeanOfFraction { .. } => {
-                vec!["form", "measure"]
-            }
-            ProbFormDraft::LongRunFraction { .. }
-            | ProbFormDraft::Reach { .. }
-            | ProbFormDraft::ExpectedReward { .. }
-            | ProbFormDraft::MeanTime { .. } => vec!["form"],
-        };
-        Some(ClaimMemberPath {
-            body,
-            formulas: Vec::new(),
-        })
-    }
-
-    /// The member path of the event formula node reached from the root by
-    /// `chain`, the `FormulaNodeId` indices outermost first (the root's own
-    /// index first). `None` for a claim with no identity, no lowered formula
-    /// or an index the formula does not hold.
-    #[must_use]
-    pub(crate) fn formula_member_path(&self, chain: &[usize]) -> Option<ClaimMemberPath> {
-        self.occurrence.as_ref()?;
-        let super::node_key::Statement::Aggregate(members) = self.statement.as_ref()? else {
-            return None;
-        };
-        let member = |members: &'_ [(&'static str, super::node_key::Statement)], name: &str| {
-            members
-                .iter()
-                .find(|(held, _)| *held == name)
-                .map(|(_, v)| v.clone())
-        };
-        let form = member(members, "form")?;
-        let super::node_key::Statement::Aggregate(form) = &form else {
-            return None;
-        };
-        let event = member(form, "event")?;
-        let super::node_key::Statement::Aggregate(event) = &event else {
-            return None;
-        };
-        let formula = member(event, "formula")?;
-        let super::node_key::Statement::Formula { nodes, .. } = &formula else {
-            return None;
-        };
-        let formulas = chain
-            .iter()
-            .map(|index| nodes.get(*index).cloned())
-            .collect::<Option<Vec<_>>>()?;
-        Some(ClaimMemberPath {
-            body: vec!["form", "event", "formula"],
-            formulas,
-        })
-    }
 }
 
 #[cfg(test)]

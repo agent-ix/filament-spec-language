@@ -216,9 +216,14 @@ impl PredicateDraft {
                 },
             );
         }
-        let (body, package) = match body {
+        let (body, package): (
+            _,
+            Option<(
+                filament_semantic_value::provenance::OccurrenceKey,
+                filament_exact::NodeKey,
+            )>,
+        ) = match body {
             PredicateBody::Source(body) => (Some(body), None),
-            PredicateBody::Package { claim, node } => (None, Some((claim, node))),
             PredicateBody::Clocked => (None, None),
         };
         (
@@ -269,21 +274,10 @@ impl ClaimDraft {
                 guard_slots,
                 guard_slot_names,
                 guard_normal_form,
-                package_guard,
             } => {
-                let guard = match (guard, package_guard) {
-                    (Some(body), _) => Some(construct::checked_probabilistic_predicate(
-                        Some(*body),
-                        None,
-                        guard_slots,
-                    )),
-                    (None, Some(package)) => Some(construct::checked_probabilistic_predicate(
-                        None,
-                        Some((package.claim, package.node)),
-                        guard_slots,
-                    )),
-                    (None, None) => None,
-                };
+                let guard = guard.map(|body| {
+                    construct::checked_probabilistic_predicate(Some(*body), None, guard_slots)
+                });
                 (
                     construct::claim_activation(Some(binder), Some(value_type), guard),
                     guard_slot_names,

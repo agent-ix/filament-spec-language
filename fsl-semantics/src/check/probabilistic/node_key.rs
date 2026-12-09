@@ -178,16 +178,9 @@ pub(crate) fn delay_node_key(this: &CheckedDelay, package: &str) -> Option<NodeK
 }
 
 impl RewardDraft {
-    /// The key of the reward's `reward` node in `package` once its function
-    /// is lowered, or `None` before that or when its declaring type has no
-    /// `model` node.
-    #[must_use]
-    pub(crate) fn node_key(&self, package: &str) -> Option<NodeKey> {
-        self.node_key_over(package, self.declaring_node()?, self.expression_operand()?)
-    }
-
-    /// [`Self::node_key`] with the `expression` operand its lowering produced,
-    /// for the lowering that has not recorded it on the reward yet.
+    /// The key of the reward's `reward` node in `package` with the
+    /// `expression` operand its lowering produced, for the lowering that has
+    /// not recorded it on the reward yet.
     pub(crate) fn node_key_over(
         &self,
         package: &str,
@@ -834,4 +827,25 @@ mod stack_safe_tests {
     fn stack_safe_drop_statement() {
         on_small_stack(|| drop(nested(1_000_000)));
     }
+}
+
+/// The key of the reward's `reward` node in `package` once its function is
+/// lowered, or `None` before that or when its declaring type has no `model`
+/// node.
+#[must_use]
+pub fn reward_node_key(
+    reward: &filament_checked::model::probabilistic::CheckedReward,
+    package: &str,
+) -> Option<NodeKey> {
+    let operation = reward.operation();
+    key(
+        package,
+        "reward",
+        vec![
+            PathSegment::Node(reward.declaring_node()?.clone()),
+            PathSegment::Text(operation.name().into()),
+            PathSegment::Text(reward.name().into()),
+            reward.expression_operand()?.clone(),
+        ],
+    )
 }
