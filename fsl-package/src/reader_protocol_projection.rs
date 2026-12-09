@@ -901,7 +901,7 @@ pub enum ReaderSlot {
 
 /// Every protocol slot of one reader-backed package, keyed by the slot's root
 /// node and its type-declaration origin name (FR-383's site name).
-pub struct ReaderProtocolSlots {
+pub(crate) struct ReaderProtocolSlots {
     slots: BTreeMap<(NodeKey, String), ReaderSlot>,
 }
 

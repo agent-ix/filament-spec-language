@@ -195,6 +195,24 @@ pub mod test_support {
 
     use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
+    /// A test-only view of one imported package's exported names.
+    pub struct ImportedNames<'a>(super::imports::ImportedNames<'a>);
+
+    impl<'a> ImportedNames<'a> {
+        /// Build a name index from an admitted import view.
+        pub fn of(view: &'a crate::library::ImportView) -> Self {
+            Self(super::imports::ImportedNames::of(view))
+        }
+
+        /// Resolve one exported name through the admitted view.
+        pub fn resolve(
+            &self,
+            name: &str,
+        ) -> Result<filament_exact::NodeKey, super::CheckCause> {
+            self.0.resolve(name)
+        }
+    }
+
     /// Explicit test fixture for checker tests that assert no reward value.
     pub struct ZeroRewardEvaluator;
 
