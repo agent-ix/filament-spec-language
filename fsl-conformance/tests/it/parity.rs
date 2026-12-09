@@ -8,20 +8,16 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use fsl_package::CheckedPackage;
-use fsl_qualification::conformance_support::filament_eval::{
-    CallFailure, Evaluation, ExecutionBackendChoice,
-};
-use fsl_qualification::conformance_support::filament_exact::{
-    Cancel, Integer, Meter, Outcome, Value,
-};
-use fsl_qualification::conformance_support::filament_semantic_value::supplied_stop::SuppliedRun;
-use fsl_qualification::conformance_support::fsl_eval::execution::{
+use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
+use filament_exact::{Cancel, Integer, Meter, Outcome, Value};
+use filament_semantic_value::supplied_stop::SuppliedRun;
+use fsl_eval::execution::{
     BackendCoverage, CallLimits, CoverageOperation, CoverageOperator, CoverageValueType,
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
     PrepareLimits, PreparedEntries,
 };
-use fsl_qualification::conformance_support::fsl_foundation::QualifiedName;
+use fsl_foundation::QualifiedName;
+use fsl_package::CheckedPackage;
 use fsl_qualification::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
     ParityReport, UnbuildableCause,
@@ -192,12 +188,7 @@ impl ExecutionBackend for WrongValueBackend {
 }
 
 impl PreparedEntries for WrongValuePrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.0.unsupported()
     }
 
@@ -207,7 +198,7 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -216,14 +207,11 @@ impl PreparedEntries for WrongValuePrepared<'_> {
                 .call(entry, arguments, environment, limits, meter, run, cancel)?;
         if matches!(
             &evaluation.outcome,
-            fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(
-                Outcome::Completed(Value::Integer(_))
-            )
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
         ) {
-            evaluation.outcome =
-                fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(
-                    Outcome::Completed(Value::Integer(Integer::from(6_i64))),
-                );
+            evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(
+                Value::Integer(Integer::from(6_i64)),
+            ));
         }
         Ok(evaluation)
     }
@@ -232,7 +220,7 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.0.evaluate(clause, input, meter, cancel)
@@ -265,12 +253,7 @@ impl ExecutionBackend for AlternatingBackend {
 }
 
 impl PreparedEntries for AlternatingPrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.inner.unsupported()
     }
 
@@ -280,7 +263,7 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -289,19 +272,16 @@ impl PreparedEntries for AlternatingPrepared<'_> {
                 .call(entry, arguments, environment, limits, meter, run, cancel)?;
         if matches!(
             &result.outcome,
-            fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(
-                Outcome::Completed(Value::Integer(_))
-            )
+            filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
         ) {
             let value = if self.calls.fetch_add(1, Ordering::Relaxed).is_multiple_of(2) {
                 5_i64
             } else {
                 6_i64
             };
-            result.outcome =
-                fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(
-                    Outcome::Completed(Value::Integer(Integer::from(value))),
-                );
+            result.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(
+                Value::Integer(Integer::from(value)),
+            ));
         }
         Ok(result)
     }
@@ -310,7 +290,7 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.inner.evaluate(clause, input, meter, cancel)
@@ -331,8 +311,8 @@ impl ExecutionBackend for PrepareLimitBackend {
         _cancel: &Cancel,
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
         Err(PrepareFailure::Limit(
-            fsl_qualification::conformance_support::fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_qualification::conformance_support::fsl_foundation::Setting::PrepareCompileWorkUnits,
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::PrepareCompileWorkUnits,
                 0,
                 1,
             ),
@@ -345,10 +325,7 @@ struct UnsupportedBackend;
 
 struct UnsupportedPrepared<'p> {
     inner: InterpreterPrepared<'p>,
-    unsupported: Vec<(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )>,
+    unsupported: Vec<(EntrySelection, filament_eval::UnsupportedEntry)>,
 }
 
 #[derive(Clone, Copy)]
@@ -356,10 +333,7 @@ struct LetUnsupportedBackend;
 
 struct LetUnsupportedPrepared<'p> {
     inner: InterpreterPrepared<'p>,
-    unsupported: Vec<(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )>,
+    unsupported: Vec<(EntrySelection, filament_eval::UnsupportedEntry)>,
 }
 
 impl ExecutionBackend for LetUnsupportedBackend {
@@ -394,7 +368,7 @@ impl ExecutionBackend for LetUnsupportedBackend {
             })
             .cloned()
             .map(|entry| {
-                let outside = fsl_qualification::conformance_support::fsl_eval::execution::coverage::first_outside(
+                let outside = fsl_eval::execution::coverage::first_outside(
                     package,
                     &entry
                         .name()
@@ -406,9 +380,9 @@ impl ExecutionBackend for LetUnsupportedBackend {
                 .expect("usesLet begins with the omitted form");
                 (
                     entry,
-                    fsl_qualification::conformance_support::filament_eval::UnsupportedEntry {
+                    filament_eval::UnsupportedEntry {
                         backend: ExecutionBackendChoice::Jit,
-                        cause: fsl_qualification::conformance_support::filament_eval::UnsupportedCause::Untranslatable {
+                        cause: filament_eval::UnsupportedCause::Untranslatable {
                             construct: outside.construct,
                             location: outside.location,
                         },
@@ -421,12 +395,7 @@ impl ExecutionBackend for LetUnsupportedBackend {
 }
 
 impl PreparedEntries for LetUnsupportedPrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         &self.unsupported
     }
 
@@ -436,7 +405,7 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -448,7 +417,7 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.inner.evaluate(clause, input, meter, cancel)
@@ -492,12 +461,7 @@ impl ExecutionBackend for MutationBackend {
 }
 
 impl PreparedEntries for MutationPrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.inner.unsupported()
     }
 
@@ -507,13 +471,11 @@ impl PreparedEntries for MutationPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        use fsl_qualification::conformance_support::filament_semantic_value::location::{
-            ExpressionLocation, ExpressionOwner,
-        };
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         if matches!(self.mutation, Mutation::Fault)
             || matches!(self.mutation, Mutation::FaultOnNine)
                 && arguments
@@ -521,7 +483,7 @@ impl PreparedEntries for MutationPrepared<'_> {
                     .any(|value| matches!(value, Value::Integer(integer) if integer == &Integer::from(9_i64)))
         {
             return Err(CallFailure::Fault(
-                fsl_qualification::conformance_support::filament_semantic_value::catalog::InternalFault::new(
+                filament_semantic_value::catalog::InternalFault::new(
                     "parity-test",
                     "injected backend fault",
                 ),
@@ -534,43 +496,37 @@ impl PreparedEntries for MutationPrepared<'_> {
             adjusted_meter = Some(Meter::new(accounting).with_cancel(cancel.clone()));
         }
         let meter = adjusted_meter.as_mut().unwrap_or(meter);
-        let mut evaluation = match self.inner.call(
-            entry,
-            arguments,
-            environment,
-            limits,
-            meter,
-            run,
-            cancel,
-        ) {
-            Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
-                return Err(CallFailure::Fault(
-                        fsl_qualification::conformance_support::filament_semantic_value::catalog::InternalFault::new(
+        let mut evaluation =
+            match self
+                .inner
+                .call(entry, arguments, environment, limits, meter, run, cancel)
+            {
+                Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
+                    return Err(CallFailure::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
                             "parity-test",
                             "different call failure payload",
                         ),
                     ));
-            }
-            result => result?,
-        };
+                }
+                result => result?,
+            };
         match self.mutation {
             Mutation::Fault
             | Mutation::FaultOnNine
             | Mutation::IncompleteChargePoint
             | Mutation::CallFailurePayload => {}
             Mutation::OutcomeKind => {
-                evaluation.outcome = fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(Outcome::Undefined(
-                    fsl_qualification::conformance_support::filament_exact::Undefined::DivisionByZero,
+                evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Undefined(
+                    filament_exact::Undefined::DivisionByZero,
                 ));
             }
             Mutation::CompletedValue => {
                 if matches!(
                     evaluation.outcome,
-                    fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(
-                        Outcome::Completed(Value::Integer(_))
-                    )
+                    filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(_)))
                 ) {
-                    evaluation.outcome = fsl_qualification::conformance_support::filament_eval::FamilyOutcome::Evaluated(
+                    evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(
                         Outcome::Completed(Value::Integer(Integer::from(6_i64))),
                     );
                 }
@@ -578,10 +534,10 @@ impl PreparedEntries for MutationPrepared<'_> {
             Mutation::Losses => {
                 evaluation
                     .losses
-                    .push(fsl_qualification::conformance_support::filament_semantic_value::loss::LocatedLoss {
+                    .push(filament_semantic_value::loss::LocatedLoss {
                         location: ExpressionLocation::at(ExpressionOwner::Expression, &[3, 2]),
-                        loss: fsl_qualification::conformance_support::filament_semantic_value::loss::ValueLoss::IeeeFlags(
-                            [fsl_qualification::conformance_support::filament_exact::IeeeFlag::Inexact].into_iter().collect(),
+                        loss: filament_semantic_value::loss::ValueLoss::IeeeFlags(
+                            [filament_exact::IeeeFlag::Inexact].into_iter().collect(),
                         ),
                     });
             }
@@ -593,7 +549,7 @@ impl PreparedEntries for MutationPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.inner.evaluate(clause, input, meter, cancel)
@@ -617,9 +573,9 @@ impl ExecutionBackend for UnsupportedBackend {
             .map(|entry| {
                 (
                     entry,
-                    fsl_qualification::conformance_support::filament_eval::UnsupportedEntry {
+                    filament_eval::UnsupportedEntry {
                         backend: ExecutionBackendChoice::Jit,
-                        cause: fsl_qualification::conformance_support::filament_eval::UnsupportedCause::NotSupplied,
+                        cause: filament_eval::UnsupportedCause::NotSupplied,
                     },
                 )
             })
@@ -629,12 +585,7 @@ impl ExecutionBackend for UnsupportedBackend {
 }
 
 impl PreparedEntries for UnsupportedPrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         &self.unsupported
     }
 
@@ -644,7 +595,7 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -656,7 +607,7 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.inner.evaluate(clause, input, meter, cancel)
@@ -680,9 +631,7 @@ impl ExecutionBackend for NamingBackend {
         limits: &PrepareLimits,
         cancel: &Cancel,
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
-        use fsl_qualification::conformance_support::filament_semantic_value::location::{
-            ExpressionLocation, ExpressionOwner,
-        };
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         let inner = Interpreter.prepare(package, entries, limits, cancel)?;
         let unsupported = entries
             .iter()
@@ -695,10 +644,10 @@ impl ExecutionBackend for NamingBackend {
             .map(|entry| {
                 (
                     entry,
-                    fsl_qualification::conformance_support::filament_eval::UnsupportedEntry {
+                    filament_eval::UnsupportedEntry {
                         backend: ExecutionBackendChoice::Jit,
-                        cause: fsl_qualification::conformance_support::filament_eval::UnsupportedCause::Untranslatable {
-                            construct: fsl_qualification::conformance_support::filament_eval::UntranslatableConstruct::ExpressionForm(
+                        cause: filament_eval::UnsupportedCause::Untranslatable {
+                            construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                                 self.construct.into(),
                             ),
                             location: ExpressionLocation::at(ExpressionOwner::Expression, &[0]),
@@ -734,12 +683,7 @@ impl ExecutionBackend for UnmeteredCallBackend {
 }
 
 impl PreparedEntries for UnmeteredCallPrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.0.unsupported()
     }
 
@@ -749,7 +693,7 @@ impl PreparedEntries for UnmeteredCallPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -771,7 +715,7 @@ impl PreparedEntries for UnmeteredCallPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.0.evaluate(clause, input, meter, cancel)
@@ -819,6 +763,7 @@ fn generated_decimal_probe_is_admitted_and_compared() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -841,6 +786,7 @@ fn generated_units_are_reproducible_for_the_default_seed() {
         corpus: corpus.path().to_path_buf(),
         seed: fsl_qualification::DEFAULT_PARITY_SEED,
         count: 1,
+        #[cfg(feature = "test-support")]
         clauses: Vec::new(),
     };
     let first = run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
@@ -990,6 +936,7 @@ fn run_vector_is_selected_with_its_single_decoded_tuple() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1024,6 +971,7 @@ fn multiple_source_files_are_checked_as_distinct_units_and_retained() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1054,6 +1002,7 @@ fn alternating_backend_is_reported_nondeterministic() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1115,6 +1064,7 @@ fn comparison_member_differences_are_named_and_reproducible() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         };
         let cancel = Cancel::new();
@@ -1156,6 +1106,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1170,7 +1121,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
     assert!(matches!(
         prepare_finding.prepare_failure,
         Some(PrepareFailure::Limit(ref limit))
-            if limit.setting() == fsl_qualification::conformance_support::fsl_foundation::Setting::PrepareCompileWorkUnits
+            if limit.setting() == fsl_foundation::Setting::PrepareCompileWorkUnits
     ));
     assert!(!prepare_finding.source.is_empty());
     assert!(!prepare_finding.entry.is_empty());
@@ -1184,6 +1135,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1238,6 +1190,7 @@ fn coverage_gap_depends_on_declared_forms() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1263,6 +1216,7 @@ fn coverage_gap_depends_on_declared_forms() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -1348,13 +1302,13 @@ impl ExecutionBackend for FirstPrepareFails {
             return Interpreter.prepare(package, entries, limits, cancel);
         }
         Err(if self.fault {
-            PrepareFailure::Fault(fsl_qualification::conformance_support::filament_semantic_value::catalog::InternalFault::new(
+            PrepareFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "parity-test",
                 "injected prepare fault",
             ))
         } else {
-            PrepareFailure::Limit(fsl_qualification::conformance_support::fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_qualification::conformance_support::fsl_foundation::Setting::PrepareCompileWorkUnits,
+            PrepareFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::PrepareCompileWorkUnits,
                 0,
                 1,
             ))
@@ -1400,7 +1354,7 @@ fn reference_preparation_failures_are_findings() {
                     assert!(finding.reference.is_none());
                     assert_eq!(
                         limit.setting(),
-                        fsl_qualification::conformance_support::fsl_foundation::Setting::PrepareCompileWorkUnits
+                        fsl_foundation::Setting::PrepareCompileWorkUnits
                     );
                 }
                 other => panic!("unexpected finding {other:?}"),
@@ -2008,12 +1962,7 @@ impl ExecutionBackend for CompletingBackend {
 }
 
 impl PreparedEntries for CompletingPrepared<'_> {
-    fn unsupported(
-        &self,
-    ) -> &[(
-        EntrySelection,
-        fsl_qualification::conformance_support::filament_eval::UnsupportedEntry,
-    )] {
+    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.0.unsupported()
     }
 
@@ -2023,7 +1972,7 @@ impl PreparedEntries for CompletingPrepared<'_> {
         _arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -2036,7 +1985,7 @@ impl PreparedEntries for CompletingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut fsl_qualification::conformance_support::filament_exact::Meter,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         self.0.evaluate(clause, input, meter, cancel)
@@ -2102,9 +2051,7 @@ fn cancellation_while_a_case_is_built_gives_no_report() {
     let cancel = Cancel::observing(move || {
         counted.fetch_add(1, Ordering::Relaxed);
         if let Some(cancel) = observed.get() {
-            cancel.cancel(
-                fsl_qualification::conformance_support::filament_exact::CancelCause::Requested,
-            );
+            cancel.cancel(filament_exact::CancelCause::Requested);
         }
     });
     assert!(handle.set(cancel.clone()).is_ok(), "the handle is unset");
@@ -2175,6 +2122,7 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -2202,6 +2150,7 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
             corpus: generated_corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -2229,6 +2178,7 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
             corpus: generated_corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 1,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),
@@ -2288,6 +2238,7 @@ fn finding_retention_is_bounded_without_stopping_the_run() {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             count: 0,
+            #[cfg(feature = "test-support")]
             clauses: Vec::new(),
         },
         &ParityLimits::default(),

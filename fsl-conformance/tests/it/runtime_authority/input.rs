@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored inputs use public compiler and observation admissions independently.
 
-use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
-use fsl_qualification::conformance_support::filament_exact::{Cancel, Integer, Rational};
-use fsl_qualification::conformance_support::filament_observation::authority::{
+use filament_exact::{Cancel, Integer, Rational};
+use filament_observation::authority::{
     self, clock, progress, AuthoritySelection, Context, History, OpenClosed, SubjectSelection,
     TemporalBoundary,
 };
-use fsl_qualification::conformance_support::filament_observation::{
+use filament_observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
     Identity, Member, ObservationBinding, PackageSelection, ProducerConfiguration,
     QualifiedSubject, ResourceLimits, Revision, ScopeKind, ScopeSelection, StaticProducerBundle,
     SubjectIdentity, SubjectKind, ValueState, Visibility, NATIVE_LINKED_PACKAGE_FORMAT,
     PRODUCER_INTERFACE_VERSION,
 };
-use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
-use fsl_qualification::conformance_support::fsl_replay::spine::{
-    self, DependencyInput, ParseRequest, SpineLimits,
-};
-use fsl_qualification::conformance_support::fsl_replay::{
-    MonitorSubject, MonitorTarget, TimingObligationSettings,
-};
+use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRequest};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay::{MonitorSubject, MonitorTarget, TimingObligationSettings};
 use fsl_semantics::check::TimeSourceKind;
 use fsl_semantics::library::LibraryName;
 use serde_json::{json, Value};
@@ -29,7 +25,7 @@ pub(super) struct Fixture {
     pub root: PlanRoot,
     pub source: SourceIdentity,
     pub claim: MonitorSubject,
-    pub model_node: fsl_qualification::conformance_support::filament_exact::NodeKey,
+    pub model_node: filament_exact::NodeKey,
     pub progress_request: Vec<u8>,
 }
 
@@ -72,10 +68,7 @@ pub(super) fn assets() -> (Vec<u8>, &'static str) {
 
 pub(super) fn fixture() -> Fixture {
     let (model_bytes, text) = assets();
-    let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input([
-        model_bytes.as_slice(),
-    ])
-    .unwrap();
+    let packages = fsl_model_intake::package_input([model_bytes.as_slice()]).unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let target = MonitorTarget {
         counter: "counter".to_owned(),
@@ -107,7 +100,7 @@ pub(super) fn fixture() -> Fixture {
         .into_value();
     let independently_checked = spine::check(
         &parsed,
-        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
             &selected,
             &DependencyInput::default(),

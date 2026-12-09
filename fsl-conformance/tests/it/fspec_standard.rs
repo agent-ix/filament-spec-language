@@ -16,7 +16,7 @@ use crate::fspec_pending::{Pending, ALLOWED_TICKETS, PENDING, RUNNERS};
 
 /// Reads `path` from the pinned standard package.
 pub(crate) fn read(path: &str) -> Result<Vec<u8>, String> {
-    fsl_qualification::conformance_support::filament_specification::published_file(path)
+    filament_specification::published_file(path)
         .map(<[u8]>::to_vec)
         .ok_or_else(|| format!("the pinned FSpec package does not publish {path}"))
 }

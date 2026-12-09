@@ -5,33 +5,27 @@
 //! `step(i)` and `reset()`), the same package again as a second model under
 //! alias `N`, and a unit that declares one hyper clause.
 
-use fsl_qualification::conformance_support::filament_exact::NodeKey;
-use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckMode;
+use filament_exact::NodeKey;
+use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
         "fixture",
-        vec![
-            fsl_qualification::conformance_support::filament_exact::PathSegment::Text(
-                fill.to_string(),
-            ),
-        ],
+        vec![filament_exact::PathSegment::Text(fill.to_string())],
         0,
     )
     .expect("fixture node")
 }
 
+use filament_checked::key::DeclarationKey;
+use filament_exact::ScalarLimits;
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
+use fsl_foundation::bound::ProofBound;
+use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_qualification::conformance_support::filament_checked::key::DeclarationKey;
-use fsl_qualification::conformance_support::filament_exact::ScalarLimits;
-use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckingLimits;
-use fsl_qualification::conformance_support::fsl_eval::model_subject::ModelSubject;
-use fsl_qualification::conformance_support::fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
-};
-use fsl_qualification::conformance_support::fsl_foundation::bound::ProofBound;
-use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
     check_clauses, check_hyper_clauses, CheckedHyper, CheckedHyperClause, CheckedTemporalClause,
     PackageDeclarations,
@@ -47,14 +41,11 @@ const OTHER: &str = "test/vault-other";
 const OTHER_ALIAS: &str = "N";
 
 /// Explicit output allowance for one native SMT settlement in this fixture.
-fn settlement_output_owner(
-) -> fsl_qualification::conformance_support::fsl_foundation::budget::OutputAdmission {
-    fsl_qualification::conformance_support::fsl_foundation::budget::OutputAdmission::new(
-        fsl_qualification::conformance_support::fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000_000,
-            output_bytes: 1_000_000,
-        },
-    )
+fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 1_000_000_000,
+        output_bytes: 1_000_000,
+    })
 }
 
 pub const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -308,10 +299,7 @@ fn other_document(document: &[u8]) -> Vec<u8> {
 
 fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input(
-        documents.iter().copied(),
-    )
-    .unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "hyper"),
@@ -421,9 +409,7 @@ pub struct World {
     temporal_clause: Option<CheckedTemporalClause>,
     /// The claim occurrence of the node of `package`'s graph that holds
     /// `temporal_clause`, what a certificate request names it by.
-    temporal_occurrence: Option<
-        fsl_qualification::conformance_support::filament_semantic_value::provenance::OccurrenceKey,
-    >,
+    temporal_occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     /// The same clause as S3 checked it, before any package assembled it.
     pub unassembled: CheckedHyperClause,
     packages: fsl_semantics::model::intake::ModelPackageInput,
@@ -555,7 +541,7 @@ impl World {
             .check(
                 mode,
                 CheckingLimits::default(),
-                &fsl_qualification::conformance_support::fsl_eval::value::S6aRewardEvaluator,
+                &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
@@ -600,17 +586,14 @@ impl World {
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause() == clause)
-                .map(fsl_qualification::conformance_support::fsl_replay::node_occurrence)
+                .map(fsl_replay::node_occurrence)
         });
         Self {
             package,
             temporal_clause,
             temporal_occurrence,
             unassembled,
-            packages: fsl_qualification::conformance_support::fsl_model_intake::package_input(
-                documents.iter().copied(),
-            )
-            .unwrap(),
+            packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
             snapshots,
             no_snapshots: BTreeMap::new(),
             initial,
@@ -674,7 +657,7 @@ impl World {
         ModelSubject {
             simulation: ModelSimulationRequest {
                 emit: fsl_package::EmitLimits::fixture(),
-                input: fsl_qualification::conformance_support::fsl_eval::simulation::model::ModelCheckInput::source(package),
+                input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: &self.packages,
                 normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.snapshots,
@@ -715,26 +698,24 @@ impl World {
     /// The checker's subject over the vault (FR-1051 "No producer objects"):
     /// the package [`World::subject`] names, its binding, limits and proof
     /// bounds.
-    pub fn checked_subject(
-        &self,
-    ) -> fsl_qualification::conformance_support::fsl_replay::CheckedSubject<'_> {
+    pub fn checked_subject(&self) -> fsl_replay::CheckedSubject<'_> {
         let ModelSubject {
             simulation,
             proof_bounds,
         } = self.subject();
-        fsl_qualification::conformance_support::fsl_replay::CheckedSubject {
+        fsl_replay::CheckedSubject {
             reference_budget: None,
-            package: fsl_qualification::conformance_support::fsl_replay::SubjectPackage::Source {
+            package: fsl_replay::SubjectPackage::Source {
                 package: &self.package,
                 read: None,
             },
-            binding: fsl_qualification::conformance_support::fsl_replay::SubjectBinding {
+            binding: fsl_replay::SubjectBinding {
                 packages: simulation.packages,
                 snapshots: simulation.snapshots,
                 initial: simulation.initial,
                 universes: simulation.universes,
             },
-            limits: fsl_qualification::conformance_support::fsl_replay::SubjectRunLimits {
+            limits: fsl_replay::SubjectRunLimits {
                 normalization: simulation.normalization,
                 observation: simulation.observation,
                 expansion: simulation.expansion,
@@ -747,10 +728,7 @@ impl World {
 
     /// The claim occurrence of the world's temporal clause: the node of the
     /// package's graph that holds the separately checked clause.
-    pub fn temporal_claim(
-        &self,
-    ) -> &fsl_qualification::conformance_support::filament_semantic_value::provenance::OccurrenceKey
-    {
+    pub fn temporal_claim(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         self.temporal_occurrence
             .as_ref()
             .expect("the package lists the world's temporal clause")
@@ -761,8 +739,8 @@ impl World {
 /// called function body contains a reference literal that I2 cannot encode.
 #[test]
 fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
-    use fsl_qualification::conformance_support::filament_exact::Cancel;
-    use fsl_qualification::conformance_support::fsl_replay::{ClauseIdentity, HyperIdentity};
+    use filament_exact::Cancel;
+    use fsl_replay::{ClauseIdentity, HyperIdentity};
 
     let function = "function reference using v(): Reference<V::Vault> pure { V::Vault#\"v\" }";
     let temporal = "temporal Literal using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(reference() = reference()) }";
@@ -828,8 +806,8 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
 /// refuses. Untagged: no acceptance criterion states when a read is lent.
 #[test]
 fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
-    use fsl_qualification::conformance_support::filament_exact::Cancel;
-    use fsl_qualification::conformance_support::fsl_replay::{ClauseIdentity, ClauseRootRefusal};
+    use filament_exact::Cancel;
+    use fsl_replay::{ClauseIdentity, ClauseRootRefusal};
 
     let temporal = format!(
         "temporal Live using inf over (v: V::Vault) clock \"model-steps\" on origin {{ {} }}",
@@ -906,18 +884,16 @@ mod tp4 {
 
     use std::collections::{BTreeMap, BTreeSet};
 
-    use fsl_qualification::conformance_support::filament_exact::ValueType;
-    use fsl_qualification::conformance_support::filament_exact::{Cancel, Origin, Role};
-    use fsl_qualification::conformance_support::filament_semantic_value::provenance::OccurrenceKey;
-    use fsl_qualification::conformance_support::fsl_eval::automaton::{
+    use filament_exact::ValueType;
+    use filament_exact::{Cancel, Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
     };
-    use fsl_qualification::conformance_support::fsl_eval::simulation::model::ModelSystem;
-    use fsl_qualification::conformance_support::fsl_eval::smt::{
-        encode_smt_query, SmtItem, SmtQueryKind,
-    };
-    use fsl_qualification::conformance_support::fsl_replay::ClauseIdentity;
-    use fsl_qualification::conformance_support::fsl_replay::{
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
+    use fsl_replay::ClauseIdentity;
+    use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
         BackendId, CertificateCheckLimits, CertificateLocus, CertificateRequest, CertificateRule,
         ClosureCertificate, ComponentCertificate, CrossCheck, CrossCheckRefusal, CrossCheckRun,
@@ -936,7 +912,7 @@ mod tp4 {
         CertificateRequest {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
-            item: fsl_qualification::conformance_support::fsl_replay::CheckItem::Clause {
+            item: fsl_replay::CheckItem::Clause {
                 claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
@@ -1122,7 +1098,7 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Ok(fsl_qualification::conformance_support::fsl_replay::SmtProofCheck::Verified)
+            Ok(fsl_replay::SmtProofCheck::Verified)
         ));
         let settled = settle_smt_proof(
             &request,
@@ -1139,8 +1115,7 @@ mod tp4 {
             settled,
             TerminalValue::Proved {
                 basis: ProofBasis::Inductive { depth: 1 },
-                certification:
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Certified,
+                certification: fsl_replay::Certification::Certified,
             }
         ));
 
@@ -1172,7 +1147,7 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Ok(fsl_qualification::conformance_support::fsl_replay::SmtProofCheck::Verified)
+            Ok(fsl_replay::SmtProofCheck::Verified)
         ));
         let bounded_settled = settle_smt_proof(
             &bounded_request,
@@ -1189,8 +1164,7 @@ mod tp4 {
             bounded_settled,
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
-                certification:
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Certified,
+                certification: fsl_replay::Certification::Certified,
             }
         ));
     }
@@ -1247,9 +1221,7 @@ mod tp4 {
                 ReplayResult::Witness(WitnessArmResult::settle_range_violation(
                     None,
                     Vec::new(),
-                    fsl_qualification::conformance_support::fsl_replay::spine::default_accounting(
-                        0,
-                    ),
+                    fsl_replay::spine::default_accounting(0),
                 )),
             )
             .expect("a reproduced counterexample refutes")
@@ -1366,11 +1338,7 @@ mod tp4 {
             (undecided(), absent(), unchecked_solver_inconclusive),
         ];
         let published = |path: &str| -> Json {
-            let bytes =
-                fsl_qualification::conformance_support::filament_specification::published_file(
-                    path,
-                )
-                .expect("FSpec publishes it");
+            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
             serde_json::from_slice(bytes).expect("the schema is JSON")
         };
         let schema = published("proposals/backend-provider-v1/schema.json");
@@ -1448,8 +1416,8 @@ mod tp4 {
             match (read_warnings.as_slice(), settled.cross_check_warning()) {
                 ([], None) => {}
                 (
-                    [fsl_qualification::conformance_support::fsl_replay::RecordedWarning::CrossCheckAbsent { tool: wire_tool }],
-                    Some(fsl_qualification::conformance_support::fsl_replay::RecordedWarning::CrossCheckAbsent { tool: native_tool }),
+                    [fsl_replay::RecordedWarning::CrossCheckAbsent { tool: wire_tool }],
+                    Some(fsl_replay::RecordedWarning::CrossCheckAbsent { tool: native_tool }),
                 ) => assert_eq!(wire_tool, &native_tool, "row {row}"),
                 (wire, native) => panic!("row {row}: warnings {wire:?} != {native:?}"),
             }
@@ -1656,7 +1624,7 @@ mod tp4 {
             };
             assert_eq!(basis, &expected_basis);
             assert_eq!(*certification, expected_certification);
-            assert!(fsl_qualification::conformance_support::fsl_replay::TerminalRecord::proved_by_smt_proof(
+            assert!(fsl_replay::TerminalRecord::proved_by_smt_proof(
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
                 settlement(),
@@ -1677,8 +1645,8 @@ mod tp4 {
     #[trace("TC-774", "FR-290-AC-16")]
     #[test]
     fn other_cvc5_results_and_replay_parity_keep_their_settlement_beside_any_z3_verdict() {
-        use fsl_qualification::conformance_support::filament_semantic_value::catalog::Category;
-        use fsl_qualification::conformance_support::fsl_replay::{
+        use filament_semantic_value::catalog::Category;
+        use fsl_replay::{
             DeclineCode, DisagreementCause, IncompleteCause, ProofRefusalCause,
             ReplayResultVerdict, ToolFailure, UnavailabilityCause,
         };
@@ -1709,7 +1677,7 @@ mod tp4 {
                         index,
                         backend(),
                         ProofRefusalCause::Refused,
-                        DeclineCode::Fsl(fsl_qualification::conformance_support::fsl_replay::Code::InvalidRequest),
+                        DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
                     ),
                 ),
                 (
@@ -1756,7 +1724,7 @@ mod tp4 {
                         "declined",
                         TerminalValue::Declined {
                             cause: ProofRefusalCause::Refused,
-                            code: DeclineCode::Fsl(fsl_qualification::conformance_support::fsl_replay::Code::InvalidRequest),
+                            code: DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
                         },
                     ) => {}
                     (
@@ -1840,8 +1808,7 @@ mod tp4 {
             refused.record.value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 1 },
-                certification:
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Certified,
+                certification: fsl_replay::Certification::Certified,
             }
         ));
         let refused = TerminalRecord::tested(index, BackendId::new("cvc5"))
@@ -1911,8 +1878,7 @@ mod tp4 {
             .expect("the fixture native construction succeeds"),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
-                certification:
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Uncertified,
+                certification: fsl_replay::Certification::Uncertified,
             }
         ));
     }
@@ -1952,11 +1918,11 @@ mod tp4 {
                     &Cancel::new(),
                 )
                 .expect("the fixture native construction succeeds"),
-                TerminalValue::Inconclusive(fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::CertificateRejected {
+                TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                     rule: CertificateRule::ShapeMismatch,
                     at,
                 }) if matches!(at.as_locus(), CertificateLocus::Query {
-                    part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling,
+                    part: fsl_replay::QueryPart::Unrolling,
                 })
             ));
         }
@@ -1975,11 +1941,11 @@ mod tp4 {
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
-            TerminalValue::Inconclusive(fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::CertificateRejected {
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::ShapeMismatch,
                 at,
             }) if matches!(at.as_locus(), CertificateLocus::Query {
-                part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling,
+                part: fsl_replay::QueryPart::Unrolling,
             })
         ));
 
@@ -1999,8 +1965,7 @@ mod tp4 {
             .expect("the fixture native construction succeeds"),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
-                certification:
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Uncertified,
+                certification: fsl_replay::Certification::Uncertified,
             }
         ));
     }
@@ -2027,15 +1992,12 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Err(
-                fsl_qualification::conformance_support::fsl_replay::CertificateRejection {
-                    rule: CertificateRule::ShapeMismatch,
-                    at: CertificateLocus::Query {
-                        part:
-                            fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling
-                    },
-                }
-            )
+            Err(fsl_replay::CertificateRejection {
+                rule: CertificateRule::ShapeMismatch,
+                at: CertificateLocus::Query {
+                    part: fsl_replay::QueryPart::Unrolling
+                },
+            })
         ));
     }
 
@@ -2061,15 +2023,12 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Err(
-                fsl_qualification::conformance_support::fsl_replay::CertificateRejection {
-                    rule: CertificateRule::QueryMismatch,
-                    at: CertificateLocus::Query {
-                        part:
-                            fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling
-                    },
-                }
-            )
+            Err(fsl_replay::CertificateRejection {
+                rule: CertificateRule::QueryMismatch,
+                at: CertificateLocus::Query {
+                    part: fsl_replay::QueryPart::Unrolling
+                },
+            })
         ));
     }
 
@@ -2099,9 +2058,9 @@ mod tp4 {
                 &limits,
                 &Cancel::new(),
             ),
-            Ok(fsl_qualification::conformance_support::fsl_replay::SmtProofCheck::Stopped(
-                fsl_qualification::conformance_support::fsl_replay::IncompleteCause::LimitReached {
-                    limit: fsl_qualification::conformance_support::fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+            Ok(fsl_replay::SmtProofCheck::Stopped(
+                fsl_replay::IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
                     value: 1,
                     ..
                 }
@@ -2119,8 +2078,8 @@ mod tp4 {
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
-            TerminalValue::Incomplete(fsl_qualification::conformance_support::fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_qualification::conformance_support::fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+            TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
                 value: 1,
                 ..
             })
@@ -2158,15 +2117,12 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Err(
-                fsl_qualification::conformance_support::fsl_replay::CertificateRejection {
-                    rule: CertificateRule::QueryMismatch,
-                    at: CertificateLocus::Query {
-                        part:
-                            fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling
-                    },
-                }
-            )
+            Err(fsl_replay::CertificateRejection {
+                rule: CertificateRule::QueryMismatch,
+                at: CertificateLocus::Query {
+                    part: fsl_replay::QueryPart::Unrolling
+                },
+            })
         ));
     }
 
@@ -2213,10 +2169,10 @@ mod tp4 {
                 &CertificateCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Err(fsl_qualification::conformance_support::fsl_replay::CertificateRejection {
+            Err(fsl_replay::CertificateRejection {
                 rule,
                 at,
-            }) if rule == CertificateRule::ProofStepInvalid && matches!(at, CertificateLocus::ProofStep { part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling, index: 3 })
+            }) if rule == CertificateRule::ProofStepInvalid && matches!(at, CertificateLocus::ProofStep { part: fsl_replay::QueryPart::Unrolling, index: 3 })
         ));
     }
 
@@ -2246,11 +2202,11 @@ mod tp4 {
         .expect("the fixture native construction succeeds");
         assert!(matches!(
             settled,
-            TerminalValue::Inconclusive(fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::CertificateRejected {
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::QueryMismatch,
                 at,
             }) if matches!(at.as_locus(), CertificateLocus::Query {
-                part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling,
+                part: fsl_replay::QueryPart::Unrolling,
             })
         ));
     }
@@ -2291,8 +2247,7 @@ mod tp4 {
             settled,
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
-                certification:
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Uncertified,
+                certification: fsl_replay::Certification::Uncertified,
             }
         ));
     }
@@ -2354,10 +2309,7 @@ mod tp4 {
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 3 },
                 certification,
-            } => assert_eq!(
-                *certification,
-                fsl_qualification::conformance_support::fsl_replay::Certification::Certified
-            ),
+            } => assert_eq!(*certification, fsl_replay::Certification::Certified),
             other => panic!("expected a certified depth-3 proof, got {other:?}"),
         }
         let uncertified = [
@@ -2372,10 +2324,7 @@ mod tp4 {
                 TerminalValue::Proved {
                     basis: ProofBasis::BoundedComplete { depth: 3 },
                     certification,
-                } => assert_eq!(
-                    *certification,
-                    fsl_qualification::conformance_support::fsl_replay::Certification::Uncertified
-                ),
+                } => assert_eq!(*certification, fsl_replay::Certification::Uncertified),
                 other => panic!("expected an uncertified depth-3 proof, got {other:?}"),
             }
         }
@@ -2390,11 +2339,11 @@ mod tp4 {
         ));
         assert!(matches!(
             rejected.value(),
-            TerminalValue::Inconclusive(fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::CertificateRejected {
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::QueryMismatch,
                 at,
             }) if matches!(at.as_locus(), CertificateLocus::Query {
-                part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling,
+                part: fsl_replay::QueryPart::Unrolling,
             })
         ));
     }
@@ -2418,18 +2367,16 @@ mod tp4 {
         let altered = original
             .clone()
             .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension);
-        let rebuilt = fsl_qualification::conformance_support::fsl_eval::smt::encode_smt_query(
+        let rebuilt = fsl_eval::smt::encode_smt_query(
             &world.subject(),
-            fsl_qualification::conformance_support::fsl_eval::smt::SmtItem::Clause(&altered),
-            fsl_qualification::conformance_support::fsl_eval::smt::SmtQueryKind::InductionBase {
-                depth: 1,
-            },
+            fsl_eval::smt::SmtItem::Clause(&altered),
+            fsl_eval::smt::SmtQueryKind::InductionBase { depth: 1 },
             &Default::default(),
         );
         assert!(
             matches!(
                 &rebuilt,
-                Err(fsl_qualification::conformance_support::fsl_eval::smt::SmtEncodingRefusal::Fault(fault))
+                Err(fsl_eval::smt::SmtEncodingRefusal::Fault(fault))
                     if fault.stage() == "smt-encoding"
                         && fault.invariant() == "a TP-1 or TP-3 item binds infinite-trace"
             ),
@@ -2438,7 +2385,7 @@ mod tp4 {
         let request = CertificateRequest {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
-            item: fsl_qualification::conformance_support::fsl_replay::CheckItem::Clause {
+            item: fsl_replay::CheckItem::Clause {
                 claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),
@@ -2465,14 +2412,12 @@ mod tp4 {
         // certificate carries.
         assert!(matches!(
             check,
-            Err(
-                fsl_qualification::conformance_support::fsl_replay::CertificateRejection {
-                    rule: CertificateRule::QueryMismatch,
-                    at: CertificateLocus::Query {
-                        part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Base,
-                    },
-                }
-            )
+            Err(fsl_replay::CertificateRejection {
+                rule: CertificateRule::QueryMismatch,
+                at: CertificateLocus::Query {
+                    part: fsl_replay::QueryPart::Base,
+                },
+            })
         ));
         assert!(matches!(
             settle_smt_proof(
@@ -2486,11 +2431,11 @@ mod tp4 {
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
-            TerminalValue::Inconclusive(fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::CertificateRejected {
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::QueryMismatch,
                 at,
             }) if matches!(at.as_locus(), CertificateLocus::Query {
-                part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Base,
+                part: fsl_replay::QueryPart::Base,
             })
         ));
     }
@@ -2525,7 +2470,7 @@ mod tp4 {
             CertificateRequest {
                 temporal_clock_selections: &[],
                 subject: self.world.checked_subject(),
-                item: fsl_qualification::conformance_support::fsl_replay::CheckItem::Clause {
+                item: fsl_replay::CheckItem::Clause {
                     claim: self.world.temporal_claim(),
                 },
                 smt_encoding: Default::default(),
@@ -2541,10 +2486,7 @@ mod tp4 {
         pub fn check(
             &self,
             certificate: &ClosureCertificate,
-        ) -> Result<
-            TemporalCertificateCheck,
-            fsl_qualification::conformance_support::fsl_replay::ClosureRefusal,
-        > {
+        ) -> Result<TemporalCertificateCheck, fsl_replay::ClosureRefusal> {
             check_components(
                 &self.request(),
                 &ComponentCertificate {
@@ -2655,11 +2597,7 @@ mod tp4 {
             let mut automaton = translate(
                 &evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
-                fsl_qualification::conformance_support::filament_exact::Meter::new(
-                    fsl_qualification::conformance_support::fsl_replay::spine::default_accounting(
-                        u64::MAX,
-                    ),
-                ),
+                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
             )
             .expect("the clause translates");
             let letter = Letter::from_bits((1u64 << automaton.atoms().len()) - 1);
@@ -2738,13 +2676,13 @@ mod tp4 {
         ));
         // A plain closure for the TP-4 clause is refused outright (FR-339).
         assert!(matches!(
-            fsl_qualification::conformance_support::fsl_replay::check_closure(
+            fsl_replay::check_closure(
                 &case.request(),
                 &certificate,
                 &ModelCheckLimits::default(),
                 &Cancel::new(),
             ),
-            Err(fsl_qualification::conformance_support::fsl_replay::ClosureRefusal::LivenessNeedsComponents)
+            Err(fsl_replay::ClosureRefusal::LivenessNeedsComponents)
         ));
     }
 
@@ -2826,8 +2764,8 @@ mod tp4 {
 
 mod en1_closure_certificate {
 
-    use fsl_qualification::conformance_support::filament_exact::Cancel;
-    use fsl_qualification::conformance_support::fsl_replay::{
+    use filament_exact::Cancel;
+    use fsl_replay::{
         check_closure, CertificateLocus, CertificateRequest, CertificateRule, ClosureCertificate,
         ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
     };
@@ -2844,7 +2782,7 @@ mod en1_closure_certificate {
         CertificateRequest {
             subject: world.checked_subject(),
             temporal_clock_selections: &[],
-            item: fsl_qualification::conformance_support::fsl_replay::CheckItem::Clause {
+            item: fsl_replay::CheckItem::Clause {
                 claim: world.temporal_claim(),
             },
             smt_encoding: Default::default(),

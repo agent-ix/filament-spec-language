@@ -22,26 +22,6 @@ pub mod specialized_run_input;
 #[cfg(feature = "test-support")]
 pub mod specialized_test_assets;
 
-/// Dependency paths used by the lifecycle conformance test package.
-///
-/// The facade keeps test-only direct dependencies at the product qualification
-/// boundary, where those crates are already declared and classified.
-#[cfg(feature = "test-support")]
-pub mod conformance_support {
-    pub use filament_canonical;
-    pub use filament_checked;
-    pub use filament_eval;
-    pub use filament_exact;
-    pub use filament_observation;
-    pub use filament_semantic_value;
-    pub use filament_specification;
-    pub use fsl_eval;
-    pub use fsl_foundation;
-    pub use fsl_model_intake;
-    pub use fsl_replay;
-    pub use fsl_route;
-}
-
 pub mod error;
 pub mod qualification;
 pub mod qualify;

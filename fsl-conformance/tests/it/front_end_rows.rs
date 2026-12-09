@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1388 and TC-1389: the `check` and `package` rows.
 
-use fsl_qualification::conformance_support::filament_semantic_value::catalog::Category;
+use filament_semantic_value::catalog::Category;
 use fsl_qualification::{
     run_case, CaseInput, FrontEndInput, FrontEndLimit, MatrixCase, OutcomeKind, Verb,
 };
@@ -123,17 +123,16 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
             other => panic!("a limited case: {other:?}"),
         };
         if verb == Verb::Package {
-            use fsl_qualification::conformance_support::fsl_replay::spine::{
+            use fsl_replay::spine::{
                 check, package, parse, select, DependencyInput, PackageLimits, ParseRequest,
                 SpineLimits,
             };
-            let cancel = fsl_qualification::conformance_support::filament_exact::Cancel::new();
+            let cancel = filament_exact::Cancel::new();
             let limits = SpineLimits::default();
-            let source =
-                fsl_qualification::conformance_support::fsl_foundation::SourceIdentity::new(
-                    case.parameters.source_authority,
-                    case.parameters.source_identity,
-                );
+            let source = fsl_foundation::SourceIdentity::new(
+                case.parameters.source_authority,
+                case.parameters.source_identity,
+            );
             let parsed = parse(
                 &ParseRequest {
                     source: &source,
@@ -145,16 +144,15 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
             )
             .expect("the package source parses")
             .into_value();
-            let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input(
-                input.packages.iter().map(|input| input.bytes),
-            )
-            .expect("the package models admit");
+            let packages =
+                fsl_model_intake::package_input(input.packages.iter().map(|input| input.bytes))
+                    .expect("the package models admit");
             let models = select(&parsed, &packages, limits.model, &cancel)
                 .expect("the package models select")
                 .into_value();
             let checked = check(
                 &parsed,
-                fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
+                fsl_replay::spine::UnitCheckOptions::new(
                     case.parameters.package_name.to_owned(),
                     &models,
                     &DependencyInput::default(),
@@ -168,20 +166,15 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
                 .expect("the package emits without a byte limit")
                 .into_value();
             // The size is measured here by reading the emitted package back
-            // and re-encoding it with `fsl_qualification::conformance_support::filament_canonical::to_vec`, the encoder
+            // and re-encoding it with `filament_canonical::to_vec`, the encoder
             // whose byte meter `emit.output_bytes` bounds (FR-255,
             // FR-277-AC-1). The runner measures the same way for the matrix
             // cell, and the real `run_case` edges below keep the two honest.
-            let document = fsl_qualification::conformance_support::filament_canonical::read(
-                emitted.package().bytes(),
-                u64::MAX,
-            )
-            .expect("the emitted package reads back");
-            let metered = fsl_qualification::conformance_support::filament_canonical::to_vec(
-                &document,
-                fsl_qualification::conformance_support::filament_canonical::Limits::new(u64::MAX),
-            )
-            .expect("the package re-encodes");
+            let document = filament_canonical::read(emitted.package().bytes(), u64::MAX)
+                .expect("the emitted package reads back");
+            let metered =
+                filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+                    .expect("the package re-encodes");
             let metered = u64::try_from(metered.len()).expect("the metered count fits u64");
             // The independent edge: the limit one below the measured size is
             // refused, the measured size itself is accepted.

@@ -27,9 +27,9 @@
 
 use std::collections::BTreeMap;
 
-use fsl_qualification::conformance_support::filament_exact::{Cancel, CancelCause};
-use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
-use fsl_qualification::conformance_support::fsl_replay::spine::{
+use filament_exact::{Cancel, CancelCause};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::spine::{
     self, default_accounting, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, ParseRequest,
     RunRefusal, SpineLimits, SuppliedObservation,
@@ -480,10 +480,8 @@ struct Run {
 
 fn run(run: Run) -> Result<Observed, String> {
     let packages = match &run.model {
-        Some(model) => fsl_qualification::conformance_support::fsl_model_intake::package_input([
-            model.as_bytes(),
-        ])
-        .map_err(|refusal| format!("the model package: {refusal:?}"))?,
+        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
+            .map_err(|refusal| format!("the model package: {refusal:?}"))?,
         None => ModelPackageInput::new(),
     };
     let request = ClauseRunRequest {
@@ -687,10 +685,8 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
 /// refusal's code or `Completed(true)` for a unit that checks.
 fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
     let packages = match &model {
-        Some(model) => fsl_qualification::conformance_support::fsl_model_intake::package_input([
-            model.as_bytes(),
-        ])
-        .map_err(|refusal| format!("the model package: {refusal:?}"))?,
+        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
+            .map_err(|refusal| format!("the model package: {refusal:?}"))?,
         None => ModelPackageInput::new(),
     };
     let cancel = Cancel::new();
@@ -714,7 +710,7 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
     };
     match spine::check(
         &parsed,
-        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay::spine::UnitCheckOptions::new(
             "boundary".to_owned(),
             &models,
             &DependencyInput::default(),

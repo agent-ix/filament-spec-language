@@ -42,10 +42,7 @@ impl ModelDocuments {
     /// The domain package `document`, with no snapshot yet.
     pub(crate) fn new(document: Vec<u8>) -> Self {
         Self {
-            packages: fsl_qualification::conformance_support::fsl_model_intake::package_input([
-                document.as_slice(),
-            ])
-            .unwrap(),
+            packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
             document,
             snapshots: BTreeMap::new(),
         }
@@ -55,10 +52,8 @@ impl ModelDocuments {
     pub(crate) fn without_models() -> Self {
         Self {
             document: Vec::new(),
-            packages: fsl_qualification::conformance_support::fsl_model_intake::package_input(
-                std::iter::empty::<&[u8]>(),
-            )
-            .expect("no model documents"),
+            packages: fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+                .expect("no model documents"),
             snapshots: BTreeMap::new(),
         }
     }
@@ -135,10 +130,7 @@ pub(crate) fn parse_unit(
 ) -> Result<(fsl_cst::ParsedSource, fsl_forms::ParsedUnit), UnitFailure> {
     let parsed = fsl_cst::parse(
         context,
-        fsl_qualification::conformance_support::fsl_foundation::SourceIdentity::new(
-            source.authority,
-            source.identity,
-        ),
+        fsl_foundation::SourceIdentity::new(source.authority, source.identity),
         source.path,
         text.as_bytes(),
         fsl_cst::Limits::default(),

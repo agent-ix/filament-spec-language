@@ -103,22 +103,22 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
     fn negotiate(
         &self,
         item: &fsl_analyze::analyze::ClaimItem,
-        candidates: &fsl_qualification::conformance_support::fsl_route::CandidateOutcome,
+        candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_qualification::conformance_support::fsl_route::routing::RouteDisposition,
+        fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
-        use fsl_qualification::conformance_support::fsl_route::routing::RouteDisposition;
+        use fsl_route::routing::RouteDisposition;
         match candidates {
-            fsl_qualification::conformance_support::fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
                 RouteDisposition::Supported(set.candidates()[0].clone()),
                 None,
             ),
             _ => (
                 RouteDisposition::Unsupported,
                 Some(DispositionDiagnostic {
-                    code: fsl_qualification::conformance_support::fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                    code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),
             ),
@@ -133,7 +133,7 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
 fn analyze_wire(
     items: serde_json::Value,
     extra: serde_json::Value,
-    cancel: &fsl_qualification::conformance_support::filament_exact::Cancel,
+    cancel: &filament_exact::Cancel,
 ) -> (serde_json::Value, u8) {
     let source = format!(
         "{}temporal Q using t0 over (c: M::Counter) clock \"model-steps\" on origin \
@@ -151,7 +151,7 @@ fn analyze_source_wire(
     source: &str,
     items: serde_json::Value,
     extra: serde_json::Value,
-    cancel: &fsl_qualification::conformance_support::filament_exact::Cancel,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(serde_json::Value, u8), serde_json::Value> {
     analyze_source_wire_with_model(
         source,
@@ -168,7 +168,7 @@ fn analyze_source_wire_with_model(
     model: &[u8],
     items: serde_json::Value,
     extra: serde_json::Value,
-    cancel: &fsl_qualification::conformance_support::filament_exact::Cancel,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(serde_json::Value, u8), serde_json::Value> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(dir.path().join("unit.native"), source).expect("the unit");
@@ -229,9 +229,9 @@ fn analyze_source_wire_with_model(
     .expect("the request");
     match fsl_command::command::analyze(&path, &OneCandidate, cancel) {
         Ok(result) => Ok((result.value.as_value().clone(), result.exit_code)),
-        Err(error) => Err(serde_json::to_value(error.outcome_document(
-            fsl_qualification::conformance_support::fsl_replay::Operation::Analyze,
-        ))
+        Err(error) => Err(serde_json::to_value(
+            error.outcome_document(fsl_replay::Operation::Analyze),
+        )
         .expect("a typed analyze refusal is JSON")),
     }
 }
@@ -378,7 +378,7 @@ fn source_analyze_state_graph_cell() {
         &source,
         serde_json::json!([{"claim": "ReachThree"}, {"claim": "Never"}]),
         serde_json::json!({}),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|refusal| panic!("source state-graph items are admitted: {refusal}"));
     let items = document["items"].as_array().expect("two items");
@@ -394,7 +394,7 @@ fn source_analyze_state_graph_cell() {
         &ill_typed,
         serde_json::json!([{"claim": "ReachThree"}]),
         serde_json::json!({}),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed source is refused before the engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
@@ -425,7 +425,7 @@ fn source_analyze_hyper_cell() {
         &source,
         serde_json::json!([{"claim": "Equal"}, {"claim": "AlwaysZero"}]),
         serde_json::json!({}),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|refusal| panic!("source hyper items are admitted: {refusal}"));
     let items = document["items"].as_array().expect("two items");
@@ -446,7 +446,7 @@ fn source_analyze_hyper_cell() {
         &ill_typed,
         serde_json::json!([{"claim": "Equal"}]),
         serde_json::json!({}),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed hyper source is refused before the engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
@@ -483,7 +483,7 @@ fn source_analyze_zones_cell() {
         &model,
         serde_json::json!([{"claim": "Within"}]),
         serde_json::json!({}),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|refusal| panic!("source timed item is admitted: {refusal}"));
     let item = &document["items"][0];
@@ -505,7 +505,7 @@ fn source_analyze_zones_cell() {
         &model,
         serde_json::json!([{"claim": "Within"}]),
         serde_json::json!({}),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed timed source is refused before the zone engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
@@ -573,7 +573,7 @@ fn source_analyze_tso_cell() {
                     }}},
                 "memory": [{"parallel": "SB::Both", "model": memory}]
             }),
-            &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+            &filament_exact::Cancel::new(),
         )
         .unwrap_or_else(|refusal| panic!("the source store-buffering item is admitted: {refusal}"))
     };
@@ -604,7 +604,7 @@ fn source_analyze_tso_cell() {
                 }}},
             "memory": [{"parallel": "SB::Both", "model": "tso"}]
         }),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .expect_err("an ill-typed TSO source is refused before the engine runs");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
@@ -622,7 +622,7 @@ fn source_analyze_tso_cell() {
 #[test]
 fn analyze_wire_cells_return_each_kind() {
     let none = serde_json::json!({});
-    let live = fsl_qualification::conformance_support::filament_exact::Cancel::new;
+    let live = filament_exact::Cancel::new;
     let (holds, exit) = analyze_wire(serde_json::json!([{"claim": "Q"}]), none.clone(), &live());
     assert_eq!(exit, 0, "{holds}");
     assert_eq!(holds["items"][0]["record"]["result"], "proved");
@@ -660,7 +660,7 @@ fn analyze_wire_cells_return_each_kind() {
     );
 
     let cancel = live();
-    cancel.cancel(fsl_qualification::conformance_support::filament_exact::CancelCause::Requested);
+    cancel.cancel(filament_exact::CancelCause::Requested);
     let (cancelled, exit) = analyze_wire(serde_json::json!([{"claim": "Q"}]), none, &cancel);
     assert_eq!(exit, 22, "{cancelled}");
     assert_eq!(
@@ -687,11 +687,11 @@ fn analyze_cell_over_a_task_set_proves_on_en7() {
     };
     assert!(matches!(
         record.value(),
-        fsl_qualification::conformance_support::fsl_replay::TerminalValue::Proved {
-            basis: fsl_qualification::conformance_support::fsl_replay::ProofBasis::ClosedForm {
-                analysis: fsl_qualification::conformance_support::fsl_replay::ClosedFormAnalysis::FixedPriorityRta,
+        fsl_replay::TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::ClosedForm {
+                analysis: fsl_replay::ClosedFormAnalysis::FixedPriorityRta,
             },
-            certification: fsl_qualification::conformance_support::fsl_replay::Certification::Certified,
+            certification: fsl_replay::Certification::Certified,
         }
     ));
     assert_eq!(written(&outcome)["items"][0]["result"], "proved");

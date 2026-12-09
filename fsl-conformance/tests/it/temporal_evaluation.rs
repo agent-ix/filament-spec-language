@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use fsl_qualification::conformance_support::filament_exact::Cancel;
-use fsl_qualification::conformance_support::filament_semantic_value::catalog::Category;
-use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckMode;
-use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
-use fsl_qualification::conformance_support::fsl_replay::spine::{
+use filament_exact::Cancel;
+use filament_semantic_value::catalog::Category;
+use filament_semantic_value::checking::CheckMode;
+use fsl_foundation::SourceIdentity;
+use fsl_replay::spine::{
     self, default_accounting, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunReport,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput,
     OverObject, PackageTemporalRequest, ParseRequest, SpineLimits, StateClauseExecutionPoints,
@@ -157,10 +157,8 @@ struct Inputs {
 /// The `Counter` package, one snapshot per value and the trace over them.
 fn inputs(values: &[(&str, &str)]) -> Inputs {
     let package = model();
-    let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input([
-        package.as_slice(),
-    ])
-    .expect("the Counter package is valid");
+    let packages = fsl_model_intake::package_input([package.as_slice()])
+        .expect("the Counter package is valid");
     let documents: Vec<(DocumentRef, Vec<u8>)> = values
         .iter()
         .map(|(label, value)| snapshot(label, value))
@@ -236,13 +234,13 @@ fn run_kernel_package(values: &[(&str, &str)]) -> ClauseRunReport {
         .expect("the model selects")
         .into_value();
     let checked = spine::check(
-        fsl_qualification::conformance_support::fsl_replay::spine::CheckSubject {
+        fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&StateClauseExecutionPoints::new()),
         },
-        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions {
+        fsl_replay::spine::UnitCheckOptions {
             check_mode: Some(CheckMode::Kernel),
-            ..fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
+            ..fsl_replay::spine::UnitCheckOptions::new(
                 "temporal-counter".to_owned(),
                 &models,
                 &DependencyInput::default(),

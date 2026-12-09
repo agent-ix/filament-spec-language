@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1393: the FSL half of `prove` yields an item of each kind.
 
-use fsl_qualification::conformance_support::filament_semantic_value::catalog::CatalogCode;
-use fsl_qualification::conformance_support::fsl_foundation::RequestIndex;
-use fsl_qualification::conformance_support::fsl_replay::{
-    ItemLabel, TerminalValue, UnavailabilityCause,
-};
+use filament_semantic_value::catalog::CatalogCode;
+use fsl_foundation::RequestIndex;
 use fsl_qualification::{OutcomeKind, Report, Verb};
+use fsl_replay::{ItemLabel, TerminalValue, UnavailabilityCause};
 use ix_trace_rs::trace;
 
 use crate::support::{

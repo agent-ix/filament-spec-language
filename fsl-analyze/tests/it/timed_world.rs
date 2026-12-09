@@ -9,17 +9,17 @@
 //! names; and a unit over it whose body states the guards, resets, time
 //! invariants and claims (ADR-026 §11's `Rpc` and the other FR-239 models).
 
-use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
-use fsl_package::CheckedPackage;
-use fsl_qualification::conformance_support::filament_checked::key::DeclarationKey;
-use fsl_qualification::conformance_support::filament_exact::ScalarLimits;
-use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckingLimits;
-use fsl_qualification::conformance_support::fsl_eval::simulation::model::{
+use filament_checked::key::DeclarationKey;
+use filament_exact::ScalarLimits;
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -371,9 +371,7 @@ pub(crate) fn try_refusals(
     profiles: &str,
     body: &str,
 ) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages =
-        fsl_qualification::conformance_support::fsl_model_intake::package_input([document])
-            .unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = unit_text(PACKAGE, profiles, body);
     check_unit(
         &packages,
@@ -636,7 +634,7 @@ fn check_unit(
                 declarations,
                 mode,
                 CheckingLimits::default(),
-                &fsl_qualification::conformance_support::fsl_eval::value::S6aRewardEvaluator,
+                &fsl_eval::value::S6aRewardEvaluator,
                 false,
             )
             .map_err(|failure| match failure {
@@ -648,7 +646,7 @@ fn check_unit(
         None => declarations.check(
             mode,
             CheckingLimits::default(),
-            &fsl_qualification::conformance_support::fsl_eval::value::S6aRewardEvaluator,
+            &fsl_eval::value::S6aRewardEvaluator,
         ),
     }
 }
@@ -667,14 +665,11 @@ fn world_built_in_with_protocol_selection_and_source(
     source_identity: &str,
     checked_package: &str,
 ) -> World {
-    let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input(
-        documents.iter().copied(),
-    )
-    .unwrap();
+    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
     let unit = unit_text(package, profiles, body);
     let mut emission_owner = fsl_package::UseEmissionBudget::new(
         fsl_package::EmitLimits::fixture(),
-        &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+        &filament_exact::Cancel::new(),
     );
     let graph = check_unit(
         &packages,
@@ -773,10 +768,7 @@ impl World {
     }
 
     /// The reference of the object `key` of the world's `Call` type.
-    pub(crate) fn reference(
-        &self,
-        key: &str,
-    ) -> fsl_qualification::conformance_support::filament_exact::ObjectReference {
+    pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
             self.package.graph().model_selections(),
             &self.documents.packages,
@@ -788,11 +780,10 @@ impl World {
         )
         .expect("the universe derives")
         .expect("Call is declared");
-        fsl_qualification::conformance_support::filament_exact::ObjectReference::new(
+        filament_exact::ObjectReference::new(
             universe,
             effective,
-            fsl_qualification::conformance_support::filament_exact::ObjectId::new(key)
-                .expect("an id"),
+            filament_exact::ObjectId::new(key).expect("an id"),
         )
     }
 
@@ -802,11 +793,9 @@ impl World {
     }
 
     /// The checker subject's input matching [`Self::request`].
-    pub(crate) fn subject_input(
-        &self,
-    ) -> fsl_qualification::conformance_support::fsl_replay::ProbabilitySubjectInput<'_> {
+    pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
         let request = self.request();
-        fsl_qualification::conformance_support::fsl_replay::ProbabilitySubjectInput {
+        fsl_replay::ProbabilitySubjectInput {
             packages: request.packages,
             normalization: request.normalization,
             snapshots: request.snapshots,
@@ -821,13 +810,11 @@ impl World {
 
     /// The checker subject of the world's checked package (the source
     /// route), built as [`Self::system`] is.
-    pub(crate) fn checker(
-        &self,
-    ) -> fsl_qualification::conformance_support::fsl_replay::ProbabilityCheckSubject<'_> {
-        fsl_qualification::conformance_support::fsl_replay::ProbabilityCheckSubject::from_checked(
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
             &self.package,
             self.subject_input(),
-            &fsl_qualification::conformance_support::filament_exact::Cancel::new(),
+            &filament_exact::Cancel::new(),
         )
         .expect("the subject admits")
     }
@@ -836,7 +823,7 @@ impl World {
     pub(crate) fn request(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
             emit: fsl_package::EmitLimits::fixture(),
-            input: fsl_qualification::conformance_support::fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
+            input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.documents.packages,
             normalization: ModelNormalizationLimits::default(),
             snapshots: &self.documents.snapshots,
@@ -902,11 +889,7 @@ pub(crate) fn refining_from(
     body: &str,
     abstract_inflight: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
-    let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input([
-        abstract_document,
-        concrete_document,
-    ])
-    .unwrap();
+    let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
         .as_str()
@@ -940,7 +923,7 @@ pub(crate) fn refining_from(
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
-            &fsl_qualification::conformance_support::fsl_eval::value::S6aRewardEvaluator,
+            &fsl_eval::value::S6aRewardEvaluator,
         )
         .map_err(|refusals| {
             refusals
@@ -1116,7 +1099,7 @@ impl Refining {
     pub(crate) fn concrete_request(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
             emit: fsl_package::EmitLimits::fixture(),
-            input: fsl_qualification::conformance_support::fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
+            input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
             normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,

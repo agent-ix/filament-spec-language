@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-401's public unsupported-entry vocabulary and FR-286 rendering.
 
-use fsl_qualification::conformance_support::filament_eval::{
+use filament_eval::{
     CallFailure, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
     UntranslatableConstruct,
 };
-use fsl_qualification::conformance_support::filament_exact::{
-    DecimalType, Integer, NodeKey, PathSegment, RoundingMode, ValueType,
-};
-use fsl_qualification::conformance_support::filament_semantic_value::location::{
-    ExpressionLocation, ExpressionOwner,
-};
-use fsl_qualification::conformance_support::fsl_replay::{
+use filament_exact::{DecimalType, Integer, NodeKey, PathSegment, RoundingMode, ValueType};
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use fsl_replay::{
     write_clause_run_result, ClauseDisposition, ClauseRunReport, ClauseRunUsage, RunRefusal,
     SettlementBasis,
 };
@@ -56,7 +52,7 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
     let failure = CallFailure::Unsupported(missing.clone());
     assert_eq!(
         failure.category(),
-        fsl_qualification::conformance_support::filament_semantic_value::catalog::Category::Unsupported
+        filament_semantic_value::catalog::Category::Unsupported
     );
     assert_eq!(missing.catalog_code().code(), "unimplemented_capability");
     assert_eq!(missing.catalog_code().cause(), "backend-not-supplied");

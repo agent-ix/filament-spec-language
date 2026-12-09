@@ -8,11 +8,11 @@
 
 use std::collections::BTreeSet;
 
+use filament_exact::{Cancel, ScalarLimits};
+use fsl_eval::temporal::{ClockCover, Containment};
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
-use fsl_qualification::conformance_support::filament_exact::{Cancel, ScalarLimits};
-use fsl_qualification::conformance_support::fsl_eval::temporal::{ClockCover, Containment};
-use fsl_qualification::conformance_support::fsl_foundation::{Source, SourceIdentity};
-use fsl_qualification::conformance_support::fsl_replay::spine::{
+use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, PackageAuthentication, PackageTemporalRequest,
     ParseRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness, SpineLimits,
     StateClauseExecutionPoints, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalVerdict,
@@ -306,21 +306,19 @@ fn compile(scenario: &Scenario) -> Result<Compiled, String> {
             )
         })
         .collect::<Vec<_>>();
-    let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input(
-        std::iter::empty::<&[u8]>(),
-    )
-    .map_err(|error| format!("{id}: packages: {error:?}"))?;
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+        .map_err(|error| format!("{id}: packages: {error:?}"))?;
     let models = spine::select(&parsed, &packages, limits.model, &cancel)
         .map_err(|error| format!("{id}: select: {error:?}"))?
         .into_value();
     let unit = spine::check(
-        fsl_qualification::conformance_support::fsl_replay::spine::CheckSubject {
+        fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&StateClauseExecutionPoints::new()),
         },
-        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions {
+        fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &selections,
-            ..fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
+            ..fsl_replay::spine::UnitCheckOptions::new(
                 id.clone(),
                 &models,
                 &DependencyInput::default(),
@@ -555,13 +553,12 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
     let mut owner = crate::support::output_owner();
     if let Some(expected) = &expected.basis {
         let actual = window.basis().as_str();
-        let ordering =
-            fsl_qualification::conformance_support::filament_exact::compare_bytes_with_funding(
-                actual.as_bytes(),
-                expected.as_bytes(),
-                &mut |request| owner.admit_value_funding(request),
-            )
-            .map_err(|error| format!("{}: basis comparison funding: {error:?}", case.id))?;
+        let ordering = filament_exact::compare_bytes_with_funding(
+            actual.as_bytes(),
+            expected.as_bytes(),
+            &mut |request| owner.admit_value_funding(request),
+        )
+        .map_err(|error| format!("{}: basis comparison funding: {error:?}", case.id))?;
         if ordering != std::cmp::Ordering::Equal {
             return mismatch("basis", expected, &actual);
         }
@@ -604,13 +601,12 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
             if actual_position != *expected_position {
                 return mismatch("support position", expected_position, &actual_position);
             }
-            let ordering =
-                fsl_qualification::conformance_support::filament_exact::compare_bytes_with_funding(
-                    actual_atom.as_bytes(),
-                    b"holds(r.p)",
-                    &mut |request| owner.admit_value_funding(request),
-                )
-                .map_err(|error| format!("{}: support comparison funding: {error:?}", case.id))?;
+            let ordering = filament_exact::compare_bytes_with_funding(
+                actual_atom.as_bytes(),
+                b"holds(r.p)",
+                &mut |request| owner.admit_value_funding(request),
+            )
+            .map_err(|error| format!("{}: support comparison funding: {error:?}", case.id))?;
             if ordering != std::cmp::Ordering::Equal {
                 return mismatch("support atom", &"holds(r.p)", &actual_atom);
             }

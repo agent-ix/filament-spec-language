@@ -4,32 +4,26 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
-use fsl_package::{CheckedPackage, EmitLimits};
-use fsl_qualification::conformance_support::filament_exact::{Cancel, Meter, ScalarLimits, Value};
-use fsl_qualification::conformance_support::filament_semantic_value::catalog::InternalFault;
-use fsl_qualification::conformance_support::filament_semantic_value::checking::{
-    CheckMode, CheckingLimits,
-};
-use fsl_qualification::conformance_support::filament_semantic_value::fairness::{
-    FairnessGranularity, FairnessKind,
-};
-use fsl_qualification::conformance_support::filament_semantic_value::memory::MemoryModelName;
-use fsl_qualification::conformance_support::fsl_eval::model_subject::{
+use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
-use fsl_qualification::conformance_support::fsl_eval::simulation::model::{
+use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
-use fsl_qualification::conformance_support::fsl_eval::simulation::protocol::{
+use fsl_eval::simulation::protocol::{
     FairnessOrigin, MemorySelection, ProtocolFairness, ProtocolSystem, ProtocolTarget, Tso,
 };
-use fsl_qualification::conformance_support::fsl_eval::temporal::AtomReading;
-use fsl_qualification::conformance_support::fsl_foundation::budget::{
-    OutputAdmission, OutputAdmissionLimits,
-};
-use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
-use fsl_qualification::conformance_support::fsl_replay::{
+use fsl_eval::temporal::AtomReading;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::SourceIdentity;
+use fsl_package::{CheckedPackage, EmitLimits};
+use fsl_replay::{
     check_protocol_components, settle_protocol_check, CertificateRule, ComponentWitness,
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
     ProtocolCertificateRequest, TemporalCertificateCheck,
@@ -83,9 +77,7 @@ impl RewardEvaluator for ZeroReward {
         _arguments: Vec<Value>,
         _meter: &mut Meter,
     ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(
-            fsl_qualification::conformance_support::filament_exact::Integer::from(0_i64),
-        ))
+        Ok(Value::Integer(filament_exact::Integer::from(0_i64)))
     }
 }
 
@@ -210,19 +202,16 @@ impl Documents {
         let bytes = snapshot.to_string().into_bytes();
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot names itself");
-        let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input([
-            document().as_slice(),
-        ])
-        .expect("the model admits");
+        let packages =
+            fsl_model_intake::package_input([document().as_slice()]).expect("the model admits");
         let snapshots = BTreeMap::from([(initial.clone(), bytes)]);
         let universes = [("cells", vec!["x"]), ("cores", vec!["core"])]
             .into_iter()
             .map(|(name, keys)| PopulationUniverse {
-                population:
-                    fsl_qualification::conformance_support::filament_checked::key::DeclarationKey {
-                        package: PACKAGE.to_owned(),
-                        node: ident(name),
-                    },
+                population: filament_checked::key::DeclarationKey {
+                    package: PACKAGE.to_owned(),
+                    node: ident(name),
+                },
                 keys: keys.into_iter().map(str::to_owned).collect(),
             })
             .collect();
@@ -272,7 +261,7 @@ impl Documents {
             },
             protocol: "Spin".to_owned(),
             over: ModelInstance {
-                population: fsl_qualification::conformance_support::filament_checked::key::DeclarationKey {
+                population: filament_checked::key::DeclarationKey {
                     package: PACKAGE.to_owned(),
                     node: ident("cores"),
                 },
@@ -286,7 +275,7 @@ impl Documents {
                 })
                 .collect(),
             capacities: Vec::new(),
-            memory: fsl_qualification::conformance_support::fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, selection)
+            memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, selection)
                 .expect("TSO selection resolves"),
         }
     }
@@ -294,10 +283,8 @@ impl Documents {
 
 fn checked_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let models = fsl_qualification::conformance_support::fsl_model_intake::package_input([
-        document().as_slice(),
-    ])
-    .expect("model package input");
+    let models =
+        fsl_model_intake::package_input([document().as_slice()]).expect("model package input");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:tso-certificate"),
@@ -333,16 +320,15 @@ struct ReadOne;
 impl ModelLetters for ReadOne {
     fn atom(
         &self,
-        _atom: fsl_qualification::conformance_support::filament_checked::model::temporal::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let field_key =
-            fsl_qualification::conformance_support::filament_checked::key::DeclarationKey {
-                package: PACKAGE.to_owned(),
-                node: ident("Core/r1"),
-            };
+        let field_key = filament_checked::key::DeclarationKey {
+            package: PACKAGE.to_owned(),
+            node: ident("Core/r1"),
+        };
         let value = state
             .state()
             .populations
@@ -384,7 +370,7 @@ impl ModelLetters for ReadOne {
 
     fn reads(
         &self,
-        _atom: fsl_qualification::conformance_support::filament_checked::model::temporal::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         Ok(BTreeSet::new())
     }
@@ -488,8 +474,8 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     .expect("the complete TSO fixture settles");
     assert!(matches!(
         record.value,
-        fsl_qualification::conformance_support::fsl_replay::TerminalValue::Inconclusive(
-            fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::RefutedIgnoringConstraints
+        fsl_replay::TerminalValue::Inconclusive(
+            fsl_replay::InconclusiveCause::RefutedIgnoringConstraints
         )
     ));
     assert!(record.counterexample.is_none());
@@ -520,10 +506,7 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     );
 
     let subject = documents.subject(&package, &selection);
-    let model =
-        fsl_qualification::conformance_support::fsl_eval::simulation::model::ModelSystem::new(
-            subject.model.simulation.clone(),
-        )
+    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
         .expect("the subject model admits");
     let system = ProtocolSystem::new(model, &subject, Tso::new(4)).expect("TSO builds");
     let memory: Vec<_> = system
@@ -576,10 +559,7 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
     );
 
     let subject = documents.subject(&package, &selection);
-    let model =
-        fsl_qualification::conformance_support::fsl_eval::simulation::model::ModelSystem::new(
-            subject.model.simulation.clone(),
-        )
+    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
         .expect("the subject model admits");
     let system = ProtocolSystem::new(model, &subject, Tso::new(4)).expect("TSO builds");
     let resolved = system
@@ -588,12 +568,10 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
     let fairness_bytes = resolved
         .iter()
         .map(|member| {
-            fsl_qualification::conformance_support::fsl_eval::simulation::protocol::fairness_json(
-                member,
-            )
-            .expect("a fairness member has canonical JSON")
-            .to_string()
-            .into_bytes()
+            fsl_eval::simulation::protocol::fairness_json(member)
+                .expect("a fairness member has canonical JSON")
+                .to_string()
+                .into_bytes()
         })
         .collect::<Vec<_>>();
     assert!(fairness_bytes.windows(2).all(|pair| pair[0] < pair[1]));

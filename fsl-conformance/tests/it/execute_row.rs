@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1390: the `execute` row.
 
-use fsl_qualification::conformance_support::filament_eval::{
-    CallFailure, FamilyOutcome, UnsupportedCause,
-};
-use fsl_qualification::conformance_support::filament_exact::{
-    CancelCause, Incomplete, LimitKind, Outcome,
-};
+use filament_eval::{CallFailure, FamilyOutcome, UnsupportedCause};
+use filament_exact::{CancelCause, Incomplete, LimitKind, Outcome};
 use fsl_qualification::{run_case, CaseInput, CaseOutcome, OutcomeKind, Verb};
 use ix_trace_rs::trace;
 

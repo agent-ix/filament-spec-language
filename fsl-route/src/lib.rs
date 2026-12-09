@@ -2331,6 +2331,10 @@ mod tests {
             BackendId::from_wire(" Kani/1 ").unwrap().as_str(),
             " Kani/1 "
         );
+        assert_eq!(
+            BackendId::from_wire(original.id().as_str()).unwrap(),
+            *original.id()
+        );
     }
 
     /// FR-075-AC-6 (TC-433 step 2): an empty `backend` member refuses.

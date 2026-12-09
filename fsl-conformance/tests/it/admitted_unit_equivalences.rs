@@ -2,14 +2,10 @@
 //! FR-398's admitted dimension-equivalence projection through the public
 //! replay facade.
 
-use fsl_qualification::conformance_support::filament_exact::{
-    Integer, Meter, Quantity, Rational, ScalarLimits,
-};
-use fsl_qualification::conformance_support::filament_semantic_value::quantity::{
-    convert_quantity, ConvertedValue, QuantityTarget,
-};
-use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
-use fsl_qualification::conformance_support::fsl_replay::{
+use filament_exact::{Integer, Meter, Quantity, Rational, ScalarLimits};
+use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
+use fsl_foundation::SourceIdentity;
+use fsl_replay::{
     compile_admitted, AdmittedLookupRefusal, CompileUnit, DependencyInput, ReplayLimits,
     StageLimits,
 };
@@ -23,25 +19,19 @@ dimension Period;\n\
 unit s : Time = rational(1, 1);\n\
 unit sec : Period = rational(1, 1);\n";
 
-fn compile(
-    source: &str,
-) -> fsl_qualification::conformance_support::fsl_replay::EmittedUnit<
-    fsl_qualification::conformance_support::fsl_replay::AdmittedContext,
-> {
-    compile_admitted(
-        fsl_qualification::conformance_support::fsl_replay::CompileRequest::new(
-            CompileUnit {
-                source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
-                package_name: "qsl-2094-fr398".to_owned(),
-                path: "units.native",
-                bytes: source.as_bytes(),
-            },
-            &Default::default(),
-            &DependencyInput::default(),
-            StageLimits::default(),
-            ReplayLimits::default(),
-        ),
-    )
+fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext> {
+    compile_admitted(fsl_replay::CompileRequest::new(
+        CompileUnit {
+            source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
+            package_name: "qsl-2094-fr398".to_owned(),
+            path: "units.native",
+            bytes: source.as_bytes(),
+        },
+        &Default::default(),
+        &DependencyInput::default(),
+        StageLimits::default(),
+        ReplayLimits::default(),
+    ))
     .expect("the dimension-equivalence unit is admitted")
 }
 
@@ -128,9 +118,7 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         &mut conversion_meter(),
     )
     .expect("equivalent dimensions permit quantity conversion");
-    let fsl_qualification::conformance_support::filament_exact::Outcome::Completed(converted) =
-        converted
-    else {
+    let filament_exact::Outcome::Completed(converted) = converted else {
         panic!("the exact conversion completes: {converted:?}");
     };
     assert_eq!(
@@ -157,9 +145,7 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
 
 /// The one `dimension_equivalence` node of the emitted package.
 fn emitted_equivalence(
-    compilation: &fsl_qualification::conformance_support::fsl_replay::EmittedUnit<
-        fsl_qualification::conformance_support::fsl_replay::AdmittedContext,
-    >,
+    compilation: &fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>,
 ) -> Value {
     let package: Value =
         serde_json::from_slice(compilation.package().bytes()).expect("the emitted package is JSON");
@@ -252,9 +238,7 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
         &mut conversion_meter(),
     )
     .expect("the declared equivalence permits exact conversion");
-    let fsl_qualification::conformance_support::filament_exact::Outcome::Completed(converted) =
-        converted
-    else {
+    let filament_exact::Outcome::Completed(converted) = converted else {
         panic!("the exact conversion completes: {converted:?}");
     };
     assert_eq!(
