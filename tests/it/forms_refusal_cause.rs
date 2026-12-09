@@ -29,7 +29,7 @@ fn parsed(declaration: &str) -> (String, Value, u8) {
             path: "forms-refusal.native",
             bytes: text.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &Cancel::new(),
     );
     let document = OutcomeDocument::from_parse(&result);

@@ -128,7 +128,7 @@ fn run_at_stage(fence: &Fence) -> Result<Option<String>, String> {
             },
             "fence.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .map_err(|error| format!("{error:?}"))?;
         if let Some(first) = parsed.diagnostics().first() {

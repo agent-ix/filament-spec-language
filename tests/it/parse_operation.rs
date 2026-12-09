@@ -23,7 +23,7 @@ fn parse_with(
     identity: &SourceIdentity,
     path: &str,
     bytes: &[u8],
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> (
     Result<Staged<ParsedUnitSource>, FrontEndFailure>,
     OutcomeDocument,
@@ -59,11 +59,11 @@ fn the_fixture_parses_to_an_admissible_source_and_a_success_document() {
         &identity,
         "tests/fixtures/spine-compile.native",
         FIXTURE,
-        Limits::default(),
+        SyntaxLimits::default(),
     );
     let parsed = result.as_ref().expect("the fixture parses");
     let syntax = parsed.value().syntax();
-    let limits = Limits::default();
+    let limits = SyntaxLimits::default();
     assert!(syntax.is_admissible(), "{:?}", syntax.diagnostics());
     assert!(syntax.diagnostics().is_empty());
     assert_eq!(parsed.value().source().text().as_bytes(), FIXTURE);
@@ -120,8 +120,12 @@ fn malformed_syntax_exits_20_and_an_unsupported_construct_exits_21() {
         ),
     ] {
         let text = format!("{HEADER}{declaration}\n");
-        let (result, document) =
-            parse_with(&identity, "unit.native", text.as_bytes(), Limits::default());
+        let (result, document) = parse_with(
+            &identity,
+            "unit.native",
+            text.as_bytes(),
+            SyntaxLimits::default(),
+        );
         assert!(result.is_err(), "{code}");
         assert_eq!(document.category().exit_code(), exit, "{code}");
         let value = document_value(&document);
@@ -136,9 +140,9 @@ fn malformed_syntax_exits_20_and_an_unsupported_construct_exits_21() {
 #[trace("TC-015", "FR-010-AC-4")]
 fn an_exhausted_parse_exits_22() {
     let identity = SourceIdentity::new("agent-ix", "test:exhausted");
-    let limits = Limits {
+    let limits = SyntaxLimits {
         source_bytes: FIXTURE.len() - 1,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let (_, document) = parse_with(&identity, "unit.native", FIXTURE, limits);
     assert_eq!(document.category(), Category::Incomplete);
@@ -168,7 +172,7 @@ fn source_at_a_non_utf8_path_parses_with_the_exact_labels() {
         &identity,
         &path.to_string_lossy(),
         &bytes,
-        Limits::default(),
+        SyntaxLimits::default(),
     );
     assert_eq!(document.category().exit_code(), 0);
     let parsed = result.unwrap();
@@ -215,7 +219,7 @@ fn parse_and_format_take_the_two_source_labels() {
         &identity,
         "tests/fixtures/spine-compile.native",
         FIXTURE,
-        Limits::default(),
+        SyntaxLimits::default(),
     );
     assert_eq!(
         serde_json::to_value(result.unwrap().value().source().reference()).unwrap(),
@@ -223,9 +227,9 @@ fn parse_and_format_take_the_two_source_labels() {
     );
 
     // A refusal names the labels it was given, so a swap or a drop fails.
-    let limits = Limits {
+    let limits = SyntaxLimits {
         tokens: 0,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let (_, limited) = parse_with(&identity, "unit.native", FIXTURE, limits);
     assert_eq!(limited.category().exit_code(), 22);
@@ -248,7 +252,7 @@ fn parse_and_format_take_the_two_source_labels() {
         identity,
         "tests/fixtures/value-format.native",
         value_format.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("the format fixture parses");
     let formatted = fsl_cst::format::format(&parsed).expect("admissible source formats");
@@ -276,7 +280,7 @@ fn parse_takes_caller_limits_as_given() {
         document_value(&refused)["diagnostics"][0]["code"],
         "stage_limit_exceeded"
     );
-    let raised = Limits {
+    let raised = SyntaxLimits {
         source_bytes: 10_000_000,
         tokens: 1_000_000,
         nodes: 10_000_000,
@@ -288,7 +292,7 @@ fn parse_takes_caller_limits_as_given() {
     assert_eq!(document_value(&parsed)["category"], "success");
 
     for (units, exit) in [(16, 22), (24, 0), (256, 0)] {
-        let limits = Limits {
+        let limits = SyntaxLimits {
             work_units: units,
             ..defaults
         };
@@ -319,7 +323,7 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
         &identity,
         "recovery.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     );
     assert!(result.is_err(), "a recovered unit is refused");
     assert_eq!(document.category().exit_code(), 20);

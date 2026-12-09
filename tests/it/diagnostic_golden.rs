@@ -26,7 +26,7 @@ fn parsed_document(text: &str) -> (OutcomeDocument, String) {
             path: "diagnostics.native",
             bytes: text.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &Cancel::new(),
     );
     let document = OutcomeDocument::from_parse(&result);
@@ -341,7 +341,7 @@ fn syntax_messages_match_the_diagnostic_goldens() {
             SourceIdentity::new("agent-ix", "test:diagnostic-golden"),
             "diagnostics.native",
             source.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .expect("the malformed unit retains its recovering CST");
         assert!(!recovered.is_admissible(), "{name}");

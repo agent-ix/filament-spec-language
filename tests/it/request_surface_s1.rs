@@ -698,7 +698,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
             path: "tests/fixtures/spine-compile.native",
             bytes: FIXTURE,
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &Cancel::new(),
     );
     let document: Value =
@@ -734,7 +734,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
             path: "tests/fixtures/broken.native",
             bytes: malformed.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &Cancel::new(),
     );
     let document: Value =
@@ -757,7 +757,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
             path: "tests/fixtures/spine-compile.native",
             bytes: FIXTURE,
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &Cancel::new(),
     );
     let document: Value =
@@ -1507,7 +1507,7 @@ fn check_extensions_accepts_the_one_operand_form() {
 fn the_parsed_report_is_stable_and_reports_a_reached_bound() {
     let bytes = std::fs::read(SPINE_FIXTURE).unwrap();
     let identity = SourceIdentity::new("agent-ix", "test:parent");
-    let report = |limits: Limits| -> Value {
+    let report = |limits: SyntaxLimits| -> Value {
         let result = parse(
             &ParseRequest {
                 source: &identity,
@@ -1522,13 +1522,13 @@ fn the_parsed_report_is_stable_and_reports_a_reached_bound() {
                 .unwrap();
         document["result"].clone()
     };
-    let first = report(Limits::default());
+    let first = report(SyntaxLimits::default());
     assert_eq!(first["kind"], "parsed", "{first}");
-    assert_eq!(first, report(Limits::default()));
+    assert_eq!(first, report(SyntaxLimits::default()));
     let tokens: usize = first["usage"][1]["used"].as_str().unwrap().parse().unwrap();
-    let bounded = report(Limits {
+    let bounded = report(SyntaxLimits {
         tokens,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     });
     assert_eq!(bounded["usage"][1]["setting"], "s1.tokens");
     assert_eq!(bounded["usage"][1]["bound"], bounded["usage"][1]["used"]);

@@ -30,7 +30,7 @@ fn the_header_profile_catalog_admits_each_integer_division_law() {
             "law.native",
             source.as_bytes(),
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .expect("the source is readable");
         assert!(parsed.is_admissible(), "{law}: {:?}", parsed.diagnostics());

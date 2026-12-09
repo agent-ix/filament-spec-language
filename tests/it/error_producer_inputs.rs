@@ -3,7 +3,9 @@
 
 use filament_exact::{Cancel, CancelCause};
 use filament_spec_language::complete::{self, DocumentBinding, SourceEdit};
-use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, ParsedSource};
+use fsl_cst::{
+    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, ParsedSource, SyntaxLimits,
+};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::source::SourceLabel;
 use fsl_foundation::{Phase, SourceIdentity, Span};
@@ -418,7 +420,8 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
 fn exact_definition_inputs_reach_bundle_refusal_producers() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageEmissionLimits, ResolutionCause,
+        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, ResolutionCause,
+        ResolvedPackageLimits,
     };
     use std::collections::BTreeSet;
     let first = DefinitionRef::new("producer.example", "extensions/one").expect("exact selection");
@@ -440,7 +443,7 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
     let missing = link_bundle(
         std::slice::from_ref(&first),
         &absent_dependency,
-        PackageEmissionLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .expect_err("missing real dependency");
     assert_eq!(
@@ -459,7 +462,7 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
     let incomplete = link_bundle(
         std::slice::from_ref(&first),
         &catalog,
-        PackageEmissionLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .expect_err("an extension alone does not supply complete facets");
     assert_eq!(
@@ -477,7 +480,7 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
     let cycle = link_bundle(
         std::slice::from_ref(&first),
         &cyclic,
-        PackageEmissionLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .expect_err("real dependency cycle");
     assert_eq!(
@@ -700,7 +703,8 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
 fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageEmissionLimits, ResolutionCause,
+        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, ResolutionCause,
+        ResolvedPackageLimits,
     };
     use std::collections::BTreeSet;
     let selected = DefinitionRef::new("producer.example", "extensions/budget").expect("selection");
@@ -715,7 +719,7 @@ fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     let limited = link_bundle(
         std::slice::from_ref(&selected),
         &catalog,
-        PackageEmissionLimits::default().with_definitions(0),
+        ResolvedPackageLimits::default().with_definitions(0),
     )
     .expect_err("caller denies first selected definition");
     assert_eq!(
@@ -727,8 +731,12 @@ fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     );
     let conflict =
         DefinitionRef::new("another.authority", selected.identity()).expect("distinct authority");
-    let ambiguous = link_bundle(&[selected, conflict], &catalog, PackageEmissionLimits::default())
-        .expect_err("two authorities select one logical identity");
+    let ambiguous = link_bundle(
+        &[selected, conflict],
+        &catalog,
+        ResolvedPackageLimits::default(),
+    )
+    .expect_err("two authorities select one logical identity");
     assert_eq!(
         (ambiguous.code, ambiguous.cause_tag),
         (
@@ -1900,7 +1908,7 @@ fn an_original_definition_closure_reaches_missing_required_capability() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, CapabilityId, DefinitionCatalog, ExtensionDefinitionSource, PackageError,
-        PackageEmissionLimits, ResolutionCause,
+        ResolutionCause, ResolvedPackageLimits,
     };
     use std::collections::BTreeSet;
     let root = DefinitionRef::new("producer-tests", "original:partial-postal-closure")
@@ -1916,7 +1924,7 @@ fn an_original_definition_closure_reaches_missing_required_capability() {
     // FR-111 Bundle: the caller's closure does not supply the complete-V1
     // inventory. Linking must retain the missing capability, not call it a
     // malformed native program or falsely return a complete bundle.
-    let refusal = link_bundle(&[root], &catalog, PackageEmissionLimits::default())
+    let refusal = link_bundle(&[root], &catalog, ResolvedPackageLimits::default())
         .expect_err("the closure supplies no required capability");
     assert_eq!(
         refusal.code,

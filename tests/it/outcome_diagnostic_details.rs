@@ -168,7 +168,7 @@ fn source_and_compile_diagnostics_carry_null_details() {
             path: "details.native",
             bytes: text.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &Cancel::new(),
     );
     let document: Value = serde_json::from_slice(
