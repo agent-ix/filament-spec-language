@@ -7,7 +7,6 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use filament_checked::model::protocol::ControlStep;
 use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
 

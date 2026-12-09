@@ -5,7 +5,6 @@
 use filament_checked::model::protocol::{CheckedLifetime};
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::protocol::CheckedLifetime;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;

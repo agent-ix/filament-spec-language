@@ -6,7 +6,6 @@
 use filament_checked::model::protocol::{CheckedProtocol};
 use std::collections::BTreeMap;
 
-use filament_checked::model::protocol::CheckedProtocol;
 use filament_semantic_value::protocol::ChannelCapacity;
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedProtocol};
 use filament_checked::CheckedBody;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::memory::MemoryModelName;

@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::CheckedBody;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;

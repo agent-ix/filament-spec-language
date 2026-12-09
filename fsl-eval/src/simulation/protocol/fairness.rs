@@ -33,7 +33,6 @@ use std::collections::BTreeMap;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_checked::model::protocol::{CheckedProtocol, CheckedScheduling, ControlStep};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;

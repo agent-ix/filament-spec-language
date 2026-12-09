@@ -6,7 +6,6 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::protocol::CheckedProtocolNodeKeys;
 use filament_checked::CheckedBody;
 use filament_eval::SessionLimits;
 use filament_exact::{Charge, ChargePoint, Integer};

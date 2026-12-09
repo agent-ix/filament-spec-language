@@ -22,7 +22,6 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationTable;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
-use filament_checked::model::protocol::CheckedProtocolNodeKeys;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
@@ -50,7 +49,6 @@ use fsl_semantics::source::footprint::{
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
 use filament_checked::model::probabilistic::CheckedReward as Reward;
-use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::terminal::CheckedTerminalPredicate;
 use filament_checked::model::timed::CheckedClockWritten;

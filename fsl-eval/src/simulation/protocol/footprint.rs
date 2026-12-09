@@ -82,7 +82,6 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use filament_semantic_value::protocol::ChannelOverflow;
 use ix_trace_rs::implements;
 

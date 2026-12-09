@@ -7,7 +7,6 @@ use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::SessionLimits;
 use filament_exact::{NodeKey, ObjectReference, Origin, Value};

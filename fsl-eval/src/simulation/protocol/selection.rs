@@ -14,7 +14,6 @@
 use filament_checked::model::protocol::{CheckedProtocol};
 use std::collections::BTreeMap;
 
-use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::diagnostic::Code;

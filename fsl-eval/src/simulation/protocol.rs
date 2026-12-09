@@ -59,7 +59,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
-use filament_checked::model::protocol::{CheckedActivation, CheckedProtocol};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::bound::DomainKey;
