@@ -1278,13 +1278,13 @@ pub struct ParseCounts {
 /// What one [`replay`] reads and spends.
 pub struct ReplayJob<'a> {
     /// The typed request.
-    pub(crate) wire: ReplayRequestWire,
+    pub wire: ReplayRequestWire,
     /// The admitted domain packages.
-    pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Which input the replay evaluates from.
-    pub(crate) route: ReplayRoute<'a>,
+    pub route: ReplayRoute<'a>,
     /// The caller's replay limits.
-    pub(crate) limits: ReplayLimits,
+    pub limits: ReplayLimits,
     /// The caller's original [`Cancel`] handle (ADR-029, FR-277); `None`
     /// leaves the replay uncancelled.
     ///
@@ -1293,13 +1293,13 @@ pub struct ReplayJob<'a> {
     /// [`ReplayRefusal::Supplied`] with the original cause and its phase
     /// context, one observed during the call [`ReplayRefusal::Cancelled`],
     /// and neither is ever read as a limit.
-    pub(crate) cancel: Option<&'a Cancel>,
+    pub cancel: Option<&'a Cancel>,
     /// The caller's output admission.
-    pub(crate) output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+    pub output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
     /// Caller-owned parser counters for the source route, with no
     /// process-global instrumentation.
     #[cfg(feature = "bench-counters")]
-    pub(crate) parse_counts: Option<&'a mut ParseCounts>,
+    pub parse_counts: Option<&'a mut ParseCounts>,
 }
 
 impl<'a> ReplayJob<'a> {
