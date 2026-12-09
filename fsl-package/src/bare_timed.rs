@@ -11,14 +11,13 @@ use filament_contract_model::{
 use filament_exact::{Integer, Rational, ValueType};
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::ClauseOperation;
-use filament_checked::model::state_graph::{PackagePredicate, StatePredicate};
+use filament_checked::model::state_graph::PackagePredicate;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedTimedModel as ProviderTimedModel;
 use fsl_semantics::check::ModelTimeSource;
 use fsl_semantics::source::{
     package_alternative, package_constraint, package_guard, package_invariant, package_part,
-    package_predicate, package_reset, package_resets, ConstraintEntry, GuardEntry, InvariantEntry,
-    PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelFacts,
+    package_predicate, package_reset, package_resets, PredicateEntry, TimedModelFacts,
 };
 use fsl_semantics::model::state::StateModel;
 use std::str::FromStr;
@@ -294,11 +293,11 @@ impl BarePackage<'_> {
             for clock in model.clocks() {
                 let template = declarations
                     .source()
-                    .clock_template(clock)
+                    .clock_template_rows(clock.path(), clock.resolved_path())
                     .map_err(|_| bad())?;
                 let origin = declarations
                     .source()
-                    .clock_origin(clock)
+                    .clock_origin_rows(clock.path(), clock.resolved_path())
                     .map_err(|_| bad())?;
                 let mut matching = Vec::new();
                 for place in &root.clock_places {

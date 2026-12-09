@@ -329,7 +329,7 @@ fn components(
         let kind = projection.kind(index)?;
         let ownership = match kind {
             NodeKind::Local(level) => match slots.get(*level) {
-                Some(slot) => Ownership::Trace(slot.trace),
+                Some(slot) => Ownership::Trace(slot.trace()),
                 None => *bindings.get(level)?,
             },
             NodeKind::Let { body, .. } | NodeKind::Seq { body, .. } => *owners.get(body)?,

@@ -112,11 +112,11 @@ pub(super) fn checked_body_locations(
         {
             functions.push((
                 id,
-                state.name.to_owned(),
+                state.name().to_owned(),
                 index,
-                state.body,
+                state.body(),
                 Origin::Body {
-                    function: state.name.to_owned(),
+                    function: state.name().to_owned(),
                     index,
                 },
             ));

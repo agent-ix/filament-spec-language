@@ -590,7 +590,7 @@ impl<'p> BarePackage<'p> {
         span: fsl_foundation::Span,
         work: &mut W,
     ) -> Result<ClauseProtocolFairness, W::Error> {
-        use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
+        use filament_checked::model::protocol::CheckedProtocolTarget;
         use fsl_semantics::check::PackageFairnessMember;
 
         let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
@@ -702,18 +702,18 @@ impl<'p> BarePackage<'p> {
                     _ => return Err(malformed().into()),
                 };
                 protocols.push((
-                    CheckedProtocolFairness {
-                        kind: match fairness_kind {
+                    filament_checked::construct::checked_protocol_fairness(
+                        resolved.protocol().to_owned(),
+                        checked_target,
+                        match fairness_kind {
                             CheckedFairnessKind::Weak => FairnessKind::Weak,
                             CheckedFairnessKind::Strong => FairnessKind::Strong,
                         },
-                        protocol: resolved.protocol().to_owned(),
-                        target: checked_target,
-                        granularity: match granularity {
+                        match granularity {
                             CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
                             CheckedFairnessGranularity::Each => FairnessGranularity::Each,
                         },
-                    },
+                    ),
                     span,
                 ));
             }

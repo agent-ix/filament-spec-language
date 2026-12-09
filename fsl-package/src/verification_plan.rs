@@ -544,10 +544,10 @@ fn claim_site_in_graph(
         .iter()
         .find(|clause| clause.clause().name() == name)
     {
-        return Some((clause.identity(), clause.claim().clone()));
+        return Some((clause.identity().clone(), clause.claim().clone()));
     }
     if let Some(clause) = graph.state_clause(name) {
-        return Some((clause.identity(), clause.claim().clone()));
+        return Some((clause.identity().clone(), clause.claim().clone()));
     }
     if let Some(site) = graph
         .hybrid_claim_sites()
@@ -559,7 +559,7 @@ fn claim_site_in_graph(
     if let Some(callable) = graph.callable(name) {
         return graph
             .occurrences()
-            .find(|(node, _, _)| *node == callable.identity)
+            .find(|(node, _, _)| node == callable.identity())
             .map(|(node, origin, _)| (node, origin));
     }
     graph
@@ -572,7 +572,7 @@ fn claim_site_in_graph(
                 .hyper_clauses()
                 .iter()
                 .find(|clause| clause.name() == name)
-                .and_then(|clause| clause.assembled_occurrence())
+                .and_then(|clause| clause.occurrence())
         })
         .or_else(|| {
             graph

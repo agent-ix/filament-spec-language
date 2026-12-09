@@ -7,7 +7,7 @@ mod projection;
 pub use projection::BareHyperTerm;
 
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::model::hyper::{AtomSlot, StepRead};
+use filament_checked::model::hyper::StepRead;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -485,7 +485,7 @@ impl BarePackage<'_> {
                     let level = group_member(&found.body, "level")
                         .and_then(integer)
                         .ok_or_else(|| malformed(claim))?;
-                    if slots.insert(level, AtomSlot { parameter, trace }).is_some() {
+                    if slots.insert(level, filament_checked::construct::atom_slot(trace, parameter)).is_some() {
                         return Err(malformed(claim));
                     }
                     slots_by_node.insert((*id).clone(), (parameter, trace));
@@ -512,8 +512,8 @@ impl BarePackage<'_> {
         for (index, (name, model_node, object)) in declared_parameters.into_iter().enumerate() {
             let used_aliases: BTreeSet<_> = atom_slots
                 .iter()
-                .filter(|slot| slot.parameter == index)
-                .map(|slot| quantifiers[slot.trace].alias.as_str())
+                .filter(|slot| slot.parameter() == index)
+                .map(|slot| quantifiers[slot.trace()].alias.as_str())
                 .collect();
             if used_aliases.len() > 1 {
                 return Err(malformed(claim));
@@ -661,7 +661,7 @@ impl BarePackage<'_> {
 fn read_trace(read: &StepRead) -> Option<&str> {
     match read {
         StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => Some(trace),
-        StepRead::Argument(argument) => Some(&argument.trace),
+        StepRead::Argument(argument) => Some(argument.trace()),
         StepRead::Stutter => None,
     }
 }
