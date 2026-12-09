@@ -12226,7 +12226,8 @@ mod tests {
                         requested,
                     } => (*limit, *consumed, *requested),
                 };
-                let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(original);
+                let (code, cause) =
+                    crate::shared_wire::diagnostic::output_admission_catalog(original);
                 let outcome = OutcomeDocument::from_replay_refusal(&refusal);
                 // Arch's QSL-3899 ruling retains only this legacy three-member
                 // owner form; it is not an AC-19 schema-conformance assertion.
