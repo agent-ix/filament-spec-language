@@ -11,9 +11,9 @@ pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
     guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
-    HyperClauseFacts, InvariantFacts, MatchConjunctFacts, PartFacts, PredicateFacts, ProtocolFacts,
-    RelationFacts, ResetFacts, ResetsFacts, SelectionFacts, StateGraphClaimFacts, TaskSetFacts,
-    TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+    HyperClauseFacts, InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
+    ProtocolFacts, RelationFacts, ResetFacts, ResetsFacts, SelectionFacts, StateGraphClaimFacts,
+    TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
 };
 pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
@@ -42,7 +42,7 @@ pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_r
 pub use crate::check::{operation_clause_member, operation_clause_origin};
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{
-    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound, CheckedPlan,
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
     CheckedProbabilisticModel, CheckedRefinement, CheckedRow, ClauseStepReads, EnumBinding,
     ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole, ProbForm,
     ReachTarget, ReadReward, RefinementV2EncodingError, Reward, Scope, StepClass, StepRow,

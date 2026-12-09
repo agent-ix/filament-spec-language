@@ -322,9 +322,7 @@ mod step_simulation;
 mod sum_case;
 mod synthesis;
 pub use hybrid_synthesis::{CheckedHybridSynthesis, HybridPlanGoal};
-pub use synthesis::{
-    CheckedPlan, CheckedSynthesis, CheckedSynthesisClaim, PlanOperation, PlanPopulation, PlanShape,
-};
+pub use synthesis::{CheckedSynthesis, CheckedSynthesisClaim};
 mod task_set;
 mod temporal_clause;
 mod terminal;

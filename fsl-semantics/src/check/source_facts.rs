@@ -15,12 +15,14 @@
 //! * `lowered_integer` is computed once per body, when the body is published.
 
 mod hyper;
+mod plan;
 mod protocol;
 mod state_graph;
 mod task_set;
 mod temporal;
 mod timed;
 pub use hyper::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
+pub use plan::PlanFacts;
 pub use protocol::ProtocolFacts;
 pub use state_graph::StateGraphClaimFacts;
 pub use task_set::TaskSetFacts;

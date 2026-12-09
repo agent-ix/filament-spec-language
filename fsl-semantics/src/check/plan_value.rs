@@ -31,114 +31,19 @@ use ix_trace_rs::implements;
 
 use super::check::{EnumBinding, NamedScope};
 use super::node_path;
+use super::source_facts::PlanFacts;
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 use crate::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
 };
 use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
+use filament_checked::construct;
+use filament_checked::model::plan::{CheckedPlan, PlanOperation, PlanPopulation};
 
 /// The package component of every node key of the plan value's types.
 pub(crate) const PLAN_PACKAGE: &str = "filament.plan-value";
 
 /// One operation a plan step may invoke.
-#[derive(Clone, Debug)]
-pub struct PlanOperation {
-    /// The object type declaring the operation.
-    pub declaring: EffectiveId,
-    /// The operation's name.
-    pub name: String,
-    /// Every declared parameter, in declaration order; those whose type a
-    /// step record's `arguments` can carry are `argument_fields`.
-    pub parameters: Vec<(String, ValueType)>,
-    /// Positions of parameters drawn by the model rather than selected by
-    /// the plan (FSpec FR-809).
-    pub random_parameters: Vec<usize>,
-}
-
-/// One population of the plan's model: the `state` record's collection field
-/// that lists its objects.
-#[derive(Clone, Debug)]
-pub struct PlanPopulation {
-    /// The field of the state record: the population's own name.
-    pub field: String,
-    /// The population's declaration key, which a model state keys it by.
-    pub key: DeclarationKey,
-    /// The canonical member object type of the population.
-    pub object: EffectiveId,
-}
-
-/// The declarations of one plan synthesis's plan value.
-#[derive(Clone, Debug)]
-pub struct PlanShape {
-    /// The plan record: `length`, `final`, `initial`, `steps`.
-    pub plan: NodeKey,
-    /// The exact goal probability field, present only for a probabilistic model.
-    pub probability: Option<NodeKey>,
-    /// The model state record.
-    pub state: NodeKey,
-    /// The step record: index, operation, receiver, optional outcome ordinal,
-    /// arguments and the adjacent states.
-    pub step: NodeKey,
-    /// The `arguments` record of a step.
-    pub arguments: NodeKey,
-    /// Generated union of the distinct declared receiver reference types.
-    pub receiver_type: Option<ValueType>,
-    /// Generated union handle and its case-to-reference-type mapping.
-    pub receiver_union: Option<NodeKey>,
-    /// Receiver union cases in deterministic operation declaration order.
-    pub receiver_cases: Vec<(EffectiveId, String)>,
-    /// The grammar's object type, whose attributes a state record carries
-    /// directly.
-    pub grammar: EffectiveId,
-    /// Whether this is FR-819's hybrid schedule record rather than a
-    /// state-model plan (FR-800).
-    pub hybrid: bool,
-    /// The attribute names of the grammar's object type a state record
-    /// carries directly.
-    pub inline: Vec<String>,
-    /// The record of each object type a population lists.
-    pub objects: BTreeMap<EffectiveId, NodeKey>,
-    /// The populations of the model, in the order the state record lists
-    /// them.
-    pub populations: Vec<PlanPopulation>,
-    /// The operations a step may invoke, in declaration order (FSpec
-    /// FR-804).
-    pub operations: Vec<PlanOperation>,
-    /// The `Alias::Op` enum: one case per operation name.
-    pub operation_enum: EnumBinding,
-    /// The model's time source, when this plan is timed (FR-808).
-    pub time_source: Option<super::temporal_clause::ModelTimeSource>,
-    argument_fields: Vec<(String, ValueType)>,
-}
-
-impl PlanShape {
-    /// The record fields of `arguments` and the type each carries: the
-    /// parameters of every operation that name one type everywhere.
-    pub fn argument_fields(&self) -> &[(String, ValueType)] {
-        &self.argument_fields
-    }
-}
-
-/// A plan synthesis's plan value and the scope that declares it.
-#[derive(Clone, Debug)]
-pub struct CheckedPlan {
-    pub(crate) shape: PlanShape,
-    pub(crate) scope: Scope,
-}
-
-impl CheckedPlan {
-    /// The plan value's declarations.
-    pub fn shape(&self) -> &PlanShape {
-        &self.shape
-    }
-
-    /// The unit's scope with the plan value's types declared: the scope the
-    /// checked expressions evaluate under.
-    pub fn scope(&self) -> &Scope {
-        &self.scope
-    }
-}
-
 fn unsupported(location: &Location) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: location.clone(),
@@ -179,13 +84,13 @@ fn unbounded_parameter(
 /// field every operation takes, with the plan choosing its value, is present
 /// in every step, so it reads at its own type; any other is optional.
 #[implements("FSpec-FR-800-AC-1")]
-fn argument_presence(operations: &[PlanOperation], name: &str) -> Presence {
-    let always = operations.iter().all(|operation| {
+fn argument_presence(operations: &[PlanOperation], randoms: &[Vec<usize>], name: &str) -> Presence {
+    let always = operations.iter().zip(randoms).all(|(operation, random)| {
         operation
-            .parameters
+            .parameters()
             .iter()
             .position(|(parameter, _)| parameter == name)
-            .is_some_and(|position| !operation.random_parameters.contains(&position))
+            .is_some_and(|position| !random.contains(&position))
     });
     if always {
         Presence::Required
@@ -198,7 +103,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
     let mut seen: BTreeMap<&str, Option<&ValueType>> = BTreeMap::new();
     let mut order: Vec<&str> = Vec::new();
     for operation in operations {
-        for (name, value_type) in &operation.parameters {
+        for (name, value_type) in operation.parameters() {
             match seen.get(name.as_str()) {
                 None => {
                     seen.insert(name, carried(value_type).then_some(value_type));
@@ -236,7 +141,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 pub(crate) fn declare(
     scope: &Scope,
     context: PlanValueContext<'_>,
-) -> Result<CheckedPlan, SemanticCheckRefusal> {
+) -> Result<(CheckedPlan, PlanFacts), SemanticCheckRefusal> {
     let PlanValueContext {
         named,
         form,
@@ -267,11 +172,11 @@ pub(crate) fn declare(
                         .strip_prefix(alias)?
                         .strip_prefix("::")?
                         .to_owned();
-                    Some(PlanPopulation {
+                    Some(construct::plan_population(
                         field,
-                        key: population.key.clone(),
-                        object: population.domain.object.clone(),
-                    })
+                        population.key.clone(),
+                        population.domain.object.clone(),
+                    ))
                 })
                 .collect()
         })
@@ -281,7 +186,7 @@ pub(crate) fn declare(
     let mut objects = BTreeMap::new();
     let mut needed: BTreeSet<EffectiveId> = populations
         .iter()
-        .map(|population| population.object.clone())
+        .map(|population| population.object().clone())
         .collect();
     needed.insert(grammar.clone());
     for object in &needed {
@@ -317,13 +222,13 @@ pub(crate) fn declare(
     let mut taken = BTreeSet::new();
     for population in &populations {
         let record = objects
-            .get(&population.object)
+            .get(population.object())
             .ok_or_else(|| unsupported(location))?;
-        if !taken.insert(population.field.clone()) {
+        if !taken.insert(population.field().to_owned()) {
             continue;
         }
         state_fields.push(FieldDeclaration::new(
-            population.field.clone(),
+            population.field().to_owned(),
             ValueType::collection(CollectionType::new(
                 CollectionKind::Sequence,
                 ValueType::Composite(record.clone()),
@@ -356,6 +261,7 @@ pub(crate) fn declare(
     // The selected model's original operation declaration order is also the
     // planner's canonical step order; unrelated selected models contribute none.
     let mut operations = Vec::new();
+    let mut randoms: Vec<Vec<usize>> = Vec::new();
     let mut cases = Vec::new();
     let mut arguments_seen = BTreeMap::new();
     for (model, declaring, name) in &named.plan_operations {
@@ -465,15 +371,17 @@ pub(crate) fn declare(
         if !cases.contains(name) {
             cases.push(name.clone());
         }
-        operations.push(PlanOperation {
-            declaring: declaring.clone(),
-            name: name.clone(),
-            parameters: operation.parameters().to_vec(),
-            random_parameters: random_parameters
+        operations.push(construct::plan_operation(
+            declaring.clone(),
+            name.clone(),
+            operation.parameters().to_vec(),
+        ));
+        randoms.push(
+            random_parameters
                 .get(&(declaring.clone(), name.clone()))
                 .cloned()
                 .unwrap_or_default(),
-        });
+        );
     }
     let enum_name = match &alias {
         Some(alias) => format!("{alias}::Op"),
@@ -486,10 +394,10 @@ pub(crate) fn declare(
     for operation in &operations {
         if !receiver_cases
             .iter()
-            .any(|(ty, _)| ty == &operation.declaring)
+            .any(|(ty, _)| ty == operation.declaring())
         {
             receiver_cases.push((
-                operation.declaring.clone(),
+                operation.declaring().clone(),
                 format!("Receiver{}", receiver_cases.len()),
             ));
         }
@@ -527,7 +435,7 @@ pub(crate) fn declare(
                 .clone()
                 .into_iter()
                 .map(|(name, value_type)| {
-                    let presence = argument_presence(&operations, &name);
+                    let presence = argument_presence(&operations, &randoms, &name);
                     FieldDeclaration::new(name, value_type, presence)
                 })
                 .collect(),
@@ -579,10 +487,7 @@ pub(crate) fn declare(
         CompositeShape::Record(step_fields),
     ));
     let plan = key(&[synthesis, "plan"]).ok_or_else(|| unsupported(location))?;
-    let probability = if operations
-        .iter()
-        .any(|operation| !operation.random_parameters.is_empty())
-    {
+    let probability = if randoms.iter().any(|random| !random.is_empty()) {
         Some(key(&[synthesis, "plan", "probability"]).ok_or_else(|| unsupported(location))?)
     } else {
         None
@@ -649,28 +554,32 @@ pub(crate) fn declare(
     let scope = scope
         .with_plan_types(composites, operation_enum.clone())
         .ok_or_else(|| unsupported(location))?;
-    Ok(CheckedPlan {
-        shape: PlanShape {
-            plan,
+    let shape = construct::plan_shape(
+        plan,
+        state,
+        step,
+        arguments,
+        receiver_type,
+        receiver_union,
+        receiver_cases,
+        grammar.clone(),
+        inline,
+        objects,
+        populations,
+        operations,
+        argument_fields,
+    );
+    Ok((
+        construct::checked_plan(shape),
+        PlanFacts {
             probability,
-            state,
-            step,
-            arguments,
-            receiver_type,
-            receiver_union,
-            receiver_cases,
-            grammar: grammar.clone(),
             hybrid: false,
-            inline,
-            objects,
-            populations,
-            operations,
             operation_enum,
             time_source: time_source.cloned(),
-            argument_fields,
+            random_parameters: randoms,
+            scope,
         },
-        scope,
-    })
+    ))
 }
 
 /// Inputs from synthesis checking used to declare one checked plan value.
@@ -698,7 +607,7 @@ pub(crate) fn declare_hybrid(
     source: &fsl_foundation::source::provenance::RawSourceRef,
     package_name: &str,
     location: &Location,
-) -> Result<CheckedPlan, SemanticCheckRefusal> {
+) -> Result<(CheckedPlan, PlanFacts), SemanticCheckRefusal> {
     let synthesis = form.name.name.as_str();
     let mut cases = hybrid
         .modes
@@ -778,35 +687,38 @@ pub(crate) fn declare_hybrid(
     let scope = scope
         .with_plan_types(composites, mode_enum.clone())
         .ok_or_else(|| unsupported(location))?;
-    Ok(CheckedPlan {
-        shape: PlanShape {
-            plan,
-            probability: None,
-            state,
-            step,
-            arguments: key(&[synthesis, "hybrid", "arguments"])
-                .ok_or_else(|| unsupported(location))?,
-            receiver_type: None,
-            receiver_union: None,
-            receiver_cases: Vec::new(),
-            grammar: EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new(
-                    "filament.plan-value",
-                    format!("{synthesis}::hybrid::grammar"),
-                ),
+    let shape = construct::plan_shape(
+        plan,
+        state,
+        step,
+        key(&[synthesis, "hybrid", "arguments"]).ok_or_else(|| unsupported(location))?,
+        None,
+        None,
+        Vec::new(),
+        EffectiveId::new(
+            None,
+            OriginalDeclarationKey::new(
+                "filament.plan-value",
+                format!("{synthesis}::hybrid::grammar"),
             ),
+        ),
+        Vec::new(),
+        BTreeMap::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    Ok((
+        construct::checked_plan(shape),
+        PlanFacts {
+            probability: None,
             hybrid: true,
-            inline: Vec::new(),
-            objects: BTreeMap::new(),
-            populations: Vec::new(),
-            operations: Vec::new(),
             operation_enum: mode_enum,
             time_source: None,
-            argument_fields: Vec::new(),
+            random_parameters: Vec::new(),
+            scope,
         },
-        scope,
-    })
+    ))
 }
 
 /// The unordered enum `name` over `cases`, admitted under the authored

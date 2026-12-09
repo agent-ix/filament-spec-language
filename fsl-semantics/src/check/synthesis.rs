@@ -8,9 +8,10 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
 use super::check::NamedScope;
-pub use super::plan_value::{CheckedPlan, PlanOperation, PlanPopulation, PlanShape};
+use super::source_facts::PlanFacts;
 use super::{CheckCause, Scope, SemanticCheckRefusal, Signatures, Typer};
 use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
+use filament_checked::model::plan::CheckedPlan;
 use filament_checked::CheckedBody;
 
 /// The checked source identity needed to name an emitted synthesis claim.
@@ -74,6 +75,9 @@ pub struct CheckedSynthesis {
     /// The plan value of a plan synthesis (FSpec FR-800), whose grammar is a
     /// model object type.
     pub(crate) plan: Option<CheckedPlan>,
+    /// The FSL-only facts of `plan`, for the synthesis declaration at
+    /// `source_index`.
+    pub(crate) plan_facts: Option<PlanFacts>,
 }
 
 impl CheckedSynthesis {
@@ -104,10 +108,16 @@ impl CheckedSynthesis {
         self.plan.as_ref()
     }
 
+    /// The FSL-only facts of [`Self::plan`]: its scope, operation enum,
+    /// time source, probability node and random parameters.
+    pub fn plan_facts(&self) -> Option<&PlanFacts> {
+        self.plan_facts.as_ref()
+    }
+
     /// Whether the plan grammar is a hybrid declaration (FSpec FR-819).
     #[implements("FR-1021-AC-3")]
     pub fn is_hybrid_plan(&self) -> bool {
-        self.plan.as_ref().is_some_and(|plan| plan.shape.hybrid)
+        self.plan_facts.as_ref().is_some_and(PlanFacts::hybrid)
     }
 
     /// The terminal mode named by a hybrid plan's checked goal, when the
@@ -375,8 +385,8 @@ pub(crate) fn check_forms(
                 _ => None,
             }
         };
-        if let Some(plan) = &mut plan {
-            if let Some(handle) = plan.shape.receiver_union.clone() {
+        if let Some((plan, facts)) = &mut plan {
+            if let Some(handle) = plan.shape().receiver_union().cloned() {
                 // Use the same source ownership, model correspondence and
                 // lowering path as final emission. FR441 binds the member to
                 // this settled structural id, never the private plan handle.
@@ -390,12 +400,12 @@ pub(crate) fn check_forms(
                     .collect();
                 let mut occurrences = super::family::OccurrenceMap::default();
                 let mut sealing = super::lowering::Lowering::new_with_source_owners(
-                    &plan.scope,
+                    &facts.scope,
                     &owner,
                     &owners,
                     models,
                     dispatch_tables,
-                    plan.scope.types().units().clone(),
+                    facts.scope.types().units().clone(),
                     None,
                     0,
                     &mut occurrences,
@@ -406,26 +416,29 @@ pub(crate) fn check_forms(
                     .type_node(&ValueType::Composite(handle.clone()), &location)
                     .map_err(|refusal| vec![refusal])?;
                 drop(sealing);
-                plan.scope.seal_plan_union(handle, settled).ok_or_else(|| {
-                    vec![SemanticCheckRefusal {
-                        location: location.clone(),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(
-                            super::refusal::KeyFault::StageFault(
-                                filament_semantic_value::catalog::InternalFault::new(
-                                    "S3",
-                                    "plan-receiver-union-seal",
+                facts
+                    .scope
+                    .seal_plan_union(handle, settled)
+                    .ok_or_else(|| {
+                        vec![SemanticCheckRefusal {
+                            location: location.clone(),
+                            cause: Box::new(CheckCause::InternalFault(Box::new(
+                                super::refusal::KeyFault::StageFault(
+                                    filament_semantic_value::catalog::InternalFault::new(
+                                        "S3",
+                                        "plan-receiver-union-seal",
+                                    ),
                                 ),
-                            ),
-                        ))),
-                    }]
-                })?;
+                            ))),
+                        }]
+                    })?;
             }
         }
         let candidate_type = match &plan {
-            Some(plan) => ValueType::Composite(plan.shape.plan.clone()),
+            Some((plan, _)) => ValueType::Composite(plan.shape().plan().clone()),
             None => domain.clone(),
         };
-        let scope = plan.as_ref().map_or(scope, |plan| &plan.scope);
+        let scope = plan.as_ref().map_or(scope, |(_, facts)| &facts.scope);
         let parameters = vec![(form.name.name.clone(), candidate_type)];
         let mut expression_context = ExpressionCheckContext {
             scope,
@@ -473,7 +486,8 @@ pub(crate) fn check_forms(
             objective,
             slot_names,
             objective_slot_names,
-            plan,
+            plan: plan.as_ref().map(|(plan, _)| plan.clone()),
+            plan_facts: plan.map(|(_, facts)| facts),
         });
     }
     Ok((checked, nodes_used))

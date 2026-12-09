@@ -306,21 +306,22 @@ fn a_plan_synthesis_through_a_shared_alias_reads_its_own_units_package() {
                 .and_then(|synthesis| synthesis.plan())
                 .expect("the plan synthesis");
             let shape = plan.shape();
-            assert!(!shape.populations.is_empty(), "{packages:?}: {name}");
-            for population in &shape.populations {
+            assert!(!shape.populations().is_empty(), "{packages:?}: {name}");
+            for population in shape.populations() {
                 assert_eq!(
-                    population.key.package, package,
+                    population.key().package,
+                    package,
                     "{packages:?}: {name} population {}",
-                    population.field
+                    population.field()
                 );
             }
-            assert!(!shape.operations.is_empty(), "{packages:?}: {name}");
+            assert!(!shape.operations().is_empty(), "{packages:?}: {name}");
             let declaring: Vec<String> = shape
-                .operations
+                .operations()
                 .iter()
-                .map(|operation| format!("{:?}", operation.declaring))
+                .map(|operation| format!("{:?}", operation.declaring()))
                 .collect();
-            let all = shape.operations.len();
+            let all = shape.operations().len();
             assert_eq!(
                 declaring
                     .iter()
