@@ -2096,6 +2096,9 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Unsupported(_)) => {
             Refusal::Failed(INVALID_VALUE)
         }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Fault(ref fault)) => {
+            Refusal::Failed(fault.catalog_code())
+        }
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Origins(ref error)) => match error {
             OriginError::Denied | OriginError::SizeOverflow => {
                 Refusal::Incomplete(IncompleteCause::ResourceExhausted)

@@ -138,7 +138,7 @@ fn single_target(
 }
 
 fn check_authored_bound(objects: &ObjectEnvironment, bound: &AuthoredBound) -> Result<(), Halt> {
-    match authored_bound_refusal(objects, bound).map_err(Halt::Fault)? {
+    match authored_bound_refusal(objects, bound).map_err(Halt::from)? {
         Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
         None => Ok(()),
     }
@@ -523,14 +523,13 @@ impl<'a> Model<'a, '_> {
             // The declared maximum matches exactly, absence included: an
             // unbounded population binds only an unbounded parameter.
             Some(binding) if binding.declared_maximum() == maximum => Ok(binding),
-            Some(_) => Err(Halt::Fault(InternalFault::new(
-                "S6a",
-                "population-argument-maximum-mismatch-past-admission",
-            ))),
-            None => Err(Halt::Fault(InternalFault::new(
-                "S6a",
-                "population-argument-unresolved-past-admission",
-            ))),
+            Some(_) => Err(Halt::Fault(
+                InternalFault::new("S6a", "population-argument-maximum-mismatch-past-admission")
+                    .into(),
+            )),
+            None => Err(Halt::Fault(
+                InternalFault::new("S6a", "population-argument-unresolved-past-admission").into(),
+            )),
         }
     }
 
