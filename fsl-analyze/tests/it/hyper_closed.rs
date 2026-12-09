@@ -77,7 +77,7 @@ fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
         world.extra.clause.profile(),
         TemporalProfile::EventPositionFalseExtension
     );
-    assert_eq!(world.extra.clause.form(), Some(&HyperForm::Universal));
+    assert_eq!(world.extra.clause.form(), Some(HyperForm::Universal));
     let outcome = run(&world);
     let counterexample = counterexample(&outcome);
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Closed);
@@ -128,7 +128,7 @@ fn an_event_position_forall_exists_clause_settles_by_its_witness_search() {
     let held = two_models(FORALL_EXISTS, "always [0, 3] holds(v.l @ a = w.l @ b)");
     assert_eq!(
         held.extra.clause.form(),
-        Some(&HyperForm::ForallExistsSafety)
+        Some(HyperForm::ForallExistsSafety)
     );
     let outcome = run(&held);
     assert!(
@@ -196,7 +196,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
     );
     assert_eq!(
         held.extra.clause.form(),
-        Some(&HyperForm::ProjectionAligned)
+        Some(HyperForm::ProjectionAligned)
     );
     let outcome = held
         .run(ModelCheckLimits::default(), &Cancel::new())
@@ -250,7 +250,7 @@ fn an_event_position_single_existential_clause_is_witnessed_or_trapped() {
     let witnessed = single("eventually [0, 2] holds(v.l @ b = 1)");
     assert_eq!(
         witnessed.extra.clause.form(),
-        Some(&HyperForm::SingleExistential)
+        Some(HyperForm::SingleExistential)
     );
     let run = witnessed
         .run_single(ModelCheckLimits::default(), None, &Cancel::new())

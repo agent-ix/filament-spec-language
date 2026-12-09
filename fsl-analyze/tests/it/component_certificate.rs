@@ -519,7 +519,7 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
                 })
                 .collect(),
             claim: (&world.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

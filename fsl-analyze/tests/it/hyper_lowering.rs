@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_semantics::check::{operation_text, StepRead as SourceStepRead};
+use fsl_semantics::check::operation_text;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -32,7 +32,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
     let position = world
         .extra
         .clause
-        .body()
+        .formula()
         .nodes()
         .iter()
         .enumerate()
@@ -507,14 +507,8 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
         .clone();
     let successors = system.successors(&state).expect("expands").successors;
     assert!(!successors.is_empty());
-    let Some(SourceStepRead::Argument(source_read)) =
-        world.extra.clause.mu_universal()[1].slots().first()
-    else {
-        panic!("an argument read");
-    };
-    let evaluator_clause = &world.extra.evaluator_clause;
     let Some(EvaluatorStepRead::Argument(read)) =
-        evaluator_clause.mu_universal()[1].slots().first()
+        world.extra.clause.mu_universal()[1].slots().first()
     else {
         panic!("an argument read");
     };
@@ -522,7 +516,7 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
         .operation_text_of(read.operation())
         .expect("the model declares the operation");
     assert_eq!(
-        operation_text(&source_read.operation).expect("the checked operation identity encodes"),
+        operation_text(read.operation()).expect("the checked operation identity encodes"),
         text
     );
     assert!(successors

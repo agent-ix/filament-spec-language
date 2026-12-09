@@ -581,7 +581,7 @@ fn check_universal_atoms_and_certificate<'a>(
                         .expect("native package subject")
                 })
                 .collect(),
-            claim: clause.assembled_occurrence().expect("occurrence").clone(),
+            claim: clause.occurrence().expect("occurrence").clone(),
             position_limit: 10_000,
         },
         meter: UNLIMITED,
@@ -667,7 +667,7 @@ fn check_universal_atoms_and_certificate<'a>(
                             .expect("native package subject")
                         })
                         .collect(),
-                    claim: tight.assembled_occurrence().expect("occurrence").clone(),
+                    claim: tight.occurrence().expect("occurrence").clone(),
                     position_limit: 10_000,
                 },
                 meter: UNLIMITED,

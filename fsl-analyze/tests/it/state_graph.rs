@@ -4480,7 +4480,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
 
     let world = crate::graph_world::temporal_config_world();
     let own = world.package.graph().hyper_clauses()[0]
-        .assembled_occurrence()
+        .occurrence()
         .expect("an assembled hyper clause has an occurrence")
         .clone();
     let claim = world.claim("ReachesTwo");

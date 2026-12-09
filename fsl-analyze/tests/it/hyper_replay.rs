@@ -385,7 +385,7 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
     let world =
         World::new_with_kernel_function(Vault::Leaky, false, &STARTS, &clause, KERNEL_MOD_FUNCTION);
     assert!(
-        !world.extra.clause.copy_group().classes.is_empty(),
+        !world.extra.clause.copy_group().classes().is_empty(),
         "the clause admits copy-swap"
     );
 
@@ -1197,7 +1197,7 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
             .expect("the fixture native initial domain constructs")[1],
         1,
     );
-    let evaluator_clause = world.extra.clause;
+    let evaluator_clause = &world.extra.clause;
     let atom = fsl_eval::automaton::translate_negation(
         evaluator_clause.formula(),
         evaluator_clause.profile(),

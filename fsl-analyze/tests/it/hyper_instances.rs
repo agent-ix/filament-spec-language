@@ -287,7 +287,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                     })
                     .collect(),
                 claim: (clause)
-                    .assembled_occurrence()
+                    .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
                 position_limit: u64::MAX,
@@ -1009,7 +1009,7 @@ fn accepted_members(
                     })
                     .collect(),
                 claim: (clause)
-                    .assembled_occurrence()
+                    .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
                 position_limit: u64::MAX,
@@ -1705,7 +1705,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                         )
                         .expect("native checked owner")],
                         claim: clause
-                            .assembled_occurrence()
+                            .occurrence()
                             .expect("authored claim occurrence")
                             .clone(),
                         position_limit: u64::MAX,
@@ -1858,7 +1858,7 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
                 })
                 .collect(),
             claim: (clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -1963,7 +1963,7 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
                 })
                 .collect(),
             claim: (clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

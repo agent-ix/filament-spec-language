@@ -87,7 +87,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 selected.occurrence.ordinal,
             ),
         );
-        let (package, _) = input
+        let (package, package_facts) = input
             .temporal_clause_with_source(&claim, 1000)
             .expect("model clause");
         let unfunded =
@@ -103,12 +103,13 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             "the existing trace-run form keeps its distinct legacy contract"
         );
         let source = world.package.graph().temporal_clauses()[0].clause();
-        assert!(source.time_binding().is_some());
-        assert!(package.timed());
-        let source_binding = source.time_binding().expect("source binding");
-        let package_binding = package.time_binding().expect("package binding");
-        assert_eq!(package_binding.source, source_binding.source, "{formula}");
-        assert_eq!(package_binding.unit, source_binding.unit, "{formula}");
+        let source_facts = &world.package.graph().temporal_clause_facts()[0];
+        assert!(source_facts.time_binding().is_some());
+        assert!(package_facts.timed());
+        let source_binding = source_facts.time_binding().expect("source binding");
+        let package_binding = package_facts.time_binding().expect("package binding");
+        assert_eq!(package_binding.source(), source_binding.source(), "{formula}");
+        assert_eq!(package_binding.unit(), source_binding.unit(), "{formula}");
         let filament_exact::ValueType::Reference(object) = &package.over().1 else {
             panic!("the timed clause has a model subject");
         };
@@ -125,18 +126,22 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             })
             .collect();
         assert_eq!(selected.len(), 1, "one authenticated declaring model");
-        assert_eq!(package_binding.model, selected[0].model);
-        assert_eq!(package.binding_unit(), source.binding_unit(), "{formula}");
+        assert_eq!(package_binding.model(), selected[0].model);
+        assert_eq!(
+            package_facts.binding_unit(),
+            source_facts.binding_unit(),
+            "{formula}"
+        );
         assert_eq!(package.timed_form(), source.timed_form(), "{formula}");
-        for operator in source.operators() {
+        for operator in source_facts.operators() {
             assert_eq!(
-                package.timed_interval_key(operator.node),
-                source.timed_interval_key(operator.node)
+                fsl_semantics::source::timed_interval_key(&package, &package_facts, operator.node),
+                fsl_semantics::source::timed_interval_key(source, source_facts, operator.node)
             );
         }
         assert_eq!(
-            package.unsupported_punctual(),
-            source.unsupported_punctual(),
+            package_facts.unsupported_punctual(),
+            source_facts.unsupported_punctual(),
             "{formula}"
         );
         if formula == "always holds(c.phase = 1)" {
@@ -153,7 +158,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut simulation = request.clone();
             simulation.input = input.input();
             let system = ModelSystem::new(simulation.clone()).expect("package system");
-            let timed = TimedSystem::new(&system, &package_binding.model).expect("timed subject");
+            let timed = TimedSystem::new(&system, &package_binding.model()).expect("timed subject");
             let letters = system
                 .package_clause_letters(&package, claim.node())
                 .expect("package letters");
@@ -231,10 +236,10 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut form = bare
                 .temporal_clause_run_form(&claim)
                 .expect("canonical form");
-            let binding = source.time_binding().expect("binding").clone();
+            let binding = source_facts.time_binding().expect("binding").clone();
             form.clock = "wrong-clock".to_owned();
             assert!(matches!(
-                CheckedTemporalClause::of_package_model_time_form(
+                fsl_semantics::source::package_model_time_clause(
                     form.clone(),
                     input.input().types,
                     1000,
@@ -245,7 +250,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             form.clock = "model-steps".to_owned();
             form.profile = TemporalProfile::InfiniteTrace;
             assert!(matches!(
-                CheckedTemporalClause::of_package_model_time_form(
+                fsl_semantics::source::package_model_time_clause(
                     form.clone(),
                     input.input().types,
                     1000,
@@ -255,17 +260,17 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     TemporalProfile::InfiniteTrace
                 ))
             ));
-            let untimed = CheckedTemporalClause::of_package_form(form, input.input().types, 1000)
-                .expect("ordinary untimed form");
-            assert!(!untimed.timed());
-            assert!(untimed.time_binding().is_none());
+            let (untimed, untimed_facts) =
+                fsl_semantics::source::package_clause(form, input.input().types, 1000)
+                    .expect("ordinary untimed form");
+            assert!(!untimed_facts.timed());
+            assert!(untimed_facts.time_binding().is_none());
             assert!(untimed.timed_form().is_none());
-            let run = input
+            let (_, run_facts) = input
                 .temporal_run_clause_with_source(&claim, 1000)
-                .expect("existing trace form")
-                .0;
-            assert!(!run.timed());
-            assert!(run.time_binding().is_none());
+                .expect("existing trace form");
+            assert!(!run_facts.timed());
+            assert!(run_facts.time_binding().is_none());
 
             use fsl_analyze::zone_check::{
                 check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome,
@@ -277,7 +282,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut simulation = request.clone();
             simulation.input = input.input();
             let system = ModelSystem::new(simulation.clone()).expect("package system");
-            let timed = TimedSystem::new(&system, &package_binding.model).expect("timed subject");
+            let timed = TimedSystem::new(&system, &package_binding.model()).expect("timed subject");
             let letters = system
                 .package_clause_letters(&package, claim.node())
                 .expect("package letters");
@@ -310,7 +315,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     fsl_replay::ZoneCertificateRequest {
                         subject: fsl_replay::checked_subject(&simulation, Vec::new())
                             .expect("checked package owner"),
-                        model: &package_binding.model,
+                        model: &package_binding.model(),
                         max_clocks: DEFAULT_MAX_CLOCKS,
                         item: fsl_replay::CertifiedItem::Clause { claim },
                     },
@@ -636,14 +641,9 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
             selected.occurrence.ordinal,
         ),
     );
-    let (source_clause, clause) = input
+    let (source_clause, _) = input
         .temporal_run_clause_with_source(&occurrence, 1000)
         .expect("package timed clause");
-    assert_eq!(
-        clause.over(),
-        source_clause.over(),
-        "the evaluator projection retains the source parameter identity"
-    );
     assert_eq!(
         source_clause.over(),
         node.clause().over(),
@@ -664,7 +664,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         .instances(&ValueType::Reference(object.clone()))
         .expect("instances");
     let package_instances = package
-        .instances(&clause.over().1)
+        .instances(&source_clause.over().1)
         .expect("package instances");
     assert_eq!(
         package_instances, instances,
