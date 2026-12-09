@@ -393,7 +393,7 @@ pub(super) fn run(
         }
         fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
     })?;
-    let (rules, mut result) = searched.into_parts();
+    let (rules, mut result) = searched;
 
     let objective = objective(package, package_name, checked)?;
     let rendered = render(package, &system, &rules, &result)?;
@@ -473,11 +473,7 @@ fn run_hybrid_plan(
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecutionFailure::InvalidTrace {
             code,
             pointer,
-        } => refusal(
-            &pointer,
-            "invalid-result",
-            format!("{code}: {pointer}"),
-        ),
+        } => refusal(&pointer, "invalid-result", format!("{code}: {pointer}")),
     })?;
     match execution {
         fsl_analyze::hybrid_plan_adapter::HybridPlanExecution::Unsupported { reason } => {
@@ -488,26 +484,28 @@ fn run_hybrid_plan(
             mut result,
             rendered,
         } => {
-            let rendered = rendered.map(|rendered| RenderedPlan {
-                steps: rendered
-                    .steps
-                    .into_iter()
-                    .map(|step| RenderedStep {
-                        operation: step.operation,
-                        arguments: Vec::new(),
-                        receiver: None,
-                        outcome_ordinal: None,
-                        delay: Some(json!({
-                            "type": "rational",
-                            "numerator": step.delay.numerator().as_big().to_string(),
-                            "denominator": step.delay.denominator().as_big().to_string(),
-                        })),
-                    })
-                    .collect(),
-                states: vec![
-                    json!({"mode": rendered.initial_mode}),
-                    json!({"mode": rendered.target_mode}),
-                ],
+            let rendered = rendered.map(|rendered| {
+                let (initial_mode, target_mode, steps) = rendered.into_parts();
+                RenderedPlan {
+                    steps: steps
+                        .into_iter()
+                        .map(|step| {
+                            let (operation, delay) = step.into_parts();
+                            RenderedStep {
+                                operation,
+                                arguments: Vec::new(),
+                                receiver: None,
+                                outcome_ordinal: None,
+                                delay: Some(json!({
+                                    "type": "rational",
+                                    "numerator": delay.numerator().as_big().to_string(),
+                                    "denominator": delay.denominator().as_big().to_string(),
+                                })),
+                            }
+                        })
+                        .collect(),
+                    states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
+                }
             });
             let output_admission = if matches!(
                 result.cause,

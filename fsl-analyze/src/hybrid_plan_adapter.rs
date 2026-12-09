@@ -13,7 +13,7 @@ use crate::plan_search::{PlanExplored, PlanLimit, PlanResult, PlanSearchLimits, 
 
 /// Why an emitted hybrid candidate did not pass checked-package admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum HybridCandidateAdmissionFailure {
+pub(crate) enum HybridCandidateAdmissionFailure {
     /// Evidence derived from the source model could not be assembled.
     #[error("candidate package evidence could not be assembled")]
     Evidence,
@@ -26,8 +26,8 @@ pub enum HybridCandidateAdmissionFailure {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HybridCandidateValidationFailure {
     /// Candidate bytes failed independent checked-package admission.
-    #[error(transparent)]
-    Admission(#[from] HybridCandidateAdmissionFailure),
+    #[error("candidate package was refused by checked-package admission")]
+    Admission,
     /// The provider returned a trace that violates the input bounds.
     #[error("provider trace {code} at {pointer} violates its bounds")]
     InvalidTrace { code: String, pointer: String },
@@ -49,9 +49,20 @@ pub enum FinalModeCandidateValidation {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HybridCandidateCounts {
     /// Candidate paths admitted to the search frontier.
-    pub states: u64,
+    states: u64,
     /// Transitions and dwell assignments examined.
-    pub work: u64,
+    work: u64,
+}
+
+impl HybridCandidateCounts {
+    /// Candidate paths admitted to the search frontier.
+    pub fn states(&self) -> u64 {
+        self.states
+    }
+    /// Transitions and dwell assignments examined.
+    pub fn work(&self) -> u64 {
+        self.work
+    }
 }
 
 /// Why source-derived hybrid plan search stopped before exhausting its space.
@@ -383,7 +394,8 @@ pub fn validate_final_mode_candidate(
     cancel: &filament_exact::Cancel,
     remaining_deadline_ms: Option<u64>,
 ) -> Result<FinalModeCandidateValidation, HybridCandidateValidationFailure> {
-    admit_candidate(package_bytes, model_documents, read_limits)?;
+    admit_candidate(package_bytes, model_documents, read_limits)
+        .map_err(|_| HybridCandidateValidationFailure::Admission)?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
         return Ok(FinalModeCandidateValidation::NotApplicable);
     };
@@ -507,20 +519,34 @@ pub enum ScheduleFailure {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HybridPlanRender {
     /// Initial mode name.
-    pub initial_mode: String,
+    initial_mode: String,
     /// Goal mode name.
-    pub target_mode: String,
+    target_mode: String,
     /// Target operation and its exact dwell.
-    pub steps: Vec<HybridPlanStep>,
+    steps: Vec<HybridPlanStep>,
+}
+
+impl HybridPlanRender {
+    /// Consume the render into its mode names and transition list.
+    pub fn into_parts(self) -> (String, String, Vec<HybridPlanStep>) {
+        (self.initial_mode, self.target_mode, self.steps)
+    }
 }
 
 /// One checked transition in a rendered hybrid plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HybridPlanStep {
     /// Target operation name.
-    pub operation: String,
+    operation: String,
     /// Exact dwell before the operation.
-    pub delay: Rational,
+    delay: Rational,
+}
+
+impl HybridPlanStep {
+    /// Consume the step into its operation and exact delay.
+    pub fn into_parts(self) -> (String, Rational) {
+        (self.operation, self.delay)
+    }
 }
 
 /// The settled result of hybrid plan adapter execution.
@@ -668,13 +694,9 @@ pub fn execute_hybrid_plan(
             rendered: None,
         });
     }
-    let initial_mode = model
-        .initial
-        .first()
-        .map(|initial| initial.mode)
-        .ok_or(HybridPlanExecutionFailure::Invariant(
-            "the hybrid model has no initial mode",
-        ))?;
+    let initial_mode = model.initial.first().map(|initial| initial.mode).ok_or(
+        HybridPlanExecutionFailure::Invariant("the hybrid model has no initial mode"),
+    )?;
     let initial_mode = model
         .modes
         .get(initial_mode.get())
@@ -762,7 +784,7 @@ fn empty_plan_result(
 
 /// Derive a checked one-step candidate through the hybrid reference provider.
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
-pub fn one_step_schedule(
+pub(crate) fn one_step_schedule(
     graph: &fsl_semantics::CheckedGraph,
     model: &fsl_semantics::check::CheckedHybridModel,
     goal: fsl_semantics::check::ModeIndex,

@@ -4,33 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-<<<<<<< HEAD
-use filament_checked::model::refinement::CheckedRefinement;
-use filament_checked::model::temporal::{CheckedTemporalClauseNode, TemporalProfile, TimeSourceKind};
-use filament_exact::ValueType;
-=======
->>>>>>> c2667d1215 (Move transfer selection into fsl-analyze adapter)
-use filament_semantic_value::fairness::PropertyForm;
-use fsl_analyze::analyze::document::{
-    resolve_items, DocumentSelection, ItemSelection, ResolvedItem, SubjectSelection,
-};
+use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_foundation::Code;
-use fsl_replay::planner::{read_premise_item, ItemKey, TransferPremiseValue};
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, CertificationPolicy};
-<<<<<<< HEAD
-use fsl_semantics::check::AbstractSide;
-=======
-use fsl_semantics::check::CheckedRefinement;
->>>>>>> c2667d1215 (Move transfer selection into fsl-analyze adapter)
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::{
-    document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
-};
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
-use serde_json::{json, Map, Value};
+use serde_json::Map;
 
 use super::{
     check_sources, intake_with_bytes, package_name, wire, FileCounts, FormalSource, NativeResult,
@@ -155,15 +137,6 @@ struct Transfer<'a> {
     observation_bytes: &'a BTreeMap<String, Vec<u8>>,
 }
 
-<<<<<<< HEAD
-/// The declarations FR-1031's selection rows resolve.
-struct Selected<'g> {
-    refinement: &'g CheckedRefinement,
-    clauses: Vec<&'g CheckedTemporalClauseNode>,
-}
-
-=======
->>>>>>> c2667d1215 (Move transfer selection into fsl-analyze adapter)
 /// One subject's selection and the snapshots it reads.
 struct Subjects {
     documents: DocumentProvision,
@@ -171,244 +144,102 @@ struct Subjects {
     concrete: SubjectSelection,
 }
 
-/// An item resolved for settlement: its slot identity and request item wire.
-struct Premise {
-    resolved: ResolvedItem,
-    key: ItemKey,
-    identity: Value,
-    wire: Value,
-}
-
 impl Transfer<'_> {
-    #[implements("FR-1052-AC-17")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
-        let package = self.checked.package();
-        let graph = package.graph();
-        let selected = self.select(graph)?;
-        let refinement = selected.refinement;
         let subjects = self.subjects()?;
-        self.admit_snapshots(refinement, &subjects)?;
-
-        let mut registry = fsl_route::Registry::new();
-        for descriptor in self.settle.engines.registrations() {
-            registry
-                .register(descriptor.clone())
-                .map_err(|_| RunCause::AnalyzeFault)?;
-        }
         let limits = self.analyze_limits();
-        let abstract_binding = subjects
-            .abstract_subject
-            .binding_with_source_packages(
+        let result = fsl_analyze::transfer_adapter::execute_transfer(
+            fsl_analyze::transfer_adapter::TransferExecutionInput::new(
+                &self.checked,
                 self.packages,
                 &subjects.documents,
-                package.graph().source_packages(),
-            )
-            .map_err(|_| RunCause::AnalyzeFault)?;
-        let concrete_binding = subjects
-            .concrete
-            .binding_with_source_packages(
-                self.packages,
-                &subjects.documents,
-                package.graph().source_packages(),
-            )
-            .map_err(|_| RunCause::AnalyzeFault)?;
-        let units = [self.checked.source().reference().clone()];
-        let resolve = |subject: &SubjectSelection,
-                       binding: &fsl_analyze::analyze::SubjectBinding<'_>,
-                       selections: &[ItemSelection]| {
-            resolve_items(
-                package,
-                subject,
-                Some(selections),
-                &registry,
-                &units,
-                binding,
-                &limits,
-            )
-            .into_iter()
-            .map(|resolved| self.premise(resolved, subject))
-            .collect::<Result<Vec<_>>>()
-        };
-
-        let refinement_selection = self.refinement_selection(refinement, &subjects)?;
-        let [refinement_premise] = <[Premise; 1]>::try_from(resolve(
-            &subjects.concrete,
-            &concrete_binding,
-            &refinement_selection,
-        )?)
-        .map_err(|_| RunCause::AnalyzeFault)?;
-        let claim_selections = self.claim_selections(&selected, &subjects)?;
-        let claim_premises = resolve(
-            &subjects.abstract_subject,
-            &abstract_binding,
-            &claim_selections,
-        )?;
-
-        let supplied_refinement = self
-            .member
-            .premises
-            .as_ref()
-            .and_then(|premises| premises.refinement.as_ref())
-            .map(|supplied| {
-                supplied_premise(
-                    supplied,
-                    &refinement_premise,
-                    "/refinement_transfer/premises/refinement",
-                )
-            })
-            .transpose()?;
-        let mut supplied_claims = Vec::new();
-        for (node, premise) in selected.clauses.iter().zip(&claim_premises) {
-            let name = node.clause().name();
-            supplied_claims.push(
+                &subjects.abstract_subject,
+                &subjects.concrete,
+                &self.member.abstract_subject.model,
+                &self.member.concrete.model,
+                &self.member.concrete.initial,
+                &package_name(self.checked.source().identity()),
+                &self.member.refinement,
+                &self.member.clauses,
                 self.member
                     .premises
                     .as_ref()
-                    .and_then(|premises| premises.claims.get(name))
-                    .map(|supplied| {
-                        supplied_premise(
-                            supplied,
-                            premise,
-                            &format!("/refinement_transfer/premises/claims/{name}"),
-                        )
-                    })
-                    .transpose()?,
-            );
-        }
-
-        let settled_refinement = match supplied_refinement {
-            Some(supplied) => supplied.value,
-            None => {
-                let analyzed = self.analyze(
-                    package,
-                    concrete_binding,
-                    vec![clone_claim(&refinement_premise.resolved)?],
-                    limits,
-                )?;
-                analyze_record(analyzed.first().ok_or(RunCause::AnalyzeFault)?)?
-            }
-        };
-        let in_process: Vec<usize> = supplied_claims
-            .iter()
-            .enumerate()
-            .filter_map(|(index, supplied)| supplied.is_none().then_some(index))
-            .collect();
-        let analyzed = if in_process.is_empty() {
-            Vec::new()
-        } else {
-            let items = in_process
-                .iter()
-                .map(|index| {
-                    let premise = claim_premises.get(*index).ok_or(RunCause::AnalyzeFault)?;
-                    clone_claim(&premise.resolved)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            self.analyze(package, abstract_binding, items, limits)?
-        };
-        let mut analyzed = analyzed.iter();
-
-        let dense = graph.time_sources().iter().any(|time| {
-            time.model == self.member.concrete.model
-                && matches!(time.source, TimeSourceKind::Dense)
-        });
-        let step_for_step = fsl_analyze::transfer_adapter::step_for_step_fact(refinement, dense);
-        let concrete_subject = json!({
-            "model": self.member.concrete.model,
-            "initial": self.member.concrete.initial,
-        });
-        let refinement_node = refinement
-            .v2_emission()
-            .map_err(|_| RunCause::AnalyzeFault)?
-            .identity;
-        let budget = fsl_replay::planner::Budget {
-            max_work: self
-                .member
-                .limits
-                .max_work
-                .unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
-        };
-        let mut transfers = Vec::new();
-        let mut values = Vec::new();
-        for ((node, premise), supplied) in selected
-            .clauses
-            .iter()
-            .zip(claim_premises)
-            .zip(supplied_claims)
-        {
-            let (claim, stutter_closure) = match supplied {
-                Some(supplied) => (supplied.value, supplied.stutter_closure),
-                None => {
-                    let record = analyzed.next().ok_or(RunCause::AnalyzeFault)?;
-                    (analyze_record(record)?, true)
-                }
-            };
-            let result = fsl_analyze::transfer_adapter::settle_clause(
-                &package_name(self.checked.source().identity()),
-                &refinement_node,
-                refinement,
-                node,
-                concrete_subject.clone(),
-                refinement_premise.identity.clone(),
-                premise.identity,
-                step_for_step.clone(),
-                stutter_closure,
-                settled_refinement,
-                claim,
-                budget,
+                    .and_then(|premises| premises.refinement.as_ref()),
+                self.member
+                    .premises
+                    .as_ref()
+                    .map(|premises| &premises.claims),
+                self.member.limits.max_work,
+                self.settle.engines,
+                limits,
                 super::analyze::certification_for_profile(
                     self.certification_override,
-                    graph.assurance_profile_selected(),
+                    self.checked.package().graph().assurance_profile_selected(),
                 ),
-            )
-            .map_err(|_| RunCause::AnalyzeFault)?;
-            values.push(result.value);
-            transfers.push(wire::refinement_transfer_result::Transfer {
-                clause: node.clause().name().to_owned(),
-                result: wire::refinement_transfer_result::PlannerResultValue::new(&result.wire)
+                self.settle.negotiate,
+                self.settle.cancel,
+            ),
+        )
+        .map_err(|failure| match failure {
+            fsl_analyze::transfer_adapter::TransferExecutionFailure::Selection(refusal) => {
+                RunCause::TransferSelection {
+                    stage: refusal.stage(),
+                    member: refusal.member().to_owned(),
+                    cause: refusal.cause(),
+                    code: refusal.code(),
+                    message: refusal.message().to_owned(),
+                    details: refusal.details().clone(),
+                }
+            }
+            fsl_analyze::transfer_adapter::TransferExecutionFailure::SuppliedPremise(refusal) => {
+                admission(
+                    refusal.member().to_owned(),
+                    refusal.code(),
+                    refusal.cause(),
+                    refusal.message(),
+                )
+            }
+            fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(error) => {
+                super::analyze::analyze_document_cause(error)
+            }
+            fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
+                RunCause::AnalyzeFault
+            }
+            fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(reason) => {
+                invalid("refinement_transfer", reason)
+            }
+        })?;
+        let transfers = result
+            .transfers
+            .iter()
+            .map(|transfer| {
+                Ok(wire::refinement_transfer_result::Transfer {
+                    clause: transfer.clause().to_owned(),
+                    result: wire::refinement_transfer_result::PlannerResultValue::new(
+                        transfer.result(),
+                    )
                     .map_err(|_| RunCause::AnalyzeFault)?,
-            });
-        }
-        let exit_code = fsl_analyze::transfer_adapter::exit_code(values.into_iter());
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         let document = wire::RefinementTransferDocument {
             format: fsl_replay::spine::Label::new(),
             refinement_transfer: wire::RefinementTransferRecord {
                 refinement: wire::refinement_transfer_result::RefinementFact {
-                    name: refinement.name().to_owned(),
-                    node: refinement_node.clone(),
-                    step_for_step,
+                    name: result.refinement_name().to_owned(),
+                    node: result.refinement_node().clone(),
+                    step_for_step: result.step_for_step().clone(),
                 },
                 transfers,
             },
         };
         Ok(RunResult {
-            exit_code,
+            exit_code: result.exit_code(),
             value: NativeResult::transfer_document(&document).map_err(RunCause::Output)?,
             outcome: None,
             requirements: None,
             sources: super::super::Sources::default(),
-        })
-    }
-
-    /// Resolve checked transfer selections in the analyze adapter.
-    fn select<'g>(
-        &self,
-        graph: &'g CheckedGraph,
-    ) -> Result<fsl_analyze::transfer_adapter::SelectedTransfer<'g>> {
-        fsl_analyze::transfer_adapter::select_transfer(
-            graph,
-            &self.member.abstract_subject.model,
-            &self.member.concrete.model,
-            &self.member.refinement,
-            &self.member.clauses,
-        )
-        .map_err(|refusal| RunCause::TransferSelection {
-            stage: refusal.stage,
-            member: refusal.member,
-            cause: refusal.cause,
-            code: refusal.code,
-            message: refusal.message,
-            details: refusal.details,
         })
     }
 
@@ -457,13 +288,13 @@ impl Transfer<'_> {
             &refs,
             "abstract",
         )
-        .map_err(|refusal| invalid(refusal.member, refusal.reason))?;
+        .map_err(|refusal| invalid(refusal.member().to_owned(), refusal.reason()))?;
         let concrete = fsl_analyze::transfer_adapter::transfer_subject(
             &member.concrete.initial,
             &refs,
             "concrete",
         )
-        .map_err(|refusal| invalid(refusal.member, refusal.reason))?;
+        .map_err(|refusal| invalid(refusal.member().to_owned(), refusal.reason()))?;
         for subject in [&abstract_subject, &concrete] {
             subject
                 .check_universes(&documents)
@@ -493,225 +324,6 @@ impl Transfer<'_> {
             ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
         }
     }
-
-    /// FR-1031's `initial` row: FR-106 admits each initial snapshot of each
-    /// subject for its model before any premise or transfer settles.
-    #[implements("FR-480-AC-2")]
-    fn admit_snapshots(&self, refinement: &CheckedRefinement, subjects: &Subjects) -> Result<()> {
-        let package = self.checked.package();
-        let published = self.analyze_limits();
-        for (side, subject, model) in [
-            (
-                "abstract",
-                &subjects.abstract_subject,
-                &refinement.abstract_model_selection().identity,
-            ),
-            (
-                "concrete",
-                &subjects.concrete,
-                &refinement.concrete_model_selection().identity,
-            ),
-        ] {
-            let binding = subject
-                .binding_with_source_packages(
-                    self.packages,
-                    &subjects.documents,
-                    package.graph().source_packages(),
-                )
-                .map_err(|ambiguity| {
-                    let record = ambiguity.admission_record();
-                    RunCause::TransferSelection {
-                        stage: "admit",
-                        member: format!("/refinement_transfer/{side}/initial"),
-                        cause: record.catalog.cause(),
-                        code: Code::AmbiguousDeclaration,
-                        message: ambiguity.to_string(),
-                        details: record
-                            .fields
-                            .into_iter()
-                            .map(|(name, value)| (name.to_owned(), json!(value)))
-                            .collect(),
-                    }
-                })?;
-            for (index, initial) in binding.initial.iter().enumerate() {
-                let request = fsl_eval::simulation::model::ModelSimulationRequest {
-                    input: fsl_eval::simulation::model::ModelCheckInput::source(package),
-                    packages: self.packages,
-                    normalization: published.normalization,
-                    snapshots: &subjects.documents,
-                    initial: vec![initial.clone()],
-                    universes: binding.universes.clone(),
-                    observation: published.observation,
-                    expansion: published.expansion,
-                    meter: published.accounting,
-                    emit: published.emit,
-                };
-                // Admitted over the subject's own model, so a snapshot of another
-                // selected model is refused here and not read as a premise.
-                match fsl_eval::simulation::model::ModelSystem::over_model(request, model) {
-                    Ok(_) => {}
-                    Err(
-                        AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
-                    ) => {
-                        let code = Code::from_code(record.catalog.code())
-                            .unwrap_or(Code::InvalidRuntimeInput);
-                        return Err(RunCause::TransferSelection {
-                            stage: "admit",
-                            member: format!("/refinement_transfer/{side}/initial/{index}"),
-                            cause: record.catalog.cause(),
-                            code,
-                            message: format!(
-                                "snapshot admission refused: {}/{}",
-                                record.catalog.code(),
-                                record.catalog.cause()
-                            ),
-                            details: Map::new(),
-                        });
-                    }
-                    Err(AdmissionFailure::Fault(_)) => return Err(RunCause::AnalyzeFault),
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The FR-144 refinement item, over the concrete subject, with the
-    /// abstract subject's initial states.
-    fn refinement_selection(
-        &self,
-        refinement: &CheckedRefinement,
-        subjects: &Subjects,
-    ) -> Result<Vec<ItemSelection>> {
-        fsl_analyze::transfer_adapter::read_transfer_selections(json!([{
-            "claim": refinement.name(),
-            "kind": "refinement",
-            "temporal": {
-                "item_kind": "refinement",
-                "subject": fsl_analyze::transfer_adapter::transfer_subject_wire(&subjects.concrete),
-                "abstract_subject": {
-                    "identity": refinement.abstract_model_selection().identity,
-                    "initial_states": subjects
-                        .abstract_subject
-                        .initial_states
-                        .iter()
-                        .map(fsl_analyze::transfer_adapter::transfer_selection_wire)
-                        .collect::<Vec<_>>(),
-                },
-            },
-        }]))
-        .map_err(|error| invalid("refinement_transfer", error.to_string()))
-    }
-
-    /// One abstract claim item per clause, over the abstract subject; a
-    /// liveness clause is checked over its stutter closure (FR-529).
-    fn claim_selections(
-        &self,
-        selected: &fsl_analyze::transfer_adapter::SelectedTransfer<'_>,
-        subjects: &Subjects,
-    ) -> Result<Vec<ItemSelection>> {
-        let items = selected
-            .clauses
-            .iter()
-            .map(|node| {
-                let mut temporal = json!({"subject": fsl_analyze::transfer_adapter::transfer_subject_wire(&subjects.abstract_subject)});
-                if matches!(node.clause().property_form(), Some(PropertyForm::Liveness)) {
-                    temporal["stutter_closure"] = json!(true);
-                }
-                json!({
-                    "claim": node.clause().name(),
-                    "kind": "temporal-satisfaction",
-                    "temporal": temporal,
-                })
-            })
-            .collect();
-        fsl_analyze::transfer_adapter::read_transfer_selections(Value::Array(items))
-            .map_err(|error| invalid("refinement_transfer", error.to_string()))
-    }
-
-    /// `resolved`'s slot identity and request item wire over `subject`.
-    fn premise(&self, resolved: ResolvedItem, subject: &SubjectSelection) -> Result<Premise> {
-        let ResolvedItem::Claim(claim) = &resolved else {
-            return Err(RunCause::AnalyzeFault);
-        };
-        let wire = claim
-            .item
-            .request_item_wire(subject)
-            .map_err(|_| RunCause::AnalyzeFault)?;
-        let item = read_premise_item(&wire).map_err(|_| RunCause::AnalyzeFault)?;
-        let identity = item.key.to_wire().map_err(|_| RunCause::AnalyzeFault)?;
-        Ok(Premise {
-            resolved,
-            key: item.key,
-            identity,
-            wire,
-        })
-    }
-
-    /// The item records `items` settle to, in order.
-    #[implements("FR-531-AC-69")]
-    fn analyze(
-        &self,
-        package: &fsl_package::CheckedPackage,
-        binding: fsl_analyze::analyze::SubjectBinding<'_>,
-        items: Vec<ResolvedItem>,
-        limits: AnalyzeLimits,
-    ) -> Result<Vec<Value>> {
-        fsl_analyze::transfer_adapter::analyze_transfer_items(
-            &self.checked,
-            package,
-            binding,
-            items,
-            self.settle.engines,
-            limits,
-            super::analyze::certification_for_profile(
-                self.certification_override,
-                package.graph().assurance_profile_selected(),
-            ),
-            self.settle.negotiate,
-            self.settle.cancel,
-        )
-        .map_err(super::analyze::analyze_document_cause)?
-        .ok_or(RunCause::AnalyzeFault)
-    }
-}
-
-fn clone_claim(item: &ResolvedItem) -> Result<ResolvedItem> {
-    match item {
-        ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
-        _ => Err(RunCause::AnalyzeFault),
-    }
-}
-
-/// The slot value an analyze item `record` settled: its result label, and
-/// for `proved` its certification.
-fn analyze_record(value: &Value) -> Result<TransferPremiseValue> {
-    fsl_analyze::transfer_adapter::analyze_record_value(value).map_err(|_| RunCause::AnalyzeFault)
-}
-
-/// A supplied premise, admitted: its slot value and whether its item was
-/// checked over the stutter closure, which FSpec FR-820 reads from the
-/// supplied result.
-type Supplied = fsl_analyze::transfer_adapter::SuppliedPremise;
-
-/// Admit the supplied premise result `value` for `expected`'s slot under
-/// FSpec FR-820 "Admission": its item is the slot's, over the slot's subject.
-/// The slot key does not fix `stutter_closure`, which the planner reads from
-/// the result.
-fn supplied_premise(value: &Value, expected: &Premise, pointer: &str) -> Result<Supplied> {
-    fsl_analyze::transfer_adapter::admit_supplied_premise(
-        value,
-        &expected.key,
-        &expected.wire,
-        pointer,
-    )
-    .map_err(|refusal| {
-        admission(
-            refusal.member,
-            refusal.code,
-            refusal.cause,
-            &refusal.message,
-        )
-    })
 }
 
 fn invalid(member: impl Into<String>, reason: impl Into<String>) -> RunCause {

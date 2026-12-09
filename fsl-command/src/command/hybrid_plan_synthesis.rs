@@ -276,7 +276,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
         let elapsed = steps
             .iter()
             .fold(Rational::from_integer(Integer::zero()), |total, step| {
-                total.add(&step.dwell)
+                total.add(step.dwell())
             });
         json!({
             "type": "rational",
@@ -289,12 +289,12 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
             "length": steps.len(),
             "steps": steps.iter().enumerate().map(|(index, step)| json!({
                 "index": index,
-                "operation": step.operation,
+                "operation": step.operation(),
                 "arguments": [],
                 "delay": {
                     "type": "rational",
-                    "numerator": step.dwell.numerator().to_string(),
-                    "denominator": step.dwell.denominator().to_string(),
+                    "numerator": step.dwell().numerator().to_string(),
+                    "denominator": step.dwell().denominator().to_string(),
                 }
             })).collect::<Vec<_>>(),
             "states": states
@@ -311,7 +311,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
         "certificate": certificate,
         "certification": "certified",
         "bound": Value::Null,
-        "explored": {"states": counts.states, "work": counts.work, "nan_objectives": 0, "undefined_objectives": 0},
+        "explored": {"states": counts.states(), "work": counts.work(), "nan_objectives": 0, "undefined_objectives": 0},
         "limits": request.limits.by_setting().into_iter().map(|(setting, value)| (setting.to_owned(), json!(value))).collect::<serde_json::Map<_, _>>(),
         "cause": Value::Null,
     });
@@ -379,7 +379,7 @@ fn provider_validates_final_mode_candidate(
         remaining_deadline_ms(deadline_ms, started.elapsed()),
     )
     .map_err(|failure| match failure {
-        adapter::HybridCandidateValidationFailure::Admission(_) => super::RunCause::AnalyzeFault,
+        adapter::HybridCandidateValidationFailure::Admission => super::RunCause::AnalyzeFault,
         adapter::HybridCandidateValidationFailure::InvalidTrace { code, pointer } => {
             super::RunCause::SynthesisRequest {
                 last_stage: None,
@@ -486,7 +486,11 @@ fn hybrid_plan_states(
         .get(initial)
         .map(|mode| json!({"mode": mode.name.name}))
         .into_iter()
-        .chain(schedule.iter().map(|step| json!({"mode": step.operation})))
+        .chain(
+            schedule
+                .iter()
+                .map(|step| json!({"mode": step.operation()})),
+        )
         .collect()
 }
 
@@ -666,7 +670,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         }
         HybridCandidateSearch::Exhausted { counts } => counts,
     };
-    if counts.work
+    if counts.work()
         >= request
             .limits
             .get(fsl_analyze::plan_search::PlanLimit::MaxWork)
@@ -686,7 +690,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         }));
     }
     let counts = PlanCounts {
-        work: counts.work + 1,
+        work: counts.work() + 1,
         ..counts
     };
     let Some(space) = rendering::infeasibility_source(

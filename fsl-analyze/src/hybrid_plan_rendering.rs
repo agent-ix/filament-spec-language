@@ -12,13 +12,24 @@ use crate::hybrid_plan_adapter as adapter;
 #[derive(Clone, Debug)]
 pub struct ScheduledTransition {
     /// Mode at the start of the transition.
-    pub source_mode: usize,
+    source_mode: usize,
     /// Transition index within `source_mode`.
-    pub transition: usize,
+    transition: usize,
     /// Human readable operation label.
-    pub operation: String,
+    operation: String,
     /// Exact dwell before taking the transition.
-    pub dwell: Rational,
+    dwell: Rational,
+}
+
+impl ScheduledTransition {
+    /// Operation label for the transition.
+    pub fn operation(&self) -> &str {
+        &self.operation
+    }
+    /// Exact dwell before taking the transition.
+    pub fn dwell(&self) -> &Rational {
+        &self.dwell
+    }
 }
 
 struct CandidateModelNames<'a> {
@@ -33,7 +44,7 @@ struct CandidateModelNames<'a> {
 /// Replace the original declaration by FR-819's scheduled model and append
 /// the single bounded FR-193 item that checks its guards, completion and goal.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn candidate_source(
+pub(crate) fn candidate_source(
     source: &str,
     model: &HybridForm,
     checked_model: &fsl_semantics::check::CheckedHybridModel,

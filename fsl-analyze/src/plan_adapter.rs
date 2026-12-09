@@ -437,25 +437,11 @@ impl<'a> PlanAdapterInput<'a> {
     }
 }
 
-/// The search result and the source rules the command renderer needs to
-/// name each reported operation.
-pub struct PlanAdapterOutput<'a> {
-    /// The rules evaluated during search, retained for result rendering.
-    rules: SourcePlan<'a>,
-    /// The typed plan result.
-    result: PlanResult,
-}
-
-impl<'a> PlanAdapterOutput<'a> {
-    /// Return the rules and typed result for command-side outcome rendering.
-    pub fn into_parts(self) -> (SourcePlan<'a>, PlanResult) {
-        (self.rules, self.result)
-    }
-}
-
 /// Build the checked source rules and run native plan search.
 #[implements("FSpec-FR-801", "FSpec-FR-804", "FR-1011-AC-1")]
-pub fn search_plan(input: PlanAdapterInput<'_>) -> Result<PlanAdapterOutput<'_>, PlanAdapterError> {
+pub fn search_plan(
+    input: PlanAdapterInput<'_>,
+) -> Result<(SourcePlan<'_>, PlanResult), PlanAdapterError> {
     let PlanAdapterInput {
         package,
         synthesis,
@@ -481,8 +467,5 @@ pub fn search_plan(input: PlanAdapterInput<'_>) -> Result<PlanAdapterOutput<'_>,
     if let Some(fault) = rules.fault() {
         return Err(PlanAdapterError::EvaluationFault(fault.to_owned()));
     }
-    Ok(PlanAdapterOutput {
-        rules,
-        result: result.map_err(PlanAdapterError::from)?,
-    })
+    Ok((rules, result.map_err(PlanAdapterError::from)?))
 }
