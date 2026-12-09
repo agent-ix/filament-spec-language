@@ -229,7 +229,7 @@ pub use build::{
     BudgetedProductError,
 };
 pub(crate) use digital::elapsed_region;
-pub(crate) use digital::model_constraints;
+pub(crate) use digital::{model_constraint_sites, model_constraints};
 pub(crate) use digital::symbolic_elapsed_claim;
 #[cfg(feature = "test-support")]
 pub use digital::WindowKeyProbe;

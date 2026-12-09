@@ -90,7 +90,7 @@ pub(super) fn invariant_item<'a>(
         temporal_clock_selections: &[],
         subject: super::checked_model_subject(&subject(binding))?,
         item: fsl_replay::CheckItem::Invariant {
-            node: clause.node(),
+            node: clause.identity(),
             claim: clause.claim(),
         },
         smt_encoding: form.smt_encoding.unwrap_or_default(),

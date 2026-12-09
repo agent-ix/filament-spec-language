@@ -165,7 +165,7 @@ fn subject_of(
     let checked = model
         .claims()
         .iter()
-        .find(|checked| checked.occurrence().as_ref() == Some(claim))
+        .find(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim))
         .ok_or(Lowering::Absent)?;
     let set = model.task_set_of(checked).ok_or(Lowering::Absent)?;
     let name = QualifiedName::new(vec![identifier(&set.name())?]).map_err(|_| Lowering::Absent)?;
@@ -185,10 +185,9 @@ fn subject_of(
     let subject = admission::subject(task_set, claim).map_err(Lowering::Refused)?;
     let unit = set
         .unit()
-        .as_ref()
-        .map(|unit| unit.name.clone())
+        .map(str::to_owned)
         .unwrap_or_default();
-    Ok((subject, checked.name().clone(), unit))
+    Ok((subject, checked.name().to_owned(), unit))
 }
 
 fn identifier(name: &str) -> Result<Identifier, Lowering> {
@@ -197,8 +196,8 @@ fn identifier(name: &str) -> Result<Identifier, Lowering> {
 
 fn task(task: &filament_checked::model::task::Task) -> Result<Task, Lowering> {
     Ok(Task {
-        name: identifier(&task.name)?,
-        arrival: match &task.arrival {
+        name: identifier(task.name())?,
+        arrival: match task.arrival() {
             filament_checked::model::task::Arrival::Periodic { period } => Arrival::Periodic {
                 period: period.clone(),
             },
@@ -208,21 +207,21 @@ fn task(task: &filament_checked::model::task::Task) -> Result<Task, Lowering> {
                 }
             }
         },
-        deadline: task.deadline.clone(),
-        wcet: match &task.wcet {
+        deadline: task.deadline().clone(),
+        wcet: match task.wcet() {
             filament_checked::model::task::Wcet::Single(budget) => Wcet::Single(budget.clone()),
             filament_checked::model::task::Wcet::Dual { lo, hi } => Wcet::Dual {
                 lo: lo.clone(),
                 hi: hi.clone(),
             },
         },
-        priority: task.priority,
-        criticality: match task.criticality {
+        priority: task.priority(),
+        criticality: match task.criticality() {
             filament_checked::model::task::Criticality::Lo => Criticality::Lo,
             filament_checked::model::task::Criticality::Hi => Criticality::Hi,
         },
-        jitter: task.jitter.clone(),
-        blocking: task.blocking.clone(),
+        jitter: task.jitter().clone(),
+        blocking: task.blocking().clone(),
     })
 }
 

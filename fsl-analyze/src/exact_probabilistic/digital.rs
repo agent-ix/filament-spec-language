@@ -1695,6 +1695,50 @@ fn constraints_of<'m>(
     }
 }
 
+/// Every atomic clock constraint of a convex part with its site, families
+/// included, in the pre-order of [`constraints_of`].
+fn constraint_sites_of<'m>(
+    part: (&'m CheckedClockGuardPart, &'m fsl_semantics::source::PartFacts),
+    found: &mut Vec<(
+        &'m filament_checked::model::timed::CheckedClockConstraint,
+        &'m fsl_semantics::source::TimedSite,
+    )>,
+) {
+    let mut pending = vec![part];
+    while let Some((part, facts)) = pending.pop() {
+        found.extend(fsl_semantics::source::part_constraints(part, facts));
+        let first = pending.len();
+        pending.extend(
+            part.families()
+                .iter()
+                .zip(facts.families())
+                .flat_map(|(family, family_facts)| family.parts().iter().zip(family_facts)),
+        );
+        pending[first..].reverse();
+    }
+}
+
+/// The model's clock constraints with their sites, in the order of
+/// [`model_constraints`].
+pub(crate) fn model_constraint_sites<'m>(
+    model: &'m filament_checked::model::timed::CheckedTimedModel,
+    facts: &'m fsl_semantics::source::TimedModelFacts,
+) -> Vec<(
+    &'m filament_checked::model::timed::CheckedClockConstraint,
+    &'m fsl_semantics::source::TimedSite,
+)> {
+    let mut found = Vec::new();
+    for (guard, guard_facts) in model.guards().iter().zip(facts.guards()) {
+        for part in guard.parts().iter().zip(guard_facts.parts()) {
+            constraint_sites_of(part, &mut found);
+        }
+    }
+    for index in 0..model.invariants().len() {
+        found.extend(fsl_semantics::source::invariant_bounds(model, facts, index));
+    }
+    found
+}
+
 /// The model's clock constraints in guard-then-invariant declaration order.
 pub(crate) fn model_constraints<'m>(
     timed: &'m TimedSystem<'_, '_>,
@@ -1882,7 +1926,7 @@ fn scale_of_in(
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
-            for constraint in part.clocks() {
+            for (constraint, _) in part.clocks() {
                 note(constraint.bound())?;
             }
         }
@@ -2022,7 +2066,7 @@ pub(super) fn strict_reading(
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
-        || matches!(&claim.form, ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
+        || matches!(&claim.form, ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
         // FR-877: `M < c` is strict, so a `>=` quantile takes the region route.
         || matches!(
             &claim.form,
@@ -2193,7 +2237,7 @@ fn caps_of_in(
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
-            for constraint in part.clocks() {
+            for (constraint, _) in part.clocks() {
                 let constant =
                     units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
                 let entry = largest

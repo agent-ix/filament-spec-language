@@ -13,6 +13,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision};
+use fsl_semantics::source::HyperClauseFacts;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -25,7 +26,7 @@ pub fn alias_provisions(
     clause: &CheckedHyperClause,
 ) -> Vec<Option<DocumentProvision>> {
     clause
-        .aliases()
+        .identity().aliases()
         .iter()
         .map(|alias| {
             let package = simulation.source_package()?;
@@ -89,7 +90,7 @@ pub fn alias_system<'p>(
 pub(super) fn alias_system_for_clause<'p>(
     simulation: &ModelSimulationRequest<'p>,
     provision: Option<&'p DocumentProvision>,
-    clause: &CheckedHyperClause,
+    (clause, facts): (&CheckedHyperClause, &HyperClauseFacts),
     alias: &str,
 ) -> Result<ModelSystem<'p>, AdmissionFailure> {
     let mut request = simulation.clone();
@@ -97,7 +98,7 @@ pub(super) fn alias_system_for_clause<'p>(
         request.snapshots = provision;
     }
     let evaluator_clause = clause;
-    match clause.package_subject_models() {
+    match facts.package_subject_models() {
         Some(models) => ModelSystem::for_hyper_alias_with_package_models(
             request,
             &evaluator_clause,

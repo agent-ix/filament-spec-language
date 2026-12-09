@@ -270,7 +270,7 @@ pub(super) fn item<'a>(
     let task_sets = analysis.package.graph().task_sets();
     let checked_claim = task_sets.claims().iter().find(|checked| {
         matches!(checked.claim(), ScheduleClaim::Schedulable(_))
-            && checked.occurrence().as_ref() == Some(claim)
+            && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
     })?;
     let task_set = task_sets.task_set_of(checked_claim)?;
     let releases: Vec<_> = task_sets

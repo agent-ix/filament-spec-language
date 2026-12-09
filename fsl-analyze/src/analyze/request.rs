@@ -245,7 +245,7 @@ impl ClaimItem {
                 .task_sets()
                 .claims()
                 .iter()
-                .any(|checked| checked.occurrence().as_ref() == Some(&claim));
+                .any(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim));
         let wrong_authored_occurrence = names_other_occurrence(graph, &claim)
             || graph
                 .finite_hyper_clauses()

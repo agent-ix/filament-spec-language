@@ -58,6 +58,8 @@ pub(super) fn digital_clause_item<'a>(
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
+    let facts = crate::source_facts::temporal_clause_facts(package.graph(), node)?;
+    let model_facts = crate::source_facts::timed_model_facts(package.graph(), &model)?;
     clause_name(node).ok()?;
     let (binding, form, input, invocation, source_observation) = (
         binding.clone(),
@@ -100,6 +102,8 @@ pub(super) fn digital_clause_item<'a>(
                 let request = DigitalRequest {
                     subject: &timed,
                     clause: node.clause(),
+                    facts,
+                    model_facts,
                     letters: &letters,
                     limits: DigitalLimits {
                         max_states: u64::try_from(form.limits.limits.max_states)

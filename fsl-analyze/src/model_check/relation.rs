@@ -247,7 +247,14 @@ pub fn check_model_relation(
     request: ModelRelationCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
-    let relation = ModelRelationDescriptor::of_source(request.package, request.relation)
+    let facts = crate::source_facts::relation_facts(request.package.graph(), request.relation)
+        .ok_or_else(|| {
+            ModelRelationRefusal::Fault(InternalFault::new(
+                "S6a",
+                "relation-descriptor-owned-by-package",
+            ))
+        })?;
+    let relation = ModelRelationDescriptor::of_source(request.package, request.relation, facts)
         .map_err(ModelRelationRefusal::Fault)?;
     check_model_relation_input(
         ModelRelationInput {

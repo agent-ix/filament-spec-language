@@ -48,7 +48,7 @@ impl Row {
 
 /// Whether ADR-023 §5's row reads "yes" for `reduction` and `clause`.
 fn preserves(reduction: ReductionKind, row: Row, clause: &CheckedHyperClause) -> bool {
-    let one_subject = clause.aliases().len() == 1;
+    let one_subject = clause.identity().aliases().len() == 1;
     match (reduction, row) {
         // Diagonal key symmetry needs one universe to act on, and every
         // fairness constraint `whole` for HP-2 (PH-2, PH-3, PH-6).
@@ -92,7 +92,7 @@ pub(super) fn refusal(
     {
         return Some(HyperReductionCause::NotPreserving {
             reduction,
-            form: clause.form().cloned()?,
+            form: clause.form()?,
         });
     }
     if matches!(row, Row::Universal) {
