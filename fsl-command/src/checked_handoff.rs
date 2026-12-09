@@ -617,14 +617,18 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
         unit_source.authority.clone(),
         unit_source.identity.clone(),
     )
-    .expect("a checked source identity is valid");
+    .map_err(|_| Error::ReadBackDiffers {
+        detail: "the checked source identity is invalid".to_owned(),
+    })?;
     sources.insert(&unit_ref, compiled.source.clone());
     for library in &compiled.libraries {
         let source = fsl_foundation::source::provenance::RawSourceRef::new(
             library.source.authority.clone(),
             library.source.identity.clone(),
         )
-        .expect("a checked library source identity is valid");
+        .map_err(|_| Error::ReadBackDiffers {
+            detail: "a checked library source identity is invalid".to_owned(),
+        })?;
         sources.insert(&source, library.bytes.clone());
     }
     Ok(CompiledHandoff {

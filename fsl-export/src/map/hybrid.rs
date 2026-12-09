@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The discrete TLA+ skeleton of an unrepresented hybrid claim.
 
-use super::{internal, lower, mangle, ClauseFact, Graph, Result, RunCause, Target, Unlowered};
+use super::{internal, lower, mangle, ClauseFact, ExportError, Graph, Result, Target, Unlowered};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeKind, CheckedTerm, LiteralKind, ScalarTypeForm,
     TemporalForm, ValueForm,
@@ -530,14 +530,14 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
     impl Walk for Order<'_, '_> {
         type Node = usize;
         type Frame = Option<usize>;
-        type Stop = RunCause;
+        type Stop = ExportError;
 
         #[implements("FR-356-AC-10")]
         fn enter(
             &mut self,
             position: usize,
             children: &mut Children<'_, usize>,
-        ) -> ControlFlow<RunCause, Option<usize>> {
+        ) -> ControlFlow<ExportError, Option<usize>> {
             if !self.family.contains(self.graph, position) || !self.seen.insert(position) {
                 return ControlFlow::Continue(None);
             }
@@ -553,7 +553,7 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
         }
 
         #[implements("FR-356-AC-10")]
-        fn exit(&mut self, position: Option<usize>) -> ControlFlow<RunCause> {
+        fn exit(&mut self, position: Option<usize>) -> ControlFlow<ExportError> {
             if let Some(position) = position {
                 self.nodes.push(position);
             }

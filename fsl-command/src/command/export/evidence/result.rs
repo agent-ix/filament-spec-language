@@ -18,7 +18,7 @@ struct ResultContext<'a> {
 pub(super) fn probe_failure(
     member: &Value,
     assembled: &Assembled,
-    failure: &super::super::tools::ToolUnavailable,
+    failure: &fsl_export::tools::ToolUnavailable,
     limits: fsl_replay::spine::EvidenceLimits,
     versions: &Value,
 ) -> RunResult {

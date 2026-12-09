@@ -19,7 +19,7 @@ pub(super) use self::tree::{render, Piece};
 use self::tree::{ExprId, Exprs, E};
 use super::map::PopulationBound;
 use super::map::{mangle, Graph};
-use super::request::Target;
+use crate::Target;
 use filament_walk::{walk, Children, Walk};
 use fsl_replay::protocol_analysis::node_text;
 use ix_trace_rs::implements;

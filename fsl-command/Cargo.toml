@@ -12,6 +12,7 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 default = ["filament-extraction"]
 filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
 test-support = [
+    "fsl-export/test-support",
     "fsl-package/test-support",
     "fsl-replay/test-support",
     "fsl-analyze/test-support",
@@ -31,6 +32,7 @@ filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-analyze = { path = "../fsl-analyze" }
+fsl-export = { workspace = true }
 fsl-inspect = { path = "../fsl-inspect" }
 fsl-route = { path = "../fsl-route" }
 fsl-forms = { path = "../fsl-forms" }
@@ -47,7 +49,6 @@ filament-semantic-value = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
-olean-export = "0.9.0"
 sha2 = "0.10.9"
 thiserror = "2.0.20"
 # ADR-011, FR-931: the temporal correspondence stage is this crate's
@@ -55,7 +56,6 @@ thiserror = "2.0.20"
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
 
 fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -66,6 +66,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
 filament-specification = { workspace = true }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
 base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"

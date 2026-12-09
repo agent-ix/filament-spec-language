@@ -3098,7 +3098,9 @@ fn reject_current_parameters_before_sources(
     else {
         return Ok(());
     };
-    let clause = clause.expect("the selection comes from the clause");
+    let Some(clause) = clause else {
+        return Err(RunCause::AnalyzeFault);
+    };
     let _observation_limits =
         fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
             .map_err(|error| RunCause::ClauseRequest {
@@ -3521,9 +3523,7 @@ fn version_argv(bytes: &[u8], overrides: &RequestOverrides<'_>) -> Result<Option
     let inventory = fsl_replay::build_inventory(&fsl_route::Registry::new());
     let mut document = serde_json::to_value(inventory).map_err(RunCause::Output)?;
     if let Some(kind) = kind {
-        let object = document
-            .as_object_mut()
-            .expect("inventory serializes as object");
+        let object = document.as_object_mut().ok_or(RunCause::AnalyzeFault)?;
         object.retain(|name, _| name == "application" || name == "format" || name == kind);
     }
     Ok(Some(RunResult {
@@ -3597,18 +3597,18 @@ fn check_argv(
     let mut positionals = Vec::new();
     let mut index = 1;
     let mut options_enabled = true;
-    while index < arguments.len() {
-        if options_enabled && arguments[index] == "--" {
+    while let Some(argument) = arguments.get(index).copied() {
+        if options_enabled && argument == "--" {
             options_enabled = false;
             index += 1;
             continue;
         }
         if !options_enabled {
-            positionals.push(arguments[index]);
+            positionals.push(argument);
             index += 1;
             continue;
         }
-        match arguments[index] {
+        match argument {
             "--markdown" => {
                 if markdown {
                     return Err(check_option_refusal(
@@ -3735,7 +3735,7 @@ fn check_argv(
         None => Vec::new(),
     };
     if markdown {
-        let (authority, name) = identity.expect("markdown requires the document labels");
+        let (authority, name) = identity.ok_or_else(check_argv_refusal)?;
         return check_markdown_argv(directory, authority, name, source, extensions).map(Some);
     }
     let source_path = Path::new(source);
@@ -5331,22 +5331,21 @@ fn complete_sources(
             } else {
                 Vec::new()
             };
-            let handoff_compiled =
-                request
-                    .handoff
-                    .as_ref()
-                    .map(|_| crate::emit_checked_v2::EmittedCheckedV2 {
-                        source: sources[0].source().text().as_bytes().to_vec(),
-                        models,
-                        libraries,
-                        packages,
-                        points,
-                        checked,
-                        inventory: inventory
-                            .expect("handoff inventory is captured for this request"),
-                        emit: limits.package.emit(),
-                        emitted,
-                    });
+            let handoff_compiled = if request.handoff.is_some() {
+                Some(crate::emit_checked_v2::EmittedCheckedV2 {
+                    source: sources[0].source().text().as_bytes().to_vec(),
+                    models,
+                    libraries,
+                    packages,
+                    points,
+                    checked,
+                    inventory: inventory.ok_or(RunCause::AnalyzeFault)?,
+                    emit: limits.package.emit(),
+                    emitted,
+                })
+            } else {
+                None
+            };
             Ok(CompileOutcome {
                 artifact,
                 document,
@@ -5537,7 +5536,10 @@ fn check_sources<T>(
         .transpose()?
         .unwrap_or_default();
     let program_sources = sources.iter().map(FormalSource::source).collect::<Vec<_>>();
-    let first_source = program_sources[0];
+    let first_source = program_sources
+        .first()
+        .copied()
+        .ok_or(RunCause::EmptyCompileProgram)?;
     let spine_failure = |refusal: fsl_replay::spine::CompileRefusal| {
         let located = refusal
             .region()
@@ -5647,7 +5649,12 @@ fn check_sources<T>(
                 check_mode: Some(request.check_mode),
                 integer_division,
                 ..fsl_replay::spine::UnitCheckOptions::new(
-                    package_name(canonical_unit_source(sources).source().identity()),
+                    package_name(
+                        canonical_unit_source(sources)
+                            .ok_or(RunCause::EmptyCompileProgram)?
+                            .source()
+                            .identity(),
+                    ),
                     &models,
                     &dependencies,
                     limits,
@@ -7199,37 +7206,34 @@ fn package_name(identity: &fsl_foundation::source::SourceIdentity) -> String {
         .to_owned()
 }
 
-fn canonical_unit_source(sources: &[FormalSource]) -> &FormalSource {
-    sources
-        .iter()
-        .min_by(|left, right| {
-            use fsl_foundation::source::SourceLabel;
-            left.source()
-                .identity()
-                .label(SourceLabel::Authority)
-                .as_bytes()
-                .cmp(
-                    right
-                        .source()
-                        .identity()
-                        .label(SourceLabel::Authority)
-                        .as_bytes(),
-                )
-                .then_with(|| {
-                    left.source()
-                        .identity()
-                        .label(SourceLabel::Identity)
-                        .as_bytes()
-                        .cmp(
-                            right
-                                .source()
-                                .identity()
-                                .label(SourceLabel::Identity)
-                                .as_bytes(),
-                        )
-                })
-        })
-        .expect("the compile program has at least one source")
+fn canonical_unit_source(sources: &[FormalSource]) -> Option<&FormalSource> {
+    sources.iter().min_by(|left, right| {
+        use fsl_foundation::source::SourceLabel;
+        left.source()
+            .identity()
+            .label(SourceLabel::Authority)
+            .as_bytes()
+            .cmp(
+                right
+                    .source()
+                    .identity()
+                    .label(SourceLabel::Authority)
+                    .as_bytes(),
+            )
+            .then_with(|| {
+                left.source()
+                    .identity()
+                    .label(SourceLabel::Identity)
+                    .as_bytes()
+                    .cmp(
+                        right
+                            .source()
+                            .identity()
+                            .label(SourceLabel::Identity)
+                            .as_bytes(),
+                    )
+            })
+    })
 }
 
 /// The call's accounting limits (FR-100): each named counter uses the

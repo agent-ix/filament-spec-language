@@ -18,7 +18,6 @@ external = [
     "filament-driver",
     "filament-eval",
     "filament-exact",
-    "filament-mltl",
     "filament-observation",
     "filament-plugin-host",
     "filament-semantic-value",
@@ -181,6 +180,14 @@ dev = ["fsl-cst", "fsl-proptest-policy"]
 build = []
 
 [[packages]]
+name = "fsl-export"
+layer = "command-producer"
+core = false
+normal = ["filament-contract-model", "filament-exact", "filament-walk", "fsl-analyze", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-semantics"]
+dev = []
+build = []
+
+[[packages]]
 name = "fsl-command"
 layer = "command"
 core = false
@@ -194,7 +201,6 @@ normal = [
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
-    "filament-mltl",
     "filament-semantic-value",
     "filament-walk",
     "fsl-analyze",
@@ -211,7 +217,7 @@ normal = [
     "tl-mltl",
     "tl-syntax",
 ]
-dev = ["filament-observation"]
+dev = ["filament-observation", "filament-mltl"]
 build = []
 
 [[packages]]

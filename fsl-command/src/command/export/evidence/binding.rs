@@ -5,10 +5,11 @@
 //! obligation's record and the package, in that order. No tool is probed and
 //! no artifact is read here.
 
-use super::super::request::{self, Floor};
+use super::super::request;
 use super::super::{assemble_for_evidence, Assembled, Disposition, Rederived};
 use super::refuse;
-use crate::command::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
+use crate::command::{RequestOverrides, Result, RunCause, CommandRunLimits, RunResult};
+use fsl_export::{Floor, Target};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -26,9 +27,9 @@ pub(super) enum Binding {
 /// propositions in `lean4`, every other tool checks the TLA+ text.
 pub(super) fn profile_of(tool: &str) -> &'static str {
     if tool == "lean" {
-        request::Target::Lean.profile()
+        Target::Lean.profile()
     } else {
-        request::Target::Tla.profile()
+        Target::Tla.profile()
     }
 }
 

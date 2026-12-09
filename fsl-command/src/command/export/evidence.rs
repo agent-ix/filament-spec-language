@@ -3,7 +3,6 @@
 
 mod artifact;
 mod binding;
-mod lean;
 mod replay;
 mod result;
 mod tlc;
@@ -29,9 +28,9 @@ struct SettleContext<'a> {
     member: &'a Value,
     assembled: &'a Assembled,
     input: &'a std::collections::BTreeMap<String, Vec<u8>>,
-    tool: &'a super::tools::Probed,
-    sandbox: &'a super::tools::Sandbox,
-    budget: &'a mut super::tools::EvidenceBudget,
+    tool: &'a fsl_export::tools::Probed,
+    sandbox: &'a fsl_export::tools::Sandbox,
+    budget: &'a mut fsl_export::tools::EvidenceBudget,
     versions: &'a Value,
     limits: fsl_replay::spine::EvidenceLimits,
 }
@@ -135,7 +134,7 @@ pub(super) fn run(
     limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
-    let host = super::tools::HostTools::from_env();
+    let host = fsl_export::tools::HostTools::from_env();
     run_with_host(directory, bytes, member, limits, overrides, &host)
 }
 
@@ -152,7 +151,7 @@ fn run_with_host(
     member: &Value,
     limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
-    host: &super::tools::HostTools,
+    host: &fsl_export::tools::HostTools,
 ) -> Result<RunResult> {
     let body = member
         .as_object()
@@ -229,12 +228,12 @@ fn run_with_host(
         ));
     }
     let evidence_limits = overrides.spine_limits().evidence;
-    let mut budget = super::tools::EvidenceBudget::new(
+    let mut budget = fsl_export::tools::EvidenceBudget::new(
         evidence_limits.max_wall_time,
         evidence_limits.max_memory,
         evidence_limits.max_output,
     );
-    let sandbox = match super::tools::Sandbox::new() {
+    let sandbox = match fsl_export::tools::Sandbox::new() {
         Ok(sandbox) => sandbox,
         Err(error) => {
             return Ok(result::unavailable(
@@ -247,11 +246,11 @@ fn run_with_host(
         }
     };
     let selected = match tool_name {
-        "tlc" => super::tools::Tool::Tlc,
-        "lean" => super::tools::Tool::Lean,
+        "tlc" => fsl_export::tools::Tool::Tlc,
+        "lean" => fsl_export::tools::Tool::Lean,
         _ => unreachable!("the request shape admitted a known tool"),
     };
-    let probed = match super::tools::probe_with_budget(selected, host, &sandbox, &mut budget) {
+    let probed = match fsl_export::tools::probe_with_budget(selected, host, &sandbox, &mut budget) {
         Ok(probed) => probed,
         Err(unavailable) => {
             return Ok(result::probe_failure(
@@ -267,9 +266,9 @@ fn run_with_host(
     versions.insert(tool_name.to_owned(), Value::String(probed.version.clone()));
     let mut checker_probed = None;
     let mut sandbox_probed = None;
-    if selected == super::tools::Tool::Lean {
-        let checker = match super::tools::probe_with_budget(
-            super::tools::Tool::Lean4Checker,
+    if selected == fsl_export::tools::Tool::Lean {
+        let checker = match fsl_export::tools::probe_with_budget(
+            fsl_export::tools::Tool::Lean4Checker,
             host,
             &sandbox,
             &mut budget,
@@ -302,8 +301,8 @@ fn run_with_host(
             "lean4checker".to_owned(),
             Value::String(checker.version.clone()),
         );
-        let sandbox_tool = match super::tools::probe_with_budget(
-            super::tools::Tool::Bubblewrap,
+        let sandbox_tool = match fsl_export::tools::probe_with_budget(
+            fsl_export::tools::Tool::Bubblewrap,
             host,
             &sandbox,
             &mut budget,
@@ -336,8 +335,8 @@ fn run_with_host(
             (&probed, probed.version.as_str(), "lean"),
             (&checker, checker.version.as_str(), "lean4checker"),
         ] {
-            match super::tools::run_sandboxed(
-                super::tools::SandboxInvocation {
+            match fsl_export::tools::run_sandboxed(
+                fsl_export::tools::SandboxInvocation {
                     bubblewrap: &sandbox_tool,
                     tool: runtime,
                     args: &version_args,
@@ -348,7 +347,7 @@ fn run_with_host(
                 },
                 &mut budget,
             ) {
-                super::tools::SandboxRun::Run(super::tools::RunEnd::Exited {
+                fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
                     code: Some(0),
                     stdout,
                     stderr,
@@ -359,18 +358,18 @@ fn run_with_host(
                 )
                 .trim()
                     == expected => {}
-                super::tools::SandboxRun::Run(end) => {
+                fsl_export::tools::SandboxRun::Run(end) => {
                     let reason = match end {
-                        super::tools::RunEnd::WallExceeded => {
+                        fsl_export::tools::RunEnd::WallExceeded => {
                             "sandboxed version probe exceeded the shared deadline".to_owned()
                         }
-                        super::tools::RunEnd::MemoryExceeded => {
+                        fsl_export::tools::RunEnd::MemoryExceeded => {
                             "sandboxed version probe exceeded the process-group RSS cap".to_owned()
                         }
-                        super::tools::RunEnd::OutputExceeded => {
+                        fsl_export::tools::RunEnd::OutputExceeded => {
                             "sandboxed version probe exceeded the aggregate output cap".to_owned()
                         }
-                        super::tools::RunEnd::Exited {
+                        fsl_export::tools::RunEnd::Exited {
                             code,
                             stdout,
                             stderr,
@@ -388,7 +387,7 @@ fn run_with_host(
                         &Value::Object(versions),
                     ));
                 }
-                super::tools::SandboxRun::Unavailable(reason) => {
+                fsl_export::tools::SandboxRun::Unavailable(reason) => {
                     return Ok(result::unavailable(
                         member,
                         &assembled,
@@ -399,8 +398,9 @@ fn run_with_host(
                 }
             }
         }
-    } else if selected == super::tools::Tool::Tlc {
-        if let Err(unavailable) = super::tools::probe_tlc_json_trace(&probed, &sandbox, &mut budget)
+    } else if selected == fsl_export::tools::Tool::Tlc {
+        if let Err(unavailable) =
+            fsl_export::tools::probe_tlc_json_trace(&probed, &sandbox, &mut budget)
         {
             return Ok(result::probe_failure(
                 member,
@@ -422,7 +422,7 @@ fn run_with_host(
         }
     }
     match selected {
-        super::tools::Tool::Tlc => settle_tlc(SettleContext {
+        fsl_export::tools::Tool::Tlc => settle_tlc(SettleContext {
             member,
             assembled: &assembled,
             input: &inputs,
@@ -432,7 +432,7 @@ fn run_with_host(
             versions: &versions,
             limits: evidence_limits,
         }),
-        super::tools::Tool::Lean => settle_lean(
+        fsl_export::tools::Tool::Lean => settle_lean(
             SettleContext {
                 member,
                 assembled: &assembled,
@@ -447,7 +447,7 @@ fn run_with_host(
             sandbox_probed.as_ref(),
             host,
         ),
-        super::tools::Tool::Lean4Checker | super::tools::Tool::Bubblewrap => {
+        fsl_export::tools::Tool::Lean4Checker | fsl_export::tools::Tool::Bubblewrap => {
             unreachable!("only selected evidence backends are settled")
         }
     }
@@ -481,7 +481,7 @@ fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
     let parsed = tlc::Config::parse(&artifact)
         .map_err(|error| refuse("/artifact", "invalid-value", error.0))?;
     let obligation = member["obligation"].as_str().unwrap_or_default();
-    let check = super::map::mangle("c_", obligation);
+    let check = fsl_export::mangle("c_", obligation);
     let (config, bounded) = parsed
         .regenerate(&check)
         .map_err(|error| refuse("/artifact", "invalid-value", error.0))?;
@@ -526,28 +526,28 @@ fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
         std::ffi::OsString::from(format!("{module}.tla")),
     ];
     match budget.run(tool, &args, sandbox) {
-        super::tools::RunEnd::WallExceeded => Ok(result::incomplete(
+        fsl_export::tools::RunEnd::WallExceeded => Ok(result::incomplete(
             member,
             assembled,
             "export_evidence.max_wall_time",
             limits.max_wall_time,
             versions,
         )),
-        super::tools::RunEnd::MemoryExceeded => Ok(result::incomplete(
+        fsl_export::tools::RunEnd::MemoryExceeded => Ok(result::incomplete(
             member,
             assembled,
             "export_evidence.max_memory",
             limits.max_memory,
             versions,
         )),
-        super::tools::RunEnd::OutputExceeded => Ok(result::incomplete(
+        fsl_export::tools::RunEnd::OutputExceeded => Ok(result::incomplete(
             member,
             assembled,
             "export_evidence.max_output",
             limits.max_output,
             versions,
         )),
-        super::tools::RunEnd::Exited {
+        fsl_export::tools::RunEnd::Exited {
             code: Some(0),
             stdout,
             stderr,
@@ -569,7 +569,7 @@ fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
                 Ok(result::proved(member, assembled, &bounded, versions))
             }
         }
-        super::tools::RunEnd::Exited {
+        fsl_export::tools::RunEnd::Exited {
             code: Some(code),
             stdout,
             stderr,
@@ -619,7 +619,7 @@ fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
                 ))
             }
         }
-        super::tools::RunEnd::Exited { code: None, .. } => Ok(result::failed(
+        fsl_export::tools::RunEnd::Exited { code: None, .. } => Ok(result::failed(
             member,
             assembled,
             "tlc",
@@ -642,9 +642,9 @@ fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
 )]
 fn settle_lean(
     context: SettleContext<'_>,
-    checker_tool: Option<&super::tools::Probed>,
-    sandbox_tool: Option<&super::tools::Probed>,
-    host: &super::tools::HostTools,
+    checker_tool: Option<&fsl_export::tools::Probed>,
+    sandbox_tool: Option<&fsl_export::tools::Probed>,
+    host: &fsl_export::tools::HostTools,
 ) -> Result<RunResult> {
     let SettleContext {
         member,
@@ -697,8 +697,8 @@ fn settle_lean(
             reason: "the re-derived Lean module has no safe module identity".to_owned(),
         });
     }
-    let proof_name = super::map::mangle("Pf_", member["obligation"].as_str().unwrap_or_default());
-    let target_name = super::map::mangle("Ob_", member["obligation"].as_str().unwrap_or_default());
+    let proof_name = fsl_export::mangle("Pf_", member["obligation"].as_str().unwrap_or_default());
+    let target_name = fsl_export::mangle("Ob_", member["obligation"].as_str().unwrap_or_default());
     let base = sandbox.path();
     let phase0 = base.join("phase0");
     let compile = base.join("compile");
@@ -729,8 +729,8 @@ fn settle_lean(
         target_olean.as_os_str().to_owned(),
         target_source.as_os_str().to_owned(),
     ];
-    match super::tools::run_sandboxed(
-        super::tools::SandboxInvocation {
+    match fsl_export::tools::run_sandboxed(
+        fsl_export::tools::SandboxInvocation {
             bubblewrap: sandbox_tool,
             tool,
             args: &compile_args,
@@ -741,12 +741,12 @@ fn settle_lean(
         },
         budget,
     ) {
-        super::tools::SandboxRun::Unavailable(reason) => {
+        fsl_export::tools::SandboxRun::Unavailable(reason) => {
             return Ok(result::unavailable(
                 member, assembled, "sandbox", &reason, versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::WallExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::WallExceeded) => {
             return Ok(result::incomplete(
                 member,
                 assembled,
@@ -755,7 +755,7 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::MemoryExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::MemoryExceeded) => {
             return Ok(result::incomplete(
                 member,
                 assembled,
@@ -764,7 +764,7 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::OutputExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::OutputExceeded) => {
             return Ok(result::incomplete(
                 member,
                 assembled,
@@ -773,8 +773,11 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: Some(0), .. }) => {}
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code, .. }) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
+            code: Some(0),
+            ..
+        }) => {}
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited { code, .. }) => {
             return Ok(result::failed(
                 member,
                 assembled,
@@ -798,8 +801,8 @@ fn settle_lean(
         proof_olean.as_os_str().to_owned(),
         compile_source.as_os_str().to_owned(),
     ];
-    match super::tools::run_sandboxed(
-        super::tools::SandboxInvocation {
+    match fsl_export::tools::run_sandboxed(
+        fsl_export::tools::SandboxInvocation {
             bubblewrap: sandbox_tool,
             tool,
             args: &args,
@@ -810,12 +813,12 @@ fn settle_lean(
         },
         budget,
     ) {
-        super::tools::SandboxRun::Unavailable(reason) => {
+        fsl_export::tools::SandboxRun::Unavailable(reason) => {
             return Ok(result::unavailable(
                 member, assembled, "sandbox", &reason, versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::WallExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::WallExceeded) => {
             return Ok(result::incomplete(
                 member,
                 assembled,
@@ -824,7 +827,7 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::MemoryExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::MemoryExceeded) => {
             return Ok(result::incomplete(
                 member,
                 assembled,
@@ -833,7 +836,7 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::OutputExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::OutputExceeded) => {
             return Ok(result::incomplete(
                 member,
                 assembled,
@@ -842,8 +845,11 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: Some(0), .. }) => {}
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { .. }) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
+            code: Some(0),
+            ..
+        }) => {}
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited { .. }) => {
             return Err(refuse(
                 "/artifact",
                 "invalid-value",
@@ -858,18 +864,24 @@ fn settle_lean(
         construct: "export_evidence".to_owned(),
         reason: format!("cannot retain admitted proof olean: {error}"),
     })?;
-    match lean::check(&lean_path, &owned_olean, module, &target_name, &proof_name) {
+    match fsl_export::evidence::check_lean_artifact(
+        &lean_path,
+        &owned_olean,
+        module,
+        &target_name,
+        &proof_name,
+    ) {
         Ok(()) => {}
-        Err(lean::StructuralFault::Artifact(reason)) => {
+        Err(fsl_export::evidence::StructuralFault::Artifact(reason)) => {
             return Err(refuse("/artifact", "invalid-value", reason));
         }
-        Err(lean::StructuralFault::Mapper(reason)) => {
+        Err(fsl_export::evidence::StructuralFault::Mapper(reason)) => {
             return Ok(result::failed(member, assembled, "lean", &reason, versions));
         }
     }
     let replay_args = [std::ffi::OsString::from("FslArtifact")];
-    match super::tools::run_sandboxed(
-        super::tools::SandboxInvocation {
+    match fsl_export::tools::run_sandboxed(
+        fsl_export::tools::SandboxInvocation {
             bubblewrap: sandbox_tool,
             tool: checker_tool,
             args: &replay_args,
@@ -880,10 +892,10 @@ fn settle_lean(
         },
         budget,
     ) {
-        super::tools::SandboxRun::Unavailable(reason) => Ok(result::unavailable(
+        fsl_export::tools::SandboxRun::Unavailable(reason) => Ok(result::unavailable(
             member, assembled, "sandbox", &reason, versions,
         )),
-        super::tools::SandboxRun::Run(super::tools::RunEnd::WallExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::WallExceeded) => {
             Ok(result::incomplete(
                 member,
                 assembled,
@@ -892,7 +904,7 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::MemoryExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::MemoryExceeded) => {
             Ok(result::incomplete(
                 member,
                 assembled,
@@ -901,7 +913,7 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::OutputExceeded) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::OutputExceeded) => {
             Ok(result::incomplete(
                 member,
                 assembled,
@@ -910,7 +922,10 @@ fn settle_lean(
                 versions,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: Some(0), .. }) => {
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
+            code: Some(0),
+            ..
+        }) => {
             let digest = sha2::Sha256::digest(&admitted);
             let digest = digest
                 .iter()
@@ -920,20 +935,23 @@ fn settle_lean(
                 member, assembled, versions, &digest,
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { code: None, .. }) => {
-            Ok(result::failed(
-                member,
-                assembled,
-                "lean4checker",
-                "checker vanished after its passing probe",
-                versions,
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
+            code: None,
+            ..
+        }) => Ok(result::failed(
+            member,
+            assembled,
+            "lean4checker",
+            "checker vanished after its passing probe",
+            versions,
+        )),
+        fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited { .. }) => {
+            Err(refuse(
+                "/artifact",
+                "invalid-value",
+                "lean4checker rejected the admitted proof olean",
             ))
         }
-        super::tools::SandboxRun::Run(super::tools::RunEnd::Exited { .. }) => Err(refuse(
-            "/artifact",
-            "invalid-value",
-            "lean4checker rejected the admitted proof olean",
-        )),
     }
 }
 
@@ -1093,7 +1111,7 @@ mod tests {
         fn evidence_with_host(
             &self,
             member: &Value,
-            host: &super::super::tools::HostTools,
+            host: &fsl_export::tools::HostTools,
         ) -> Result<RunResult> {
             let bytes = self.request("export_evidence", member, 1);
             run_with_host(
@@ -1436,7 +1454,7 @@ mod tests {
         });
 
         let missing_tool = case
-            .evidence_with_host(&input, &super::super::tools::HostTools::default())
+            .evidence_with_host(&input, &fsl_export::tools::HostTools::default())
             .unwrap();
         assert_eq!(missing_tool.exit_code, 21);
         assert_eq!(
@@ -1452,7 +1470,7 @@ mod tests {
             "lean"
         );
 
-        let sandbox_missing = super::super::tools::HostTools::for_test(
+        let sandbox_missing = fsl_export::tools::HostTools::for_test(
             Path::new("/bin/echo"),
             Path::new("/bin/echo"),
             Path::new("/definitely/missing/fsl-bwrap"),

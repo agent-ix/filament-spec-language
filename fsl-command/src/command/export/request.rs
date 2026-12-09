@@ -4,6 +4,7 @@
 
 use super::super::{Result, RunCause};
 use fsl_analyze::analyze::document::{DocumentSelection, ProtocolSelection};
+use fsl_export::{EffectiveLimits, ExportRequestLimits, Floor, Target};
 use fsl_foundation::Setting;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -24,83 +25,6 @@ const MEMBERS: [&str; 10] = [
 
 /// The observers of FSpec FR-817.
 const OBSERVERS: [&str; 4] = ["sany", "tlc", "apalache", "lean"];
-
-/// The selected output-mapping profile (FSpec FR-297).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Target {
-    /// `filament.output.tla2/v1`.
-    Tla,
-    /// `filament.output.lean4/v1`.
-    Lean,
-}
-
-impl Target {
-    /// The profile identity.
-    pub(super) const fn profile(self) -> &'static str {
-        match self {
-            Self::Tla => "filament.output.tla2/v1",
-            Self::Lean => "filament.output.lean4/v1",
-        }
-    }
-
-    /// The target family a request's `target_family` names.
-    pub(super) const fn family(self) -> &'static str {
-        match self {
-            Self::Tla => "tla",
-            Self::Lean => "lean",
-        }
-    }
-
-    fn of_profile(profile: &str) -> Option<Self> {
-        [Self::Tla, Self::Lean]
-            .into_iter()
-            .find(|target| target.profile() == profile)
-    }
-}
-
-/// FSpec FR-811's `minimum_fidelity`, weakest first.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Floor {
-    /// Nothing fails the floor.
-    Any,
-    /// `unrepresented` and `refused` records fail it.
-    Conditional,
-    /// Every record that is not `preserved` fails it.
-    Preserved,
-}
-
-/// The three export limits, each as the request or the caller gave it.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct ExportRequestLimits {
-    pub(super) output_bytes: Option<u64>,
-    pub(super) nodes: Option<u64>,
-    pub(super) work_units: Option<u64>,
-}
-
-/// The default of `export.output_bytes`: `emit.output_bytes`'s (FR-255).
-pub(super) const DEFAULT_OUTPUT_BYTES: u64 = fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT;
-/// The default of `export.nodes`: `s3.nodes`'s (FR-255).
-pub(super) const DEFAULT_NODES: u64 = 100_000;
-/// The default of `export.work_units`: `s3.work_units`'s (FR-255).
-pub(super) const DEFAULT_WORK_UNITS: u64 = 16_777_216;
-
-/// The effective value of each export limit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct EffectiveLimits {
-    pub(super) output_bytes: u64,
-    pub(super) nodes: u64,
-    pub(super) work_units: u64,
-}
-
-impl ExportRequestLimits {
-    pub(super) fn effective(self) -> EffectiveLimits {
-        EffectiveLimits {
-            output_bytes: self.output_bytes.unwrap_or(DEFAULT_OUTPUT_BYTES),
-            nodes: self.nodes.unwrap_or(DEFAULT_NODES),
-            work_units: self.work_units.unwrap_or(DEFAULT_WORK_UNITS),
-        }
-    }
-}
 
 /// One export request, read strictly.
 #[derive(Debug)]

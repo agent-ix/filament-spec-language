@@ -6,109 +6,35 @@
 //! package was assembled, the target file.
 
 mod evidence;
-mod lower;
-mod map;
 mod request;
-mod tools;
 
 use super::{
-    check_sources, intake_with_bytes, output::NativeResult, output_file, wire, CommandRunLimits,
-    ExportSelection, FileCounts, RequestOverrides, Result, RunCause, RunResult,
+    check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
+    FileCounts, RequestOverrides, Result, RunCause, CommandRunLimits, RunResult,
 };
 use filament_semantic_value::catalog::Category;
+use fsl_export::{Disposition, MapSelection, Mapped, Record, Target, Unlowered};
 use fsl_replay::{OutcomeDocument, OutcomeStage};
 use ix_trace_rs::implements;
 use request::Request;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// FSpec FR-298's disposition of one record, as FR-269 names it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Disposition {
-    Preserved,
-    Conditional,
-    Unrepresented,
-    Refused,
-}
-
-impl Disposition {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Preserved => "preserved",
-            Self::Conditional => "conditional",
-            Self::Unrepresented => "unrepresented",
-            Self::Refused => "refused",
+fn producer_error(error: fsl_export::ExportError) -> RunCause {
+    match error {
+        fsl_export::ExportError::Mapper { construct, reason } => {
+            RunCause::ExportMapper { construct, reason }
         }
+        fsl_export::ExportError::Request {
+            path,
+            cause,
+            reason,
+        } => RunCause::ExportRequest {
+            path,
+            cause,
+            reason,
+        },
     }
-}
-
-/// One FSpec FR-298 record: the obligation's disposition, its conditions and
-/// causes, and the half-open byte regions of the text that represent it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Record {
-    pub(super) obligation: String,
-    pub(super) disposition: Disposition,
-    pub(super) conditions: Vec<Value>,
-    pub(super) causes: Vec<Value>,
-    pub(super) regions: Vec<(usize, usize)>,
-}
-
-impl Record {
-    fn value(&self) -> Value {
-        json!({
-            "obligation": self.obligation,
-            "disposition": self.disposition.name(),
-            "conditions": self.conditions,
-            "causes": self.causes,
-            "regions": self.regions.iter().map(|(start, end)| json!([start, end])).collect::<Vec<_>>(),
-        })
-    }
-
-    /// Whether this record fails `floor` (FSpec FR-811 "The fidelity floor").
-    fn fails(&self, floor: request::Floor) -> bool {
-        match floor {
-            request::Floor::Any => false,
-            request::Floor::Conditional => matches!(
-                self.disposition,
-                Disposition::Unrepresented | Disposition::Refused
-            ),
-            request::Floor::Preserved => self.disposition != Disposition::Preserved,
-        }
-    }
-}
-
-/// What the mapper made of the request.
-pub(super) enum Mapped {
-    /// Text, its name map and one record per obligation.
-    Assembled {
-        text: String,
-        name_map: Vec<Value>,
-        records: Vec<Record>,
-        /// The first obligation the target can state and this build does
-        /// not lower.
-        unlowered: Option<Unlowered>,
-        /// The `export.work_units` the node charges spent.
-        work: u64,
-        /// The output regions the text writes, one `export.work_units` each.
-        regions_written: u64,
-    },
-    /// A denied export charge: the setting that stopped it and its bound.
-    Incomplete { setting: &'static str, bound: u64 },
-}
-
-/// An obligation the mapper met and does not lower (FSpec FR-811: a mapper
-/// failure, never a record).
-pub(super) struct Unlowered {
-    pub(super) obligation: String,
-    pub(super) construct: String,
-    /// What the build does not lower; empty when the whole construct is not.
-    pub(super) detail: String,
-    /// The node the construct is at, and its FR-203 region.
-    pub(super) node: String,
-    pub(super) locus: Value,
-    /// Whether the mapper broke its own invariant, a defect and not a
-    /// construct it does not lower yet.
-    pub(super) fault: bool,
 }
 
 /// The facts of the compiled program the outcome's `package` member names.
@@ -252,7 +178,7 @@ fn run_document(
             request.initial.as_deref(),
             &overrides.spine_limits(),
         )?;
-        let clauses = map::package_clauses(&admitted.package)?;
+        let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;
         let models = admitted
             .models
             .iter()
@@ -278,15 +204,21 @@ fn run_document(
                 Ok(document)
             })
             .transpose()?;
-        let mapped = map::run(
+        let mapped = fsl_export::map_package(
             &admitted.package,
             &program.identity,
             &clauses,
             &models,
             initial.as_ref(),
-            &request,
+            &MapSelection {
+                target: request.target,
+                obligations: &request.obligations,
+                protocols: &request.protocols,
+                has_universes: !request.universes.is_empty(),
+            },
             &request.limits.effective(),
-        )?;
+        )
+        .map_err(producer_error)?;
         return finish(&request, &mapped, &program, output.as_deref());
     }
     let compile = request_without_export(
@@ -526,8 +458,8 @@ fn tlc_observer(text: &str, obligations: &[String]) -> Value {
     else {
         return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
     };
-    let host = tools::HostTools::from_env();
-    let probed = match tools::probe(tools::Tool::Tlc, &host) {
+    let host = fsl_export::tools::HostTools::from_env();
+    let probed = match fsl_export::tools::probe(fsl_export::tools::Tool::Tlc, &host) {
         Ok(probed) => probed,
         Err(unavailable) => {
             let outcome = if unavailable.missing {
@@ -538,14 +470,14 @@ fn tlc_observer(text: &str, obligations: &[String]) -> Value {
             return json!({"outcome": outcome, "tool": unavailable.tool, "reason": unavailable.reason});
         }
     };
-    let Ok(sandbox) = tools::Sandbox::new() else {
+    let Ok(sandbox) = fsl_export::tools::Sandbox::new() else {
         return json!({"outcome": "tool-error", "reason": "could not create an observer sandbox"});
     };
     let module_path = sandbox.path().join(format!("{module}.tla"));
     let config_path = sandbox.path().join(format!("{module}.cfg"));
     let invariants = obligations
         .iter()
-        .map(|name| format!("INVARIANT {}", map::mangle("c_", name)))
+        .map(|name| format!("INVARIANT {}", fsl_export::mangle("c_", name)))
         .collect::<Vec<_>>()
         .join("\n");
     let config = if invariants.is_empty() {
@@ -564,29 +496,29 @@ fn tlc_observer(text: &str, obligations: &[String]) -> Value {
         config_path.file_name().unwrap_or_default().to_os_string(),
         module_path.file_name().unwrap_or_default().to_os_string(),
     ];
-    let output = tools::run(
+    let output = fsl_export::tools::run(
         &probed,
         &args,
         &sandbox,
-        tools::RunBounds {
+        fsl_export::tools::RunBounds {
             wall: std::time::Duration::from_secs(120),
             rss_bytes: 2 * 1024 * 1024 * 1024,
             output_bytes: 4 * 1024 * 1024,
         },
     );
     let (code, stdout, stderr) = match output {
-        tools::RunEnd::Exited {
+        fsl_export::tools::RunEnd::Exited {
             code,
             stdout,
             stderr,
         } => (code, stdout, stderr),
-        tools::RunEnd::WallExceeded => {
+        fsl_export::tools::RunEnd::WallExceeded => {
             return json!({"outcome": "tool-error", "reason": "TLC wall-time limit exceeded"});
         }
-        tools::RunEnd::MemoryExceeded => {
+        fsl_export::tools::RunEnd::MemoryExceeded => {
             return json!({"outcome": "tool-error", "reason": "TLC RSS limit exceeded"});
         }
-        tools::RunEnd::OutputExceeded => {
+        fsl_export::tools::RunEnd::OutputExceeded => {
             return json!({"outcome": "tool-error", "reason": "TLC output limit exceeded"});
         }
     };
@@ -760,118 +692,128 @@ fn compile_and_map(
         .transpose()?;
     let spine_limits = overrides.spine_limits();
     let effective = request.limits.effective();
-    let mapped = check_sources(
-        compile,
-        None,
-        &mut intake,
-        std::slice::from_ref(&source),
-        false,
-        spine_limits,
-        None,
-        None,
-        super::SourceClockSelections::Complete,
-        |_intake,
-         checked,
-         selections,
-         _points,
-         packages,
-         _,
-         _libraries,
-         models,
-         _inventory,
-         definition_catalog,
-         failure| {
-            let cancel = filament_exact::Cancel::new();
-            let result = fsl_replay::spine::package_with_temporal_selections(
-                &checked,
-                selections,
-                spine_limits.package,
-                &cancel,
-            );
-            let emitted = result.map_err(failure)?.into_value();
-            let mut evidence = fsl_package::checked_package_evidence(
-                &packages,
-                &std::collections::BTreeMap::new(),
-            )
-            .map_err(admission_cause)?;
-            super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
-                .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = spine_limits.imports.native_join_budget();
-            let admitted = fsl_package::admit_checked_package_with_catalog(
-                emitted.package().bytes(),
-                &evidence,
-                definition_catalog,
-                overrides.spine_limits().imports,
-                &mut budget,
-            )
-            .map_err(admission_cause)?;
-            let graph = checked.package().graph();
-            let clauses: Vec<map::ClauseFact> = graph
-                .state_clauses()
-                .iter()
-                .map(|clause| map::ClauseFact {
-                    name: clause.name().to_owned(),
-                    obligation: (clause.kind()
-                        == filament_semantic_value::temporal::StateClauseKind::Invariant)
-                        .then(|| clause.identity().clone()),
-                    construct: "state/state_clause",
-                    bounded: !clause.population_bounds().is_empty(),
-                    population_bounds: clause
-                        .population_bounds()
-                        .iter()
-                        .map(|bound| map::PopulationBound {
-                            label: bound.label.clone(),
-                            population: bound.population.node.clone(),
-                            maximum: bound.maximum,
-                            source_region: population_bound_region(
-                                source.source().text(),
-                                &source.source().identity().authority,
-                                &source.source().identity().identity,
-                                &bound.label,
-                            ),
-                        })
-                        .collect(),
-                })
-                .chain(graph.temporal_clauses().iter().map(|node| map::ClauseFact {
-                    name: node.clause().name().to_owned(),
-                    obligation: Some(node.identity().clone()),
-                    construct: "temporal/temporal_clause",
-                    bounded: false,
-                    population_bounds: Vec::new(),
-                }))
-                .chain(
-                    graph
-                        .hybrid_claim_sites()
-                        .iter()
-                        .map(|site| map::ClauseFact {
-                            name: site.name.clone(),
-                            obligation: Some(site.identity.clone()),
-                            construct: "temporal/temporal_clause",
-                            bounded: false,
-                            population_bounds: Vec::new(),
-                        }),
+    let mapped =
+        check_sources(
+            compile,
+            None,
+            &mut intake,
+            std::slice::from_ref(&source),
+            false,
+            spine_limits,
+            None,
+            None,
+            super::SourceClockSelections::Complete,
+            |_intake,
+             checked,
+             selections,
+             _points,
+             packages,
+             _,
+             _libraries,
+             models,
+             _inventory,
+             definition_catalog,
+             failure| {
+                let cancel = filament_exact::Cancel::new();
+                let result = fsl_replay::spine::package_with_temporal_selections(
+                    &checked,
+                    selections,
+                    spine_limits.package,
+                    &cancel,
+                );
+                let emitted = result.map_err(failure)?.into_value();
+                let mut evidence = fsl_package::checked_package_evidence(
+                    &packages,
+                    &std::collections::BTreeMap::new(),
                 )
-                .collect();
-            let mapped = map::run(
-                &admitted,
-                &program.identity,
-                &clauses,
-                &models,
-                initial.as_ref().map(|snapshot| &snapshot.document),
-                request,
-                &effective,
-            )?;
-            Ok(ReplayDerivation {
-                checked,
-                cancel,
-                packages,
-                initial,
-                limits: spine_limits,
-                package_identity: program.identity.clone(),
-            })
-            .map(|derivation| (mapped, derivation))
-        },
-    )?;
+                .map_err(admission_cause)?;
+                super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
+                    .map_err(super::handoff::AdmissionFailure::for_run)?;
+                let mut budget = spine_limits.imports.native_join_budget();
+                let admitted = fsl_package::admit_checked_package_with_catalog(
+                    emitted.package().bytes(),
+                    &evidence,
+                    definition_catalog,
+                    overrides.spine_limits().imports,
+                    &mut budget,
+                )
+                .map_err(admission_cause)?;
+                let graph = checked.package().graph();
+                let clauses: Vec<fsl_export::ClauseFact> =
+                    graph
+                        .state_clauses()
+                        .iter()
+                        .map(|clause| fsl_export::ClauseFact {
+                            name: clause.name().to_owned(),
+                            obligation: (clause.kind()
+                                == filament_semantic_value::temporal::StateClauseKind::Invariant)
+                                .then(|| clause.identity()),
+                            construct: "state/state_clause",
+                            bounded: !clause.population_bounds().is_empty(),
+                            population_bounds: clause
+                                .population_bounds()
+                                .iter()
+                                .map(|bound| fsl_export::PopulationBound {
+                                    label: bound.label.clone(),
+                                    population: bound.population.node.clone(),
+                                    maximum: bound.maximum,
+                                    source_region: population_bound_region(
+                                        source.source().text(),
+                                        &source.source().identity().authority,
+                                        &source.source().identity().identity,
+                                        &bound.label,
+                                    ),
+                                })
+                                .collect(),
+                        })
+                        .chain(
+                            graph
+                                .temporal_clauses()
+                                .iter()
+                                .map(|node| fsl_export::ClauseFact {
+                                    name: node.clause().name().to_owned(),
+                                    obligation: Some(node.identity()),
+                                    construct: "temporal/temporal_clause",
+                                    bounded: false,
+                                    population_bounds: Vec::new(),
+                                }),
+                        )
+                        .chain(graph.hybrid_claim_sites().iter().map(|site| {
+                            fsl_export::ClauseFact {
+                                name: site.name.clone(),
+                                obligation: Some(site.identity.clone()),
+                                construct: "temporal/temporal_clause",
+                                bounded: false,
+                                population_bounds: Vec::new(),
+                            }
+                        }))
+                        .collect();
+                let mapped = fsl_export::map_package(
+                    &admitted,
+                    &program.identity,
+                    &clauses,
+                    &models,
+                    initial.as_ref().map(|snapshot| &snapshot.document),
+                    &MapSelection {
+                        target: request.target,
+                        obligations: &request.obligations,
+                        protocols: &request.protocols,
+                        has_universes: !request.universes.is_empty(),
+                    },
+                    &effective,
+                )
+                .map_err(producer_error)?;
+                Ok(ReplayDerivation {
+                    checked,
+                    cancel,
+                    packages,
+                    initial,
+                    limits: spine_limits,
+                    package_identity: program.identity.clone(),
+                })
+                .map(|derivation| (mapped, derivation))
+            },
+        )?;
     let (mapped, derivation) = mapped;
     Ok((mapped, program, derivation))
 }
@@ -1051,7 +993,7 @@ fn finish(
                 ..
             } if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
         );
-        if !can_observe || observer != "tlc" || request.target != request::Target::Tla {
+        if !can_observe || observer != "tlc" || request.target != Target::Tla {
             return Ok(Some(unsupported_observer(request, observer, output)));
         }
     }
@@ -1227,7 +1169,7 @@ fn assembled(
             "export.work_units": effective.work_units,
         },
     });
-    export["module"] = json!(map::module_name(&program.identity));
+    export["module"] = json!(fsl_export::module_name(&program.identity));
     export["target_text"] = json!(text);
     export["name_map"] = json!(name_map);
     export["observer"] = Value::Null;

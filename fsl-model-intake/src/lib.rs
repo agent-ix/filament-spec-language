@@ -18,6 +18,8 @@ use fsl_semantics::model::normalize::Refusals;
 pub use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use ix_trace_rs::implements;
 
+/// Lower Quire flow reports into generated native model inputs.
+pub mod flow_report;
 mod inventory;
 mod model_unit;
 pub use inventory::{

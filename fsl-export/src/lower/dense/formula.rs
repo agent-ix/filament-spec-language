@@ -2,21 +2,21 @@
 //! Clock-reading monitors for FR-813's admitted timed intervals.
 
 use super::Quantity;
-use crate::command::export::lower::temporal::{ClauseLow, Formulas, Tf, TfId, CONSTRUCT};
-use crate::command::export::lower::{
+use crate::lower::temporal::{ClauseLow, Formulas, Tf, TfId, CONSTRUCT};
+use crate::lower::{
     bullets, defer_at, define, mangle, refusal, render, Definition, Graph, Lower, Piece,
 };
 use filament_contract_model::{CheckedIntervalEnd, CheckedOperationInterval};
 use fsl_package::checked_views::{FormulaNodeUse, FormulaOperation};
 
 #[derive(Clone, Copy, PartialEq)]
-pub(in crate::command::export::lower) enum Operator {
+pub(in crate::lower) enum Operator {
     Always,
     Eventually,
 }
 
 /// A timed window whose operand is not read yet.
-pub(in crate::command::export::lower) struct Pending {
+pub(in crate::lower) struct Pending {
     operator: Operator,
     at: usize,
     lower: Quantity,
@@ -26,9 +26,9 @@ pub(in crate::command::export::lower) struct Pending {
 }
 
 #[derive(Clone)]
-pub(in crate::command::export::lower) struct Window {
-    pub(in crate::command::export::lower) operator: Operator,
-    pub(in crate::command::export::lower) predicate: TfId,
+pub(in crate::lower) struct Window {
+    pub(in crate::lower) operator: Operator,
+    pub(in crate::lower) predicate: TfId,
     at: usize,
     lower: Quantity,
     upper: Option<Quantity>,
@@ -38,7 +38,7 @@ pub(in crate::command::export::lower) struct Window {
 
 impl Pending {
     /// The window over `predicate`, which reads the state only.
-    pub(in crate::command::export::lower) fn finish(
+    pub(in crate::lower) fn finish(
         self,
         graph: &Graph<'_>,
         formulas: &Formulas,
@@ -65,7 +65,7 @@ impl Pending {
 
 impl Window {
     /// The window of a timed operator, and the use its operand is at.
-    pub(in crate::command::export::lower) fn read(
+    pub(in crate::lower) fn read(
         graph: &Graph<'_>,
         kind: FormulaOperation,
         node: &FormulaNodeUse<'_>,
@@ -117,7 +117,7 @@ impl Window {
         ))
     }
 
-    pub(in crate::command::export::lower) fn lean_bounds(&self, elapsed: &str) -> String {
+    pub(in crate::lower) fn lean_bounds(&self, elapsed: &str) -> String {
         let lower = if self.lower_open { "Q_lt" } else { "Q_le" };
         let mut terms = vec![format!("{lower} {} {elapsed}", self.lower.lean())];
         if let Some(upper) = &self.upper {
@@ -324,7 +324,7 @@ impl<ShowState: Fn(TfId, bool) -> Lower<String>> Clause<'_, ShowState> {
     }
 }
 
-pub(in crate::command::export::lower) fn tla_clause(
+pub(in crate::lower) fn tla_clause(
     clause: &ClauseLow,
     ids: &str,
     ok: &str,

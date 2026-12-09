@@ -337,7 +337,7 @@ fn trace_snapshot(
                 let encoded = encoded.as_object()?;
                 let mut snapshot_fields = Map::new();
                 for field in &fields {
-                    let tla_name = super::super::map::mangle("fld_", &field.name);
+                    let tla_name = fsl_export::mangle("fld_", &field.name);
                     let raw = encoded.get(&tla_name)?;
                     let value = snapshot_value(
                         raw,
@@ -420,7 +420,7 @@ pub(super) fn snapshot_value(
             let matches = shape
                 .variants()
                 .filter_map(|variant| {
-                    let suffix = format!("_{}", super::super::map::mangle("", variant.case()));
+                    let suffix = format!("_{}", fsl_export::mangle("", variant.case()));
                     name_map.iter().find_map(|entry| {
                         (entry["binding"].as_str() == Some(owner_node)
                             && entry["name"].as_str().is_some_and(|name| {

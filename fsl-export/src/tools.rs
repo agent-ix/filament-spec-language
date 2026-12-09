@@ -15,7 +15,7 @@ use std::{
 
 /// One optional observer executable family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Tool {
+pub enum Tool {
     /// TLC from the configured TLA+ tools JAR and Java runtime.
     Tlc,
     /// Lean compiler selected by the host.
@@ -39,7 +39,7 @@ impl Tool {
 
 /// Tool paths supplied by the host, never by a request.
 #[derive(Clone, Debug, Default)]
-pub(super) struct HostTools {
+pub struct HostTools {
     java: Option<PathBuf>,
     tla2tools: Option<PathBuf>,
     lean: Option<PathBuf>,
@@ -52,7 +52,7 @@ pub(super) struct HostTools {
 impl HostTools {
     /// Read the host's tool selections from the documented environment names.
     #[implements("FR-1022-AC-20")]
-    pub(super) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         Self {
             java: env_path("FSL_TOOL_JAVA"),
             tla2tools: env_path("FSL_TOOL_TLA2TOOLS"),
@@ -64,8 +64,9 @@ impl HostTools {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn for_test(lean: &Path, lean4checker: &Path, bubblewrap: &Path) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    /// Construct host paths for focused observer tests.
+    pub fn for_test(lean: &Path, lean4checker: &Path, bubblewrap: &Path) -> Self {
         Self {
             lean: Some(lean.to_path_buf()),
             lean4checker: Some(lean4checker.to_path_buf()),
@@ -74,11 +75,13 @@ impl HostTools {
         }
     }
 
-    pub(super) fn lean_search_path(&self) -> Vec<PathBuf> {
+    /// Return the configured Lean module search directories.
+    pub fn lean_search_path(&self) -> Vec<PathBuf> {
         self.lean_path.clone()
     }
 
-    pub(super) fn lean_environment(&self, search: &[PathBuf]) -> Vec<(OsString, OsString)> {
+    /// Build the sanitized environment entries for a Lean child process.
+    pub fn lean_environment(&self, search: &[PathBuf]) -> Vec<(OsString, OsString)> {
         let mut environment = vec![(
             OsString::from("LEAN_PATH"),
             std::env::join_paths(search).unwrap_or_default(),
@@ -105,24 +108,24 @@ fn env_paths(name: &str) -> Vec<PathBuf> {
 
 /// A selected tool whose executable identity has been probed.
 #[derive(Clone, Debug)]
-pub(super) struct Probed {
+pub struct Probed {
     executable: PathBuf,
     prefix: Vec<OsString>,
     /// The exact version output returned by the selected tool.
-    pub(super) version: String,
+    pub version: String,
 }
 
 /// A host tool that is missing or could not be identified safely.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct ToolUnavailable {
+pub struct ToolUnavailable {
     /// User-facing tool name.
-    pub(super) tool: &'static str,
+    pub tool: &'static str,
     /// Why the configured tool could not be used.
-    pub(super) reason: String,
+    pub reason: String,
     /// True only when the host did not configure the required tool path.
-    pub(super) missing: bool,
+    pub missing: bool,
     /// Evidence budget setting reached during a version probe.
-    pub(super) limit: Option<&'static str>,
+    pub limit: Option<&'static str>,
 }
 
 impl ToolUnavailable {
@@ -156,7 +159,7 @@ impl ToolUnavailable {
 
 /// Probe only the configured absolute host path; never search ambient `PATH`.
 #[implements("FR-1018-AC-2")]
-pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
+pub fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
     let sandbox =
         Sandbox::new().map_err(|error| ToolUnavailable::failed(tool, error.to_string()))?;
     let mut budget = EvidenceBudget::new(5, 512 * 1024 * 1024, 64 * 1024);
@@ -165,7 +168,7 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
 
 /// Probe a host tool using the evidence route's shared deadline and output
 /// allowance.
-pub(super) fn probe_with_budget(
+pub fn probe_with_budget(
     tool: Tool,
     host: &HostTools,
     sandbox: &Sandbox,
@@ -311,7 +314,7 @@ pub(super) fn probe_with_budget(
 /// Confirm that the configured TLC runtime can emit the JSON trace format
 /// required by the evidence route, before any caller artifact is admitted.
 #[implements("FR-1022-AC-20")]
-pub(super) fn probe_tlc_json_trace(
+pub fn probe_tlc_json_trace(
     tool: &Probed,
     sandbox: &Sandbox,
     budget: &mut EvidenceBudget,
@@ -360,13 +363,13 @@ fn supports_json_trace(stdout: &[u8], stderr: &[u8]) -> bool {
 }
 
 /// A private temporary directory used as the child working directory.
-pub(super) struct Sandbox {
+pub struct Sandbox {
     directory: tempfile::TempDir,
 }
 
 impl Sandbox {
     /// Create a fresh directory with the platform's private-temp permissions.
-    pub(super) fn new() -> std::io::Result<Self> {
+    pub fn new() -> std::io::Result<Self> {
         tempfile::Builder::new()
             .prefix("fsl-export-tool-")
             .tempdir()
@@ -374,33 +377,34 @@ impl Sandbox {
     }
 
     /// The isolated working directory.
-    pub(super) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         self.directory.path()
     }
 }
 
 /// Resource limits for one external command.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct RunBounds {
+pub struct RunBounds {
     /// Wall-clock budget.
-    pub(super) wall: Duration,
+    pub wall: Duration,
     /// Aggregate resident memory of the child's process group.
-    pub(super) rss_bytes: u64,
+    pub rss_bytes: u64,
     /// Combined stdout and stderr byte cap.
-    pub(super) output_bytes: usize,
+    pub output_bytes: usize,
 }
 
 /// One absolute deadline and aggregate output ceiling shared by every phase
 /// of a single evidence route. RSS is enforced independently for each active
 /// process group.
-pub(super) struct EvidenceBudget {
+pub struct EvidenceBudget {
     deadline: Instant,
     rss_bytes: u64,
     output_remaining: usize,
 }
 
 impl EvidenceBudget {
-    pub(super) fn new(wall_seconds: u64, rss_bytes: u64, output_bytes: u64) -> Self {
+    /// Start a shared wall-clock, memory and output budget for evidence runs.
+    pub fn new(wall_seconds: u64, rss_bytes: u64, output_bytes: u64) -> Self {
         Self {
             deadline: Instant::now() + Duration::from_secs(wall_seconds),
             rss_bytes,
@@ -408,7 +412,8 @@ impl EvidenceBudget {
         }
     }
 
-    pub(super) fn run(&mut self, tool: &Probed, args: &[OsString], sandbox: &Sandbox) -> RunEnd {
+    /// Run one probed tool against the remaining shared evidence budget.
+    pub fn run(&mut self, tool: &Probed, args: &[OsString], sandbox: &Sandbox) -> RunEnd {
         self.run_with_cwd(tool, args, sandbox.path())
     }
 
@@ -462,7 +467,7 @@ enum SandboxPathError {
 }
 
 /// Result of running a host tool in the configured Linux namespace sandbox.
-pub(super) enum SandboxRun {
+pub enum SandboxRun {
     /// The host did not provide a usable namespace sandbox.
     Unavailable(String),
     /// The sandbox ran and the child reached a bounded terminal state.
@@ -470,31 +475,28 @@ pub(super) enum SandboxRun {
 }
 
 /// Inputs for one bounded sandbox invocation.
-pub(super) struct SandboxInvocation<'a> {
+pub struct SandboxInvocation<'a> {
     /// The namespace launcher selected by the host.
-    pub(super) bubblewrap: &'a Probed,
+    pub bubblewrap: &'a Probed,
     /// The executable selected for this phase.
-    pub(super) tool: &'a Probed,
+    pub tool: &'a Probed,
     /// Arguments passed to the executable.
-    pub(super) args: &'a [OsString],
+    pub args: &'a [OsString],
     /// Private workspace mounted read-only in the sandbox.
-    pub(super) workspace: &'a Path,
+    pub workspace: &'a Path,
     /// One child directory mounted writable.
-    pub(super) writable: &'a Path,
+    pub writable: &'a Path,
     /// Host paths and environment roots admitted for this run.
-    pub(super) host: &'a HostTools,
+    pub host: &'a HostTools,
     /// Environment entries passed to the child.
-    pub(super) environment: &'a [(OsString, OsString)],
+    pub environment: &'a [(OsString, OsString)],
 }
 
 /// Run a probed tool in a fail-closed Linux user, PID, network, IPC and UTS
 /// namespace. The host runtime and configured Lean roots are read-only; only
 /// the caller-selected phase directory is writable inside `/work`.
 #[implements("FR-1022-AC-19", "FR-1022-AC-20")]
-pub(super) fn run_sandboxed(
-    invocation: SandboxInvocation<'_>,
-    budget: &mut EvidenceBudget,
-) -> SandboxRun {
+pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBudget) -> SandboxRun {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (invocation, budget);
@@ -705,7 +707,7 @@ pub(super) fn run_sandboxed(
 
 /// Terminal state of a bounded tool run.
 #[derive(Debug, Eq, PartialEq)]
-pub(super) enum RunEnd {
+pub enum RunEnd {
     /// The process exited, or `code: None` records a spawn/wait failure.
     Exited {
         /// Process exit code; absent when the process could not be started or queried.
@@ -731,12 +733,7 @@ enum Pipe {
 
 /// Run a probed host tool with a cleared environment and enforce all bounds.
 #[implements("FR-1018-AC-2", "FSpec-FR-818-AC-2")]
-pub(super) fn run(
-    tool: &Probed,
-    args: &[OsString],
-    sandbox: &Sandbox,
-    bounds: RunBounds,
-) -> RunEnd {
+pub fn run(tool: &Probed, args: &[OsString], sandbox: &Sandbox, bounds: RunBounds) -> RunEnd {
     run_at(tool, args, sandbox.path(), bounds)
 }
 

@@ -3,10 +3,8 @@
 //! monitor run without disabling any transition of the subject.
 
 use super::{conjuncts, fairness, Cond, Ctx, Extra, Iv, Tf, TfId, Var};
-use crate::command::export::lower::temporal::{FormulaSite, Formulas};
-use crate::command::export::lower::{
-    bullets, defer_at, define, mangle, Definition, Kind, Lower, E,
-};
+use crate::lower::temporal::{FormulaSite, Formulas};
+use crate::lower::{bullets, defer_at, define, mangle, Definition, Kind, Lower, E};
 use filament_walk::{walk, Children, Walk};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
