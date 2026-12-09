@@ -3,7 +3,7 @@
 
 use fsl_semantics::check::CheckCause;
 
-pub fn same(left: &CheckCause, right: &CheckCause) -> bool {
+pub(super) fn same(left: &CheckCause, right: &CheckCause) -> bool {
     match (left, right) {
         (CheckCause::IllTyped(left), CheckCause::IllTyped(right)) => left == right,
         (CheckCause::MissingName(left), CheckCause::MissingName(right)) => left == right,

@@ -4047,7 +4047,7 @@ mod table_properties {
 
     /// A numeric type, drawn with random bounds, before it is a `ValueType`.
     #[derive(Clone, Debug, PartialEq, Eq)]
-    pub enum Ty {
+    pub(super) enum Ty {
         Integer,
         Int(i64, i64),
         Rat(i64, i64, i64, i64),
@@ -4061,7 +4061,7 @@ mod table_properties {
 
     /// An exact rational in lowest terms with a positive denominator.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Q {
+    pub(super) struct Q {
         n: i128,
         d: i128,
     }
@@ -4075,7 +4075,7 @@ mod table_properties {
     }
 
     impl Q {
-        pub fn new(n: i128, d: i128) -> Self {
+        pub(super) fn new(n: i128, d: i128) -> Self {
             let g = gcd(n, d).max(1);
             let sign = if d < 0 { -1 } else { 1 };
             Self {
@@ -4102,7 +4102,7 @@ mod table_properties {
     }
 
     /// Whether `q` is a member of `ty`, from the declarations alone.
-    pub fn member(ty: &Ty, q: Q) -> bool {
+    pub(super) fn member(ty: &Ty, q: Q) -> bool {
         match ty {
             Ty::Integer => q.d == 1,
             Ty::Int(lo, hi) => q.d == 1 && i128::from(*lo) <= q.n && q.n <= i128::from(*hi),
@@ -4191,7 +4191,7 @@ mod table_properties {
     }
 
     /// Members of `source` worth converting: the limits of both types, kept when `source` has them.
-    pub fn samples(source: &Ty, target: &Ty) -> Vec<Q> {
+    pub(super) fn samples(source: &Ty, target: &Ty) -> Vec<Q> {
         let mut out: Vec<Q> = Vec::new();
         for q in limits(source).into_iter().chain(limits(target)) {
             if member(source, q) && !out.contains(&q) {
@@ -4244,7 +4244,7 @@ mod table_properties {
     }
 
     /// The code under test: the shared kernel's table.
-    pub fn real_table(units: &Units, source: &Ty, target: &Ty) -> bool {
+    pub(super) fn real_table(units: &Units, source: &Ty, target: &Ty) -> bool {
         use filament_semantic_value::declaration::admits_equality_conversion;
         use filament_semantic_value::quantity::UnitScope;
         admits_equality_conversion(
@@ -4328,7 +4328,7 @@ mod table_properties {
         }
     }
 
-    pub fn pairs() -> BoxedStrategy<(Ty, Ty)> {
+    pub(super) fn pairs() -> BoxedStrategy<(Ty, Ty)> {
         let source = prop_oneof![
             8 => scalar(),
             1 => scalar().prop_map(|ty| Ty::Opt(Box::new(ty))),
@@ -4361,7 +4361,7 @@ mod table_properties {
 
     /// P1 on one pair: when `admits` says the conversion is a row, the real checker
     /// accepts the converted equality and every sampled member compares equal to its image.
-    pub fn conversion_loses_nothing(
+    pub(super) fn conversion_loses_nothing(
         units: &Units,
         admits: &dyn Fn(&Ty, &Ty) -> bool,
         source: &Ty,
@@ -4408,7 +4408,7 @@ mod table_properties {
 
     /// P2 on one pair: a member of `source` that the reference says does not survive
     /// conversion, found among the boundary samples, while `admits` still says yes.
-    pub fn lossy_member_admitted(
+    pub(super) fn lossy_member_admitted(
         admits: &dyn Fn(&Ty, &Ty) -> bool,
         source: &Ty,
         target: &Ty,
@@ -4435,7 +4435,7 @@ mod table_properties {
     /// that is every boundary sample of the source survives into the target (or the two types are
     /// identical), found while `admits` says no. Floats and options convert only to the identical
     /// type, so they are lossless only when `source == target`.
-    pub fn lossless_pair_refused(
+    pub(super) fn lossless_pair_refused(
         admits: &dyn Fn(&Ty, &Ty) -> bool,
         source: &Ty,
         target: &Ty,

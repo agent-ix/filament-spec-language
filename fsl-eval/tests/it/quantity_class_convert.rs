@@ -949,7 +949,7 @@ fn with_bare<T>(
     package: &CheckedPackage,
     run: impl FnOnce(&fsl_package::BarePackage<'_>) -> T,
 ) -> T {
-    use fsl_model_intake::package_input;
+    
     use fsl_semantics::library::LibraryName;
 
     let emission = fsl_package::emit(
