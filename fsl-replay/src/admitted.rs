@@ -624,7 +624,7 @@ pub enum AdmittedRefusal {
     Resource(AdmittedResource),
     /// An FSL invariant the compile relies on did not hold.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
-    Fault(FaultEnvelope),
+    Fault(#[source] FaultEnvelope),
 }
 
 impl From<ReplayRefusal> for AdmittedRefusal {
@@ -1099,23 +1099,31 @@ fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, F
 
 #[cfg(test)]
 mod tests {
-    use super::qualified_name;
+    use super::{qualified_name, AdmittedRefusal};
+    use fsl_foundation::diagnostic::FaultEnvelope;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-090-AC-28")]
     fn invalid_admitted_identifier_keeps_its_concrete_source() {
-        let error = qualified_name(&[String::new()]).expect_err("empty name is not an identifier");
+        let error = qualified_name(&[String::new()])
+            .map_err(AdmittedRefusal::Fault)
+            .expect_err("empty name is not an identifier");
 
         let identity = filament_semantic_value::catalog::InternalFault::new(
             "replay",
             "admitted-unit-names-are-identifiers",
         );
-        assert_eq!(error.stage(), identity.stage());
-        assert_eq!(error.invariant(), identity.invariant());
-        assert_eq!(error.catalog_code(), identity.catalog_code());
-        assert_eq!(error.category(), identity.category());
-        let source = std::error::Error::source(&error).expect("parser source is retained");
+        let fault = std::error::Error::source(&error).expect("fault envelope is exposed");
+        assert!(fault.is::<FaultEnvelope>());
+        let fault = fault
+            .downcast_ref::<FaultEnvelope>()
+            .expect("fault envelope type");
+        assert_eq!(fault.stage(), identity.stage());
+        assert_eq!(fault.invariant(), identity.invariant());
+        assert_eq!(fault.catalog_code(), identity.catalog_code());
+        assert_eq!(fault.category(), identity.category());
+        let source = std::error::Error::source(fault).expect("parser source is retained");
         assert_eq!(
             source.downcast_ref::<filament_exact::InvalidIdentifier>(),
             Some(&filament_exact::InvalidIdentifier)

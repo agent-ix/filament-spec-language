@@ -14,6 +14,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::NonEmptyVec;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -564,7 +565,7 @@ pub enum ProtocolAnchorCause {
         cases: Vec<String>,
         /// What the valuations show, in the order `missing-arm`,
         /// `duplicate-arm`; never empty.
-        failed: Vec<ArmFault>,
+        failed: NonEmptyVec<ArmFault>,
         /// The `choice`'s name span.
         span: Span,
     },

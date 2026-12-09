@@ -2096,6 +2096,9 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Unsupported(_)) => {
             Refusal::Failed(INVALID_VALUE)
         }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Fault(ref fault)) => {
+            Refusal::Failed(fault.catalog_code())
+        }
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Origins(ref error)) => match error {
             OriginError::Denied | OriginError::SizeOverflow => {
                 Refusal::Incomplete(IncompleteCause::ResourceExhausted)
@@ -2343,7 +2346,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
         ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
             Refusal::Failed(
                 refusal
-                    .errors
+                    .errors()
                     .first()
                     .map(|error| error.cause.catalog_code())
                     .unwrap_or(BROKEN),

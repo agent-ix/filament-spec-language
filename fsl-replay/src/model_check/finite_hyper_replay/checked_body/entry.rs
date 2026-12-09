@@ -274,7 +274,8 @@ impl<'a> CheckedClosure for Closure<'a> {
                 environment,
                 meter,
                 context,
-            )?,
+            )
+            .map_err(|fault| fault.identity().clone())?,
             Activation::Call {
                 identity,
                 arguments,
@@ -285,7 +286,8 @@ impl<'a> CheckedClosure for Closure<'a> {
                 let function = graph
                     .function_by_identity(identity)
                     .ok_or_else(|| InternalFault::new("S6a", "evaluation-callable-unresolved"))?;
-                Driver::function(graph, function, arguments, environment, meter, context)?
+                Driver::function(graph, function, arguments, environment, meter, context)
+                    .map_err(|fault| fault.identity().clone())?
             }
             Activation::Finished => {
                 return Err(InternalFault::new(

@@ -371,13 +371,12 @@ mod tests {
             );
         }
         let (projected, wire) = encoded(DiagnosticStop::TransitionIdentity(
-            IdentityRefusal::NonCanonical,
+            Box::new(IdentityRefusal::NonCanonical),
         ));
         assert!(matches!(
             projected.native_stop(),
-            Some(DiagnosticStop::TransitionIdentity(
-                IdentityRefusal::NonCanonical
-            ))
+            Some(DiagnosticStop::TransitionIdentity(record))
+                if **record == IdentityRefusal::NonCanonical
         ));
         assert_eq!(
             wire,
@@ -464,9 +463,9 @@ mod tests {
         // This tests the original public typed carrier; it makes no allocator
         // failure-injection or producer-admission claim.
         let original = IdentityRefusal::Allocation { requested: 257 };
-        let (projected, wire) = encoded(DiagnosticStop::TransitionIdentity(original.clone()));
+        let (projected, wire) = encoded(DiagnosticStop::TransitionIdentity(Box::new(original)));
         assert!(
-            matches!(projected.native_stop(), Some(DiagnosticStop::TransitionIdentity(record)) if record == &original)
+            matches!(projected.native_stop(), Some(DiagnosticStop::TransitionIdentity(record)) if **record == original)
         );
         assert_eq!(wire["diagnostic"]["detail"], json!({"requested":"257"}));
         assert_eq!(wire["diagnostic"]["code"], "resource_exhausted");

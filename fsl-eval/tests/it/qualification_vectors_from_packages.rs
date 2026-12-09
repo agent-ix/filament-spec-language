@@ -392,7 +392,7 @@ fn refusal(packages: ModelPackageInput, unit_body: &str) -> Option<(String, Stri
     let declarations = match assembled(packages, unit_body) {
         Ok(declarations) => declarations,
         Err(refusal) => {
-            let error = refusal.errors.first().expect("one assembly error");
+            let error = refusal.errors().first().expect("one assembly error");
             return Some((
                 error.cause.code().as_str().to_owned(),
                 error.cause.catalog_code().cause().to_owned(),
@@ -607,24 +607,24 @@ fn duplicate_unit_quantity_type_use_reports_u32_ambiguity() {
     );
     let refusal = assembled(package_input_from(&[P_WITHOUT_ROOT]), source)
         .expect_err("two units named ms are refused");
-    assert_eq!(refusal.errors.len(), 1, "U32 single ambiguity refusal");
+    assert_eq!(refusal.errors().len(), 1, "U32 single ambiguity refusal");
     assert_eq!(
-        refusal.errors[0].cause.code().as_str(),
+        refusal.errors()[0].cause.code().as_str(),
         "ambiguous_declaration",
         "U32 code"
     );
     assert_eq!(
-        refusal.errors[0].cause.catalog_code().cause(),
+        refusal.errors()[0].cause.catalog_code().cause(),
         "ambiguous-name",
         "U32 cause"
     );
     assert!(matches!(
-        &refusal.errors[0].cause,
+        &refusal.errors()[0].cause,
         AssemblyCause::AmbiguousTypeName { name, candidates, native }
-            if name == "ms" && candidates.len() == 2 && !native
+            if name == "ms" && candidates.len() == 2 && !*native
     ));
     assert_eq!(
-        &full_source[refusal.errors[0].span.start..refusal.errors[0].span.end],
+        &full_source[refusal.errors()[0].span.start..refusal.errors()[0].span.end],
         "ms",
         "U32 refusal location"
     );
@@ -666,14 +666,17 @@ fn unit_graph_error(
         Vec::new(),
     )
     .expect_err("the unit graph row is refused during assembly");
-    let mut errors = refusal.errors;
-    assert_eq!(errors.len(), 1, "one assembly error");
-    (unit_source, errors.remove(0))
+    let error = refusal
+        .into_errors()
+        .into_iter()
+        .next()
+        .expect("one assembly error");
+    (unit_source, error)
 }
 
 fn equivalence_retained(packages: ModelPackageInput, unit_body: &str) -> Vec<String> {
     let refusal = assembled(packages, unit_body).expect_err("equivalence leg refuses");
-    let error = refusal.errors.first().expect("one equivalence error");
+    let error = refusal.errors().first().expect("one equivalence error");
     let AssemblyCause::DimensionEquivalence { retained, .. } = &error.cause else {
         panic!(
             "expected a dimension-equivalence refusal, got {:?}",
@@ -1389,7 +1392,7 @@ fn dimension_equivalence_declarations_match_u37() {
         "dimension P::Time ~ P::Time by 1 P::s = 1 P::s;\n",
     )
     .expect_err("U37 self-equivalence cycle");
-    let AssemblyCause::QuantityCycle { edges } = &self_cycle.errors[0].cause else {
+    let AssemblyCause::QuantityCycle { edges } = &self_cycle.errors()[0].cause else {
         panic!("U37 self-equivalence retains its cycle edge");
     };
     assert_eq!(edges, &[("P::Time".to_owned(), "P::Time".to_owned())]);
@@ -2110,11 +2113,12 @@ fn root_ratios_across_three_packages_match_u40() {
     let inconsistent = assembled(packages.clone(), conflicting_source)
         .expect_err("U40 conflicting three-package cycle");
     assert_eq!(
-        inconsistent.errors[0].cause.catalog_code().cause(),
+        inconsistent.errors()[0].cause.catalog_code().cause(),
         "conflicting-definition",
         "U40 conflict cell cause"
     );
-    let AssemblyCause::DimensionEquivalence { retained, .. } = &inconsistent.errors[0].cause else {
+    let AssemblyCause::DimensionEquivalence { retained, .. } = &inconsistent.errors()[0].cause
+    else {
         panic!("U40 conflicting cycle retains its declarations");
     };
     let declarations = retained
@@ -2132,7 +2136,7 @@ fn root_ratios_across_three_packages_match_u40() {
     assert_eq!(declarations[2], &["Q::Time", "G::Time"]);
     assert_eq!(
         &full_conflicting_source
-            [inconsistent.errors[0].span.start..inconsistent.errors[0].span.end],
+            [inconsistent.errors()[0].span.start..inconsistent.errors()[0].span.end],
         "dimension Q::Time ~ G::Time by 1 Q::s = 1001 G::ms;",
         "U40 conflict is reported at the third declaration"
     );

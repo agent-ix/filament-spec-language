@@ -117,6 +117,9 @@ pub enum ModelKeyError {
     /// The value has no model identity encoding.
     #[error("no model key encoding: {0}")]
     Unsupported(&'static str),
+    /// A package evaluation failed outside a limit or cancellation stop.
+    #[error("{0}")]
+    Fault(#[from] fsl_foundation::diagnostic::FaultEnvelope),
     /// Original native origin-copy conditions, preserving their typed data.
     #[error(transparent)]
     Origins(#[from] fsl_semantics::model::object_environment::ReferenceOriginProjectionError),

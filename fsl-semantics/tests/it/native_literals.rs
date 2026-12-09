@@ -81,10 +81,6 @@ fn refused(declarations: &str) -> SemanticCheckRefusal {
     refusals.remove(0)
 }
 
-fn mismatch() -> CheckCause {
-    CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-}
-
 /// The literal nodes of `all` with `kind`, as `(node, printed value)`.
 fn literals<'a>(all: &[&'a SemanticNode], kind: &str) -> Vec<(&'a SemanticNode, String)> {
     all.iter()
@@ -1134,7 +1130,7 @@ fn refused_in_any_stage(declarations: &str) -> CatalogCode {
         SelectedModels::default(),
         Vec::new(),
     ) {
-        Err(refusal) => refusal.errors[0].cause.catalog_code(),
+        Err(refusal) => refusal.errors()[0].cause.catalog_code(),
         Ok(declarations) => {
             let refusals = declarations
                 .check(

@@ -52,9 +52,7 @@ pub(crate) use clause_root::resolve_clause_root_base;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 #[cfg(test)]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
-pub(crate) use hybrid::{
-    decimal_range_type, decimal_range_type_using, float_rounding_type, float_rounding_type_using,
-};
+pub(crate) use hybrid::{decimal_range_type_using, float_rounding_type_using};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 pub(crate) use hyper_root::{
     emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
@@ -589,17 +587,6 @@ pub(crate) fn reset_wire_graph_build_count() {
 #[cfg(test)]
 pub(crate) fn wire_graph_build_count() -> usize {
     WIRE_GRAPH_BUILD_COUNT.with(std::cell::Cell::get)
-}
-
-/// Exact unit identity carried by one admitted compound-unit type node.
-pub(crate) fn compound_unit(
-    package: &CheckedPackageV2,
-    id: &filament_contract_model::CheckedNodeId,
-) -> Option<filament_exact::UnitId> {
-    let graph = wire_graph(package).ok()?;
-    compound_unit_using(package, id, &graph, None)
-        .ok()
-        .flatten()
 }
 
 /// Borrow this preparation's existing structural graph and original scalar

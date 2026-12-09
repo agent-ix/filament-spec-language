@@ -137,6 +137,7 @@ pub(super) fn locate_existing(
 }
 
 #[implements("FR-226-AC-13")]
+#[cfg(test)]
 pub(super) fn locate_with(
     projection: &mut super::ReaderProtocolProjection,
     root: usize,

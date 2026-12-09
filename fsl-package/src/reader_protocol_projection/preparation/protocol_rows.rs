@@ -188,6 +188,10 @@ impl Admission<'_> {
         Ok(location)
     }
     #[implements("FR-226-AC-13")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a distinct original row field needed to preserve the refusal locus"
+    )]
     fn missing(
         &self,
         index: &WireIndex<'_>,

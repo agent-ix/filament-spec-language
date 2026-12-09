@@ -416,8 +416,8 @@ fn limit_of_leaf(
                 locus,
             ))
         }
-        CompileRefusal::Assembly { refusal, .. } => {
-            refusal.errors.iter().find_map(|error| match &error.cause {
+        CompileRefusal::Assembly { refusal } => {
+            refusal.iter().find_map(|pair| match &pair.first().cause {
                 AssemblyCause::TypeLimit(limit)
                 | AssemblyCause::DecimalScaleLimit(limit)
                 | AssemblyCause::IdentityLimit(limit) => Some(limit.clone()),
@@ -1621,7 +1621,8 @@ fn select_extensions(
     if !profile_refusals.is_empty() {
         let span = profile_refusals[0].identity_span;
         return Err(Box::new(CompileRefusal::Profile {
-            refusals: profile_refusals,
+            refusals: fsl_foundation::NonEmptyVec::try_from_vec(profile_refusals)
+                .expect("profile refusal is returned only when the list is non-empty"),
             region: region(header.source().reference(), span),
         }));
     }
@@ -4135,7 +4136,8 @@ impl<'a> Resolution<'a> {
                 region: refusals
                     .first()
                     .and_then(|refusal| region(&raw, refusal.identity_span)),
-                refusals,
+                refusals: fsl_foundation::NonEmptyVec::try_from_vec(refusals)
+                    .expect("profile resolution refusal is non-empty"),
             })
         })?;
         let cancel = self.cancel;
@@ -4170,22 +4172,18 @@ impl<'a> Resolution<'a> {
         })
         .map_err(|refusal| {
             // A type-environment stage limit names no declaration (FR-082, FR-096).
-            let regions: Vec<_> = refusal
-                .errors
-                .iter()
-                .map(|error| {
-                    if matches!(
-                        error.cause,
-                        AssemblyCause::TypeLimit(_) | AssemblyCause::DecimalScaleLimit(_)
-                    ) {
-                        None
-                    } else {
-                        let source = assembly_error_source(error, &source_units).unwrap_or(&raw);
-                        region(source, error.span)
-                    }
-                })
-                .collect();
-            Box::new(CompileRefusal::Assembly { regions, refusal })
+            let located = super::LocatedAssemblyRefusal::new(refusal, |error| {
+                if matches!(
+                    error.cause,
+                    AssemblyCause::TypeLimit(_) | AssemblyCause::DecimalScaleLimit(_)
+                ) {
+                    None
+                } else {
+                    let source = assembly_error_source(error, &source_units).unwrap_or(&raw);
+                    region(source, error.span)
+                }
+            });
+            Box::new(CompileRefusal::Assembly { refusal: located })
         })?;
         let mut selected = if frame.raw == self.continuation_source {
             self.integer_division
@@ -4201,7 +4199,7 @@ impl<'a> Resolution<'a> {
             .map_err(|refusal| {
                 Box::new(CompileRefusal::Profile {
                     region: region(source.source().reference(), refusal.identity_span),
-                    refusals: vec![*refusal],
+                    refusals: fsl_foundation::NonEmptyVec::new(*refusal, []),
                 })
             })?;
         }

@@ -11,6 +11,8 @@ pub mod walk;
 pub mod canonical_types;
 /// Checked-input source guard for stage crate boundaries.
 pub mod checked_input;
+/// Per-crate ratchet for ignored `map_err` sources.
+pub mod discarded_error_ratchet;
 /// Architecture-check diagnostic types.
 pub mod error;
 /// Evaluator checker-dependency source guard.

@@ -174,9 +174,8 @@ fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
         )),
         error @ (ModelKeyError::Origins(_)
         | ModelKeyError::Transition(_)
-        | ModelKeyError::TransitionIdentity(_)) => {
-            Halt::Refusal(ZoneCertificateRefusal::SourceKey(error))
-        }
+        | ModelKeyError::TransitionIdentity(_)
+        | ModelKeyError::Fault(_)) => Halt::Refusal(ZoneCertificateRefusal::SourceKey(error)),
     }
 }
 

@@ -143,9 +143,10 @@ pub(crate) fn build_retaining_monitor_routed(
     }
 }
 
+test_support_public!(pub(crate),
 /// One qualified build's original product failure or identity-owner stop.
 #[derive(Debug, thiserror::Error)]
-pub enum BudgetedProductError {
+enum BudgetedProductError {
     /// Existing product admission/evaluation semantics.
     #[error(transparent)]
     Product(#[from] ProductRefusal),
@@ -156,6 +157,7 @@ pub enum BudgetedProductError {
     #[error("the checked predicate is undefined: {0:?}")]
     Undefined(UndefinedCause),
 }
+);
 
 struct KeyPolicy<'a> {
     identity: IdentityLimits,
