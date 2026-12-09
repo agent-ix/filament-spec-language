@@ -289,7 +289,7 @@ fn accepted_execution_points_are_keyed_to_authored_state_clauses_and_emitted() {
         points.insert(clause.to_owned(), point);
         let checked = compile_with_execution_points(&document, declaration, &points, limits)
             .unwrap_or_else(|refusal| panic!("the accepted point checks: {refusal:?}"));
-        let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+        let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
             .expect("the point-bearing package emits")
             .into_value();
         let bytes = emitted.package().bytes();
@@ -1651,7 +1651,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     )
     .expect("checks")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("packages")
         .into_value();
     let context = fsl_replay::PluginReplayContext::new(

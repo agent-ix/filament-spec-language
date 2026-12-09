@@ -42,7 +42,7 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture(profile: &str, over: &str, activation: &str, body: &str) -> Fixture {
-    fixture_within(profile, over, activation, body, fsl_cst::Limits::default())
+    fixture_within(profile, over, activation, body, fsl_cst::SyntaxLimits::default())
 }
 
 /// [`fixture`] with the S1 `limits` the unit is read under.
@@ -51,7 +51,7 @@ pub(crate) fn fixture_within(
     over: &str,
     activation: &str,
     body: &str,
-    limits: fsl_cst::Limits,
+    limits: fsl_cst::SyntaxLimits,
 ) -> Fixture {
     try_fixture_within(profile, over, activation, body, limits)
         .unwrap_or_else(|reached| panic!("{body}: stopped at S3: {reached:?}"))
@@ -63,7 +63,7 @@ pub(crate) fn try_fixture_within(
     over: &str,
     activation: &str,
     body: &str,
-    limits: fsl_cst::Limits,
+    limits: fsl_cst::SyntaxLimits,
 ) -> Result<Fixture, fsl_foundation::diagnostic::LimitExceeded> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
@@ -131,7 +131,7 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

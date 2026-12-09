@@ -913,7 +913,7 @@ fn temporal_clock_selections(
         identity.clone(),
         path,
         bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the test source parses");
     let unit = fsl_forms::build_unit(&parsed).expect("the test source forms");
@@ -5782,7 +5782,7 @@ fn mixed_unit_clock_with_declarations(
 #[trace("TC-1267", "FR-337-AC-15")]
 #[test]
 fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
-    use crate::spine::{package_with_temporal_selections, PackageLimits};
+    use crate::spine::{package_with_temporal_selections, PackageEmissionLimits};
 
     let MixedUnitClock {
         checked,
@@ -5792,7 +5792,7 @@ fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
     } = mixed_unit_clock(true);
     let cancel = filament_exact::Cancel::new();
     let emitted =
-        package_with_temporal_selections(&checked, &selections, PackageLimits::default(), &cancel)
+        package_with_temporal_selections(&checked, &selections, PackageEmissionLimits::default(), &cancel)
             .unwrap_or_else(|failure| panic!("the unit emits: {failure:?}"))
             .into_value();
     let wire: serde_json::Value =

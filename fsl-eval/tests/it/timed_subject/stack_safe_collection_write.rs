@@ -51,12 +51,12 @@ pub(super) fn deep_world(
          profile t = \"filament.temporal.complete/v1\";\n\
          model M = \"{PACKAGE}\";\n{unit_body}",
     );
-    let limits = fsl_cst::Limits {
+    let limits = fsl_cst::SyntaxLimits {
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),
         nodes: 64 * levels + unit.len(),
         work_units: usize::MAX >> 8,
-        ..fsl_cst::Limits::default()
+        ..fsl_cst::SyntaxLimits::default()
     };
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
@@ -122,13 +122,13 @@ pub(super) fn deep_world(
 }
 
 /// Parse limits for a kept operation clause's text, raised to fit it.
-pub(super) fn limits_for(levels: usize, text: &str) -> fsl_cst::Limits {
-    fsl_cst::Limits {
+pub(super) fn limits_for(levels: usize, text: &str) -> fsl_cst::SyntaxLimits {
+    fsl_cst::SyntaxLimits {
         source_bytes: text.len() + 1,
         tokens: 16 * levels + text.len(),
         nodes: 64 * levels + text.len(),
         work_units: usize::MAX >> 8,
-        ..fsl_cst::Limits::default()
+        ..fsl_cst::SyntaxLimits::default()
     }
 }
 

@@ -35,7 +35,7 @@ pub(super) fn looks_like_model_unit(context: &ParserContext, bytes: &[u8]) -> bo
         SourceIdentity::new("filament", "model-unit-probe"),
         "model-unit.fsl",
         bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     ) else {
         return false;
     };
@@ -67,7 +67,7 @@ pub(super) fn compile_model_unit_bytes(
             SourceIdentity::new("filament", "model-unit-probe"),
             "model-unit.fsl",
             bytes,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     let tokens = probe
@@ -85,11 +85,11 @@ pub(super) fn compile_model_unit_bytes(
         SourceIdentity::new("filament", identity),
         "model-unit.fsl",
         bytes,
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .map_err(|error| refusal(format!("{error}")))?;
     let parsed = context
-        .parse_source(source, fsl_cst::Limits::default())
+        .parse_source(source, fsl_cst::SyntaxLimits::default())
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default()).map_err(
         |diagnostics| {
@@ -113,7 +113,7 @@ pub fn package_input_from_sources<'a>(
     let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
         let parsed = parser_context
-            .parse_source(source.clone(), fsl_cst::Limits::default())
+            .parse_source(source.clone(), fsl_cst::SyntaxLimits::default())
             .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
         let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
             .map_err(|diagnostics| {

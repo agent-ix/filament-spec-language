@@ -75,7 +75,7 @@ impl fsl_qualification::qualify::NativeAnalysis for Host {
     fn analyze(
         &self,
         path: &Path,
-        limits: fsl_command::command::RunLimits,
+        limits: fsl_command::command::CommandRunLimits,
         caller: &fsl_command::command::CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -93,7 +93,7 @@ impl fsl_qualification::qualify::NativeAnalysis for Host {
     fn run_specialized(
         &self,
         _path: &Path,
-        _limits: fsl_command::command::RunLimits,
+        _limits: fsl_command::command::CommandRunLimits,
         _overrides: &fsl_command::command::RequestOverrides<'_>,
         _cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {

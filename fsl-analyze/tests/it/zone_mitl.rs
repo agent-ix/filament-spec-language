@@ -660,7 +660,7 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 SourceIdentity::new("test", "zone-interval-refusal"),
                 "zone-interval.native",
                 text.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("source read");
             assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

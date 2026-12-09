@@ -104,7 +104,7 @@ pub(crate) use clause_item::{
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
 pub use clause_item::{
-    ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
+    ClauseItemRefusal, ClauseExplorationLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
 };
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};

@@ -2,7 +2,7 @@
 //! S1 parser inputs: complete-V1 source text for `fsl_cst::parse`, and the
 //! classification of what one parse returned.
 
-use fsl_cst::{Limits, ParsedSource, ParserContext};
+use fsl_cst::{SyntaxLimits, ParsedSource, ParserContext};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::implements;
 
@@ -42,7 +42,7 @@ impl ParseSession {
     /// Parse `text` under the default limits using this session's context.
     #[implements("NFR-141-AC-10")]
     pub fn parse(&self, text: &str) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>> {
-        self.parse_with(text, Limits::default())
+        self.parse_with(text, SyntaxLimits::default())
     }
 
     /// The context reused by this process-owned benchmark session.
@@ -56,7 +56,7 @@ impl ParseSession {
     pub fn parse_with(
         &self,
         text: &str,
-        limits: Limits,
+        limits: SyntaxLimits,
     ) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>> {
         self.context.parse(
             SourceIdentity {
@@ -106,7 +106,7 @@ pub fn parse(
 pub fn parse_with(
     session: &ParseSession,
     text: &str,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>> {
     session.parse_with(text, limits)
 }

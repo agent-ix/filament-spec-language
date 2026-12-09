@@ -49,7 +49,7 @@ use super::super::package_hyper::PackageHyperSubject;
 use super::super::refinement_item::PackageRefinementSubject;
 use super::super::request::ProtocolBinding;
 use super::super::{
-    AnalyzeItem, AnalyzeLimits, ClaimItem, ClauseItemRefusal, ClauseLimits, Engines, ItemForm,
+    AnalyzeItem, AnalyzeLimits, ClaimItem, ClauseItemRefusal, ClauseExplorationLimits, Engines, ItemForm,
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
@@ -2702,7 +2702,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 source_observation: self.source_observation.cloned(),
             },
             claim,
-            ClauseLimits {
+            ClauseExplorationLimits {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,

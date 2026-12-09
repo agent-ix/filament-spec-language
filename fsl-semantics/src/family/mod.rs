@@ -65,9 +65,9 @@ pub use contract::{CheckContext, FamilyContract};
 // `CheckContext` through `check::check_context`; no shipped caller outside
 // layer 3 names them.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use contract::{DiagnosticSink, ScopeStack, StageLimits};
+pub(crate) use contract::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
 #[cfg(not(any(test, feature = "test-support")))]
-pub(crate) use contract::{DiagnosticSink, ScopeStack, StageLimits};
+pub(crate) use contract::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
 
 /// Test-only mutable state used by downstream family contract tests.
 #[cfg(any(test, feature = "test-support"))]

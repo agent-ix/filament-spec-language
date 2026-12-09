@@ -260,7 +260,7 @@ fn assemble(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine-model"),
         "program.native",
         spine_model::unit().as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .map_err(|refusal| stage("S1")(format!("{refusal:?}")))?;
     let raw = parsed.source().reference().clone();

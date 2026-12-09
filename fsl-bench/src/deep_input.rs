@@ -21,7 +21,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_cst::ParserContext;
 use fsl_replay::spine::{
-    DependencyInput, EmittedUnit, FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
+    DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
 use fsl_replay::SourceIdentity;
 
@@ -258,7 +258,7 @@ impl DeepInput {
             ),
         )?
         .into_value();
-        Ok(package(&checked, PackageLimits::default(), &cancel)?.into_value())
+        Ok(package(&checked, PackageEmissionLimits::default(), &cancel)?.into_value())
     }
 }
 

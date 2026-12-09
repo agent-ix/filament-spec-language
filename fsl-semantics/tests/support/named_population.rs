@@ -263,7 +263,7 @@ pub(crate) fn check_with_checker(
         fsl_foundation::SourceIdentity::new("test", "tc-1076"),
         "tc-1076.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());

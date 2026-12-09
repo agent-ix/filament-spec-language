@@ -519,7 +519,7 @@ fn checked_large_text(text: &str, limits: CheckingLimits) -> (fsl_semantics::Che
     let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
-    let mut parse_limits = fsl_cst::Limits::default();
+    let mut parse_limits = fsl_cst::SyntaxLimits::default();
     parse_limits.source_bytes = parse_limits.source_bytes.max(text.len());
     parse_limits.tokens = parse_limits.tokens.max(text.len());
     parse_limits.nodes = parse_limits.nodes.max(text.len().saturating_mul(16));

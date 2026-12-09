@@ -10,7 +10,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
-    analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, ClaimRefusal, ClauseLimits,
+    analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, ClaimRefusal, ClauseExplorationLimits,
     Counterexample, DeadlineSupply, Engines, ItemForm, ItemOptions, NegotiatedItem,
     ProbabilisticItem, ProbabilisticLimits, SourceProvision, TemporalItem,
 };
@@ -248,7 +248,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
         limits,
         &request.provision,
         &OccurrenceKey::new(node.identity(), node.claim().clone()),
-        ClauseLimits::default(),
+        ClauseExplorationLimits::default(),
     )
     .expect("the clause is present");
     assert!(matches!(

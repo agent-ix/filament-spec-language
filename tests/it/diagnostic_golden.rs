@@ -3,7 +3,7 @@
 //! text projection.
 
 use filament_exact::Cancel;
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     check, parse, refusal_or_fault, select, DependencyInput, ParseRequest, SpineLimits,

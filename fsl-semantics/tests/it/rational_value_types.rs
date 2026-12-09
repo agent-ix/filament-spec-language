@@ -441,7 +441,7 @@ fn source_refusals(declarations: &str) -> Result<(), Vec<(Code, Option<String>)>
         fsl_foundation::SourceIdentity::new("test", "rational-types"),
         "rational-types.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

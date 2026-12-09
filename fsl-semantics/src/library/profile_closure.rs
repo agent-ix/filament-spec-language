@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use filament_semantic_value::selection::DefinitionRef;
 
 use super::bundle::{
-    resolve_definition_closure, BundleRefusal, DefinitionCatalog, DefinitionRole, PackageLimits,
+    resolve_definition_closure, BundleRefusal, DefinitionCatalog, DefinitionRole, ResolvedPackageLimits,
 };
 
 /// The exact protocol definition required by ObservationBinding.
@@ -86,7 +86,7 @@ pub enum ProfileClosureRefusal {
 pub fn resolve_profile_closure(
     selected: &DefinitionRef,
     catalog: &DefinitionCatalog,
-    limits: PackageLimits,
+    limits: ResolvedPackageLimits,
 ) -> Result<ProfileClosure, ProfileClosureRefusal> {
     let definition = catalog
         .resolve(selected)
@@ -124,7 +124,7 @@ pub fn resolve_profile_closure(
 pub fn resolve_registered_profile(
     identity: &str,
     catalog: &DefinitionCatalog,
-    limits: PackageLimits,
+    limits: ResolvedPackageLimits,
 ) -> Result<ProfileClosure, ProfileClosureRefusal> {
     let definition = catalog
         .definition(identity)

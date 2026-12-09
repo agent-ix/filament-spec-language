@@ -49,7 +49,7 @@ fn refusals(declarations: &str) -> Vec<(String, Option<String>)> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
@@ -380,7 +380,7 @@ fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -461,7 +461,7 @@ fn missing_names(declarations: &str) -> Vec<String> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -557,7 +557,7 @@ fn step_causes(declarations: &str) -> Vec<String> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");

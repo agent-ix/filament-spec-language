@@ -3875,7 +3875,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{complete_compound_spellings, complete_reserved_words, complete_v1};
-    use crate::{parse, ExtensionForms, ExtensionProduction, Limits, ParserContext};
+    use crate::{parse, ExtensionForms, ExtensionProduction, SyntaxLimits, ParserContext};
     use fsl_foundation::SourceIdentity;
 
     #[trace("NFR-141-AC-10")]
@@ -3894,7 +3894,7 @@ mod tests {
                 },
                 "one.native",
                 b"",
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .unwrap();
         let second = context
@@ -3905,7 +3905,7 @@ mod tests {
                 },
                 "two.native",
                 b"",
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .unwrap();
         assert_eq!(
@@ -3934,9 +3934,9 @@ mod tests {
                 },
                 "compound.native",
                 compound.as_bytes(),
-                Limits {
+                SyntaxLimits {
                     tokens: 1,
-                    ..Limits::default()
+                    ..SyntaxLimits::default()
                 },
             )
             .unwrap();
@@ -3951,9 +3951,9 @@ mod tests {
                 },
                 "compound.native",
                 compound.as_bytes(),
-                Limits {
+                SyntaxLimits {
                     tokens: 0,
-                    ..Limits::default()
+                    ..SyntaxLimits::default()
                 },
             )
             .unwrap_err();
@@ -3982,7 +3982,7 @@ mod tests {
                 },
                 "reserved.native",
                 text.as_bytes(),
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .unwrap();
             assert!(

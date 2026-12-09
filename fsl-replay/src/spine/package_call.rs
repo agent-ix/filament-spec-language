@@ -542,7 +542,7 @@ mod tests {
         .expect("ConfigVersion source checks")
         .into_value();
         let emitted =
-            crate::spine::package(&checked, crate::spine::PackageLimits::default(), &cancel)
+            crate::spine::package(&checked, crate::spine::PackageEmissionLimits::default(), &cancel)
                 .expect("ConfigVersion package emits")
                 .into_value();
         let bytes = emitted.package().bytes();

@@ -3,7 +3,7 @@
 
 use super::source_journeys::{rover_root, run};
 use filament_exact::Cancel;
-use fsl_command::command::{self, MonitorProviders, RunLimits};
+use fsl_command::command::{self, MonitorProviders, CommandRunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -299,7 +299,7 @@ fn public_monitor_streams_settle_the_three_clock_families() {
                 providers: Vec::new(),
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &command::CommandLimits::monitor(command::MonitorPreparationLimits {
                 work: 16_777_216,
                 storage: 268_435_456,
@@ -347,7 +347,7 @@ fn public_monitor_refuses_a_missing_clause_before_consuming_the_stream() {
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &command::CommandLimits::monitor(command::MonitorPreparationLimits {
             work: 16_777_216,
             storage: 268_435_456,

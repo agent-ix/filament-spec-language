@@ -44,7 +44,7 @@ fn step_relation_package_preserves_whole_result_exit_and_tuple_charges() {
 
         let input = fsl_command::command::prepare_analyze(
             &path,
-            fsl_command::command::RunLimits::default(),
+            fsl_command::command::CommandRunLimits::default(),
         )
         .expect("the source request admits")
         .into_input();

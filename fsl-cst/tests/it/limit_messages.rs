@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-255 limit messages identify the source by its logical identity.
 
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;

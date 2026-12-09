@@ -2378,7 +2378,7 @@ mod tests {
             b"language \"ix:native\" edition \"1-draft\";
               profile v = \"filament.value.complete/v1\";
               function noop using v(): Boolean pure { true }",
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("fixture parses");
         let unit = fsl_forms::build_unit(&parsed).expect("fixture builds");

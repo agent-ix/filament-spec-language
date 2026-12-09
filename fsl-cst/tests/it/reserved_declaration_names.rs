@@ -3,7 +3,7 @@
 //! ordinary identifiers in every native declaration and binder name
 //! position (FSpec FR-339-AC-5, QSL-1649); lowercase `tuple`, a complete-V1
 //! reserved word, still is not.
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -80,7 +80,7 @@ fn parse(text: &str) -> ParsedSource {
         SourceIdentity::new("test", "test:ordinary-identifier-spellings"),
         "ordinary.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid UTF-8 within the source ceiling")
 }

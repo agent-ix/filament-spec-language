@@ -9,7 +9,9 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep,
 };
-use fsl_foundation::{Budget, BudgetStop, Setting, SettingLimits};
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::{Setting, SettingLimits};
+use ix_trace_rs::implements;
 
 /// The effective work budget for one task-product search.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,10 +22,12 @@ pub struct TaskProductSearchLimits {
 }
 
 impl SettingLimits for TaskProductSearchLimits {
+    #[implements("FR-255-AC-3")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![(Setting::TaskProductMaxWork, self.max_work)]
     }
 
+    #[implements("FR-255-AC-3")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         if setting != Setting::TaskProductMaxWork {
             return false;

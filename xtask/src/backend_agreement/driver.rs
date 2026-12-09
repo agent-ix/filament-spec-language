@@ -913,7 +913,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             &provision,
             &claim.item.claim,
-            fsl_analyze::analyze::ClauseLimits {
+            fsl_analyze::analyze::ClauseExplorationLimits {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,

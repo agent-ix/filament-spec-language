@@ -129,7 +129,7 @@ fn check_flow_attempt_unit(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2090-fr114"),
         "program.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the process attempt unit");
     assert_eq!(parsed.diagnostics(), []);

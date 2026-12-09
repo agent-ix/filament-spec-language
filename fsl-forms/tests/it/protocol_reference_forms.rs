@@ -19,7 +19,7 @@ fn functions(declarations: &str) -> (String, Vec<FunctionDeclaration>) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -121,7 +121,7 @@ fn a_protocol_declaration_and_a_reference_build_side_by_side() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -151,7 +151,7 @@ fn a_target_that_is_no_qualified_name_is_not_admissible() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(!parsed.is_admissible(), "{body}: admitted");
@@ -179,7 +179,7 @@ fn a_protocol_reference_formats_and_reparses_to_the_same_bytes() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit")
     };

@@ -88,7 +88,7 @@ fn owned_model<'a>(
 
 /// The budgets of one authored-clause run.
 #[derive(Clone, Copy, Debug)]
-pub struct ClauseLimits {
+pub struct ClauseExplorationLimits {
     /// FR-101's `max_states` and `max_transitions`.
     pub limits: ExplorationLimits,
     /// The search horizon `k`; `None` sets none.
@@ -97,7 +97,7 @@ pub struct ClauseLimits {
     pub max_candidates: u64,
 }
 
-impl Default for ClauseLimits {
+impl Default for ClauseExplorationLimits {
     fn default() -> Self {
         Self {
             limits: ExplorationLimits::default(),
@@ -168,7 +168,7 @@ pub struct ClauseSubject<'a> {
     limits: AnalyzeLimits,
     provision: &'a super::SourceProvision,
     node: &'a TemporalClauseNode,
-    run: ClauseLimits,
+    run: ClauseExplorationLimits,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     temporal: Option<super::TemporalItem>,
     /// The run's clock selections of the declarations over a model subject,
@@ -193,7 +193,7 @@ impl<'a> ClauseSubject<'a> {
         limits: AnalyzeLimits,
         provision: &'a super::SourceProvision,
         key: &OccurrenceKey,
-        run: ClauseLimits,
+        run: ClauseExplorationLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::from_provision(analysis, binding, limits, provision, key, run, Vec::new())
     }
@@ -206,7 +206,7 @@ impl<'a> ClauseSubject<'a> {
         limits: AnalyzeLimits,
         provision: &'a super::SourceProvision,
         key: &OccurrenceKey,
-        run: ClauseLimits,
+        run: ClauseExplorationLimits,
         proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     ) -> Result<Self, ClauseItemRefusal> {
         let (package, input) = (analysis.package, &analysis.model);
@@ -1189,7 +1189,7 @@ pub struct PackageClauseSubject<'a> {
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    run: ClauseLimits,
+    run: ClauseExplorationLimits,
     proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     temporal: Option<super::TemporalItem>,
     package_bytes: &'a [u8],
@@ -1218,7 +1218,7 @@ impl<'a> PackageClauseSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
-        run: ClauseLimits,
+        run: ClauseExplorationLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::new_with_invocation(
             super::PackageItemInputs {
@@ -1241,7 +1241,7 @@ impl<'a> PackageClauseSubject<'a> {
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
-        run: ClauseLimits,
+        run: ClauseExplorationLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         let super::PackageItemInputs {
             input: package,

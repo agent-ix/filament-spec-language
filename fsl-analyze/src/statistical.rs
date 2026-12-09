@@ -40,6 +40,8 @@ use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::setting::Setting;
 use fsl_replay::statistical::{
     ClaimForm, Decision, IdleTailUndecided, MeasureHorizon, MeasureValue, SampledUndefined,
     SampledWitness, StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod,
@@ -821,6 +823,29 @@ fn undefined(
 }
 
 impl Plan<'_> {
+    fn budget(&self) -> Budget {
+        Budget::from_settings(
+            &self.request.limits,
+            *self.clause_meter.limits(),
+            self.cancel,
+        )
+    }
+
+    fn budget_stop(
+        &self,
+        stop: BudgetStop,
+        limit: StatisticalLimit,
+    ) -> Result<TestEnd, StatisticalRefusal> {
+        match stop {
+            BudgetStop::Cancelled(cause) => Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause))),
+            BudgetStop::Limit(_) => Ok(self.limit_stop(limit)),
+            BudgetStop::Accounting(_) => Err(StatisticalRefusal::Internal(InternalFault::new(
+                "statistical",
+                "engine-budget-accounting-is-valid",
+            ))),
+        }
+    }
+
     fn limit_stop(&self, limit: StatisticalLimit) -> TestEnd {
         TestEnd::Stopped(StatisticalStop::Limit {
             limit,
@@ -842,6 +867,7 @@ impl Plan<'_> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
+        let budget = self.budget();
         let mut sequential = match self.request.method {
             StatisticalMethod::Sprt => Some(
                 Sprt::new(claim.bound(), iota, &self.alpha, &self.beta)
@@ -929,11 +955,16 @@ impl Plan<'_> {
                     undefined: None,
                 }));
             }
-            if tally.counted == limits.max_samples {
-                return Ok(self.limit_stop(StatisticalLimit::MaxSamples));
+            if let Err(stop) = budget.admit_size(
+                Setting::StatisticalMaxSamples,
+                tally.counted.saturating_add(1),
+            ) {
+                return self.budget_stop(stop, StatisticalLimit::MaxSamples);
             }
-            if tally.draws == limits.max_draws {
-                return Ok(self.limit_stop(StatisticalLimit::MaxDraws));
+            if let Err(stop) =
+                budget.admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
+            {
+                return self.budget_stop(stop, StatisticalLimit::MaxDraws);
             }
             if let Some(cause) = cancelled(self.cancel) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
@@ -981,7 +1012,17 @@ impl Plan<'_> {
                             return false;
                         }
                         expected_index += 1;
+                        if let Err(stop) = budget
+                            .admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
+                        {
+                            match self.budget_stop(stop, StatisticalLimit::MaxDraws) {
+                                Ok(stopped) => end = Some(stopped),
+                                Err(error) => failure = Some(error),
+                            }
+                            return false;
+                        }
                         tally.draws += 1;
+                        let counted_before = tally.counted;
                         match merge_sample(
                             index,
                             sample_trace,
@@ -1000,6 +1041,17 @@ impl Plan<'_> {
                                 return false;
                             }
                             Ok(None) => {}
+                        }
+                        if tally.counted > counted_before {
+                            if let Err(stop) =
+                                budget.admit_size(Setting::StatisticalMaxSamples, tally.counted)
+                            {
+                                match self.budget_stop(stop, StatisticalLimit::MaxSamples) {
+                                    Ok(stopped) => end = Some(stopped),
+                                    Err(error) => failure = Some(error),
+                                }
+                                return false;
+                            }
                         }
                         fixed != Some(tally.counted)
                             && tally.counted < limits.max_samples
@@ -1050,19 +1102,28 @@ impl Plan<'_> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
+        let budget = self.budget();
         let trace = u64::from(index);
         let mut walk = sampler.walk(subject, self.request.seed, trace);
         let mut run = Run::new();
         loop {
             tally.counted = run.counted(claim.timed).count();
-            if run.counted(claim.timed).count() == limits.max_samples {
-                return Ok(self.limit_stop(StatisticalLimit::MaxSamples));
+            if let Err(stop) = budget.admit_size(
+                Setting::StatisticalMaxSamples,
+                run.counted(claim.timed).count().saturating_add(1),
+            ) {
+                return self.budget_stop(stop, StatisticalLimit::MaxSamples);
             }
-            if tally.draws == limits.max_draws {
-                return Ok(self.limit_stop(StatisticalLimit::MaxDraws));
+            if let Err(stop) =
+                budget.admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
+            {
+                return self.budget_stop(stop, StatisticalLimit::MaxDraws);
             }
-            if run.cycle_steps == limits.max_cycle_steps {
-                return Ok(self.limit_stop(StatisticalLimit::MaxCycleSteps));
+            if let Err(stop) = budget.admit_size(
+                Setting::StatisticalMaxCycleSteps,
+                run.cycle_steps.saturating_add(1),
+            ) {
+                return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
             }
             if let Some(cause) = cancelled(self.cancel) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
@@ -1099,6 +1160,7 @@ impl Plan<'_> {
                         regeneration,
                         tally,
                         witnesses,
+                        &budget,
                     );
                 }
                 Ok(WalkStep::Position {
@@ -1113,6 +1175,9 @@ impl Plan<'_> {
             }
             run.close(claim.timed);
             tally.counted = run.counted(claim.timed).count();
+            if let Err(stop) = budget.admit_size(Setting::StatisticalMaxSamples, tally.counted) {
+                return self.budget_stop(stop, StatisticalLimit::MaxSamples);
+            }
             if run.counted(claim.timed).count() < regeneration.min_cycles {
                 continue;
             }
@@ -1148,6 +1213,7 @@ impl Plan<'_> {
         regeneration: &Regeneration,
         tally: &mut Tally,
         witnesses: &mut Witnesses,
+        budget: &Budget,
     ) -> Result<TestEnd, StatisticalRefusal> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
@@ -1174,6 +1240,11 @@ impl Plan<'_> {
         let mut sum = int(0);
         let mut behaviours: u64 = 0;
         while behaviours < required {
+            if let Err(stop) =
+                budget.admit_size(Setting::StatisticalMaxSamples, behaviours.saturating_add(1))
+            {
+                return self.budget_stop(stop, StatisticalLimit::MaxSamples);
+            }
             let trace = behaviours
                 .checked_add(1)
                 .and_then(|next| next.checked_mul(stride))
@@ -1185,11 +1256,16 @@ impl Plan<'_> {
             let mut walk = sampler.walk(subject, self.request.seed, trace);
             let mut run = Run::new();
             let value = loop {
-                if tally.draws == limits.max_draws {
-                    return Ok(self.limit_stop(StatisticalLimit::MaxDraws));
+                if let Err(stop) =
+                    budget.admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
+                {
+                    return self.budget_stop(stop, StatisticalLimit::MaxDraws);
                 }
-                if run.cycle_steps == limits.max_cycle_steps {
-                    return Ok(self.limit_stop(StatisticalLimit::MaxCycleSteps));
+                if let Err(stop) = budget.admit_size(
+                    Setting::StatisticalMaxCycleSteps,
+                    run.cycle_steps.saturating_add(1),
+                ) {
+                    return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
                 }
                 if let Some(cause) = cancelled(self.cancel) {
                     return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));

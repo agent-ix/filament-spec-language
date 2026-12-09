@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use syn::{visit::Visit, Attribute};
+use syn::{parse::Parser, visit::Visit, Attribute, Meta};
 
 use crate::{error::Result, workspace};
 
@@ -62,11 +62,35 @@ impl Names<'_> {
 fn test_only(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
-            && attr
-                .meta
-                .require_list()
-                .is_ok_and(|list| list.tokens.to_string().replace(' ', "") == "test")
+            && attr.meta.require_list().is_ok_and(|cfg| {
+                syn::parse2::<Meta>(cfg.tokens.clone()).is_ok_and(|meta| test_only_cfg(&meta))
+            })
     })
+}
+
+fn test_only_cfg(meta: &Meta) -> bool {
+    match meta {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::NameValue(value) => {
+            value.path.is_ident("feature")
+                && matches!(&value.value, syn::Expr::Lit(literal)
+                    if matches!(&literal.lit, syn::Lit::Str(feature) if feature.value() == "test-support"))
+        }
+        Meta::List(list) if list.path.is_ident("all") => {
+            cfg_items(&list.tokens).is_some_and(|items| items.iter().any(test_only_cfg))
+        }
+        Meta::List(list) if list.path.is_ident("any") => {
+            cfg_items(&list.tokens).is_some_and(|items| items.iter().all(test_only_cfg))
+        }
+        _ => false,
+    }
+}
+
+fn cfg_items(tokens: &proc_macro2::TokenStream) -> Option<Vec<Meta>> {
+    let items = syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated
+        .parse2(tokens.clone())
+        .ok()?;
+    Some(items.into_iter().collect())
 }
 
 /// Scans all production Rust definitions and rejects repeated `*Limits` names.
@@ -137,7 +161,10 @@ mod tests {
     fn accepts_distinct_limits_type_names() {
         let root = fixture(&[
             ("fsl-foundation/src/lib.rs", "pub struct RunLimits;\n"),
-            ("fsl-cst/src/lib.rs", "pub struct ReadLimits;\n"),
+            (
+                "fsl-cst/src/lib.rs",
+                "pub struct ReadLimits;\n#[cfg(any(test, feature = \"test-support\"))] mod test_support { pub struct RunLimits; }\n",
+            ),
         ]);
         let result = run(Path::new(root.path())).unwrap();
         assert!(result.1);

@@ -9,7 +9,7 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, default_accounting, Call, CallArgument, CallOutcome, CallValue, CheckedUnit,
-    DependencyInput, EmittedUnit, FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
+    DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
     SuppliedLibrary,
 };
 use fsl_replay::{compile_package, CompileUnit, OutcomeDocument, ReplayLimits, StageLimits};
@@ -90,7 +90,7 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
 
 fn package(checked: &Checked) -> Packaged {
     let staged = checked.as_ref().expect("the source checks");
-    spine::package(staged.value(), PackageLimits::default(), &Cancel::new())
+    spine::package(staged.value(), PackageEmissionLimits::default(), &Cancel::new())
 }
 
 /// `execute` of `p` with `x = 3` on the interpreter, the default backend.

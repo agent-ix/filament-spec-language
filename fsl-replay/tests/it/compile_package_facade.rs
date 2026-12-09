@@ -65,7 +65,7 @@ fn spine_run(
     )
     .map_err(refusal)?
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .map_err(refusal)?
         .into_value();
     Ok(emitted.package().bytes().to_vec())

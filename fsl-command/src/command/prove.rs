@@ -11,7 +11,7 @@ use fsl_analyze::provider::ProviderOptions;
 use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
-use super::{CommandLimits, RunError, RunLimits};
+use super::{CommandLimits, RunError, CommandRunLimits};
 
 /// A settled `prove` request with its schema-validated FR-286 document.
 #[derive(Debug)]
@@ -40,7 +40,7 @@ pub fn prove(
 ) -> Result<ProveResult, Box<RunError>> {
     prove_with_limits(
         path,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::prove(),
         negotiate,
         cancel,
@@ -50,7 +50,7 @@ pub fn prove(
 /// [`prove`] with caller-selected request and dependent-file byte limits.
 pub fn prove_with_limits(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
@@ -77,7 +77,7 @@ pub fn prove_with_providers(
 ) -> Result<ProveResult, Box<RunError>> {
     prove_with_providers_and_limits(
         path,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::prove(),
         negotiate,
         providers,
@@ -91,7 +91,7 @@ pub fn prove_with_providers(
 #[implements("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-2")]
 pub fn prove_with_providers_and_limits(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,
@@ -120,7 +120,7 @@ pub fn prove_with_providers_and_limits(
 #[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,

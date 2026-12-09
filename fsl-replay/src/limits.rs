@@ -16,7 +16,7 @@ use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
 };
-use fsl_semantics::library::bundle::PackageLimits as LibraryLimits;
+use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
@@ -864,7 +864,7 @@ mod tests {
         mapped.set_bound(Setting::EmitOutputBytes, 44);
         let built = CallerLimits {
             spine: SpineLimits {
-                source: fsl_cst::Limits::default()
+                source: fsl_cst::SyntaxLimits::default()
                     .with_source_bytes(28)
                     .with_tokens(29)
                     .with_nodes(30)
@@ -894,7 +894,7 @@ mod tests {
                 progress: crate::spine::ProgressLimits {
                     covered_positions: 42,
                 },
-                package: crate::spine::PackageLimits::default().with_output_bytes(44),
+                package: crate::spine::PackageEmissionLimits::default().with_output_bytes(44),
                 ..SpineLimits::default()
             },
             library: LibraryLimits::default()
@@ -1098,7 +1098,7 @@ mod tests {
             );
             let by_builder = CallerLimits {
                 spine: SpineLimits {
-                    package: crate::spine::PackageLimits::default().with_output_bytes(bound),
+                    package: crate::spine::PackageEmissionLimits::default().with_output_bytes(bound),
                     ..SpineLimits::default()
                 },
                 ..CallerLimits::default()

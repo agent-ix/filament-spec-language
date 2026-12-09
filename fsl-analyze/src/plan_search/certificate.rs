@@ -1341,7 +1341,7 @@ mod tests {
             SourceIdentity::new("agent-ix", "qsl3561"),
             "qsl3561.native",
             unit,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the unit parses");
         assert!(
@@ -1360,7 +1360,7 @@ mod tests {
             fsl_forms::parse_clause_text(
                 &fsl_cst::ParserContext::new(),
                 text,
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
         })
         .expect("the operation clause parses");

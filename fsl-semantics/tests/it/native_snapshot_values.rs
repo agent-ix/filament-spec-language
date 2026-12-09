@@ -173,7 +173,7 @@ fn replay_with(document: Value, base: Vec<(String, Value)>, declarations: &str) 
         SourceIdentity::new("test", "native-values"),
         "native-values.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

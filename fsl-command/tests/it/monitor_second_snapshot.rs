@@ -83,7 +83,7 @@ fn batch_with_empty_second_population(
     let file = path.join("monitor.json");
     std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
     command::run(&fsl_command::command::RunRequest {
-        limits: command::RunLimits::default(),
+        limits: command::CommandRunLimits::default(),
         overrides: command::RequestOverrides::default(),
         ..fsl_command::command::RunRequest::new(&file, &crate::negotiation::Fr290)
     })
@@ -327,7 +327,7 @@ fn sample_batch(values: &[u8]) -> Vec<Value> {
     let file = path.join("monitor.json");
     std::fs::write(&file, serde_json::to_vec(&request).unwrap()).unwrap();
     let document = command::run(&fsl_command::command::RunRequest {
-        limits: command::RunLimits::default(),
+        limits: command::CommandRunLimits::default(),
         overrides: command::RequestOverrides::default(),
         ..fsl_command::command::RunRequest::new(&file, &crate::negotiation::Fr290)
     })

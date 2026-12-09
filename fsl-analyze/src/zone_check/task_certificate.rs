@@ -51,6 +51,11 @@ pub fn no_release_task_product_certificate(
         &[],
         limits,
         cancel,
+        fsl_foundation::budget::Budget::from_settings(
+            &limits,
+            product.source().system().meter_limits(),
+            cancel,
+        ),
     );
     let searched = match run.search() {
         Ok(searched) => searched,

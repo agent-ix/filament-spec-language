@@ -16,7 +16,7 @@ fn parse(declaration: &str) -> (String, ParsedSource) {
         SourceIdentity::new("a", "typed-size"),
         "typed-size.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     (text, parsed)

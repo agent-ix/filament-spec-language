@@ -2,7 +2,7 @@
 //! FR-091-AC-58 (TC-1232 step 2): the malformed `decimal(c, s)` spellings
 //! refuse at the constructor before S2, and the well-formed ones are admitted.
 
-use fsl_cst::{CompleteCause, CompleteCode, Limits};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -20,7 +20,7 @@ fn refusal(body: &str) -> Option<(CompleteCode, CompleteCause)> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     );
     match &parsed {
         Err(refused) => Some((refused.code, refused.cause)),
@@ -99,7 +99,7 @@ fn the_name_decimal_is_reserved_at_a_declaration() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let first = parsed.diagnostics().first().expect("a refusal");

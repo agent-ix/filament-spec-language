@@ -2871,7 +2871,7 @@ pub fn check_clauses(
             let mut scopes = crate::family::ScopeStack::default();
             let mut cx = CheckContext::new(
                 &declarations,
-                crate::family::StageLimits {
+                crate::family::FamilyContractStageLimits {
                     input_bytes: u64::MAX,
                     node_count: u64::MAX,
                 },

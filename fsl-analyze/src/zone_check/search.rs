@@ -47,7 +47,8 @@ use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, RequiresBound, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::{ReductionKind, Setting};
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
     AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
     InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryBrokenCause, SymmetryRefusal,
@@ -98,6 +99,32 @@ impl Default for ZoneCheckLimits {
             max_automaton_states: default(Setting::ZoneCheckMaxAutomatonStates),
             max_zone_bytes: default(Setting::ZoneCheckMaxZoneBytes),
         }
+    }
+}
+
+impl SettingLimits for ZoneCheckLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::ZoneCheckMaxSymbolicStates, self.max_symbolic_states),
+            (
+                Setting::ZoneCheckMaxSymbolicTransitions,
+                self.max_symbolic_transitions,
+            ),
+            (Setting::ZoneCheckMaxAutomatonStates, self.max_automaton_states),
+            (Setting::ZoneCheckMaxZoneBytes, self.max_zone_bytes),
+        ]
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::ZoneCheckMaxSymbolicStates => &mut self.max_symbolic_states,
+            Setting::ZoneCheckMaxSymbolicTransitions => &mut self.max_symbolic_transitions,
+            Setting::ZoneCheckMaxAutomatonStates => &mut self.max_automaton_states,
+            Setting::ZoneCheckMaxZoneBytes => &mut self.max_zone_bytes,
+            _ => return false,
+        };
+        *slot = bound;
+        true
     }
 }
 
@@ -442,7 +469,8 @@ pub fn explore_timed_state_graph(
     limits: ZoneCheckLimits,
     cancel: &Cancel,
 ) -> Result<TimedStateGraph, ZoneCheckRefusal> {
-    let mut run = Run::new(subject, Judged::StateGraph, None, &[], limits, cancel);
+    let budget = Budget::from_settings(&limits, subject.system().meter_limits(), cancel);
+    let mut run = Run::new(subject, Judged::StateGraph, None, &[], limits, cancel, budget);
     let (initials, stats) = match run.search() {
         Ok(Searched::Graph { initials, stats }) => (initials, stats),
         Ok(Searched::Stopped { cause, .. }) => return Err(ZoneCheckRefusal::Stopped(cause)),
@@ -938,6 +966,11 @@ pub fn check_timed_model<S: Clone>(
     };
     let mut fold = InstanceFold::new(count);
     let mut total = ZoneStats::default();
+    let budget = Budget::from_settings(
+        &request.limits,
+        request.subject.system().meter_limits(),
+        cancel,
+    );
     let mut spent = Spent::default();
     for plan in plans {
         let (judged, window, live) = match judge_plan(&request, plan.instances, cancel) {
@@ -963,6 +996,7 @@ pub fn check_timed_model<S: Clone>(
             &automaton_constants,
             request.limits,
             cancel,
+            budget.clone(),
         );
         run.live = live;
         run.group = plan.group.clone();
@@ -1394,6 +1428,7 @@ pub(super) struct Run<'r, 's, 'a> {
     /// once: under a tick source, one, since the automaton keeps the stamp.
     pub(super) pieces: Vec<(Vec<PlaceConstraint>, Rational)>,
     pub(super) limits: ZoneCheckLimits,
+    pub(super) budget: Budget,
     pub(super) cancel: &'r Cancel,
     pub(super) scale: BigInt,
     pub(super) lower: Vec<Option<BigInt>>,
@@ -1440,6 +1475,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         automaton_constants: &[Rational],
         limits: ZoneCheckLimits,
         cancel: &'r Cancel,
+        budget: Budget,
     ) -> Self {
         let (scale, mut lower, mut upper) =
             scaled_bounds(timed, window.as_ref(), automaton_constants);
@@ -1471,6 +1507,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             live: None,
             pieces,
             limits,
+            budget,
             cancel,
             scale,
             lower,
@@ -2093,6 +2130,17 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// `max_symbolic_states` and `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
+        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxSymbolicStates, 1) {
+            return Err(match stop {
+                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
+                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
+                    ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
+                )),
+                BudgetStop::Accounting(_) => {
+                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
+                }
+            });
+        }
         let states = widen(self.nodes.len())
             .saturating_add(self.escape_states)
             .saturating_add(self.carried.states);
@@ -2109,6 +2157,17 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
+        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxZoneBytes, bytes) {
+            return Err(match stop {
+                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
+                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
+                    ZoneCheckLimit::MaxZoneBytes(self.limits.max_zone_bytes),
+                )),
+                BudgetStop::Accounting(_) => {
+                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
+                }
+            });
+        }
         let held = self.zone_bytes.saturating_add(self.carried.bytes);
         if held.saturating_add(bytes) > self.limits.max_zone_bytes {
             return Err(
@@ -2125,6 +2184,22 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// the search's and every divergence check's together.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_edge(&mut self) -> Result<(), Halt> {
+        if let Err(stop) = self
+            .budget
+            .charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)
+        {
+            return Err(match stop {
+                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
+                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
+                    ZoneCheckLimit::MaxSymbolicTransitions(
+                        self.limits.max_symbolic_transitions,
+                    ),
+                )),
+                BudgetStop::Accounting(_) => {
+                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
+                }
+            });
+        }
         let edges = widen(self.edges.len())
             .saturating_add(self.escape_edges)
             .saturating_add(self.carried.edges);

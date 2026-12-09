@@ -7,7 +7,7 @@
 //! simpler line count. Every stage runs through its public library entry point.
 
 use fsl_command::command::{self, CheckInputs};
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;

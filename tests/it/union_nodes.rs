@@ -113,7 +113,7 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
         identity(),
         "unit.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

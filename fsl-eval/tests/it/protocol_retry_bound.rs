@@ -278,7 +278,7 @@ fn fixture_for_template_with_event(
         fsl_foundation::SourceIdentity::new("qsl-1757", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("unit parses");
     assert!(

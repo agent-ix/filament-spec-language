@@ -98,7 +98,7 @@ fn native_parser_formatter_probe() {
         source.clone(),
         "unit.native",
         bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("native parser accepts its fixture");
     let formatted = fsl_cst::format::format_with_limit(&parsed, usize::MAX)
@@ -108,7 +108,7 @@ fn native_parser_formatter_probe() {
         source,
         "formatted.native",
         formatted.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("formatted native source parses");
     assert!(reparsed.is_admissible());
@@ -153,7 +153,7 @@ fn complete_v1_parse_and_forms(count: usize) -> std::time::Duration {
         writeln!(source, "function f{index} using v(): Digit pure {{ 7 }}")
             .expect("write generated declaration");
     }
-    let limits = fsl_cst::Limits {
+    let limits = fsl_cst::SyntaxLimits {
         source_bytes: usize::MAX,
         tokens: 10_000_000,
         nodes: 10_000_000,

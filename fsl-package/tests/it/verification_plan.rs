@@ -29,7 +29,7 @@ fn checked(source_text: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2509"),
         "unit.native",
         source_text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

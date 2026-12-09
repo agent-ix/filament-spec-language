@@ -418,7 +418,7 @@ pub(super) fn prepare(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Call(Box::new(spine_call), requirements),
         certification,
         item_limits: super::overrides::item_limits(overrides),
@@ -635,7 +635,7 @@ fn prepare_clause(
             packages: admitted.packages,
             model_limits: admitted.model_limits,
             emit_output_bytes: super::overrides::stated_emit(overrides)
-                .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+                .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
             work: Work::State(Box::new(work)),
             // A clause run settles no proof.
             certification: CertificationPolicy::AdmitAny,
@@ -690,7 +690,7 @@ fn prepare_clause(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Clause(Box::new(work)),
         // A clause or lowering run settles no proof.
         certification: CertificationPolicy::AdmitAny,
@@ -773,7 +773,7 @@ fn execute_clause(
                 trace: &work.trace,
                 over,
                 ledger: work.ledger.as_ref(),
-                emit: fsl_replay::spine::PackageLimits::default().emit(),
+                emit: fsl_replay::spine::PackageEmissionLimits::default().emit(),
             })
             .map_err(selection_not_read)?
         }
@@ -929,7 +929,7 @@ fn prepare_lowering(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Lowering(Box::new(LoweringWork {
             lowering,
             snapshot: admitted.snapshot,
@@ -2321,7 +2321,7 @@ fn prepare_claim(
         packages: admitted.packages,
         model_limits: admitted.model_limits,
         emit_output_bytes: super::overrides::stated_emit(overrides)
-            .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: Work::Claim(Box::new(ClaimWork { call, selection })),
         // A clause run settles no proof.
         certification: CertificationPolicy::AdmitAny,

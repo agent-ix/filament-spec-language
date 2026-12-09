@@ -1371,7 +1371,7 @@ mod tests {
             SourceIdentity::new("agent-ix", "qsl-1035"),
             "program.native",
             NO_INITIAL_STATE_SOURCE.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

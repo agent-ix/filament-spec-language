@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use filament_spec_language::complete::{self, DocumentBinding, SourceEdit};
-use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, Limits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, ParsedSource};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::source::SourceLabel;
 use fsl_foundation::{Phase, SourceIdentity, Span};
@@ -25,11 +25,11 @@ fn parsed(text: &str) -> ParsedSource {
         identity(),
         "producer.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("readable source")
 }
-fn refused(text: &[u8], limits: Limits) -> CompleteDiagnostic {
+fn refused(text: &[u8], limits: SyntaxLimits) -> CompleteDiagnostic {
     match fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         identity(),
@@ -106,7 +106,7 @@ fn source_refusals_reach_their_typed_producers_and_documented_rows() {
         ),
     ] {
         let text = source(body);
-        let diagnostic = refused(text.as_bytes(), Limits::default());
+        let diagnostic = refused(text.as_bytes(), SyntaxLimits::default());
         produced(&diagnostic, CompleteCode::InvalidSyntax, cause, phase);
         let span = diagnostic.byte_span().expect("source refusal is located");
         if token.is_empty() {
@@ -127,7 +127,7 @@ fn source_refusals_reach_their_typed_producers_and_documented_rows() {
 #[trace("FR-354-AC-1")]
 fn an_unselected_declaration_form_is_a_real_unsupported_construct() {
     let text = source("invented_coating Shield { true }");
-    let diagnostic = refused(text.as_bytes(), Limits::default());
+    let diagnostic = refused(text.as_bytes(), SyntaxLimits::default());
     produced(
         &diagnostic,
         CompleteCode::UnsupportedConstruct,
@@ -156,7 +156,7 @@ fn the_diagnostic_limit_is_reached_by_independent_source_errors() {
         identity(),
         "producer.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("readable");
     assert_eq!(value.diagnostics().len(), 101);
@@ -207,7 +207,7 @@ fn source_preflight_inputs_reach_retained_host_causes_before_parsing() {
             offered.clone(),
             path,
             bytes,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .expect_err("preflight rejects input");
         assert_eq!(diagnostic.code, code);
@@ -229,7 +229,7 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
         &value,
         SourceIdentity::new("other", "foreign"),
         &[],
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect_err("wrong immutable predecessor");
     produced(
@@ -252,7 +252,7 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
         &value,
         identity(),
         &[malformed],
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect_err("edit splits UTF-8");
     produced(
@@ -313,7 +313,7 @@ fn a_cancelled_real_parse_stops_at_its_public_entry() {
             path: "producer.native",
             bytes: text.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &cancel,
     );
     assert!(
@@ -385,7 +385,7 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
         SourceIdentity::new("other", "original:node"),
         "other.native",
         source("record Abroad { item: Boolean; }").as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("readable");
     assert!(other.is_admissible());
@@ -418,7 +418,7 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
 fn exact_definition_inputs_reach_bundle_refusal_producers() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
+        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageEmissionLimits, ResolutionCause,
     };
     use std::collections::BTreeSet;
     let first = DefinitionRef::new("producer.example", "extensions/one").expect("exact selection");
@@ -440,7 +440,7 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
     let missing = link_bundle(
         std::slice::from_ref(&first),
         &absent_dependency,
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
     )
     .expect_err("missing real dependency");
     assert_eq!(
@@ -459,7 +459,7 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
     let incomplete = link_bundle(
         std::slice::from_ref(&first),
         &catalog,
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
     )
     .expect_err("an extension alone does not supply complete facets");
     assert_eq!(
@@ -477,7 +477,7 @@ fn exact_definition_inputs_reach_bundle_refusal_producers() {
     let cycle = link_bundle(
         std::slice::from_ref(&first),
         &cyclic,
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
     )
     .expect_err("real dependency cycle");
     assert_eq!(
@@ -644,7 +644,7 @@ fn source_selection_inputs_reach_language_and_identifier_codes() {
     assert_eq!(refusal.category().exit_code(), 20);
     assert!(DOCUMENTATION.contains("| unknown_language |"));
     let empty = "language \"ix:native\" edition \"1-draft\";\nprofile p = \"\";\nrecord Boxed { amount: Integer; }";
-    let diagnostic = refused(empty.as_bytes(), Limits::default());
+    let diagnostic = refused(empty.as_bytes(), SyntaxLimits::default());
     produced(
         &diagnostic,
         CompleteCode::InvalidIdentifier,
@@ -661,22 +661,22 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
     assert!(parsed(&text).is_admissible());
     for (limits, kind, phase) in [
         (
-            Limits::default().with_source_bytes(1),
+            SyntaxLimits::default().with_source_bytes(1),
             LimitKind::InputBytes,
             Phase::Source,
         ),
         (
-            Limits::default().with_tokens(0),
+            SyntaxLimits::default().with_tokens(0),
             LimitKind::TokenCount,
             Phase::Lex,
         ),
         (
-            Limits::default().with_nodes(0),
+            SyntaxLimits::default().with_nodes(0),
             LimitKind::NodeCount,
             Phase::Parse,
         ),
         (
-            Limits::default().with_work_units(1),
+            SyntaxLimits::default().with_work_units(1),
             LimitKind::WorkBudget,
             Phase::Parse,
         ),
@@ -700,7 +700,7 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
 fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
-        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
+        link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageEmissionLimits, ResolutionCause,
     };
     use std::collections::BTreeSet;
     let selected = DefinitionRef::new("producer.example", "extensions/budget").expect("selection");
@@ -715,7 +715,7 @@ fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     let limited = link_bundle(
         std::slice::from_ref(&selected),
         &catalog,
-        PackageLimits::default().with_definitions(0),
+        PackageEmissionLimits::default().with_definitions(0),
     )
     .expect_err("caller denies first selected definition");
     assert_eq!(
@@ -727,7 +727,7 @@ fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
     );
     let conflict =
         DefinitionRef::new("another.authority", selected.identity()).expect("distinct authority");
-    let ambiguous = link_bundle(&[selected, conflict], &catalog, PackageLimits::default())
+    let ambiguous = link_bundle(&[selected, conflict], &catalog, PackageEmissionLimits::default())
         .expect_err("two authorities select one logical identity");
     assert_eq!(
         (ambiguous.code, ambiguous.cause_tag),
@@ -1378,7 +1378,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             path: "producer.native",
             bytes: text.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &cancel,
     )
     .expect("original source parses")
@@ -1749,7 +1749,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             path: "producer.native",
             bytes: text.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &cancel,
     )
     .expect("original replay source parses")
@@ -1790,7 +1790,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     let occurrence = OccurrenceKey::new(stale_node.clone(), first.claim().clone());
     let emitted = fsl_replay::spine::package(
         &checked,
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &cancel,
     )
     .expect("real v2 package emission")
@@ -1900,7 +1900,7 @@ fn an_original_definition_closure_reaches_missing_required_capability() {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, CapabilityId, DefinitionCatalog, ExtensionDefinitionSource, PackageError,
-        PackageLimits, ResolutionCause,
+        PackageEmissionLimits, ResolutionCause,
     };
     use std::collections::BTreeSet;
     let root = DefinitionRef::new("producer-tests", "original:partial-postal-closure")
@@ -1916,7 +1916,7 @@ fn an_original_definition_closure_reaches_missing_required_capability() {
     // FR-111 Bundle: the caller's closure does not supply the complete-V1
     // inventory. Linking must retain the missing capability, not call it a
     // malformed native program or falsely return a complete bundle.
-    let refusal = link_bundle(&[root], &catalog, PackageLimits::default())
+    let refusal = link_bundle(&[root], &catalog, PackageEmissionLimits::default())
         .expect_err("the closure supplies no required capability");
     assert_eq!(
         refusal.code,

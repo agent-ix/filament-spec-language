@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use filament_semantic_value::selection::DefinitionRef;
 use filament_spec_language::complete::parse_with_extensions;
-use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
@@ -73,7 +73,7 @@ fn parse(held: &HeldExtensions, declarations: &str) -> ParsedSource {
         "unit.native",
         format!("{HEADER}{declarations}\n").as_bytes(),
         held,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap()
 }
@@ -376,7 +376,7 @@ fn the_parse_operation_admits_a_form_only_with_its_catalog() {
             path: "unit.native",
             bytes: bytes.as_bytes(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &filament_exact::Cancel::new(),
     );
     let document: serde_json::Value = serde_json::from_slice(
@@ -433,9 +433,9 @@ fn request_catalog_parses_selected_extension_definition() {
         },
         fsl_replay::spine::ProfileCatalogInput {
             catalog: &catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         },
-        Limits::default(),
+        SyntaxLimits::default(),
         &filament_exact::Cancel::new(),
     );
     assert!(parsed.is_ok(), "{parsed:?}");

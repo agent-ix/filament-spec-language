@@ -31,7 +31,7 @@ use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
+    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, CommandRunLimits, RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -412,14 +412,14 @@ impl PreparedAnalyze {
 /// refusal of an unreadable program.
 pub fn prepare_analyze(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
 ) -> std::result::Result<PreparedAnalyze, Box<RunError>> {
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         prepare_bytes(directory, bytes, limits)
     })
 }
 
-fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
+fn prepare_bytes(directory: &Path, bytes: &[u8], limits: CommandRunLimits) -> Result<PreparedAnalyze> {
     match read(
         directory,
         bytes,
@@ -1095,7 +1095,7 @@ mod package_intake_tests {
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     family: super::request_shape::Family,
 ) -> Result<Readout<'d>> {
@@ -1214,7 +1214,7 @@ fn read<'d>(
 pub(super) fn admit_generate_inputs(
     directory: &Path,
     document: &serde_json::Value,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<super::generate::GenerateAdmittedInputs> {
@@ -1320,7 +1320,7 @@ pub(super) fn admit_generate_inputs(
                     }))
                 })
                 .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
-            let profile_limits = fsl_semantics::library::bundle::PackageLimits::default();
+            let profile_limits = fsl_semantics::library::bundle::ResolvedPackageLimits::default();
             let parsed_program = if fsl_model_intake::is_model_unit_source(
                 input.source.source().text().as_bytes(),
             ) {
@@ -1614,7 +1614,7 @@ pub fn analyze(
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_limits(
         path,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::analyze(),
         negotiate,
         cancel,
@@ -1628,7 +1628,7 @@ pub fn analyze(
 /// As [`analyze`].
 pub fn analyze_with_limits(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
@@ -1667,7 +1667,7 @@ pub fn analyze_with_providers(
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_providers_and_limits(
         path,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::analyze(),
         negotiate,
         providers,
@@ -1686,7 +1686,7 @@ pub fn analyze_with_providers(
 #[implements("FR-620-AC-18")]
 pub fn analyze_with_providers_and_limits(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,
@@ -1721,7 +1721,7 @@ pub fn analyze_with_providers_and_limits(
 #[implements("FR-620-AC-20")]
 pub fn with_analyze_execution<R>(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,
@@ -1885,7 +1885,7 @@ impl<'a> AnalyzeExecution<'a> {
 #[implements("FSpec-FR-833-AC-2")]
 pub(super) fn run_prove(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,
@@ -3646,7 +3646,7 @@ mod diagnostic_grant_intake_tests {
                         observations: 0,
                         extensions: 0,
                     },
-                    RunLimits::default().dependent_bytes,
+                    CommandRunLimits::default().dependent_bytes,
                 )
                 .unwrap();
                 let members =
@@ -3675,7 +3675,7 @@ mod diagnostic_grant_intake_tests {
                 let Err(cause) = read(
                     Path::new("/not-provisioned-diagnostic-intake"),
                     &bytes,
-                    RunLimits::default(),
+                    CommandRunLimits::default(),
                     &CommandLimits::analyze(),
                     super::super::request_shape::Family::Analyze,
                 ) else {

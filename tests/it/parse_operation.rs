@@ -6,7 +6,7 @@
 //! (FR-287-AC-3 to AC-9).
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::{Source, SourceIdentity};

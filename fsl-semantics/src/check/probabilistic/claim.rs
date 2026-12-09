@@ -3662,7 +3662,7 @@ mod conversion_budget_tests {
             fsl_foundation::SourceIdentity::new("test", "conversion-budget"),
             "conversion.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         let built = fsl_forms::build_unit(&parsed).unwrap();

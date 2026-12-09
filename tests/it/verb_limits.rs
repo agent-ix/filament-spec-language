@@ -2,7 +2,7 @@
 //! FR-869-AC-1 (TC-2461): a compile's intake ceilings are caller options, so
 //! a refusal at the request-file ceiling names the option that raises it.
 
-use fsl_command::command::{compile, RequestOverrides, RunLimits};
+use fsl_command::command::{compile, RequestOverrides, CommandRunLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -28,7 +28,7 @@ fn a_compile_request_over_its_ceiling_names_the_option() {
     let path = directory.path().join("compile.json");
     std::fs::write(&path, bytes).unwrap();
     let error = compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides: RequestOverrides::default(),
         ..fsl_command::command::CompileRequest::new(&path)
     })

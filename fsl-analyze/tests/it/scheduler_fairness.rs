@@ -665,7 +665,7 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
@@ -680,7 +680,7 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("the operation clauses parse");

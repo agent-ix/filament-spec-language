@@ -3,7 +3,7 @@
 
 use super::{
     output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
-    RunLimits, RunResult,
+    CommandRunLimits, RunResult,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -49,7 +49,7 @@ struct PreparedValueInvariants {
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
 ) -> Result<Option<RunResult>> {
@@ -491,7 +491,7 @@ pub(super) fn run_bytes(
                                 work_units: input.call.accounting.work_units,
                                 output_bytes: super::overrides::stated_emit(overrides)
                                     .unwrap_or_else(|| {
-                                        fsl_replay::spine::PackageLimits::default().output_bytes
+                                        fsl_replay::spine::PackageEmissionLimits::default().output_bytes
                                     }),
                             },
                         ),
@@ -1096,7 +1096,7 @@ fn value_invariant_output_owner(
             .map_err(RunCause::Json)?;
     let accounting = overrides.accounting_over(super::call_accounting(&accounting));
     let output_bytes = super::overrides::stated_emit(overrides)
-        .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes);
+        .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes);
     Ok(fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: accounting.work_units,

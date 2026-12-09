@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use fsl_cst::cst::{CstElement, CstNode, LosslessCst, TokenClass};
 use fsl_cst::grammar::generate::{covering_derivations, Derivation};
-use fsl_cst::{Limits, ParsedSource, Production};
+use fsl_cst::{SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::source::SourceIdentity;
 use fsl_proptest_policy as prop;
 use ix_trace_rs::trace;
@@ -37,7 +37,7 @@ fn parse(source: &str) -> Option<ParsedSource> {
         identity(),
         "unit.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .ok()
 }

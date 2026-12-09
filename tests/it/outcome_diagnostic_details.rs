@@ -5,8 +5,8 @@
 //! the function, parameter position and JSON pointer of a run refusal.
 
 use filament_exact::Cancel;
-use fsl_command::command::{self, RunLimits};
-use fsl_cst::Limits;
+use fsl_command::command::{self, CommandRunLimits};
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{parse, ParseRequest};
 use fsl_replay::{Operation, OutcomeDocument};
@@ -53,7 +53,7 @@ fn refused(unit: &str, function: &str, arguments: Value) -> (Value, Value) {
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let error = command::run(&fsl_command::command::RunRequest {
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()

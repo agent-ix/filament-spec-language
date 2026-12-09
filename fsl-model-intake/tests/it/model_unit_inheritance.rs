@@ -40,7 +40,7 @@ fn compile(model: &str) -> Result<ModelPackageInput, Vec<fsl_forms::cst::Complet
         fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
         "model.fsl",
         model.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source metadata admitted");
     let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())?;
@@ -55,7 +55,7 @@ fn compile_refusals(model: &str) -> Vec<(&'static str, String)> {
         fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
         "model.fsl",
         model.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source metadata admitted");
     let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -88,7 +88,7 @@ fn check_causes(packages: &ModelPackageInput) -> Vec<&'static str> {
         fsl_foundation::SourceIdentity::new("test", "inheritance-unit"),
         "unit.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -158,7 +158,7 @@ fn assert_redefinition_target(model: &str, expected_target: &str, expected_redef
         fsl_foundation::SourceIdentity::new("test", "inheritance-unit"),
         "unit.native",
         UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the selecting unit parses");
     let built = fsl_forms::build_unit(&parsed).expect("the selecting unit builds");
@@ -496,7 +496,7 @@ fn an_object_extending_another_meaning_refuses_at_its_declaration() {
             fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
             "model.fsl",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source metadata admitted");
         let diagnostics =
@@ -720,7 +720,7 @@ fn non_object_disallowed_members_preserve_the_exact_parser_diagnostic() {
             fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
             "model.fsl",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source metadata admits");
         assert!(!parsed.is_admissible());
@@ -753,7 +753,7 @@ fn non_object_contextual_operation_is_an_event_field_name() {
         fsl_foundation::SourceIdentity::new("test", "inheritance-model"),
         "model.fsl",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source metadata admits");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

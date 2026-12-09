@@ -39,7 +39,7 @@ fn check(body: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:source-probabilistic"),
         "program.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
@@ -650,7 +650,7 @@ fn check_units_named(
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 format!("{header}{text}").as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("the source parses");
             assert_eq!(parsed.diagnostics(), []);

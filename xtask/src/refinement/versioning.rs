@@ -370,7 +370,7 @@ fn case_requests(
     revisions: [&Revision; 2],
 ) -> Result<Result<(ClauseRunRequest, ClauseRunRequest), String>, PairDefect> {
     let at = |member: &str, reason: String| format!("cases[{index}].{member}: {reason}");
-    let limits = match VersioningLimits::of(case) {
+    let limits = match RefinementCaseLimits::of(case) {
         Ok(limits) => limits,
         Err((member, reason)) => return Ok(Err(at(member, reason))),
     };
@@ -489,13 +489,13 @@ fn dependencies(roots: &Roots, files: &[DependencyFile]) -> Result<DependencyInp
 }
 
 /// The limit sets one case states, each resolved against the setting table.
-struct VersioningLimits {
+struct RefinementCaseLimits {
     spine: SpineLimits,
     observation: ObservationLimits,
     accounting: Vec<(AccountingSetting, u64)>,
 }
 
-impl VersioningLimits {
+impl RefinementCaseLimits {
     /// Resolve the four limit sets of `case`; a set the case does not state
     /// keeps its published default. Refuses with the member at fault.
     fn of(case: &CaseFile) -> Result<Self, (&'static str, String)> {

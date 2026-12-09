@@ -1697,7 +1697,7 @@ fn work<'a>(
                 *limits,
                 provision,
                 &item.claim,
-                super::ClauseLimits {
+                super::ClauseExplorationLimits {
                     limits: form.limits.limits,
                     max_depth: form.max_depth,
                     max_candidates: form.max_candidates,
@@ -2671,7 +2671,7 @@ mod dependency_walk_tests {
             SourceIdentity::new("test", name),
             "library.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the library");
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the library");

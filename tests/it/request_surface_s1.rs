@@ -8,7 +8,7 @@
 use crate::command_harness::{run_file, Output};
 use crate::support::config_version_spine::{spine, Case};
 use filament_exact::Cancel;
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{parse, ParseRequest};
 use fsl_replay::OutcomeDocument;
@@ -1043,9 +1043,9 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
         + std::fs::metadata(directory.path().join("retention.json"))
             .unwrap()
             .len() as usize;
-    let limits = |dependent_bytes| fsl_command::command::RunLimits {
+    let limits = |dependent_bytes| fsl_command::command::CommandRunLimits {
         dependent_bytes,
-        ..fsl_command::command::RunLimits::default()
+        ..fsl_command::command::CommandRunLimits::default()
     };
     let error = fsl_command::command::run(&fsl_command::command::RunRequest {
         limits: limits(total - 1),

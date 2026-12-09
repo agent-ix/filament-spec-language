@@ -771,7 +771,7 @@ fn a_prepared_package_call_runs_through_its_executor() {
     )
     .unwrap();
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the package request prepares: {error}"));

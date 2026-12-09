@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 
 use super::bundle::{
     link_bundle, BundleRefusal, CapabilityId, Definition, DefinitionCatalog, DefinitionRole, Facet,
-    LinkedBundle, PackageError, PackageLimitKind, PackageLimits, ReaderAuthority, ResolutionCause,
+    LinkedBundle, PackageError, PackageLimitKind, ResolvedPackageLimits, ReaderAuthority, ResolutionCause,
 };
 use super::profile_closure::{resolve_profile_closure, ProfileClosureRefusal};
 
@@ -100,7 +100,7 @@ fn roots(definitions: &[Definition]) -> Vec<DefinitionRef> {
 fn link_roots(
     definitions: &[Definition],
     root_count: usize,
-    limits: PackageLimits,
+    limits: ResolvedPackageLimits,
 ) -> Result<LinkedBundle, BundleRefusal> {
     link_bundle(
         &roots(&definitions[..root_count]),
@@ -132,7 +132,7 @@ fn observation_binding_profile_closes_over_registered_protocol_definition() {
     );
     let observation_ref = observation.exact().clone();
     let catalog = DefinitionCatalog::new(vec![observation, protocol]).unwrap();
-    let closure = resolve_profile_closure(&observation_ref, &catalog, PackageLimits::default())
+    let closure = resolve_profile_closure(&observation_ref, &catalog, ResolvedPackageLimits::default())
         .expect("the exact registered dependency closure resolves");
     assert_eq!(closure.selected(), &observation_ref);
     assert_eq!(closure.role(), DefinitionRole::Observation);
@@ -158,7 +158,7 @@ fn observation_binding_profile_refuses_omitted_or_incompatible_protocol_definiti
     let observation_ref = observation.exact().clone();
     let missing = DefinitionCatalog::new(vec![observation.clone()]).unwrap();
     assert!(matches!(
-        resolve_profile_closure(&observation_ref, &missing, PackageLimits::default()),
+        resolve_profile_closure(&observation_ref, &missing, ResolvedPackageLimits::default()),
         Err(ProfileClosureRefusal::Dependency(refusal))
             if matches!(refusal.cause, PackageError::MissingDefinition(ref found) if found == &protocol_ref)
     ));
@@ -172,13 +172,13 @@ fn observation_binding_profile_refuses_omitted_or_incompatible_protocol_definiti
     );
     let catalog = DefinitionCatalog::new(vec![observation, incompatible]).unwrap();
     assert_eq!(
-        resolve_profile_closure(&observation_ref, &catalog, PackageLimits::default()),
+        resolve_profile_closure(&observation_ref, &catalog, ResolvedPackageLimits::default()),
         Err(ProfileClosureRefusal::IncompatibleProtocolDependency)
     );
 }
 
 fn link_complete(definitions: &[Definition]) -> LinkedBundle {
-    link_roots(definitions, 9, PackageLimits::default()).unwrap()
+    link_roots(definitions, 9, ResolvedPackageLimits::default()).unwrap()
 }
 
 /// FR-111-AC-7: the refusal's (code, cause) pair is one the catalog lists.
@@ -231,7 +231,7 @@ fn roots_covering_the_facets_and_capabilities_link() {
     assert_eq!(linked.definitions().len(), definitions.len());
     assert_eq!(linked.bundle().capabilities().len(), 176);
     assert_eq!(linked.bundle().facets().len(), Facet::all().len());
-    assert_eq!(linked.limits(), PackageLimits::default());
+    assert_eq!(linked.limits(), ResolvedPackageLimits::default());
     for definition in &definitions {
         assert!(linked.definitions().contains_key(definition.exact()));
     }
@@ -246,7 +246,7 @@ fn roots_resolve_by_identity_and_an_unknown_identity_refuses_naming_its_index() 
     let unknown = link_bundle(
         &roots(&definitions),
         &DefinitionCatalog::new(definitions[1..].to_vec()).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(unknown.code, Code::UnknownProfile);
@@ -262,7 +262,7 @@ fn roots_resolve_by_identity_and_an_unknown_identity_refuses_naming_its_index() 
     let other_authority = link_bundle(
         &foreign,
         &DefinitionCatalog::new(definitions.clone()).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(other_authority.code, Code::UnknownProfile);
@@ -290,7 +290,7 @@ fn roots_resolve_by_identity_and_an_unknown_identity_refuses_naming_its_index() 
     let linked = link_bundle(
         &roots(&definitions),
         &DefinitionCatalog::new(rebytes).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .expect("a root resolves by identity alone");
     assert_eq!(
@@ -317,7 +317,7 @@ fn a_dependency_edge_to_an_absent_definition_refuses_missing_selection() {
         BTreeSet::new(),
         b"observation root with a missing dependency",
     );
-    let missing = link_roots(&definitions, 9, PackageLimits::default()).unwrap_err();
+    let missing = link_roots(&definitions, 9, ResolvedPackageLimits::default()).unwrap_err();
     assert_eq!(missing.code, Code::MissingImport);
     assert!(matches!(missing.cause, PackageError::MissingDefinition(_)));
     assert_eq!(missing.cause_tag, ResolutionCause::MissingSelection);
@@ -342,7 +342,7 @@ fn a_dependency_edge_to_an_absent_definition_refuses_missing_selection() {
     let missing = link_bundle(
         &roots_without_runtime,
         &DefinitionCatalog::new(definitions).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(missing.code, Code::MissingImport);
@@ -382,7 +382,7 @@ fn one_identity_selected_under_two_authorities_refuses_naming_both() {
     definitions.push(transitive);
 
     // A root and a reached definition.
-    let conflict = link_roots(&definitions, 9, PackageLimits::default()).unwrap_err();
+    let conflict = link_roots(&definitions, 9, ResolvedPackageLimits::default()).unwrap_err();
     assert_eq!(conflict.code, Code::AmbiguousDeclaration);
     assert_eq!(conflict.cause_tag, ResolutionCause::ConflictingAuthority);
     assert_eq!(conflict.root, Some(3));
@@ -397,7 +397,7 @@ fn one_identity_selected_under_two_authorities_refuses_naming_both() {
     let both = link_bundle(
         &[left.clone(), right.clone()],
         &DefinitionCatalog::new(definitions).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(both.code, Code::AmbiguousDeclaration);
@@ -452,7 +452,7 @@ fn a_dependency_cycle_refuses_naming_the_cycle_in_path_order() {
     let refusal = link_bundle(
         std::slice::from_ref(&a_ref),
         &DefinitionCatalog::new(vec![a, b]).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(refusal.code, Code::InvalidPackage);
@@ -497,7 +497,7 @@ fn a_missing_facet_or_capability_refuses_and_no_backend_input_exists() {
         .filter(|definition| definition.exact().identity() != "filament.observation.complete/v1")
         .cloned()
         .collect();
-    let refusal = link_roots(&incomplete, incomplete.len(), PackageLimits::default()).unwrap_err();
+    let refusal = link_roots(&incomplete, incomplete.len(), ResolvedPackageLimits::default()).unwrap_err();
     assert_eq!(
         refusal.cause,
         PackageError::MissingFacet(Facet::Observation)
@@ -517,7 +517,7 @@ fn a_missing_facet_or_capability_refuses_and_no_backend_input_exists() {
         BTreeSet::new(),
         inventory().into_iter().skip(1).collect(),
     );
-    let refusal = link_roots(&fewer, 9, PackageLimits::default()).unwrap_err();
+    let refusal = link_roots(&fewer, 9, ResolvedPackageLimits::default()).unwrap_err();
     assert_eq!(refusal.cause, PackageError::MissingCapability(dropped));
     assert_eq!(
         (refusal.code, refusal.cause_tag),
@@ -563,7 +563,7 @@ fn a_root_naming_a_compiled_models_identity_is_not_a_definition_root() {
     let refusal = link_bundle(
         &selected,
         &DefinitionCatalog::new(definitions).unwrap(),
-        PackageLimits::default(),
+        ResolvedPackageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(refusal.code, Code::UnknownProfile);
@@ -580,7 +580,7 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
         .iter()
         .map(|definition| definition.exact_bytes().len())
         .sum();
-    let exact = PackageLimits {
+    let exact = ResolvedPackageLimits {
         definitions: definitions.len(),
         dependency_edges: 0,
         artifact_bytes,
@@ -590,7 +590,7 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
     assert_eq!(
         DefinitionCatalog::with_limits(
             definitions.clone(),
-            PackageLimits {
+            ResolvedPackageLimits {
                 definitions: definitions.len() - 1,
                 ..exact
             },
@@ -605,7 +605,7 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
     assert_eq!(
         DefinitionCatalog::with_limits(
             definitions.clone(),
-            PackageLimits {
+            ResolvedPackageLimits {
                 artifact_bytes: artifact_bytes - 1,
                 ..exact
             },
@@ -620,15 +620,15 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
 
     let catalog = DefinitionCatalog::new(definitions.clone()).unwrap();
     let selected = roots(&definitions);
-    let link_exact = PackageLimits {
+    let link_exact = ResolvedPackageLimits {
         artifact_bytes,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     assert!(link_bundle(&selected, &catalog, link_exact).is_ok());
     let artifact_refusal = link_bundle(
         &selected,
         &catalog,
-        PackageLimits {
+        ResolvedPackageLimits {
             artifact_bytes: artifact_bytes - 1,
             ..link_exact
         },
@@ -652,9 +652,9 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
     let refusal = link_bundle(
         &selected,
         &catalog,
-        PackageLimits {
+        ResolvedPackageLimits {
             definitions: 1,
-            ..PackageLimits::default()
+            ..ResolvedPackageLimits::default()
         },
     )
     .unwrap_err();
@@ -669,8 +669,8 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
     );
 }
 
-/// `PackageLimits::bounded()` no longer clamps a caller-supplied
-/// `definitions` ceiling down to [`PackageLimits::default`] (ADR-011 §7.3;
+/// `ResolvedPackageLimits::bounded()` no longer clamps a caller-supplied
+/// `definitions` ceiling down to [`ResolvedPackageLimits::default`] (ADR-011 §7.3;
 /// NFR-001 "an implementation ceiling is not a domain bound"): a catalog
 /// with more definitions than the default (`MAX_SELECTED_DEFINITIONS`, 4096)
 /// admits under a caller-raised ceiling that the default itself refuses.
@@ -692,7 +692,7 @@ fn a_caller_raised_definitions_ceiling_admits_a_catalog_the_default_refuses() {
 
     assert!(
         matches!(
-            DefinitionCatalog::with_limits(definitions.clone(), PackageLimits::default()),
+            DefinitionCatalog::with_limits(definitions.clone(), ResolvedPackageLimits::default()),
             Err(PackageError::ResourceLimit {
                 kind: PackageLimitKind::Definitions,
                 ..
@@ -701,9 +701,9 @@ fn a_caller_raised_definitions_ceiling_admits_a_catalog_the_default_refuses() {
         "the default definitions ceiling must refuse a catalog past it"
     );
 
-    let raised = PackageLimits {
+    let raised = ResolvedPackageLimits {
         definitions: over_default,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     assert!(
         DefinitionCatalog::with_limits(definitions, raised).is_ok(),
@@ -718,9 +718,9 @@ fn a_caller_raised_definitions_ceiling_admits_a_catalog_the_default_refuses() {
 #[trace("TC-491", "FR-111-AC-6", "FSpec-FR-131-AC-2")]
 #[test]
 fn reaching_a_caller_raised_definitions_ceiling_refuses_naming_the_kind_and_bound() {
-    let raised = PackageLimits {
+    let raised = ResolvedPackageLimits {
         definitions: MAX_SELECTED_DEFINITIONS + 10,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     let definitions: Vec<Definition> = (0..=raised.definitions)
         .map(|i| {
@@ -780,10 +780,10 @@ fn dependency_edge_limits_admit_exactly_and_refuse_one_below() {
         b"source root with depth-two dependency chain",
     );
     definitions.extend([middle, leaf]);
-    let exact = PackageLimits {
+    let exact = ResolvedPackageLimits {
         definitions: 11,
         dependency_edges: 2,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     let linked = link_roots(&definitions, 9, exact).unwrap();
     assert_eq!(
@@ -803,7 +803,7 @@ fn dependency_edge_limits_admit_exactly_and_refuse_one_below() {
     let over = link_roots(
         &definitions,
         9,
-        PackageLimits {
+        ResolvedPackageLimits {
             definitions: 10,
             ..exact
         },
@@ -820,11 +820,11 @@ fn dependency_edge_limits_admit_exactly_and_refuse_one_below() {
     );
     assert_eq!(over.cause_tag, ResolutionCause::InsufficientNextCharge);
     assert_eq!(over.root, Some(8));
-    let raised = PackageLimits {
-        definitions: PackageLimits::default().definitions + 1,
-        dependency_edges: PackageLimits::default().dependency_edges + 1,
-        artifact_bytes: PackageLimits::default().artifact_bytes + 1,
-        single_artifact_bytes: PackageLimits::default().single_artifact_bytes + 1,
+    let raised = ResolvedPackageLimits {
+        definitions: ResolvedPackageLimits::default().definitions + 1,
+        dependency_edges: ResolvedPackageLimits::default().dependency_edges + 1,
+        artifact_bytes: ResolvedPackageLimits::default().artifact_bytes + 1,
+        single_artifact_bytes: ResolvedPackageLimits::default().single_artifact_bytes + 1,
     };
     assert_eq!(
         link_roots(&definitions, 9, raised).unwrap().limits(),
@@ -834,7 +834,7 @@ fn dependency_edge_limits_admit_exactly_and_refuse_one_below() {
     let edges = link_roots(
         &definitions,
         9,
-        PackageLimits {
+        ResolvedPackageLimits {
             dependency_edges: 1,
             ..exact
         },
@@ -882,17 +882,17 @@ fn a_dependency_chain_of_any_length_closes_within_the_edge_limit() {
     );
     let total = definitions.len() + CHAIN;
     definitions.extend(chain);
-    let limits = PackageLimits {
+    let limits = ResolvedPackageLimits {
         definitions: total,
         dependency_edges: CHAIN,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     let linked = link_roots(&definitions, 9, limits).unwrap();
     assert_eq!(linked.definitions().len(), total);
     let refused = link_roots(
         &definitions,
         9,
-        PackageLimits {
+        ResolvedPackageLimits {
             dependency_edges: CHAIN - 1,
             ..limits
         },
@@ -941,17 +941,17 @@ fn each_library_limit_refuses_naming_its_setting_and_admits_once_raised() {
         .map(|definition| definition.exact_bytes().len())
         .max()
         .unwrap();
-    let exact = PackageLimits {
+    let exact = ResolvedPackageLimits {
         definitions: definitions.len(),
         artifact_bytes,
         single_artifact_bytes: largest,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     assert!(DefinitionCatalog::with_limits(definitions.clone(), exact).is_ok());
     for (setting, lowered, bound, reached) in [
         (
             Setting::LibraryDefinitions,
-            PackageLimits {
+            ResolvedPackageLimits {
                 definitions: definitions.len() - 1,
                 ..exact
             },
@@ -960,7 +960,7 @@ fn each_library_limit_refuses_naming_its_setting_and_admits_once_raised() {
         ),
         (
             Setting::LibraryArtifactBytes,
-            PackageLimits {
+            ResolvedPackageLimits {
                 artifact_bytes: artifact_bytes - 1,
                 ..exact
             },
@@ -969,7 +969,7 @@ fn each_library_limit_refuses_naming_its_setting_and_admits_once_raised() {
         ),
         (
             Setting::LibrarySingleArtifactBytes,
-            PackageLimits {
+            ResolvedPackageLimits {
                 single_artifact_bytes: largest - 1,
                 ..exact
             },
@@ -1005,16 +1005,16 @@ fn each_library_limit_refuses_naming_its_setting_and_admits_once_raised() {
     );
     let total = chained.len() + CHAIN;
     chained.extend(chain);
-    let limits = PackageLimits {
+    let limits = ResolvedPackageLimits {
         definitions: total,
         dependency_edges: CHAIN,
-        ..PackageLimits::default()
+        ..ResolvedPackageLimits::default()
     };
     assert!(link_roots(&chained, 9, limits).is_ok());
     let refused = link_roots(
         &chained,
         9,
-        PackageLimits {
+        ResolvedPackageLimits {
             dependency_edges: CHAIN - 1,
             ..limits
         },
@@ -1095,14 +1095,14 @@ fn a_catalog_holding_one_definition_identity_twice_refuses() {
 }
 
 /// The size of one definition is a caller limit
-/// (`PackageLimits::single_artifact_bytes`), not a fixed 1 MiB ceiling refused
+/// (`ResolvedPackageLimits::single_artifact_bytes`), not a fixed 1 MiB ceiling refused
 /// as invalid bytes. An artifact one byte past the default is built, refused
 /// at catalog admission naming the kind and the bound, and admitted once the
 /// caller raises the limit to its size.
 #[trace("TC-491", "FR-111-AC-6", "FSpec-FR-131-AC-2")]
 #[test]
 fn single_artifact_bytes_is_a_caller_limit_naming_its_bound() {
-    let default = PackageLimits::default();
+    let default = ResolvedPackageLimits::default();
     let oversized = vec![b'x'; default.single_artifact_bytes + 1];
     let large = Definition::from_exact_bytes(
         &READER_AUTHORITY,
@@ -1132,7 +1132,7 @@ fn single_artifact_bytes_is_a_caller_limit_naming_its_bound() {
         )
     );
 
-    let raised = PackageLimits {
+    let raised = ResolvedPackageLimits {
         single_artifact_bytes: oversized.len(),
         ..default
     };
@@ -1144,7 +1144,7 @@ fn single_artifact_bytes_is_a_caller_limit_naming_its_bound() {
 #[trace("TC-491", "FR-111-AC-6", "FSpec-FR-131-AC-2")]
 #[test]
 fn a_link_enforces_its_own_single_artifact_bytes() {
-    let default = PackageLimits::default();
+    let default = ResolvedPackageLimits::default();
     let mut definitions = complete_definitions();
     definitions[0] = definition(
         definitions[0].exact().identity(),
@@ -1153,7 +1153,7 @@ fn a_link_enforces_its_own_single_artifact_bytes() {
         inventory(),
         &vec![b'x'; default.single_artifact_bytes + 1],
     );
-    let raised = PackageLimits {
+    let raised = ResolvedPackageLimits {
         single_artifact_bytes: default.single_artifact_bytes + 1,
         ..default
     };
