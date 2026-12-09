@@ -739,7 +739,7 @@ pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
     argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
     has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
-    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
+    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
     HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
     PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
     STUTTER_TEXT,
