@@ -24,6 +24,15 @@
 #![forbid(unsafe_code)]
 
 macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* mod $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub mod $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback mod $($item)*
+    };
     ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
         #[cfg(feature = "test-support")]
         $(#[$attr])*

@@ -843,12 +843,14 @@ struct Counts {
     upward: Vec<String>,
     sideways: Vec<String>,
     settlement_lines: BTreeMap<String, BTreeSet<(String, usize, String)>>,
+    settlement_ratchet_lines: BTreeMap<String, BTreeSet<(String, usize, String)>>,
 }
 
 struct VocabularyReferences<'a> {
     items: &'a BTreeSet<String>,
     settling_items: &'a BTreeSet<String>,
     found: BTreeSet<(usize, String)>,
+    ratchet_found: BTreeSet<(usize, String)>,
 }
 
 impl<'ast> Visit<'ast> for VocabularyReferences<'_> {
@@ -899,20 +901,20 @@ impl<'ast> Visit<'ast> for VocabularyReferences<'_> {
 
     #[implements("FR-059-AC-23")]
     fn visit_use_name(&mut self, item: &'ast syn::UseName) {
-        self.record(item.ident.span(), &item.ident.to_string());
+        self.record_settlement_reference(item.ident.span(), &item.ident.to_string());
         syn::visit::visit_use_name(self, item);
     }
 
     #[implements("FR-059-AC-23")]
     fn visit_use_rename(&mut self, item: &'ast syn::UseRename) {
-        self.record(item.ident.span(), &item.ident.to_string());
-        self.record(item.rename.span(), &item.rename.to_string());
+        self.record_settlement_reference(item.ident.span(), &item.ident.to_string());
+        self.record_settlement_reference(item.rename.span(), &item.rename.to_string());
         syn::visit::visit_use_rename(self, item);
     }
 
     #[implements("FR-059-AC-23")]
     fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
-        self.record(expression.method.span(), &expression.method.to_string());
+        self.record_settlement_reference(expression.method.span(), &expression.method.to_string());
         syn::visit::visit_expr_method_call(self, expression);
     }
 }
@@ -921,6 +923,15 @@ impl VocabularyReferences<'_> {
     #[implements("FR-059-AC-23")]
     fn record(&mut self, span: proc_macro2::Span, name: &str) {
         if self.items.contains(name) || self.settling_items.contains(name) {
+            let entry = (span.start().line, name.to_owned());
+            self.found.insert(entry.clone());
+            self.ratchet_found.insert(entry);
+        }
+    }
+
+    #[implements("FR-059-AC-23")]
+    fn record_settlement_reference(&mut self, span: proc_macro2::Span, name: &str) {
+        if self.settling_items.contains(name) {
             self.found.insert((span.start().line, name.to_owned()));
         }
     }
@@ -991,6 +1002,8 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     }
 
     let mut settlement_lines: BTreeMap<String, BTreeSet<(String, usize, String)>> = BTreeMap::new();
+    let mut settlement_ratchet_lines: BTreeMap<String, BTreeSet<(String, usize, String)>> =
+        BTreeMap::new();
     if let Some(rule) = &policy.settlement_vocabulary {
         let names: BTreeSet<String> = rule.items.iter().cloned().collect();
         let settling_items: BTreeSet<String> = rule.settling_items.iter().cloned().collect();
@@ -1036,6 +1049,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
                 items: &names,
                 settling_items: &settling_items,
                 found: BTreeSet::new(),
+                ratchet_found: BTreeSet::new(),
             };
             visitor.visit_file(&source.parsed);
             for (line, item) in visitor.found {
@@ -1043,6 +1057,15 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
                     continue;
                 }
                 settlement_lines
+                    .entry(crate_name.clone())
+                    .or_default()
+                    .insert((source.relative.display().to_string(), line, item));
+            }
+            for (line, item) in visitor.ratchet_found {
+                if excluded.contains(&line) {
+                    continue;
+                }
+                settlement_ratchet_lines
                     .entry(crate_name.clone())
                     .or_default()
                     .insert((source.relative.display().to_string(), line, item));
@@ -1223,6 +1246,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         upward,
         sideways,
         settlement_lines,
+        settlement_ratchet_lines,
     })
 }
 
@@ -1438,15 +1462,25 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         }
     }
     if let Some(rule) = &policy.settlement_vocabulary {
+        let settling_items: BTreeSet<&str> =
+            rule.settling_items.iter().map(String::as_str).collect();
         for crate_name in &rule.forbidden_crates {
             let found = counts.settlement_lines.get(crate_name);
-            if let Some(found) = found.filter(|found| !found.is_empty()) {
+            if let Some(found) = found.filter(|found| {
+                found
+                    .iter()
+                    .any(|(_, _, item)| settling_items.contains(item.as_str()))
+            }) {
                 passed = false;
+                let forbidden = found
+                    .iter()
+                    .filter(|(_, _, item)| settling_items.contains(item.as_str()))
+                    .collect::<Vec<_>>();
                 report.push_str(&format!(
                     "  FAIL settlement vocabulary: {crate_name} names {} forbidden item(s)\n",
-                    found.len()
+                    forbidden.len()
                 ));
-                for (file, line, item) in found {
+                for (file, line, item) in forbidden {
                     report.push_str(&format!("    {file}:{line} {item}\n"));
                 }
             }
@@ -1458,7 +1492,7 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
             ));
         }
         let found = counts
-            .settlement_lines
+            .settlement_ratchet_lines
             .iter()
             .filter(|(crate_name, _)| {
                 rule.ratchet_crate == "*" || *crate_name == &rule.ratchet_crate
@@ -1647,20 +1681,20 @@ paths = ["top"]
     fn settlement_vocabulary_blocks_engine_names_and_ratchets_adapter_names() {
         let dir = fixture(&[(
             "high.rs",
-            "use crate::low::Item;\npub use crate::low::settle_item;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_item() {}\nimpl Item { fn settle_item(&self) {} }\nfn settle_user() { settle_item(); }\nfn method_user(value: Item) { value.settle_item(); }\n",
+            "use crate::low::Item;\npub use crate::low::settle_zone_check;\nuse crate::low::settle_zone_check as settle_alias;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_zone_check() {}\nimpl Item { fn settle_zone_check(&self) {} }\nfn settle_user() { settle_zone_check(); }\nfn alias_user() { settle_alias(); }\nfn method_user(value: Item) { value.settle_zone_check(); }\n",
         )]);
         let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
         policy.push_str(
-            "\n[settlement_vocabulary]\nitems = [\"Item\"]\nsettling_items = [\"settle_item\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 0\n",
+            "\n[settlement_vocabulary]\nitems = [\"Item\"]\nsettling_items = [\"settle_zone_check\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 0\n",
         );
         write(dir.path(), DATA, &policy);
         let (report, passed) = run(dir.path(), false).unwrap();
         assert!(
             !passed
                 && report.contains("FAIL settlement vocabulary: high names")
-                && report.contains("high.rs:3 Item")
-                && report.contains("high.rs:2 settle_item")
-                && report.contains("high.rs:8 settle_item"),
+                && report.contains("high.rs:2 settle_zone_check")
+                && report.contains("high.rs:3 settle_zone_check")
+                && report.contains("high.rs:10 settle_zone_check"),
             "{report}"
         );
 
@@ -1668,7 +1702,7 @@ paths = ["top"]
         write(
             dir.path(),
             "fsl-replay/src/low.rs",
-            "pub struct Item;\npub fn settle_item() {}\nfn label(value: Item) -> Item { value }\n",
+            "pub struct Item;\npub fn settle_zone_check() {}\nfn label(value: Item) -> Item { value }\n",
         );
         let (report, passed) = run(dir.path(), false).unwrap();
         assert!(

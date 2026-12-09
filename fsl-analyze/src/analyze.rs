@@ -7189,6 +7189,6 @@ mod host_allocation_tests {
     }
 }
 
-pub mod settlement;
+test_support_public!(pub(crate), mod settlement;);
 #[cfg(test)]
 mod terminal_storage_tests;

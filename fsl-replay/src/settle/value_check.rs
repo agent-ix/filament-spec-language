@@ -31,6 +31,9 @@ pub fn settle_value_outcome(
             ),
             None,
         ),
+        // FSpec FR-483 gives a no-assignment run an inconclusive result with
+        // the shared vacuity cause; it is distinct from a Kani proof with
+        // zero SUCCESS checks.
         ValueOutcome::Vacuous => (
             TerminalRecord::inconclusive(index, backend, InconclusiveCause::KaniVacuousProof),
             None,

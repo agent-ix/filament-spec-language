@@ -7,7 +7,7 @@
 //! part of a valid certificate.
 
 use filament_exact::Cancel;
-use fsl_analyze::analyze::settlement::zone_check::{settle_zone_check, ZoneItem};
+use fsl_analyze::analyze::settlement::{settle_zone_check, ZoneItem};
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::{

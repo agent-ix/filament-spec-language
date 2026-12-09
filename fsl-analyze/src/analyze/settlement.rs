@@ -17,7 +17,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-pub mod zone_check;
+mod zone_check;
 pub use zone_check::{settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem};
 
 /// Settle a product build refusal. A request refusal has no terminal record;

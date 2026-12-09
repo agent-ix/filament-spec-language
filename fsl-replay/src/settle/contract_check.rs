@@ -39,6 +39,7 @@ pub fn settle_contract_outcome(
             ),
             None,
         ),
+        // A zero-check proof is the vacuity cause `kani_vacuous_proof`.
         ContractOutcome::Vacuous => (TerminalRecord::proved(index, backend, 0), None),
         ContractOutcome::Undecided => (
             TerminalRecord::inconclusive(

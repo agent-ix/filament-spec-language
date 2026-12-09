@@ -1146,6 +1146,12 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
+item = "spine::clause::clause_state::CarriedClauseLimits"
+class = "move-down"
+held_by = ["#4555"]
+note = "spine -> clause"
+
+[[item]]
 item = "spine::clause::clause_state::ClauseMark"
 class = "invert"
 held_by = ["#4555"]

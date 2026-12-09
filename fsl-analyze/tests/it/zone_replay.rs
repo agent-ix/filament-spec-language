@@ -14,7 +14,7 @@ use filament_semantic_value::fairness::FairnessKind;
 use fsl_analyze::zone_check::{
     ZoneCheckLimits, ZoneCheckOutcome, ZoneStats,
 };
-use fsl_analyze::analyze::settlement::zone_check::{settle_zone_check, ZoneCheckRecord, ZoneItem};
+use fsl_analyze::analyze::settlement::{settle_zone_check, ZoneCheckRecord, ZoneItem};
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::UndefinedCause;

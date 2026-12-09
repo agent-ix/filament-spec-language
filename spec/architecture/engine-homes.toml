@@ -34,7 +34,7 @@ item = "plan_search::certificate::check"
 ticket = "QSL-4411"
 
 [ratchet]
-upward = 22
+upward = 17
 sideways = 18
 scc_modules = 13
 
