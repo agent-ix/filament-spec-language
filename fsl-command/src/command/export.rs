@@ -213,12 +213,12 @@ fn run_document(
             &clauses,
             &models,
             initial.as_ref(),
-            &MapSelection {
-                target: request.target,
-                obligations: &request.obligations,
-                protocols: &request.protocols,
-                has_universes: !request.universes.is_empty(),
-            },
+            &MapSelection::new(
+                request.target,
+                &request.obligations,
+                &request.protocols,
+                !request.universes.is_empty(),
+            ),
             &request.limits.effective(),
         )
         .map_err(producer_error)?;
@@ -582,49 +582,49 @@ fn compile_and_map(
                     graph
                         .state_clauses()
                         .iter()
-                        .map(|clause| fsl_export::ClauseFact {
-                            name: clause.name().to_owned(),
-                            obligation: (clause.kind()
+                        .map(|clause| fsl_export::ClauseFact::new(
+                            clause.name().to_owned(),
+                            (clause.kind()
                                 == filament_semantic_value::temporal::StateClauseKind::Invariant)
                                 .then(|| clause.identity()),
-                            construct: "state/state_clause",
-                            bounded: !clause.population_bounds().is_empty(),
-                            population_bounds: clause
+                            "state/state_clause",
+                            !clause.population_bounds().is_empty(),
+                            clause
                                 .population_bounds()
                                 .iter()
-                                .map(|bound| fsl_export::PopulationBound {
-                                    label: bound.label.clone(),
-                                    population: bound.population.node.clone(),
-                                    maximum: bound.maximum,
-                                    source_region: population_bound_region(
+                                .map(|bound| fsl_export::PopulationBound::new(
+                                    bound.label.clone(),
+                                    bound.population.node.clone(),
+                                    bound.maximum,
+                                    population_bound_region(
                                         source.source().text(),
                                         &source.source().identity().authority,
                                         &source.source().identity().identity,
                                         &bound.label,
                                     ),
-                                })
+                                ))
                                 .collect(),
-                        })
+                        ))
                         .chain(
                             graph
                                 .temporal_clauses()
                                 .iter()
-                                .map(|node| fsl_export::ClauseFact {
-                                    name: node.clause().name().to_owned(),
-                                    obligation: Some(node.identity()),
-                                    construct: "temporal/temporal_clause",
-                                    bounded: false,
-                                    population_bounds: Vec::new(),
-                                }),
+                                .map(|node| fsl_export::ClauseFact::new(
+                                    node.clause().name().to_owned(),
+                                    Some(node.identity()),
+                                    "temporal/temporal_clause",
+                                    false,
+                                    Vec::new(),
+                                )),
                         )
                         .chain(graph.hybrid_claim_sites().iter().map(|site| {
-                            fsl_export::ClauseFact {
-                                name: site.name.clone(),
-                                obligation: Some(site.identity.clone()),
-                                construct: "temporal/temporal_clause",
-                                bounded: false,
-                                population_bounds: Vec::new(),
-                            }
+                            fsl_export::ClauseFact::new(
+                                site.name.clone(),
+                                Some(site.identity.clone()),
+                                "temporal/temporal_clause",
+                                false,
+                                Vec::new(),
+                            )
                         }))
                         .collect();
                 let mapped = fsl_export::map_package(
@@ -633,12 +633,12 @@ fn compile_and_map(
                     &clauses,
                     &models,
                     initial.as_ref().map(|snapshot| &snapshot.document),
-                    &MapSelection {
-                        target: request.target,
-                        obligations: &request.obligations,
-                        protocols: &request.protocols,
-                        has_universes: !request.universes.is_empty(),
-                    },
+                    &MapSelection::new(
+                        request.target,
+                        &request.obligations,
+                        &request.protocols,
+                        !request.universes.is_empty(),
+                    ),
                     &effective,
                 )
                 .map_err(producer_error)?;
@@ -898,14 +898,14 @@ mod tests {
                 text: String::new(),
                 name_map: Vec::new(),
                 records: Vec::new(),
-                unlowered: Some(Unlowered {
-                    obligation: "Low".to_owned(),
-                    construct: "temporal/formula".to_owned(),
-                    detail: String::new(),
-                    node: "fixture-node".to_owned(),
-                    locus: Value::Null,
-                    fault: false,
-                }),
+                unlowered: Some(Unlowered::new(
+                    "Low".to_owned(),
+                    "temporal/formula".to_owned(),
+                    String::new(),
+                    "fixture-node".to_owned(),
+                    Value::Null,
+                    false,
+                )),
                 work: 0,
                 regions_written: 0,
             };

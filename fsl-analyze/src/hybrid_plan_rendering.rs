@@ -22,6 +22,21 @@ pub struct ScheduledTransition {
 }
 
 impl ScheduledTransition {
+    /// Construct one scheduled transition for the adapter's source rendering.
+    pub(crate) fn new(
+        source_mode: usize,
+        transition: usize,
+        operation: String,
+        dwell: Rational,
+    ) -> Self {
+        Self {
+            source_mode,
+            transition,
+            operation,
+            dwell,
+        }
+    }
+
     /// Operation label for the transition.
     pub fn operation(&self) -> &str {
         &self.operation

@@ -83,6 +83,7 @@ mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
+pub(crate) use native_wire::with_native_protocol_prefix;
 pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,

@@ -6,7 +6,7 @@
 //! no artifact is read here.
 
 use super::super::request;
-use super::super::{assemble_for_evidence, Disposition, Rederived};
+use super::super::{assemble_for_evidence, Rederived};
 use super::refuse;
 use crate::command::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
 use fsl_export::evidence::Assembled;
@@ -138,16 +138,16 @@ pub(super) fn bind(
     let record = assembled
         .records
         .iter()
-        .find(|record| record.obligation == obligation);
-    match record.map(|record| record.disposition) {
-        Some(Disposition::Preserved | Disposition::Conditional) => {}
+        .find(|record| record.obligation() == obligation);
+    match record {
+        Some(record) if record.supports_any_target() => {}
         Some(other) => {
             return Err(refuse(
                 "/obligation",
                 "invalid-value",
                 format!(
                     "the export records `{obligation}` as {}, which no target result can support",
-                    other.name()
+                    other.disposition_name()
                 ),
             ));
         }

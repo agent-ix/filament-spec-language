@@ -217,7 +217,7 @@ pub struct ReportedPlan {
 
 impl ReportedPlan {
     /// The plan as a [`PlanView`].
-    pub fn view(&self) -> PlanView<'_> {
+    pub(crate) fn view(&self) -> PlanView<'_> {
         PlanView {
             states: &self.states,
             steps: &self.steps,

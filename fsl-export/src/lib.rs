@@ -52,11 +52,11 @@ pub enum Floor {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EffectiveLimits {
     /// Maximum bytes in the generated output.
-    pub output_bytes: u64,
+    pub(crate) output_bytes: u64,
     /// Maximum checked-package nodes to visit.
-    pub nodes: u64,
+    pub(crate) nodes: u64,
     /// Maximum mapper work units.
-    pub work_units: u64,
+    pub(crate) work_units: u64,
 }
 /// Caller-supplied export limits.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -69,11 +69,11 @@ pub struct ExportRequestLimits {
     pub work_units: Option<u64>,
 }
 /// Default output-byte ceiling.
-pub const DEFAULT_OUTPUT_BYTES: u64 = fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT;
+pub(crate) const DEFAULT_OUTPUT_BYTES: u64 = fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT;
 /// Default node ceiling.
-pub const DEFAULT_NODES: u64 = 100_000;
+pub(crate) const DEFAULT_NODES: u64 = 100_000;
 /// Default work-unit ceiling.
-pub const DEFAULT_WORK_UNITS: u64 = 16_777_216;
+pub(crate) const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 impl ExportRequestLimits {
     /// Resolve missing request limits to the producer defaults.
     pub fn effective(self) -> EffectiveLimits {
@@ -87,13 +87,30 @@ impl ExportRequestLimits {
 /// Selection passed from request admission to the producer.
 pub struct MapSelection<'a> {
     /// Output profile selected by request admission.
-    pub target: Target,
+    target: Target,
     /// Obligation names selected by request admission.
-    pub obligations: &'a [String],
+    obligations: &'a [String],
     /// Protocol subjects selected by request admission.
-    pub protocols: &'a [fsl_analyze::analyze::document::ProtocolSelection],
+    protocols: &'a [fsl_analyze::analyze::document::ProtocolSelection],
     /// Whether the request supplied replicated-role universes.
-    pub has_universes: bool,
+    has_universes: bool,
+}
+
+impl<'a> MapSelection<'a> {
+    /// Build the producer selection after the command has admitted its request.
+    pub fn new(
+        target: Target,
+        obligations: &'a [String],
+        protocols: &'a [fsl_analyze::analyze::document::ProtocolSelection],
+        has_universes: bool,
+    ) -> Self {
+        Self {
+            target,
+            obligations,
+            protocols,
+            has_universes,
+        }
+    }
 }
 /// A producer refusal that the edge maps to its public run cause.
 #[derive(Debug, thiserror::Error)]
@@ -118,10 +135,10 @@ pub enum ExportError {
     },
 }
 /// Result type returned by producer mapping functions.
-pub type Result<T> = std::result::Result<T, ExportError>;
+pub(crate) type Result<T> = std::result::Result<T, ExportError>;
 /// FSpec FR-298 disposition of one obligation record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Disposition {
+pub(crate) enum Disposition {
     /// The obligation is represented without additional conditions.
     Preserved,
     /// The obligation is represented under stated conditions.
@@ -133,7 +150,7 @@ pub enum Disposition {
 }
 impl Disposition {
     /// Stable wire spelling.
-    pub const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Preserved => "preserved",
             Self::Conditional => "conditional",
@@ -146,19 +163,34 @@ impl Disposition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Record {
     /// Authored obligation name.
-    pub obligation: String,
+    obligation: String,
     /// Mapper result for this obligation.
-    pub disposition: Disposition,
+    disposition: Disposition,
     /// Conditions attached to the mapped obligation.
-    pub conditions: Vec<serde_json::Value>,
+    conditions: Vec<serde_json::Value>,
     /// Causes attached to the mapped obligation.
-    pub causes: Vec<serde_json::Value>,
+    causes: Vec<serde_json::Value>,
     /// Half-open byte ranges in the generated text that represent it.
-    pub regions: Vec<(usize, usize)>,
+    regions: Vec<(usize, usize)>,
 }
 impl Record {
+    /// Whether the mapper preserved this obligation or stated a conditional representation.
+    pub fn supports_any_target(&self) -> bool {
+        matches!(
+            self.disposition,
+            Disposition::Preserved | Disposition::Conditional
+        )
+    }
+    /// The authored obligation name.
+    pub fn obligation(&self) -> &str {
+        &self.obligation
+    }
+    /// Stable spelling of this record's disposition for an edge diagnostic.
+    pub fn disposition_name(&self) -> &'static str {
+        self.disposition.name()
+    }
     /// Whether this record fails the requested fidelity floor.
-    pub fn fails(&self, floor: Floor) -> bool {
+    pub(crate) fn fails(&self, floor: Floor) -> bool {
         match floor {
             Floor::Any => false,
             Floor::Conditional => matches!(
@@ -169,7 +201,7 @@ impl Record {
         }
     }
     /// Encode the stable wire record.
-    pub fn value(&self) -> serde_json::Value {
+    pub(crate) fn value(&self) -> serde_json::Value {
         serde_json::json!({ "obligation": self.obligation, "disposition": self.disposition.name(), "conditions": self.conditions, "causes": self.causes, "regions": self.regions.iter().map(|(start,end)| serde_json::json!([start,end])).collect::<Vec<_>>() })
     }
 }
@@ -201,16 +233,38 @@ pub enum Mapped {
 /// An obligation construct this build does not lower.
 pub struct Unlowered {
     /// Obligation whose construct was not lowered.
-    pub obligation: String,
+    obligation: String,
     /// Name of the construct.
-    pub construct: String,
+    construct: String,
     /// Specific construct detail when available.
-    pub detail: String,
+    detail: String,
     /// Checked node identity for the construct.
-    pub node: String,
+    node: String,
     /// Source locus associated with the construct.
-    pub locus: serde_json::Value,
+    locus: serde_json::Value,
     /// Whether this represents an internal mapper fault.
-    pub fault: bool,
+    fault: bool,
 }
-pub use map::{mangle, map_package, module_name, package_clauses, ClauseFact, PopulationBound};
+
+impl Unlowered {
+    /// Build the first unsupported construct result returned by the mapper.
+    pub fn new(
+        obligation: String,
+        construct: String,
+        detail: String,
+        node: String,
+        locus: serde_json::Value,
+        fault: bool,
+    ) -> Self {
+        Self {
+            obligation,
+            construct,
+            detail,
+            node,
+            locus,
+            fault,
+        }
+    }
+}
+pub(crate) use map::{mangle, module_name};
+pub use map::{map_package, ClauseFact, PopulationBound};

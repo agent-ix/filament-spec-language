@@ -26,37 +26,73 @@ mod hybrid;
 /// One authored clause of the program an obligation name may resolve to.
 pub struct ClauseFact {
     /// Authored clause name.
-    pub name: String,
+    name: String,
     /// The clause's node when it is an obligation (an invariant or a
     /// temporal clause); `None` for a precondition, postcondition or
     /// constraint (FR-651 `refused`: not an obligation).
-    pub obligation: Option<NodeKey>,
+    obligation: Option<NodeKey>,
     /// The `node_tag`/`semantic_form` of an obligation's clause node.
-    pub construct: &'static str,
+    construct: &'static str,
     /// Whether a `bound` declaration bounds a population the clause ranges
     /// over (FSpec FR-812 "State and actions").
-    pub bounded: bool,
+    bounded: bool,
     /// Authored population maxima selected by this clause, when the source
     /// route retained their original declaration identities.
-    pub population_bounds: Vec<PopulationBound>,
+    population_bounds: Vec<PopulationBound>,
+}
+
+impl ClauseFact {
+    /// Build one clause fact from an admitted package or source declaration.
+    pub fn new(
+        name: String,
+        obligation: Option<NodeKey>,
+        construct: &'static str,
+        bounded: bool,
+        population_bounds: Vec<PopulationBound>,
+    ) -> Self {
+        Self {
+            name,
+            obligation,
+            construct,
+            bounded,
+            population_bounds,
+        }
+    }
 }
 
 /// One authored population bound selected by an obligation.
 #[derive(Clone, Debug)]
 pub struct PopulationBound {
     /// Authored label of the bound.
-    pub label: String,
+    pub(crate) label: String,
     /// Identity of the bounded population.
-    pub population: String,
+    pub(crate) population: String,
     /// Maximum population size.
-    pub maximum: u64,
+    pub(crate) maximum: u64,
     /// Source region that authored the bound, if retained.
-    pub source_region: Option<String>,
+    pub(crate) source_region: Option<String>,
+}
+
+impl PopulationBound {
+    /// Build one authored finite population bound.
+    pub fn new(
+        label: String,
+        population: String,
+        maximum: u64,
+        source_region: Option<String>,
+    ) -> Self {
+        Self {
+            label,
+            population,
+            maximum,
+            source_region,
+        }
+    }
 }
 
 /// Resolve export obligations from the admitted V2 package's name rows.
 /// No source program is read or compiled on this route.
-pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
+pub(crate) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
     let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
         .map_err(|_| internal("the package's node identities do not rebuild"))?;
@@ -118,7 +154,7 @@ pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
 /// FSpec FR-814's injective mangling of one authored name under `prefix`:
 /// `_` becomes `__`, `::` becomes `_N_`, any other scalar outside ASCII
 /// letters and digits becomes `_uXX_` (uppercase hexadecimal).
-pub fn mangle(prefix: &str, name: &str) -> String {
+pub(crate) fn mangle(prefix: &str, name: &str) -> String {
     let mut out = String::from(prefix);
     let mut chars = name.chars().peekable();
     while let Some(c) = chars.next() {
@@ -136,7 +172,7 @@ pub fn mangle(prefix: &str, name: &str) -> String {
 }
 
 /// The module name of a package identity.
-pub fn module_name(identity: &str) -> String {
+pub(crate) fn module_name(identity: &str) -> String {
     mangle("M_", identity)
 }
 

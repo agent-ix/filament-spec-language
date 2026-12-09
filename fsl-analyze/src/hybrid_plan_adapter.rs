@@ -255,17 +255,17 @@ pub fn search_candidates<T, E>(
                             .iter()
                             .zip(&dwell_values)
                             .map(|(&(source_mode, transition), multiplier)| {
-                                crate::hybrid_plan_rendering::ScheduledTransition {
+                                crate::hybrid_plan_rendering::ScheduledTransition::new(
                                     source_mode,
                                     transition,
-                                    operation: model.modes[source_mode].transitions[transition]
+                                    model.modes[source_mode].transitions[transition]
                                         .target
                                         .name
                                         .clone(),
-                                    dwell: grid.mul(&filament_exact::Rational::from_integer(
+                                    grid.mul(&filament_exact::Rational::from_integer(
                                         filament_exact::Integer::from(*multiplier),
                                     )),
-                                }
+                                )
                             })
                             .collect::<Vec<_>>();
                         let Some(candidate) = crate::hybrid_plan_rendering::candidate_source(
@@ -428,7 +428,7 @@ pub fn validate_final_mode_candidate(
         let Some(transition) = source_mode.transitions.first() else {
             return Ok(FinalModeCandidateValidation::NotApplicable);
         };
-        dwells.push(step.dwell.clone());
+        dwells.push(step.dwell().clone());
         target_modes.push(transition.target);
         mode = transition.target;
     }
