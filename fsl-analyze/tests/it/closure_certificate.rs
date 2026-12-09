@@ -403,7 +403,7 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let evaluator_clause = self.clause;
+        let evaluator_clause = &self.clause;
         let context = StateContext::clause(
             &evaluator_clause,
             self.identity.occurrence().clone(),
@@ -428,7 +428,7 @@ impl Invariant {
         truths: &[bool],
     ) -> ClosureCertificate {
         let keys = self.monitor_keys(object);
-        let evaluator_clause = self.clause;
+        let evaluator_clause = &self.clause;
         let mut monitor = Monitor::bad_prefix(
             translate(
                 &evaluator_clause,
@@ -471,7 +471,7 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let evaluator_clause = self.clause;
+        let evaluator_clause = &self.clause;
         let context = StateContext::clause(
             &evaluator_clause,
             self.identity.occurrence().clone(),
@@ -900,7 +900,7 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
         .expect("the package declares the clause")
     };
     for (identity, node) in [(at(c), node_c), (at(d), node_d)] {
-        assert_eq!(*identity.occurrence().node(), node.identity());
+        assert_eq!(*identity.occurrence().node(), node.identity().clone());
         assert_eq!(identity.occurrence().origin(), node.claim());
         assert_eq!(identity.occurrence().origin().role().as_str(), "claim");
         assert_eq!(identity.over(), Some(node.over().clone()));
@@ -2101,7 +2101,7 @@ const AT_MOST: &str =
                        constraint Low using v on M::Counter at current { self.value <= 3 }\n";
 
 /// The checked state clause `name` of `world`'s package.
-fn state_clause<'w>(world: &'w World, name: &str) -> &'w fsl_semantics::check::CheckedStateClause {
+fn state_clause<'w>(world: &'w World, name: &str) -> &'w filament_checked::model::state_clause::CheckedStateClause {
     world
         .package
         .graph()
@@ -2112,9 +2112,9 @@ fn state_clause<'w>(world: &'w World, name: &str) -> &'w fsl_semantics::check::C
 }
 
 /// The invariant root's translation of `clause` (FR-338).
-fn invariant_translation(clause: &fsl_semantics::check::CheckedStateClause) -> SafetyTranslation {
+fn invariant_translation(clause: &filament_checked::model::state_clause::CheckedStateClause) -> SafetyTranslation {
     SafetyTranslation::state_invariant(filament_semantic_value::provenance::OccurrenceKey::new(
-        clause.identity(),
+        clause.identity().clone(),
         clause.claim().clone(),
     ))
     .expect("translates")
@@ -2249,7 +2249,7 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
                 })
                 .collect(),
             claim: (&world.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -2429,7 +2429,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                     })
                     .collect(),
                 claim: (&world.extra.clause)
-                    .assembled_occurrence()
+                    .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
                 position_limit: u64::MAX,
@@ -2489,7 +2489,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
                 })
                 .collect(),
             claim: (&world.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -2656,7 +2656,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
                 })
                 .collect(),
             claim: (&world.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,
@@ -2821,7 +2821,7 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
                 })
                 .collect(),
             claim: (&leaky.extra.clause)
-                .assembled_occurrence()
+                .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
             position_limit: u64::MAX,

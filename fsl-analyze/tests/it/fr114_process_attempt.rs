@@ -5,9 +5,10 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::Identifier;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    OperationEffect, OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind,
+    OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind,
     ProcessStepRecord, ValueTypeRef,
 };
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
@@ -176,9 +177,9 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
         .iter()
         .find(|clause| clause.name() == "Q")
         .expect("the postcondition Q is checked");
-    assert_eq!(attempt.contracts, [q.identity()]);
-    assert_eq!(attempt.operation.declaration.name(), "go");
-    assert_eq!(attempt.operation.declaring, attempt.receiver);
+    assert_eq!(attempt.contracts, [q.identity().clone()]);
+    assert_eq!(attempt.operation.declaration().name(), "go");
+    assert_eq!(*attempt.operation.declaring(), attempt.receiver);
     let attempt_receiver = attempt.receiver.clone();
     let attempt_anchor = attempt.anchor.clone();
     let attempt_frame = attempt.frame.clone();
@@ -213,8 +214,8 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
     assert_eq!(context, attempt_receiver);
     assert_eq!(operation_frame.anchor(), attempt_anchor);
     assert_eq!(operation_frame.frame(), attempt_frame);
-    assert_eq!(operation_frame.operation().declaring, attempt_receiver);
-    assert_eq!(operation_frame.operation().declaration.name(), "go");
+    assert_eq!(*operation_frame.operation().declaring(), attempt_receiver);
+    assert_eq!(operation_frame.operation().declaration().name(), "go");
     assert_eq!(
         graph.operation_anchor_of(attempt_receiver, "go"),
         Some(attempt_anchor.clone()),

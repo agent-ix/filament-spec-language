@@ -53,7 +53,7 @@ pub(crate) fn evidence_document(
     let over = match (parameter, evidence.over().first()) {
         (Some(parameter), Some(instance)) => Some(
             system
-                .written_reference(parameter.object.clone(), instance)
+                .written_reference(parameter.object().clone(), instance)
                 .expect("the instance has a reference"),
         ),
         _ => None,
@@ -68,7 +68,7 @@ pub(crate) fn evidence_document(
     let wire = fsl_replay::graph_evidence_wire(
         evidence,
         form,
-        parameter.map(|over| over.name.as_str()),
+        parameter.map(|over| over.name()),
         over.as_ref(),
         fsl_replay::graph_undefined_occurrence(package, evidence, claim.occurrence()).as_ref(),
     )

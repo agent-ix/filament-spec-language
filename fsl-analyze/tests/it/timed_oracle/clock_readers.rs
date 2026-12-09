@@ -169,6 +169,7 @@ fn phases(world: &World) -> (CheckedPredicate, CheckedPredicate) {
 
 /// `x op bound ms` on the call's clock, its only clock place.
 fn x(op: ClockOp, bound: Rational) -> CheckedClockConstraint {
+    // 4f: the provider record has no public constructor for a synthetic constraint
     CheckedClockConstraint::from_parts(
         ClockId::from_index(0),
         Vec::new(),

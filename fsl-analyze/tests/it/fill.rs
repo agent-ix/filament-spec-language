@@ -358,7 +358,8 @@ pub(crate) fn tcb_01_event_position_selection(
     let mut selections: Vec<_> = graph
         .temporal_clauses()
         .iter()
-        .filter_map(|temporal| {
+        .zip(graph.temporal_clause_facts())
+        .filter_map(|(temporal, facts)| {
             let clause = temporal.clause();
             if clause.profile() != TemporalProfile::EventPositionFalseExtension {
                 return None;
@@ -366,7 +367,7 @@ pub(crate) fn tcb_01_event_position_selection(
             assert_eq!(clause.clock(), "model-steps");
             Some(TemporalClockSelection::new(
                 graph.source().clone(),
-                clause.span(),
+                facts.span(),
                 ClockConfiguration::EventPosition {
                     sequence_authority: "order-events".into(),
                 },
@@ -938,4 +939,32 @@ pub(crate) fn projections(reached: &[Reached]) -> std::collections::BTreeSet<Vec
 /// The JSON of a canonical key or identity's bytes.
 pub(crate) fn json_of(bytes: &[u8]) -> Json {
     serde_json::from_slice(bytes).expect("canonical bytes are JSON")
+}
+
+/// The facts the graph keeps beside the temporal clause `node`.
+pub(crate) fn temporal_facts<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> &'g fsl_semantics::source::TemporalClauseFacts {
+    graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+        .find(|(candidate, _)| candidate.identity() == node.identity())
+        .map(|(_, facts)| facts)
+        .expect("the clause has facts")
+}
+
+/// The facts the graph keeps beside the timed model `model`.
+pub(crate) fn timed_facts<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    model: &filament_checked::model::timed::CheckedTimedModel,
+) -> &'g fsl_semantics::source::TimedModelFacts {
+    graph
+        .timed_models()
+        .iter()
+        .zip(graph.timed_model_facts())
+        .find(|(candidate, _)| candidate.model() == model.model())
+        .map(|(_, facts)| facts)
+        .expect("the timed model has facts")
 }

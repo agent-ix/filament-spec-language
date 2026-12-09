@@ -37,7 +37,7 @@ fn settle_under_statuses(
         )],
     );
     let clause_node = &package.graph().temporal_clauses()[0];
-    let claim = OccurrenceKey::new(clause_node.identity(), clause_node.claim().clone());
+    let claim = OccurrenceKey::new(clause_node.identity().clone(), clause_node.claim().clone());
     let clause = clause_node.clause();
     let letters = crate::counter::Letters {
         atom: if limit == 3 {

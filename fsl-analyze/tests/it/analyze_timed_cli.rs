@@ -985,6 +985,8 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
+        facts: crate::fill::temporal_facts(world.package.graph(), node),
+        model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
         letters: &letters,
         limits: DigitalLimits {
             max_states: u64::MAX,
@@ -1138,6 +1140,8 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
+        facts: crate::fill::temporal_facts(world.package.graph(), node),
+        model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
         letters: &letters,
         limits: DigitalLimits {
             max_states: u64::MAX,
@@ -1214,6 +1218,8 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
         let request = DigitalRequest {
             subject: &timed,
             clause: node.clause(),
+            facts: crate::fill::temporal_facts(world.package.graph(), node),
+            model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,
@@ -1772,6 +1778,8 @@ fn digital_on(
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
+        facts: crate::fill::temporal_facts(world.package.graph(), node),
+        model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
         letters: &letters,
         limits: UNLIMITED,
     };
@@ -1790,6 +1798,8 @@ fn digital_declines_fairness(world: &crate::timed_world::World) {
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
+        facts: crate::fill::temporal_facts(world.package.graph(), node),
+        model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
         letters: &letters,
         limits: UNLIMITED,
     };
@@ -1989,6 +1999,8 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
+        facts: crate::fill::temporal_facts(world.package.graph(), node),
+        model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
         letters: &letters,
         limits: UNLIMITED,
     };

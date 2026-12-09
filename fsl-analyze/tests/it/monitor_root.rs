@@ -1225,7 +1225,7 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
         .iter()
         .find(|node| node.clause().name() == "C")
         .expect("the retained selected clause");
-    assert_eq!(&clause.identity(), root.plan().subject().clause_node());
+    assert_eq!(clause.identity(), root.plan().subject().clause_node());
     assert_eq!(graph.time_sources().len(), 1);
     let source = &graph.time_sources()[0];
     assert_eq!(source.model, "M");

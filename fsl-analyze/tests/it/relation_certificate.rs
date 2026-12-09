@@ -33,7 +33,6 @@ mod false_claim;
 
 struct Fixture {
     package: CheckedPackage,
-    relation: CheckedModelRelation,
     packages: ModelPackageInput,
     snapshots: DocumentProvision,
     initial: Vec<DocumentRef>,
@@ -41,16 +40,33 @@ struct Fixture {
 
 impl Fixture {
     fn new(vault: Vault, text: &str) -> Self {
-        Self::from_parts(package_and_relation(vault, text))
+        Self::from_checked(package_and_relation(vault, text))
     }
 
-    fn from_parts(
-        (package, relation, document): (CheckedPackage, CheckedModelRelation, Vec<u8>),
+    fn from_checked(
+        (package, _, document): (
+            CheckedPackage,
+            (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+            Vec<u8>,
+        ),
     ) -> Self {
+        Self::from_parts(package, document)
+    }
+
+    /// The package's one checked model relation.
+    fn relation(&self) -> &CheckedModelRelation {
+        &self.package.graph().step_relations()[0]
+    }
+
+    /// The source facts the graph keeps beside that relation.
+    fn relation_facts(&self) -> &fsl_semantics::source::RelationFacts {
+        &self.package.graph().step_relation_facts()[0]
+    }
+
+    fn from_parts(package: CheckedPackage, document: Vec<u8>) -> Self {
         let (packages, snapshots, initial) = initial_world(&document);
         Self {
             package,
-            relation,
             packages,
             snapshots,
             initial,
@@ -65,7 +81,7 @@ impl Fixture {
             &self.initial,
         )
         .remove(0);
-        self.relation
+        self.relation()
             .aliases()
             .iter()
             .map(|_| fsl_eval::model_subject::ModelSubject {
@@ -80,7 +96,7 @@ impl Fixture {
             ModelRelationCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                relation: &self.relation,
+                relation: &self.relation(),
                 package: &self.package,
                 subjects: self.subjects(),
                 limits,
@@ -158,7 +174,7 @@ impl Fixture {
     fn initial_keys(&self) -> Vec<StateKey> {
         let subjects = self.subjects();
         let system =
-            ModelSystem::for_alias(subjects[0].simulation.clone(), &self.relation.aliases()[0])
+            ModelSystem::for_alias(subjects[0].simulation.clone(), &self.relation().aliases()[0])
                 .expect("model admits");
         let mut keys: Vec<_> = system
             .try_initial()
@@ -431,7 +447,7 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &fixture.relation,
+            relation: &fixture.relation(),
             package: &fixture.package,
             subjects: fixture.subjects(),
             limits: tight,
@@ -566,9 +582,8 @@ fn hp1_aliases_follow_declarations_and_edge_sequences_are_exact_inputs() {
         )
         .expect("two aliases check");
     let package = CheckedPackage::link(graph);
-    let relation = package.graph().step_relations()[0].clone();
-    let fixture = Fixture::from_parts((package, relation, document));
-    assert_eq!(fixture.relation.aliases(), ["V", "N"]);
+    let fixture = Fixture::from_parts(package, document);
+    assert_eq!(fixture.relation().aliases(), ["V", "N"]);
     let proof = fixture.proof(ModelCheckLimits::default());
     let entries = closure(&proof);
     assert_eq!(
@@ -778,13 +793,13 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
     );
     let true_text = "relation Result using v over (x: V::Vault::step, y: V::Vault::step) { true }";
     let false_text = "relation Result using v over (x: V::Vault::step, y: V::Vault::step) { x.result = y.result }";
-    let proof = Fixture::from_parts(package_and_relation_with_document(
+    let proof = Fixture::from_checked(package_and_relation_with_document(
         step_with_result_document(),
         vault,
         true_text,
     ))
     .proof(ModelCheckLimits::default());
-    let fixture = Fixture::from_parts(package_and_relation_with_document(
+    let fixture = Fixture::from_checked(package_and_relation_with_document(
         step_with_result_document(),
         vault,
         false_text,
@@ -832,7 +847,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &fixture.relation,
+            relation: &fixture.relation(),
             package: &fixture.package,
             subjects: fixture.subjects(),
             limits: ModelCheckLimits::default(),
@@ -875,7 +890,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
 #[trace("FR-163-AC-12", "FR-179-AC-2")]
 #[test]
 fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged() {
-    let fixture = Fixture::from_parts(package_and_relation_with_document(
+    let fixture = Fixture::from_checked(package_and_relation_with_document(
         step_with_result_document(),
         Vault::Custom(
             "post Step using v on V::Vault::step { (result = 0 or result = 1) and self.l = 0 }\n",
@@ -1044,15 +1059,25 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { 1 mod x.i >= y.i }",
     ] {
         let fixture = Fixture::new(Vault::Secure, text);
-        let relation = ModelRelationDescriptor::of_source(&fixture.package, &fixture.relation)
+        let relation = ModelRelationDescriptor::of_source(
+            &fixture.package,
+            fixture.relation(),
+            fixture.relation_facts(),
+        )
             .expect("the package owns the checked relation");
-        assert_eq!(relation.aliases(), fixture.relation.aliases());
-        assert_eq!(relation.executions(), fixture.relation.executions());
+        assert_eq!(relation.aliases(), fixture.relation().aliases());
+        let executions: Vec<_> = fixture
+            .relation()
+            .executions()
+            .iter()
+            .map(|execution| (execution.alias().to_owned(), execution.operation().clone()))
+            .collect();
+        assert_eq!(relation.executions(), executions.as_slice());
         let source = check_model_relation(
             ModelRelationCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                relation: &fixture.relation,
+                relation: &fixture.relation(),
                 package: &fixture.package,
                 subjects: fixture.subjects(),
                 limits: ModelCheckLimits::default(),

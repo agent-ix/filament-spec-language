@@ -267,7 +267,7 @@ fn select_value_claim(
     let callable = graph.callable("Subject").expect("value function");
     let body = graph
         .semantic_graph()
-        .node(callable.identity)
+        .node(callable.identity().clone())
         .and_then(|node| node.function_body())
         .expect("Boolean body");
     let (key, origin, _) = graph
