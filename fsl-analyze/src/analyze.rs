@@ -3539,6 +3539,8 @@ pub(crate) enum Refusal {
     Incomplete(fsl_replay::IncompleteCause),
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
+    /// `invalid-request` with the engine's typed request diagnostic.
+    InvalidRequest(CatalogCode),
     /// `unsupported` with structured details naming the unavailable package fact.
     UnsupportedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
     /// `failed` with the refusal's diagnostic.
@@ -5372,6 +5374,7 @@ fn into_terminal_with_recording(
     (terminal, retained)
 }
 
+#[implements("FR-621-AC-10")]
 fn terminal_from_settlement(
     request_index: RequestIndex,
     settlement: AnalysisSettlement,
@@ -5393,13 +5396,61 @@ fn terminal_from_settlement(
                 ));
             match disposed.kind {
                 DispositionKind::RequiresBound | DispositionKind::Unsupported => {
-                    TerminalRecord::disposition_unsupported(request_index, diagnostic, detail)
+                    TerminalRecord::disposition_unsupported_by(
+                        request_index,
+                        disposed.backend,
+                        diagnostic,
+                        detail,
+                    )
                 }
-                DispositionKind::InvalidRequest => {
-                    TerminalRecord::disposition_invalid_request(request_index, diagnostic, detail)
-                }
+                DispositionKind::InvalidRequest => TerminalRecord::disposition_invalid_request_by(
+                    request_index,
+                    disposed.backend,
+                    diagnostic,
+                    detail,
+                ),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod terminal_from_settlement_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-10")]
+    fn disposition_projection_preserves_the_deciding_backend_only_when_present() {
+        let backend = BackendId::new("engine-that-refused");
+        let diagnostic = || {
+            Some(DispositionDiagnostic {
+                code: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                payload: Payload::None,
+            })
+        };
+        let refusal = into_terminal(AnalyzeRecord::of(
+            RequestIndex::new(0),
+            AnalysisSettlement::Disposed(Disposed {
+                kind: DispositionKind::Unsupported,
+                backend: Some(backend.clone()),
+                diagnostic: diagnostic(),
+            }),
+        ));
+        assert_eq!(refusal.backend(), Some(&backend));
+        assert!(refusal.settled_by_disposition());
+
+        let (admission, retained) = into_terminal_with_recording(AnalyzeRecord::of(
+            RequestIndex::new(1),
+            AnalysisSettlement::Disposed(Disposed {
+                kind: DispositionKind::InvalidRequest,
+                backend: None,
+                diagnostic: diagnostic(),
+            }),
+        ));
+        assert_eq!(admission.backend(), None);
+        assert!(admission.settled_by_disposition());
+        assert!(retained.is_none());
     }
 }
 
@@ -6691,6 +6742,11 @@ fn settle(
         }
         EngineReport::Refused(Refusal::Unsupported(code)) => disposed(
             DispositionKind::Unsupported,
+            DispositionDiagnostic::new(code),
+            backend,
+        ),
+        EngineReport::Refused(Refusal::InvalidRequest(code)) => disposed(
+            DispositionKind::InvalidRequest,
             DispositionDiagnostic::new(code),
             backend,
         ),
@@ -8902,12 +8958,40 @@ mod tests {
         );
 
         let records = run(|| {
+            Refusal::InvalidRequest(CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            ))
+        });
+        let invalid = disposed(&records);
+        assert_eq!(invalid.kind, DispositionKind::InvalidRequest);
+        assert_eq!(invalid.backend, Some(BackendId::new("test-a")));
+        assert_eq!(
+            invalid
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string()),
+            Some("invalid_runtime_input/conflicting-identity".to_owned())
+        );
+
+        let records = run(|| {
             Refusal::Unsupported(CatalogCode::new(
                 "unsupported_construct",
                 "not-yet-implemented",
             ))
         });
         assert_eq!(disposed(&records).kind, DispositionKind::Unsupported);
+
+        let records = run(|| {
+            Refusal::Unsupported(CatalogCode::new("unsupported_construct", "not-stochastic"))
+        });
+        assert_eq!(
+            disposed(&records)
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string()),
+            Some("unsupported_construct/not-stochastic".to_owned())
+        );
 
         let records = run(|| {
             Refusal::Declined(

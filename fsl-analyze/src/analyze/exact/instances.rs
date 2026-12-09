@@ -8,6 +8,7 @@
 //! every exact item, the checker reading each with its own code.
 
 use super::accounting;
+use crate::analyze::items::NOT_YET;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
@@ -226,7 +227,7 @@ pub(super) fn run(
                         }
                         Ok(ProbabilityWitnessReplay::Parity) => {}
                         Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
-                            return super::not_yet();
+                            return super::not_yet(NOT_YET);
                         }
                         Err(error) => return window_failure(error),
                     }
@@ -282,7 +283,9 @@ pub(super) fn run(
                 Some(&work),
             ) {
                 Ok(replayed) => replayed,
-                Err(fsl_replay::ProbabilityDocumentError::Unsupported) => return super::not_yet(),
+                Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
+                    return super::not_yet(NOT_YET)
+                }
                 Err(error) => return failure(error, &limits, subject),
             };
             finish_replay(
@@ -327,7 +330,7 @@ fn finish_undefined(
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
             let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
             else {
-                return super::not_yet();
+                return super::not_yet(NOT_YET);
             };
             let Some(occurrence) = claim.occurrence() else {
                 return broken();
@@ -780,7 +783,7 @@ pub(in crate::analyze) fn statistical(
     match read {
         OnEachRead::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEachRead::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
-        OnEachRead::Unimplemented => super::not_yet(),
+        OnEachRead::Unimplemented => super::not_yet(NOT_YET),
         OnEachRead::Cancelled(cause) => settled(ExactProbBuildIssue::Cancelled(cause), subject),
         OnEachRead::Admission(failure) => {
             build_refusal(ProductRefusal::Admission(*failure), subject)
@@ -815,7 +818,7 @@ fn instance_failure(
         Document::Graph(
             Graph::UnsupportedBinding | Graph::ExpansionRefused | Graph::ConflictingIdentity,
         )
-        | Document::Unsupported => super::not_yet(),
+        | Document::Unsupported => super::not_yet(NOT_YET),
         Document::Graph(_) => broken(),
         error => document_failure(error, subject),
     }
@@ -835,7 +838,7 @@ fn failure(
         fsl_replay::ProbabilityDocumentError::Graph(error) => graph_failure(error, limits, subject),
         // The reset-construction optimum, a cyclic phase graph, a form other than
         // unbounded `eventually`, a timed claim and a fairness set are not built.
-        fsl_replay::ProbabilityDocumentError::Unsupported => super::not_yet(),
+        fsl_replay::ProbabilityDocumentError::Unsupported => super::not_yet(NOT_YET),
         fsl_replay::ProbabilityDocumentError::UndefinedPredicate(_) => broken(),
         error => document_failure(error, subject),
     }
