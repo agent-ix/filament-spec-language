@@ -15,7 +15,7 @@ use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, ItemForm, Sub
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest};
-use fsl_replay::value_check::{ValueTarget, Verdict};
+use fsl_replay::value_check::{ValueCheckVerdict, ValueTarget};
 use fsl_route::Registry;
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -283,7 +283,7 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         &item.claim.item.claim,
     ) {
         Ok(target) => target.with_limits(item.limits.accounting),
-        Err(fsl_replay::value_check::Selection::Fault(fault)) => {
+        Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
                 detail: format!("{fault:?}"),
             };
@@ -327,21 +327,23 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     };
     let cancel = Cancel::new();
     match target.evaluate(&values, &cancel) {
-        Ok(Verdict::Violated(expected)) => match target.replay(&values, &expected, &cancel) {
-            Ok(Some(_)) => Recheck::ReproducedWithEvaluatedWitness,
-            Ok(None) => Recheck::Inconclusive,
-            Err(fault) => Recheck::Fault {
-                detail: format!("{fault:?}"),
-            },
-        },
-        Ok(Verdict::Holds | Verdict::NotDecisive) => Recheck::Inconclusive,
-        Ok(Verdict::Stopped(_)) => Recheck::Refused {
+        Ok(ValueCheckVerdict::Violated(expected)) => {
+            match target.replay(&values, &expected, &cancel) {
+                Ok(Some(_)) => Recheck::ReproducedWithEvaluatedWitness,
+                Ok(None) => Recheck::Inconclusive,
+                Err(fault) => Recheck::Fault {
+                    detail: format!("{fault:?}"),
+                },
+            }
+        }
+        Ok(ValueCheckVerdict::Holds | ValueCheckVerdict::NotDecisive) => Recheck::Inconclusive,
+        Ok(ValueCheckVerdict::Stopped(_)) => Recheck::Refused {
             code: "resource_exhausted".to_owned(),
             cause: "replay-accounting-limit".to_owned(),
         },
         // The reference evaluation ran past `value_check.max_cases`: a typed
         // exhaustion naming that setting, not an undecided replay.
-        Ok(Verdict::CaseLimit) => Recheck::Refused {
+        Ok(ValueCheckVerdict::CaseLimit) => Recheck::Refused {
             code: "resource_exhausted".to_owned(),
             cause: fsl_replay::ModelCheckLimit::ValueCheckMaxCases
                 .setting()

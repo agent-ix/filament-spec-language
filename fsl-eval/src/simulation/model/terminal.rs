@@ -18,7 +18,7 @@ use super::input::{ModelTerminalDeclaration, TerminalWhen};
 use filament_exact::Meter;
 use filament_semantic_value::location::ExpressionLocation;
 
-use super::contracts::{verdict, Verdict};
+use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::walk::{exhausted, stop, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
@@ -247,9 +247,9 @@ impl ModelSystem<'_> {
                 )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-                Verdict::True => {}
-                Verdict::False => holds = false,
-                Verdict::Undecided(outcome) => {
+                ClauseEvaluationVerdict::True => {}
+                ClauseEvaluationVerdict::False => holds = false,
+                ClauseEvaluationVerdict::Undecided(outcome) => {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);
                     }

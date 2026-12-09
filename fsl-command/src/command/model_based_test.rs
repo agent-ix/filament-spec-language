@@ -76,11 +76,11 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
         .ok_or_else(|| refuse("clause", "missing-member"))?;
     let clause = match clause_value {
         Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
-        Value::Object(_) => {
-            serde_json::from_value::<wire::model_based_test_result::NodeId>(clause_value.clone())
-                .map(|node| ClauseSelector::Identity(node.0))
-                .map_err(|_| refuse("clause", "invalid-value"))?
-        }
+        Value::Object(_) => serde_json::from_value::<wire::model_based_test_result::WireNodeId>(
+            clause_value.clone(),
+        )
+        .map(|node| ClauseSelector::Identity(node.0))
+        .map_err(|_| refuse("clause", "invalid-value"))?,
         _ => return Err(refuse("clause", "invalid-value")),
     };
     let seed = scalar(members, "seed", Value::as_u64)?;
@@ -207,9 +207,9 @@ fn partition_record(
     partition: &fsl_eval::simulation::model::ModelBoundaryPartition,
 ) -> wire::model_based_test_result::Partition {
     use fsl_eval::simulation::model::{ModelPartitionStatus, ModelPartitionUncoveredReason};
-    use wire::model_based_test_result::{NodeId, Partition, Root, TypedValue, UncoveredReason};
+    use wire::model_based_test_result::{Partition, Root, TypedValue, UncoveredReason, WireNodeId};
     let root = Root {
-        node: NodeId(partition.node.clone()),
+        node: WireNodeId(partition.node.clone()),
         path: partition.path.clone(),
     };
     let kind = partition.kind;
@@ -279,7 +279,7 @@ fn document_locus(
 ) -> fsl_replay::contract_check::DocumentLocus {
     use fsl_replay::contract_check::{DocumentLocus, DocumentOccurrence};
     DocumentLocus {
-        node: wire::model_based_test_result::NodeId(node.clone()),
+        node: wire::model_based_test_result::WireNodeId(node.clone()),
         occurrence: DocumentOccurrence {
             role: origin.role().to_string(),
             ordinal: origin.ordinal(),
@@ -298,7 +298,7 @@ fn contract_counterexample_record(
         ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecutionDocument,
         ContractObligation, DocumentArgument,
     };
-    use wire::model_based_test_result::{Counterexample, NodeId};
+    use wire::model_based_test_result::{Counterexample, WireNodeId};
     let clause = result
         .clause_node
         .as_ref()
@@ -317,7 +317,7 @@ fn contract_counterexample_record(
         violated: document_locus(clause, claim),
         bound: false,
         executions: vec![ContractExecutionDocument {
-            operation: Some(NodeId(anchor.clone())),
+            operation: Some(WireNodeId(anchor.clone())),
             context_object: contract.context_object.clone(),
             pre_state: contract.pre_state.clone(),
             arguments: contract
@@ -341,8 +341,8 @@ fn counterexample_record(
 ) -> Result<Option<wire::model_based_test_result::Counterexample>> {
     use fsl_eval::simulation::model::ModelBasedCounterexample;
     use wire::model_based_test_result::{
-        AssignedValue, AssignmentsCounterexample, AssignmentsTag, Counterexample, NodeId,
-        TraceCounterexample,
+        AssignedValue, AssignmentsCounterexample, AssignmentsTag, Counterexample,
+        TraceCounterexample, WireNodeId,
     };
     let Some(counterexample) = result.counterexample.as_ref() else {
         return Ok(None);
@@ -393,7 +393,7 @@ fn counterexample_record(
                 values: assignment
                     .iter()
                     .map(|assigned| AssignedValue {
-                        parameter: NodeId(assigned.parameter.clone()),
+                        parameter: WireNodeId(assigned.parameter.clone()),
                         value: assigned.value.clone(),
                     })
                     .collect(),
@@ -406,16 +406,16 @@ fn retained_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
 ) -> Option<wire::model_based_test_result::Retained> {
     use fsl_eval::simulation::model::ModelBasedRetainedDisposition as Eval;
-    use wire::model_based_test_result::{Disposition, Minimality, Replay, Retained};
+    use wire::model_based_test_result::{Minimality, ModelBasedTestDisposition, Replay, Retained};
     result.counterexample.as_ref()?;
     Some(Retained {
         minimality: Minimality::OneMinimal,
         replay: Replay::Reproduced,
         disposition: match result.retained? {
-            Eval::PredicateFalse => Disposition::PredicateFalse,
-            Eval::InvariantViolated => Disposition::InvariantViolated,
-            Eval::UndefinedEvaluation => Disposition::UndefinedEvaluation,
-            Eval::ModelCheckFailed => Disposition::ModelCheckFailed,
+            Eval::PredicateFalse => ModelBasedTestDisposition::PredicateFalse,
+            Eval::InvariantViolated => ModelBasedTestDisposition::InvariantViolated,
+            Eval::UndefinedEvaluation => ModelBasedTestDisposition::UndefinedEvaluation,
+            Eval::ModelCheckFailed => ModelBasedTestDisposition::ModelCheckFailed,
         },
     })
 }
@@ -493,8 +493,8 @@ pub(super) fn result_record(
     package: &str,
 ) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
-        Cases, Checks, Count, Diagnostic, NodeId, Profile, Provenance, RunLimits, SizeBounded,
-        Skipped, UnsignedDecimal, ValueBoundCuts,
+        Cases, Checks, Count, ModelBasedTestDiagnostic, Profile, Provenance, RunLimits,
+        SizeBounded, Skipped, UnsignedDecimal, ValueBoundCuts, WireNodeId,
     };
     let clause = result.clause_node.clone().ok_or_else(|| {
         invalid(
@@ -506,16 +506,16 @@ pub(super) fn result_record(
     let state_model = result.state_model;
     let diagnostic = match result.cause {
         Some(fsl_eval::simulation::model::ModelBasedTestCause::NoContractLevelReading) => {
-            Some(Diagnostic::no_contract_level_reading())
+            Some(ModelBasedTestDiagnostic::no_contract_level_reading())
         }
         Some(fsl_eval::simulation::model::ModelBasedTestCause::NoImplementationEngine) => {
-            Some(Diagnostic::no_implementation_engine())
+            Some(ModelBasedTestDiagnostic::no_implementation_engine())
         }
         _ => None,
     };
     Ok(wire::ModelBasedTestResultRecord {
         package: package.to_owned(),
-        clause: NodeId(clause),
+        clause: WireNodeId(clause),
         profile: Profile {
             authority: result.profile.authority().to_owned(),
             identity: result.profile.identity().to_owned(),
@@ -562,7 +562,7 @@ pub(super) fn result_record(
                 .iter()
                 .map(|root| SizeBounded {
                     root: wire::model_based_test_result::Root {
-                        node: NodeId(root.node.clone()),
+                        node: WireNodeId(root.node.clone()),
                         path: root.path.clone(),
                     },
                     measures: root
@@ -888,7 +888,7 @@ pub(super) fn prepare(
         normalization: limits.model,
         observation: effective.observation,
         emit: limits.package.emit(),
-        exploration: fsl_eval::simulation::Limits::default(),
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: published.position_limit,
     };
     let record = fsl_eval::simulation::model::run_model_based_test(
@@ -1231,7 +1231,8 @@ mod tests {
             cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
         }))
         .expect("a cause is JSON");
-        let node = serde_json::to_value(fsl_foundation::node_wire::NodeId(node)).expect("a NodeId");
+        let node =
+            serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node)).expect("a NodeId");
         assert_eq!(
             written,
             json!({"type": "undefined-evaluation", "cause": "division-by-zero",

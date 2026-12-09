@@ -213,7 +213,7 @@ fn analyzed(
                 &subject,
                 &fsl_replay::TimedReplay {
                     model: "M".to_owned(),
-                    exploration: fsl_eval::simulation::Limits::default(),
+                    exploration: fsl_eval::simulation::ExplorationLimits::default(),
                     max_clocks: DEFAULT_MAX_CLOCKS,
                     digital: false,
                 },

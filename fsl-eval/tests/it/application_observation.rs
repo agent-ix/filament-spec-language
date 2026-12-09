@@ -12,8 +12,9 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_eval::value::{
-    ApplicationObservation, ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName,
+    ApplicationObservation, ApplicationObservationOptions, CheckedPackageEvaluation,
 };
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;

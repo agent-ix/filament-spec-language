@@ -125,7 +125,7 @@ fn output_owner(work_units: u64, output_bytes: u64) -> fsl_foundation::budget::O
 /// The package bytes and handoff rows admitted for a selected package. The
 /// export route shares this reader so package execution and mapping apply the
 /// same strict V2 admission and file/directory handoff rules.
-pub(super) struct AdmittedPackage {
+pub(super) struct AdmittedCommandPackage {
     pub(super) dependencies: Vec<fsl_package::DependencyArtifact>,
     pub(super) package: filament_contract_model::CheckedPackageV2,
     pub(super) package_bytes: Vec<u8>,
@@ -990,7 +990,7 @@ pub(super) fn admit(
     dependent_bytes: usize,
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
-) -> Result<AdmittedPackage> {
+) -> Result<AdmittedCommandPackage> {
     admit_cached(
         directory,
         request,
@@ -1011,7 +1011,7 @@ fn admit_cached(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
-) -> Result<AdmittedPackage> {
+) -> Result<AdmittedCommandPackage> {
     let mut admitted = admit_files(
         directory,
         request,
@@ -1038,7 +1038,7 @@ pub(super) fn admit_files(
     files: &[&str],
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
-) -> Result<AdmittedPackage> {
+) -> Result<AdmittedCommandPackage> {
     let cached = cache.and_then(AdmissionCache::get);
     let (core, budget, mut intake) = match cached {
         Some(core) => {
@@ -1090,7 +1090,7 @@ pub(super) fn admit_files(
         .iter()
         .map(|file| intake.file(file, intake.remaining))
         .collect::<Result<Vec<_>>>()?;
-    Ok(AdmittedPackage {
+    Ok(AdmittedCommandPackage {
         dependencies: core.dependencies,
         package: core.package,
         package_bytes: core.package_bytes,
@@ -2277,7 +2277,7 @@ struct ClaimParts {
 #[implements("FR-1039-AC-15")]
 fn prepare_claim(
     parts: ClaimParts,
-    admitted: AdmittedPackage,
+    admitted: AdmittedCommandPackage,
     overrides: &super::RequestOverrides<'_>,
 ) -> Result<PreparedPackageRun> {
     let ClaimParts {

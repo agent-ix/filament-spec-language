@@ -1131,7 +1131,7 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         let mut meter = filament_exact::Meter::new(default_accounting(1_000_000));
         let evaluation = fsl_eval::value::CheckedPackageEvaluation::call(
             checked.package(),
-            &fsl_eval::value::QualifiedName::unqualified(function).unwrap(),
+            &fsl_foundation::QualifiedName::unqualified(function).unwrap(),
             vec![empty.clone()],
             &ObjectEnvironment::default(),
             &mut meter,
@@ -1169,7 +1169,8 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
         CollectionKind, CollectionType, Integer, IntegerInterval, LimitKind, Meter, Value,
         ValueType,
     };
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
 
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -1323,7 +1324,8 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     use filament_exact::{
         CollectionKind, CollectionType, Integer, IntegerInterval, Meter, Value, ValueType,
     };
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use num_traits::ToPrimitive;
 
     let unit = concat!(

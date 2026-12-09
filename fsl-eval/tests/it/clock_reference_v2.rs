@@ -12,8 +12,9 @@ use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission, 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::value::{
     CheckedPackageEvaluation, ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation,
-    ProtocolSuppliedValue, ProtocolSupply, QualifiedName, SuppliedValue,
+    ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
 };
+use fsl_foundation::QualifiedName;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;

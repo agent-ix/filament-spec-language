@@ -98,7 +98,7 @@ pub enum AnalyzeReadError {
     Identity(String),
     /// The source target's original selection refusal.
     #[error("native source target selection was refused: {0:?}")]
-    SourceTarget(Box<fsl_replay::value_check::Selection>),
+    SourceTarget(Box<fsl_replay::value_check::ValueCheckSelection>),
     /// The package target's original selection refusal.
     #[error("native package target selection was refused: {0:?}")]
     PackageTarget(Box<fsl_replay::value_check::PackageSelection>),
@@ -397,7 +397,10 @@ impl<'a> AnalyzeCompute<'a> {
                         unreachable!()
                     };
                     if let Ok(items) = retain_recording_failure_items(
-                        original.records(), original.recording_settlements(), error, storage,
+                        original.records(),
+                        original.recording_settlements(),
+                        error,
+                        storage,
                     ) {
                         failure.recording_retained = Some(RetainedRecordingResult {
                             session: None,
@@ -808,11 +811,8 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items"));
         }
-        for (position, (candidate, original)) in document
-            .items()
-            .iter()
-            .zip(original_items)
-            .enumerate()
+        for (position, (candidate, original)) in
+            document.items().iter().zip(original_items).enumerate()
         {
             let index = candidate
                 .get("request_index")
@@ -1556,10 +1556,13 @@ impl<'a> AnalyzeReadContext<'a> {
         *remaining = remaining
             .checked_sub(cases)
             .ok_or(AnalyzeReadError::ReplayLimit)?;
-        if matches!(verdict, fsl_replay::value_check::Verdict::CaseLimit) {
+        if matches!(
+            verdict,
+            fsl_replay::value_check::ValueCheckVerdict::CaseLimit
+        ) {
             return Err(AnalyzeReadError::ReplayLimit);
         }
-        let fsl_replay::value_check::Verdict::Violated(violation) = verdict else {
+        let fsl_replay::value_check::ValueCheckVerdict::Violated(violation) = verdict else {
             return Err(AnalyzeReadError::Context("/items/counterexample/replay"));
         };
         let (reproduced, cases, exhausted) = target

@@ -349,10 +349,12 @@ module not on it fails even when the module is not on the forbidden list.
   (`FamilyContract` and `FamilyOutcome`, the family checker trait and
   outcome type ADR-011 §6.1 lists in `check` core; ADR-012 §2 defines the
   contract).
-- The crate-private `fault` module (`fsl-semantics/src/fault.rs`), a core-layer
-  leaf that translates `check`, `model` and K error types into
-  `InternalFault` values (QSL-4187). The scan reads `fault.rs` together with
-  `check/`, so `fault`'s own imports are held to this same list.
+- The crate-private `fault` module (`fsl-semantics/src/fault.rs`), a leaf below
+  `check` and `model`: it builds fault identities and generic stage failures
+  from foundation and SV types only
+  ([FR-059](FR-059-check-backend-dependency-direction.md)-AC-17). The scan
+  reads `fault.rs` together with `check/`, so `fault`'s own imports are held to
+  this same list.
 - There is no `value` K-copy module: every §6.2 kernel-row type and
   operation `check` needs is reached through `filament_exact`.
 

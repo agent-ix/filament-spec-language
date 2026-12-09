@@ -27,7 +27,8 @@ use filament_exact::{
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -3542,12 +3543,12 @@ mod extracted {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "no_cycle".to_owned(),
                 package: FILAMENT_PACKAGE.to_owned(),
                 body: body_identity(),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("the no_cycle fence extracts")
     }
@@ -3575,12 +3576,12 @@ mod extracted {
         fsl_source::extract(
             original,
             &context,
-            fsl_source::Selection {
+            fsl_source::SourceSelection {
                 clause_id: "no_cycle".to_owned(),
                 package: FILAMENT_PACKAGE.to_owned(),
                 body: body_identity(),
             },
-            fsl_source::Limits::default(),
+            fsl_source::SourceReadLimits::default(),
         )
         .expect("the no_cycle fence extracts")
     }

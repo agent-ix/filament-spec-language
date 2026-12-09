@@ -20,7 +20,7 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use fsl_route::request::ExtentClassification;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, EvidenceKind};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
@@ -77,7 +77,7 @@ fn temporal(world: &World) -> NegotiatedItem {
             },
             form: Some(ItemForm::Temporal(TemporalItem::default())),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }
@@ -115,7 +115,7 @@ fn exact(world: &prob_world::World, limits: ExactProbLimits) -> NegotiatedItem {
                 timed_sampling: None,
             })),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }
@@ -445,7 +445,7 @@ fn plain(claim: OccurrenceKey, kind: Capability, backend: &str) -> NegotiatedIte
             options: ItemOptions::default(),
             form: None,
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }

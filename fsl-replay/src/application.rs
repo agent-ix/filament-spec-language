@@ -1166,7 +1166,8 @@ mod tests {
             .expect("run");
         assert_eq!(completed(&result), Some(3));
         assert!(meter.consumed(LimitKind::WorkUnits) > 0);
-        use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+        use fsl_eval::value::CheckedPackageEvaluation;
+        use fsl_foundation::QualifiedName;
         let mut reference_meter = self::meter(1000);
         let reference = handle
             .package

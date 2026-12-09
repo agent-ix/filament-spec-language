@@ -21,10 +21,10 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CauseCodecError, DecidingElement, DisagreementCause, ExpressionSite, HybridTraceDisagreement,
-    InconclusiveCause, SeparatingWitnessRecord, TermLocus, TerminalRecord, TerminalValue,
-    UnavailabilityCause, Verdict, WitnessFailure,
+    InconclusiveCause, ReplayResultVerdict, SeparatingWitnessRecord, TermLocus, TerminalRecord,
+    TerminalValue, UnavailabilityCause, WitnessFailure,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
+use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{Capability, ModeIndex, VariableIndex};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -100,7 +100,7 @@ impl World {
     }
 
     /// `SlowEnough`'s hybrid item with `candidates` and `disposition`.
-    fn item(&self, candidates: Vec<Candidate>, disposition: Disposition) -> NegotiatedItem {
+    fn item(&self, candidates: Vec<Candidate>, disposition: RouteDisposition) -> NegotiatedItem {
         self.item_at(0, candidates, disposition)
     }
 
@@ -110,7 +110,7 @@ impl World {
         &self,
         position: usize,
         candidates: Vec<Candidate>,
-        disposition: Disposition,
+        disposition: RouteDisposition,
     ) -> NegotiatedItem {
         let site = &self.package.graph().hybrid_claim_sites()[position];
         NegotiatedItem {
@@ -192,7 +192,7 @@ impl World {
 #[test]
 fn a_hybrid_item_with_no_provider_settles_hybrid_provider_absent() {
     let world = world();
-    for record in world.settle(world.item(Vec::new(), Disposition::Unsupported)) {
+    for record in world.settle(world.item(Vec::new(), RouteDisposition::Unsupported)) {
         assert!(
             matches!(
                 (record.value()).native_value(),
@@ -223,7 +223,7 @@ fn a_hybrid_item_routed_to_an_unserved_backend_settles_tool_unavailable() {
     let fixture = Candidate::new(BackendId::new("hybrid-fixture"));
     for record in world.settle(world.item(
         vec![fixture.clone()],
-        Disposition::Supported(fixture.clone()),
+        RouteDisposition::Supported(fixture.clone()),
     )) {
         assert!(
             matches!(record.value(), TerminalValue::Unsupported(_)),
@@ -279,7 +279,7 @@ fn settle_on(
     let item = world.item_at(
         position,
         vec![candidate.clone()],
-        Disposition::Supported(candidate),
+        RouteDisposition::Supported(candidate),
     );
     world.settle_with(
         item,
@@ -467,8 +467,8 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
         &not_exact,
     );
 
-    let success = Verdict::from_category(Category::Success);
-    let violation = Verdict::from_category(Category::Violation);
+    let success = ReplayResultVerdict::from_category(Category::Success);
+    let violation = ReplayResultVerdict::from_category(Category::Violation);
     let claim_site = &world.package.graph().hybrid_claim_sites()[1];
     let witness = SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(
@@ -539,7 +539,10 @@ fn the_providers_deadline_is_the_requests_deadline() {
         (DeadlineSupply::Unbounded, None),
     ] {
         let (engines, candidate, seen) = fixture(entry_answer(entry.clone()));
-        let item = world.item(vec![candidate.clone()], Disposition::Supported(candidate));
+        let item = world.item(
+            vec![candidate.clone()],
+            RouteDisposition::Supported(candidate),
+        );
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         limits.deadline = supply;
         world.settle_with(item, &engines, &limits);

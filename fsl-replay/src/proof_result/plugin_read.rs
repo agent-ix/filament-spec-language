@@ -138,11 +138,11 @@ fn at_index(base: &str, index: usize) -> String {
 /// A value outside its domain: `wrong-value-kind` when `kind_ok` is false
 /// (the JSON kind is not the kind the domain takes), else `invalid-value`.
 fn wrong_kind(pointer: String) -> PluginResultRefusal {
-    crate::fault::malformed_plugin_value(false, pointer)
+    malformed(false, pointer)
 }
 
 fn invalid(pointer: String) -> PluginResultRefusal {
-    crate::fault::malformed_plugin_value(true, pointer)
+    malformed(true, pointer)
 }
 
 fn missing(pointer: String) -> PluginResultRefusal {
@@ -185,10 +185,7 @@ fn member<'a>(
 fn count_of(value: &Value, positive: bool, pointer: String) -> Result<u64, PluginResultRefusal> {
     match value.as_u64() {
         Some(count) if count <= MAX_COUNT && (!positive || count >= 1) => Ok(count),
-        _ => Err(crate::fault::malformed_plugin_value(
-            value.is_u64() || value.is_i64(),
-            pointer,
-        )),
+        _ => Err(malformed(value.is_u64() || value.is_i64(), pointer)),
     }
 }
 
@@ -205,10 +202,7 @@ fn count(
 fn text_of(value: &Value, pointer: String) -> Result<&str, PluginResultRefusal> {
     match value.as_str() {
         Some(text) if !text.is_empty() => Ok(text),
-        _ => Err(crate::fault::malformed_plugin_value(
-            value.is_string(),
-            pointer,
-        )),
+        _ => Err(malformed(value.is_string(), pointer)),
     }
 }
 
@@ -450,10 +444,7 @@ fn read_reductions(
             .enumerate()
             .map(|(index, entry)| read_reduction(entry, at_index(&pointer, index)))
             .collect(),
-        _ => Err(crate::fault::malformed_plugin_value(
-            value.is_array(),
-            pointer,
-        )),
+        _ => Err(malformed(value.is_array(), pointer)),
     }
 }
 
@@ -508,10 +499,7 @@ fn read_proviso(
         Some("breadth-first-revisit") => Ok(AppliedReduction::PartialOrder {
             proviso: Proviso::BreadthFirstRevisit,
         }),
-        other => Err(crate::fault::malformed_plugin_value(
-            other.is_some(),
-            child(&pointer, "proviso"),
-        )),
+        other => Err(malformed(other.is_some(), child(&pointer, "proviso"))),
     }
 }
 
@@ -547,10 +535,7 @@ fn read_class(value: &Value, pointer: String) -> Result<Vec<String>, PluginResul
         .iter()
         .map(|entry| match entry.as_str() {
             Some(name) if !name.is_empty() => Ok(name),
-            other => Err(crate::fault::malformed_plugin_value(
-                other.is_some(),
-                pointer.clone(),
-            )),
+            other => Err(malformed(other.is_some(), pointer.clone())),
         })
         .collect::<Result<Vec<&str>, _>>()?;
     let mut distinct = class.clone();
@@ -583,10 +568,7 @@ pub fn read_plugin_certification(certification: Option<&Value>) -> Result<(), Pl
                 received: label.clone(),
             })
         }
-        Some(other) => Err(crate::fault::malformed_plugin_value(
-            other.is_string(),
-            POINTER.to_owned(),
-        )),
+        Some(other) => Err(malformed(other.is_string(), POINTER.to_owned())),
     }
 }
 
@@ -762,10 +744,7 @@ fn read_reduction_kind(
         Some("symmetry") => Ok(ReductionKind::Symmetry),
         Some("partial-order") => Ok(ReductionKind::PartialOrder),
         Some("constraint") => Ok(ReductionKind::StateConstraint),
-        other => Err(crate::fault::malformed_plugin_value(
-            other.is_some(),
-            pointer,
-        )),
+        other => Err(malformed(other.is_some(), pointer)),
     }
 }
 
@@ -777,10 +756,7 @@ fn read_memory_limit(
     match member(members, "limit", base)?.as_str() {
         Some("max_store_buffer") => Ok(MemoryBoundMember::MaxStoreBuffer),
         Some("max_messages") => Ok(MemoryBoundMember::MaxMessages),
-        other => Err(crate::fault::malformed_plugin_value(
-            other.is_some(),
-            child(base, "limit"),
-        )),
+        other => Err(malformed(other.is_some(), child(base, "limit"))),
     }
 }
 
@@ -791,10 +767,7 @@ fn read_instance_limit(
 ) -> Result<(), PluginResultRefusal> {
     match member(members, "limit", base)?.as_str() {
         Some("max_live_instances") => Ok(()),
-        other => Err(crate::fault::malformed_plugin_value(
-            other.is_some(),
-            child(base, "limit"),
-        )),
+        other => Err(malformed(other.is_some(), child(base, "limit"))),
     }
 }
 
@@ -803,8 +776,7 @@ fn read_node(value: &Value, pointer: String) -> Result<NodeKey, PluginResultRefu
     let Value::Object(_) = value else {
         return Err(wrong_kind(pointer));
     };
-    fsl_foundation::node_wire::node_key_from_json(value)
-        .map_err(|_| crate::fault::malformed_plugin_value(true, pointer))
+    fsl_foundation::node_wire::node_key_from_json(value).map_err(|_| malformed(true, pointer))
 }
 
 /// An FR-331 `ResultValue`.
@@ -820,12 +792,7 @@ fn read_result(value: &Value, pointer: String) -> Result<ItemLabel, PluginResult
         Some("declined") => ItemLabel::Declined,
         Some("incomplete") => ItemLabel::Incomplete,
         Some("failed") => ItemLabel::Failed,
-        _ => {
-            return Err(crate::fault::malformed_plugin_value(
-                value.is_string(),
-                pointer,
-            ))
-        }
+        _ => return Err(malformed(value.is_string(), pointer)),
     })
 }
 
@@ -887,10 +854,7 @@ fn check_model_step(step: &Value, pointer: String) -> Result<(), PluginResultRef
     if well_formed {
         Ok(())
     } else {
-        Err(crate::fault::malformed_plugin_value(
-            transition.is_object(),
-            transition_pointer,
-        ))
+        Err(malformed(transition.is_object(), transition_pointer))
     }
 }
 
@@ -1015,8 +979,20 @@ fn read_assignment(
     let parameter_pointer = child(pointer, "parameter");
     let text = member(members, "parameter", pointer)?;
     let parameter = fsl_foundation::node_wire::node_key_from_json(text)
-        .map_err(|_| crate::fault::malformed_plugin_value(text.is_object(), parameter_pointer))?;
+        .map_err(|_| malformed(text.is_object(), parameter_pointer))?;
     let value = WitnessValue::from_wire_json(member(members, "value", pointer)?)
         .map_err(|_| invalid(child(pointer, "value")))?;
     Ok(CanonicalAssignment { parameter, value })
+}
+
+/// Builds a malformed plugin-value refusal with its domain-specific class.
+fn malformed(kind_ok: bool, pointer: String) -> PluginResultRefusal {
+    PluginResultRefusal::Malformed {
+        pointer,
+        cause: if kind_ok {
+            ValueFault::InvalidValue
+        } else {
+            ValueFault::WrongValueKind
+        },
+    }
 }

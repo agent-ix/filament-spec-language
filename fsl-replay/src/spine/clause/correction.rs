@@ -154,33 +154,29 @@ pub struct EvidenceLedgerReadError {
 #[ix_trace_rs::string_edge]
 pub fn read_evidence_ledger(bytes: &[u8]) -> Result<EvidenceLedgerFile, EvidenceLedgerReadError> {
     // The canonical reader refuses duplicate members before serde sees them.
-    filament_canonical::read(bytes, u64::MAX)
-        .map_err(|error| crate::fault::malformed_evidence_ledger(error.to_string()))?;
-    let ledger: EvidenceLedgerFile = serde_json::from_slice(bytes)
-        .map_err(|error| crate::fault::malformed_evidence_ledger(error.to_string()))?;
+    filament_canonical::read(bytes, u64::MAX).map_err(|error| malformed(error.to_string()))?;
+    let ledger: EvidenceLedgerFile =
+        serde_json::from_slice(bytes).map_err(|error| malformed(error.to_string()))?;
     if ledger.format != EVIDENCE_LEDGER_FORMAT {
-        return Err(crate::fault::malformed_evidence_ledger(format!(
-            "format {:?}",
-            ledger.format
-        )));
+        return Err(malformed(format!("format {:?}", ledger.format)));
     }
     if ledger
         .results
         .windows(2)
         .any(|pair| pair[0].key >= pair[1].key)
     {
-        return Err(crate::fault::malformed_evidence_ledger(
+        return Err(malformed(
             "results are in ascending key order with no key repeated",
         ));
     }
     for (index, entry) in ledger.results.iter().enumerate() {
         if entry.lineage > LINEAGE_CEILING {
-            return Err(crate::fault::malformed_evidence_ledger(format!(
+            return Err(malformed(format!(
                 "results[{index}].lineage is at most {LINEAGE_CEILING}"
             )));
         }
         if u64::try_from(entry.superseded.len()).ok() != Some(entry.lineage) {
-            return Err(crate::fault::malformed_evidence_ledger(format!(
+            return Err(malformed(format!(
                 "results[{index}].superseded holds as many identities as its lineage"
             )));
         }
@@ -676,6 +672,13 @@ fn materialize_ledger(
         .admit_output_materialization(bytes)
         .map_err(crate::CauseCodecError::OutputAdmission)?;
     Ok(serde_json::to_value(projected)?)
+}
+
+/// Builds a malformed evidence-ledger refusal.
+fn malformed(reason: impl Into<String>) -> EvidenceLedgerReadError {
+    EvidenceLedgerReadError {
+        reason: reason.into(),
+    }
 }
 
 #[cfg(test)]

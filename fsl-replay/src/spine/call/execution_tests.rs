@@ -20,8 +20,9 @@ use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend,
     Interpreter, PrepareFailure, PrepareLimits, PrepareMeter, PreparedEntries, SuppliedBackends,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;
@@ -1035,7 +1036,7 @@ impl ExecutionBackend for Translator {
             let fault =
                 |invariant| PrepareFailure::Fault(InternalFault::new("translator", invariant));
             let identity = graph
-                .function_identity(&function.to_string())
+                .function_identity(&function.render_double_colon())
                 .ok_or_else(|| fault("the-entry-is-declared"))?;
             let state = graph
                 .function_by_identity(identity)

@@ -11,8 +11,8 @@ use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
-    ObjectEnvironment, ReplayLimits, ReplayResult, TerminalRecord, TerminalValue, Value, Verdict,
-    WitnessValue,
+    ObjectEnvironment, ReplayLimits, ReplayResult, ReplayResultVerdict, TerminalRecord,
+    TerminalValue, Value, WitnessValue,
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
@@ -512,8 +512,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             matches!(
                 result.disagreement(),
                 Some(DisagreementCause::Verdicts { proved, replayed })
-                    if *proved == Verdict::from_category(Category::Violation)
-                        && *replayed == Verdict::from_category(Category::Success),
+                    if *proved == ReplayResultVerdict::from_category(Category::Violation)
+                        && *replayed == ReplayResultVerdict::from_category(Category::Success),
             ),
             "{function} replay verdicts: {:?}",
             result.disagreement()

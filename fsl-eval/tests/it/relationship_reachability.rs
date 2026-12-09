@@ -23,7 +23,8 @@ use filament_semantic_value::relationship_extent::{
     NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd,
     RelationshipExtent,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

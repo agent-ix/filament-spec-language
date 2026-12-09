@@ -637,8 +637,7 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let mut output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_protocol_check(
         outcome,
         &ModelCheckLimits::default(),

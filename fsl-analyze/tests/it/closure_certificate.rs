@@ -2374,7 +2374,7 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
         if rejection.rule == CertificateRule::InitialMissing)
     );
     let tight = ModelCheckLimits {
-        limits: fsl_eval::simulation::Limits {
+        limits: fsl_eval::simulation::ExplorationLimits {
             max_states: 1,
             ..limits.limits
         },
@@ -2438,7 +2438,7 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
         let mut proof = certificates.into_iter().next().expect("one binding");
         proof.components = None;
         let limits = ModelCheckLimits {
-            limits: fsl_eval::simulation::Limits {
+            limits: fsl_eval::simulation::ExplorationLimits {
                 max_states: 0,
                 max_transitions: 0,
             },
@@ -2533,7 +2533,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     };
     *product_members_mut(&mut certificates[0]) = original_members;
     let tight = ModelCheckLimits {
-        limits: fsl_eval::simulation::Limits {
+        limits: fsl_eval::simulation::ExplorationLimits {
             max_states: 1,
             ..limits.limits
         },

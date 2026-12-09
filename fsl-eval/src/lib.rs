@@ -93,7 +93,8 @@
 //! fixture so an earlier type error cannot hide a later admission attempt.
 //!
 //! ```no_run
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::{check::CheckedExpression, model::object_environment::ObjectEnvironment};
 //! use filament_exact::Meter;
@@ -225,7 +226,8 @@
 //! typed setup above compiles without the extra pair.
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -237,7 +239,8 @@
 //! ```
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -249,7 +252,8 @@
 //! ```
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;
@@ -261,7 +265,8 @@
 //! ```
 //!
 //! ```compile_fail,E0061
-//! use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+//! use fsl_eval::value::CheckedPackageEvaluation;
+//! use fsl_foundation::QualifiedName;
 //! use fsl_package::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_exact::Meter;

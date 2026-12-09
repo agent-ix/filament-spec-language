@@ -35,8 +35,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
 use super::{
-    DecidingElement, DisagreementCause, HybridTraceDisagreement, SeparatingWitnessRecord,
-    SeparationReason, SeparationRefusal, Verdict, WitnessFailure,
+    DecidingElement, DisagreementCause, HybridTraceDisagreement, ReplayResultVerdict,
+    SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessFailure,
 };
 use crate::hybrid_replay::{HybridCounterexample, HybridCounterexampleKind};
 use crate::identity::TracePosition;
@@ -313,7 +313,7 @@ fn take(elements: &mut Elements, slot: ElementSlot) -> Result<DecidingElement, C
     elements
         .get_mut(slot.0)
         .and_then(Option::take)
-        .ok_or_else(|| crate::fault::malformed_cause("a deciding element is read twice"))
+        .ok_or_else(|| CauseCodecError::Shape("a deciding element is read twice"))
 }
 
 /// A deciding element read from its document node: a JSON string is a
@@ -530,12 +530,12 @@ fn counterexample_wire(
 struct VerdictWire(Category);
 
 impl VerdictWire {
-    fn of(verdict: Verdict) -> Self {
+    fn of(verdict: ReplayResultVerdict) -> Self {
         Self(verdict.category())
     }
 
-    fn read(self) -> Verdict {
-        Verdict::from_category(self.0)
+    fn read(self) -> ReplayResultVerdict {
+        ReplayResultVerdict::from_category(self.0)
     }
 }
 

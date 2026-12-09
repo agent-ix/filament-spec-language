@@ -385,7 +385,7 @@ fn hp1_unsorted_and_duplicate_states_fail_before_recomputation() {
         }
         let offending = states[1].clone();
         let limits = ModelCheckLimits {
-            limits: fsl_eval::simulation::Limits::default().with_max_states(0),
+            limits: fsl_eval::simulation::ExplorationLimits::default().with_max_states(0),
             ..ModelCheckLimits::default()
         };
         let ProductClosureCheck::Rejected(rejection) = fixture
@@ -973,7 +973,7 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
         (ModelCheckLimit::MaxTransitions, 100, 1),
     ] {
         let limits = ModelCheckLimits {
-            limits: fsl_eval::simulation::Limits {
+            limits: fsl_eval::simulation::ExplorationLimits {
                 max_states: states,
                 max_transitions: transitions,
             },

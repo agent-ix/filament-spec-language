@@ -23,7 +23,7 @@ fn selected(declarations: &str) -> Result<SelectedModels, Box<UnitIntakeRefusal>
         SourceIdentity::new("test", "identity-model"),
         "identity.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("model source metadata admits");
     compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())

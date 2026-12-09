@@ -22,13 +22,13 @@ use fsl_semantics::check::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;
+use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
 use crate::execute::ReplayRefusal;
 use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::model_check::settle::{Execution, ResultLabel, Row, Truth};
 use crate::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,

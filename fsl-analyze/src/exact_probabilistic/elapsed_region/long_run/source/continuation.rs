@@ -341,8 +341,7 @@ mod tests {
     #[trace("FR-204-AC-44")]
     #[test]
     fn a_persistent_lock_needs_its_tightest_bound_attained() {
-        for (first, second, locked) in [("<", "<=", false), ("<=", "<", true), ("<=", "<=", true)]
-        {
+        for (first, second, locked) in [("<", "<=", false), ("<=", "<", true), ("<=", "<=", true)] {
             with_source(
                 bounded_world(first, second),
                 |timed, _claim, _grid, source, work, cancel, limits, storage| {

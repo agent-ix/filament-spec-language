@@ -1026,7 +1026,8 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
     use filament_exact::{
         Cancel, IeeeValue, Integer, Meter, Outcome, Rational, Value as KernelValue,
     };
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use fsl_replay::spine::{self, ParseRequest, SpineLimits};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
 

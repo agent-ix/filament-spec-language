@@ -9,7 +9,7 @@ use super::*;
 use crate::ReplayRequestWire;
 use crate::{
     ClaimedChange, DisagreementCause, FrameCounterexample, FrameOperation, FrameReplayResult,
-    ReplayResult, Verdict, WitnessEnvelope, WitnessSettlement,
+    ReplayResult, ReplayResultVerdict, WitnessEnvelope, WitnessSettlement,
 };
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
@@ -376,8 +376,8 @@ fn a_frame_modifying_the_relationship_is_inconclusive_by_verdicts() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }),
         &mut comparison_owner
     ));

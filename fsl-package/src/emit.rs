@@ -9238,7 +9238,14 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
-    induction::append(ids, graph, &emitted_keys, &mut nodes, &mut source_map, &mut sources)?;
+    induction::append(
+        ids,
+        graph,
+        &emitted_keys,
+        &mut nodes,
+        &mut source_map,
+        &mut sources,
+    )?;
     let clock_union_reset_projection =
         project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
     for node in &mut nodes {
@@ -14696,13 +14703,13 @@ mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
-use request::{emit_placed, purpose};
 #[cfg(any(test, feature = "test-support"))]
 pub use request::NodeFault;
 pub use request::{
     emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
     RegionResolver,
 };
+use request::{emit_placed, purpose};
 mod reference_sets;
 mod timed_order;
 pub use timed_order::OrderFault as TimedOrderFault;

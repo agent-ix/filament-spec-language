@@ -115,7 +115,7 @@ use crate::model_check::hyper_counterexample::HyperUndefined;
 use crate::model_check::limits::ReachedLimit;
 use crate::model_check::race_replay::reproduces;
 use crate::request::{ReplayRequest, ReplayRequestWire};
-use crate::result::{DisagreementCause, Verdict};
+use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};
 
@@ -150,7 +150,7 @@ pub struct TimedReplay {
     /// The bounds of the fresh exploration of a finite violation's endpoint
     /// or a non-local time-lock (FR-101's `max_states` and
     /// `max_transitions`).
-    pub exploration: fsl_eval::simulation::Limits,
+    pub exploration: fsl_eval::simulation::ExplorationLimits,
     /// The bound on a state's live clocks the counterexample was found
     /// under (FSpec FR-415, `model_check.max_clocks`).
     pub max_clocks: std::num::NonZeroU64,
@@ -950,16 +950,16 @@ pub struct ModelTraceReplayResult {
 /// counterexample refutes its item: the proved verdict is `violation`.
 pub(super) fn disagreement(replayed: Category) -> DisagreementCause {
     DisagreementCause::Verdicts {
-        proved: Verdict::from_category(Category::Violation),
-        replayed: Verdict::from_category(replayed),
+        proved: ReplayResultVerdict::from_category(Category::Violation),
+        replayed: ReplayResultVerdict::from_category(replayed),
     }
 }
 
 /// The disagreement of a replay that completed no value.
 pub(super) fn no_value_cause() -> DisagreementCause {
     DisagreementCause::NoValue {
-        proved: Verdict::from_category(Category::Violation),
-        replayed: Verdict::from_category(Category::Incomplete),
+        proved: ReplayResultVerdict::from_category(Category::Violation),
+        replayed: ReplayResultVerdict::from_category(Category::Incomplete),
     }
 }
 
@@ -2714,10 +2714,8 @@ fn replay_protocol_trace_from_package_with_target<
     let payload: &TemporalCounterexample<ProtocolTransition> = envelope.family_payload().borrow();
     let (for_deadlock, for_race) = derived_items(payload);
     let for_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
-    let replay_node = protocol_occurrence.map_or_else(
-        || envelope.clause_node(),
-        |occurrence| occurrence.node(),
-    );
+    let replay_node =
+        protocol_occurrence.map_or_else(|| envelope.clause_node(), |occurrence| occurrence.node());
     let replay_occurrence = protocol_occurrence.unwrap_or_else(|| envelope.occurrence_key());
     let loop_proof_target = match &payload.kind {
         CounterexampleKind::LoopProof(proof) => Some(ProtocolLoopProofTarget {

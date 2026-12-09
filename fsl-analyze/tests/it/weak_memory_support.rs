@@ -154,7 +154,8 @@ impl Case {
                     .unwrap_or_else(|_| panic!("same original inline/reserved output owner"));
             assert!(previous.is_none());
             assert!(matches!(outcome, Some(Ok(_))));
-            let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+            let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = record.settlement
+            else {
                 panic!("these same supported SIX fixtures settle actual terminals");
             };
             terminal

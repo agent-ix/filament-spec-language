@@ -233,8 +233,8 @@ fn member(declaration: &AdmittedEnumDeclaration, case: &str) -> Value {
 #[test]
 #[trace("TC-918", "FR-096-AC-19", "FR-090-AC-17", "FR-401-AC-9")]
 fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
-    use fsl_eval::value::QualifiedName;
     use fsl_forms::{BuiltinType, TypeForm};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::EnumBinding;
     let left_declaration = enum_declaration("Left");
     let right_declaration = enum_declaration("Right");

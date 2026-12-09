@@ -2,7 +2,7 @@
 //! FR-1051 mutation registration for value bounds.
 
 use super::*;
-use fsl_certificate_mutation::{check_document, Fixture, Verdict};
+use fsl_certificate_mutation::{check_document, Fixture, MutationCheckVerdict};
 use ix_trace_rs::trace;
 
 /// Trace: FR-1051-AC-11, FR-1051-AC-13.
@@ -27,9 +27,9 @@ pub(crate) fn value_bounds_certificate_rejects_each_single_mutation() {
                 .expect("certificate encoding")
                 .into();
             if run(&offered).0 == 0 {
-                Verdict::Accepted
+                MutationCheckVerdict::Accepted
             } else {
-                Verdict::Rejected
+                MutationCheckVerdict::Rejected
             }
         },
     )

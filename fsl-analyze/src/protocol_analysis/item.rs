@@ -204,7 +204,7 @@ pub fn projection_item<'a>(
                         | ProjectionRefusal::Premises(_)
                         | ProjectionRefusal::Inconsistent(_)
                         | ProjectionRefusal::Structure(_),
-                    ) => crate::fault::protocol_analysis_invariant(),
+                    ) => invariant_report(),
                 },
             )
         }) {
@@ -246,7 +246,7 @@ pub(crate) fn projection_item_owned<'a>(
                         | ProjectionRefusal::Premises(_)
                         | ProjectionRefusal::Inconsistent(_)
                         | ProjectionRefusal::Structure(_),
-                    ) => crate::fault::protocol_analysis_invariant(),
+                    ) => invariant_report(),
                 },
             )
         }) {
@@ -309,7 +309,7 @@ pub fn realizability_item<'a>(
                             | RealizabilityRefusal::Protocol(_)
                             | RealizabilityRefusal::UnnamedNode(_)
                             | RealizabilityRefusal::Stopped(_),
-                        ) => crate::fault::protocol_analysis_invariant(),
+                        ) => invariant_report(),
                     },
                 )
             })
@@ -367,7 +367,7 @@ pub(crate) fn realizability_item_owned<'a>(
                             | RealizabilityRefusal::Protocol(_)
                             | RealizabilityRefusal::UnnamedNode(_)
                             | RealizabilityRefusal::Stopped(_),
-                        ) => crate::fault::protocol_analysis_invariant(),
+                        ) => invariant_report(),
                     },
                 )
             })
@@ -398,4 +398,14 @@ pub(crate) fn settle(
         ),
         artifact,
     )
+}
+
+/// Builds the protocol-analysis runtime-invariant report.
+fn invariant_report() -> crate::analyze::EngineReport {
+    crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Failed(
+        filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ),
+    ))
 }

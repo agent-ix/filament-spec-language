@@ -40,7 +40,7 @@ use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
 use crate::request::{ReplayRequest, ReplayRequestWire};
-use crate::result::{DisagreementCause, Verdict};
+use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
@@ -1808,8 +1808,8 @@ fn explore_closure(
 
 pub(super) fn inconclusive(proved: Category, replayed: Category) -> GraphReplaySettlement {
     GraphReplaySettlement::Inconclusive(DisagreementCause::Verdicts {
-        proved: Verdict::from_category(proved),
-        replayed: Verdict::from_category(replayed),
+        proved: ReplayResultVerdict::from_category(proved),
+        replayed: ReplayResultVerdict::from_category(replayed),
     })
 }
 

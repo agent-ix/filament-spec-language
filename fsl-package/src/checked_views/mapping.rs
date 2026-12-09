@@ -30,6 +30,24 @@ pub enum Closure {
     Open,
 }
 
+/// Whether the checked clause reaches an operator in one temporal direction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DirectionPresence {
+    /// At least one reachable operator has this direction.
+    Present,
+    /// No reachable operator has this direction.
+    Absent,
+}
+
+/// Whether a reachable temporal operator has a closed upper interval bound.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IntervalExtent {
+    /// Every reachable temporal operator has a closed interval `[a, b]`.
+    Closed,
+    /// At least one reachable temporal operator is interval-less or unbounded.
+    Unclosed,
+}
+
 /// A TL target named by the reviewed support table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
@@ -264,20 +282,23 @@ pub fn mapping_support(
 ) -> Result<Classification, MappingRefusal> {
     let profile = TemporalProfile::from_identity(&subject.profile().definition.identity)
         .ok_or(MappingRefusal::NoProfileSelection)?;
-    let (mut future, mut past, mut unclosed) = (false, false, false);
+    let (mut future, mut past) = (DirectionPresence::Absent, DirectionPresence::Absent);
+    let mut extent = IntervalExtent::Closed;
     for used in subject.formula_graph() {
         match used.direction() {
-            Some(OperatorDirection::Future) => future = true,
-            Some(OperatorDirection::Past) => past = true,
+            Some(OperatorDirection::Future) => future = DirectionPresence::Present,
+            Some(OperatorDirection::Past) => past = DirectionPresence::Present,
             None => continue,
         }
-        unclosed |= !matches!(
+        if !matches!(
             used.interval,
             Some(CheckedOperationInterval::Integer { upper: Some(_), .. })
-        );
+        ) {
+            extent = IntervalExtent::Unclosed;
+        }
     }
     Ok(Classification {
-        support: support_of(profile, future, past, unclosed, surrounding),
+        support: support_of(profile, future, past, extent, surrounding),
         retained: Retained {
             declaration: subject.declaration().clone(),
             profile: subject.profile().clone(),
@@ -294,23 +315,27 @@ pub fn mapping_support(
 }
 
 /// FR-045's table, in row order: the disposition of a clause under
-/// `profile` whose reachable operators include a future one (`future`) and a
-/// past one (`past`), under the surrounding-execution closure `surrounding`.
-/// `unclosed` is whether some reachable temporal operator lacks a closed
+/// `profile` whose reachable operators have the named future and past
+/// presence, under the surrounding-execution closure `surrounding`.
+/// `extent` is whether some reachable temporal operator lacks a closed
 /// interval `[a, b]` (interval-less or `[a, *]`); only the infinite-trace
 /// bounded-past row reads it. [`mapping_support`] reads the operator directions
 /// and intervals from the checked view; a caller holding the checked clause
 /// reads them from its formula.
 pub fn support_of(
     profile: TemporalProfile,
-    future: bool,
-    past: bool,
-    unclosed: bool,
+    future: DirectionPresence,
+    past: DirectionPresence,
+    extent: IntervalExtent,
     surrounding: Closure,
 ) -> Support {
     let mut dimensions = Vec::new();
     match profile {
-        TemporalProfile::InfiniteTrace if past && !future && !unclosed => {
+        TemporalProfile::InfiniteTrace
+            if past == DirectionPresence::Present
+                && future == DirectionPresence::Absent
+                && extent == IntervalExtent::Closed =>
+        {
             return Support::Supported {
                 target: Target::InfiniteTrace,
                 total_sample_valuation: false,
@@ -323,13 +348,13 @@ pub fn support_of(
         TemporalProfile::EventPositionFalseExtension
         | TemporalProfile::FixedSampleFalseExtension => {}
     }
-    if past && future {
+    if past == DirectionPresence::Present && future == DirectionPresence::Present {
         dimensions.push(Unmatched::MixedDirection);
     }
     if !dimensions.is_empty() {
         return Support::Unsupported { dimensions };
     }
-    if past {
+    if past == DirectionPresence::Present {
         return Support::Supported {
             target: Target::OriginCompleteHistory,
             total_sample_valuation: false,
@@ -341,7 +366,8 @@ pub fn support_of(
             Closure::Complete => Target::ClosedTrace,
             Closure::Open => Target::OnlinePrefix,
         },
-        total_sample_valuation: profile == TemporalProfile::FixedSampleFalseExtension && future,
+        total_sample_valuation: profile == TemporalProfile::FixedSampleFalseExtension
+            && future == DirectionPresence::Present,
         premises: OUTSTANDING_PREMISES,
     }
 }

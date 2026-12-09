@@ -32,10 +32,10 @@ use fsl_replay::{
     CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
     Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
     HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
-    ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd, SettlementBasis,
-    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
-    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, Verdict,
-    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    ModelPath, OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd,
+    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
+    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
+    Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -2260,8 +2260,8 @@ fn a_disagreeing_or_stopped_replay_never_settles_decisively() {
         &mut graph_output_owner,
     );
     let disagrees = DisagreementCause::Verdicts {
-        proved: Verdict::from_category(Category::Success),
-        replayed: Verdict::from_category(Category::Violation),
+        proved: ReplayResultVerdict::from_category(Category::Success),
+        replayed: ReplayResultVerdict::from_category(Category::Violation),
     };
     let mut replays = 0;
     let record = settle_with(
@@ -2283,8 +2283,14 @@ fn a_disagreeing_or_stopped_replay_never_settles_decisively() {
     else {
         panic!("the original replay verdict disagreement must remain typed");
     };
-    assert_eq!(*proved, Verdict::from_category(Category::Success));
-    assert_eq!(*replayed, Verdict::from_category(Category::Violation));
+    assert_eq!(
+        *proved,
+        ReplayResultVerdict::from_category(Category::Success)
+    );
+    assert_eq!(
+        *replayed,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
     assert_eq!(record.label, ResultLabel::Inconclusive);
 
     let reached = ReachedLimit {

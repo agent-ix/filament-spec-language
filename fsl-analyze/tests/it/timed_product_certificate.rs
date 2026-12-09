@@ -9,8 +9,8 @@ use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalyzeRecord,
-    DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalysisSettlement,
+    AnalyzeRecord, DispositionKind, Engines,
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -864,7 +864,7 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
     let record = settle(&sure, "MeanTime");
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a finite workload expected time is not certified: {record:#?}");
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -2034,7 +2034,7 @@ fn a_workload_with_no_choice_is_spelled_workload() {
 
 /// The unsupported cause an item settled with.
 fn unsupported_cause(record: &AnalyzeRecord) -> String {
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("expected a disposition, got {record:#?}");
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);

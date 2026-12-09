@@ -27,7 +27,7 @@ pub struct NativeFenceRequest<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CheckLimits {
     /// Quire extraction limits over the original document.
-    pub extraction: fsl_source::Limits,
+    pub extraction: fsl_source::SourceReadLimits,
     /// S1 through S4 limits applied to each body.
     pub spine: SpineLimits,
 }

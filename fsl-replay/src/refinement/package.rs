@@ -227,7 +227,7 @@ pub enum Target<'a> {
     Any,
 }
 /// A concrete step class and its declared abstract target.
-pub struct Step<'a> {
+pub struct RefinementPackageStep<'a> {
     /// The declared concrete operation or protocol step class.
     pub class: StepClass,
     /// The abstract target written by this step row.
@@ -237,8 +237,8 @@ pub struct Step<'a> {
     /// The original declaration owning that class, when declaration backed.
     pub source_node: Option<&'a CheckedNodeId>,
 }
-impl read::sealed::Sealed for Step<'_> {}
-impl StepMapping for Step<'_> {
+impl read::sealed::Sealed for RefinementPackageStep<'_> {}
+impl StepMapping for RefinementPackageStep<'_> {
     fn member_view(&self) -> read::StepMappingView<'_> {
         read::StepMappingView::Package(self)
     }
@@ -299,7 +299,7 @@ pub struct PackageRefinement<'a> {
     /// The object and field mappings in stored declaration order.
     pub objects: Vec<Object<'a>>,
     /// The step mappings in stored declaration order.
-    pub steps: Vec<Step<'a>>,
+    pub steps: Vec<RefinementPackageStep<'a>>,
     /// The generated claim occurrences supplied by the admitted package.
     pub occurrences: &'a [filament_contract_model::CheckedOccurrence],
     /// The authenticated abstract protocol declaration's original name.
@@ -597,7 +597,7 @@ impl<'a> PackageRefinement<'a> {
                     }
                 }
             };
-            steps.push(Step {
+            steps.push(RefinementPackageStep {
                 class: StepClass::Operation(concrete.key.clone()),
                 target,
                 source_class: &row.source_class,

@@ -28,7 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::fault::observation_admission as fault;
+use failure::observation_admission as fault;
 use filament_exact::{
     CollectionKind, EffectiveId, Identifier, NodeKey, ObjectId, ObjectReference, UniverseId, Value,
 };
@@ -461,22 +461,6 @@ pub enum AdmissionFailure {
     /// already-compiled package did.
     #[error("internal fault in admission: {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
-}
-
-impl AdmissionFailure {
-    /// The original physical allocator request, when this failure carries one.
-    /// Configured limits and semantic admission refusals have no such request.
-    #[implements("FR-1040-AC-13")]
-    pub fn allocation_requested(&self) -> Option<usize> {
-        let record = match self {
-            Self::Refused(record) | Self::Incomplete(record) => record,
-            Self::Fault(_) => return None,
-        };
-        if record.catalog != ALLOCATION_FAILED {
-            return None;
-        }
-        record.fields.get("requested")?.parse().ok()
-    }
 }
 
 fn refuse(record: AdmissionRecord) -> AdmissionFailure {
@@ -3502,6 +3486,7 @@ impl NamedReads {
 mod document;
 mod encode;
 mod extents;
+pub(crate) mod failure;
 mod frame;
 mod initial;
 mod preparation;

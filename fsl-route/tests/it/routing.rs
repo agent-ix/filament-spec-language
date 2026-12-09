@@ -11,7 +11,7 @@
 
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
-use fsl_route::routing::{route, Disposition};
+use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, DomainsDefect,
     ManifestMembers, Mode, ProviderOrigin, RegistrationCause, Registry,
@@ -311,8 +311,8 @@ fn only_the_supported_item_is_routed() {
         assert!(contract.is_empty());
 
         let dispositions = [
-            Disposition::Supported(one.clone()),
-            Disposition::Unsupported,
+            RouteDisposition::Supported(one.clone()),
+            RouteDisposition::Unsupported,
         ];
         route(&dispositions)
             .into_iter()
@@ -334,11 +334,11 @@ fn every_non_supported_disposition_gets_no_target_and_blocks_no_other_item() {
     let first = candidate("first");
     let second = candidate("second");
     let dispositions = [
-        Disposition::Supported(first.clone()),
-        Disposition::RequiresBound,
-        Disposition::InvalidRequest,
-        Disposition::Unsupported,
-        Disposition::Supported(second.clone()),
+        RouteDisposition::Supported(first.clone()),
+        RouteDisposition::RequiresBound,
+        RouteDisposition::InvalidRequest,
+        RouteDisposition::Unsupported,
+        RouteDisposition::Supported(second.clone()),
     ];
     assert_eq!(
         route(&dispositions),

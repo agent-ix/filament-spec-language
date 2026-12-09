@@ -13,7 +13,7 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::{emit, export_bindings, CheckedPackage, ExportRefusal};
 use fsl_replay::spine::{run_clause, ClauseRunStage};
 use fsl_route::request::items_from_requirements;
-use fsl_route::routing::{route, Disposition};
+use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::{
     descriptor_from_manifest, Candidate, CandidateOutcome, ManifestMembers, ProviderOrigin,
     Registry,
@@ -99,14 +99,14 @@ fn registry(graph: &CheckedGraph) -> Registry {
 /// item `unsupported`.
 fn routes(graph: &CheckedGraph, registry: &Registry) -> Vec<Option<Candidate>> {
     let items = items_from_requirements(graph.requirements(), registry, None);
-    let dispositions: Vec<Disposition> = items
+    let dispositions: Vec<RouteDisposition> = items
         .iter()
         .map(|item| match item.candidates() {
             CandidateOutcome::Candidates(set) => match set.candidates() {
-                [one] => Disposition::Supported(one.clone()),
-                _ => Disposition::Unsupported,
+                [one] => RouteDisposition::Supported(one.clone()),
+                _ => RouteDisposition::Unsupported,
             },
-            _ => Disposition::Unsupported,
+            _ => RouteDisposition::Unsupported,
         })
         .collect();
     route(&dispositions)

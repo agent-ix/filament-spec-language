@@ -1647,8 +1647,8 @@ mod tp4 {
     fn other_cvc5_results_and_replay_parity_keep_their_settlement_beside_any_z3_verdict() {
         use filament_semantic_value::catalog::Category;
         use fsl_replay::{
-            DeclineCode, DisagreementCause, IncompleteCause, ProofRefusalCause, ToolFailure,
-            UnavailabilityCause, Verdict,
+            DeclineCode, DisagreementCause, IncompleteCause, ProofRefusalCause,
+            ReplayResultVerdict, ToolFailure, UnavailabilityCause,
         };
         let index = RequestIndex::new(0);
         let backend = || BackendId::new("cvc5");
@@ -1686,8 +1686,8 @@ mod tp4 {
                         index,
                         backend(),
                         InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
-                            proved: Verdict::from_category(Category::Violation),
-                            replayed: Verdict::from_category(Category::Inconclusive),
+                            proved: ReplayResultVerdict::from_category(Category::Violation),
+                            replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
                         }),
                     ),
                 ),
@@ -1733,8 +1733,14 @@ mod tp4 {
                             DisagreementCause::NoValue { proved, replayed },
                         )),
                     ) => {
-                        assert_eq!(*proved, Verdict::from_category(Category::Violation));
-                        assert_eq!(*replayed, Verdict::from_category(Category::Inconclusive));
+                        assert_eq!(
+                            *proved,
+                            ReplayResultVerdict::from_category(Category::Violation)
+                        );
+                        assert_eq!(
+                            *replayed,
+                            ReplayResultVerdict::from_category(Category::Inconclusive)
+                        );
                     }
                     _ => panic!("{name} changed beside {verdict:?}: {:?}", settled.value()),
                 }

@@ -62,7 +62,7 @@ struct Universe {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Limits {
+struct ProbabilityCheckLimits {
     bytes: u64,
     storage_bytes: u64,
     states: usize,
@@ -98,7 +98,7 @@ struct Request {
     /// Whether `certificate` is the document the claim rests on, rather than
     /// the counterpart of a value-bounds proof (FR-1042).
     claim_side: bool,
-    limits: Limits,
+    limits: ProbabilityCheckLimits,
 }
 
 #[implements("FR-201-AC-90")]

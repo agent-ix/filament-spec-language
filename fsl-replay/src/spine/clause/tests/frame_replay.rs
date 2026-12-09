@@ -12,8 +12,8 @@ use crate::spine::OperationName;
 use crate::{
     ClaimedChange, DisagreementCause, FamilyPayload, FrameCounterexample, FrameIdentityMismatch,
     FrameOperation, FrameReplayResult, ProfileSelection, ReplayRefusal, ReplayRequestRefusal,
-    ReplayRequestWire, ReplayResult, ReplaySource, ReplayTarget, StateEnvironment, Verdict,
-    Witness, WitnessEnvelope, WitnessPacket, WitnessSettlement,
+    ReplayRequestWire, ReplayResult, ReplayResultVerdict, ReplaySource, ReplayTarget,
+    StateEnvironment, Witness, WitnessEnvelope, WitnessPacket, WitnessSettlement,
 };
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
@@ -611,8 +611,8 @@ fn a_frame_respecting_invocation_is_inconclusive_by_verdicts() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         }),
         &mut comparison_owner
     ));
@@ -668,8 +668,8 @@ fn a_disagreeing_declared_delta_is_inconclusive_with_no_value() {
     assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Refusal),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Refusal),
         }),
         &mut comparison_owner
     ));

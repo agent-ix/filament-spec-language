@@ -21,7 +21,7 @@ use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, Produc
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ExpansionStop, Limits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
+    ExpansionStop, ExplorationLimits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_replay::{
     settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
@@ -146,7 +146,7 @@ fn ample_sets<'a, S: Clone>(
         system,
         &SymmetryGroup::default(),
         Some(&ModelAmple(por)),
-        Limits::default(),
+        ExplorationLimits::default(),
         IdentityLimits::default(),
         None,
         || false,
@@ -1125,7 +1125,7 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
             &system,
             &stabiliser,
             Some(&ModelAmple(&por)),
-            Limits::default(),
+            ExplorationLimits::default(),
             IdentityLimits::default(),
             None,
             || false,
@@ -1317,9 +1317,9 @@ fn a_partial_order_run_to_its_horizon_settles_reduction_horizon() {
 fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
     let world = reaches_two();
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 3,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };

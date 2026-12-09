@@ -1960,7 +1960,7 @@ fn admit_call_snapshot(
 
 /// The selected function: its S6a name and declared parameters.
 pub(crate) struct Selected<'a> {
-    pub(crate) name: fsl_eval::value::QualifiedName,
+    pub(crate) name: fsl_foundation::QualifiedName,
     pub(crate) parameters: &'a [(String, ValueType)],
 }
 
@@ -1995,7 +1995,7 @@ pub(crate) fn select<'a>(
             function: function.to_owned(),
         }));
     }
-    let name = fsl_eval::value::QualifiedName::unqualified(first).map_err(|_| missing())?;
+    let name = fsl_foundation::QualifiedName::unqualified(first).map_err(|_| missing())?;
     Ok(Selected {
         name,
         parameters: callable.parameters,
@@ -2723,6 +2723,21 @@ pub(crate) fn convert_outcome_resolving(
 
 #[cfg(test)]
 pub(in crate::spine) mod tests;
+
+/// Builds a boxed spine refusal with its stage identity.
+fn run_fault(stage: &'static str, invariant: &'static str) -> Box<RunRefusal> {
+    Box::new(RunRefusal::Fault(crate::fault::identity(stage, invariant)))
+}
+
+/// Builds a temporal spine refusal.
+pub(crate) fn temporal_run(invariant: &'static str) -> Box<RunRefusal> {
+    run_fault("temporal", invariant)
+}
+
+/// Builds a call spine refusal.
+pub(crate) fn call_run(invariant: &'static str) -> Box<RunRefusal> {
+    run_fault("call", invariant)
+}
 
 #[cfg(test)]
 mod execution_tests;

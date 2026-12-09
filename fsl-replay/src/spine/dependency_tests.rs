@@ -796,7 +796,8 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
 fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
 
     let geometry = library(
@@ -907,7 +908,8 @@ fn a_halt_inside_an_imported_body_is_located_at_the_callers_call() {
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
 
     let geometry = library(

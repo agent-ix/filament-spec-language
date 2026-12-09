@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 use super::algebra::{
     Configuration, Obligation, Occurrence, PastMemory, PastOperator, Polarity, Window,
 };
-use super::bounded::{Bounded, BoundedState};
+use super::bounded::{Bounded, BoundedState, CheckerOnEachStep};
 use super::buchi::{BuchiKeys, BuchiPhase, BuchiState};
 use super::context::{
     self, AutomatonStateKey, ContextBinding, KeyRefusal, StateContext, SubjectKind,
@@ -325,41 +325,120 @@ fn counted_steps_close_old_each_debts_before_letters_and_new_activations() {
         assert!(monitor.each());
         assert_eq!(monitor.start_each(holds, false), BoundedState::Idle);
         assert_eq!(monitor.start_each(holds, true), open(2));
-        assert_eq!(monitor.step_each(open(1), false, holds, false), open(1));
-        assert_eq!(monitor.step_each(open(1), false, holds, true), expected);
-        assert_eq!(monitor.step_each(open(2), true, holds, false), open(1));
+        assert_eq!(
+            monitor.step_each(
+                open(1),
+                CheckerOnEachStep {
+                    counted: false,
+                    holds,
+                    activates: false
+                }
+            ),
+            open(1)
+        );
+        assert_eq!(
+            monitor.step_each(
+                open(1),
+                CheckerOnEachStep {
+                    counted: false,
+                    holds,
+                    activates: true
+                }
+            ),
+            expected
+        );
+        assert_eq!(
+            monitor.step_each(
+                open(2),
+                CheckerOnEachStep {
+                    counted: true,
+                    holds,
+                    activates: false
+                }
+            ),
+            open(1)
+        );
         if operator == "eventually" {
             assert_eq!(
-                monitor.step_each(open(2), true, false, true),
+                monitor.step_each(
+                    open(2),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: false,
+                        activates: true
+                    }
+                ),
                 open(1),
                 "new activation cannot replace an older deadline"
             );
             assert_eq!(
-                monitor.step_each(open(1), false, true, true),
+                monitor.step_each(
+                    open(1),
+                    CheckerOnEachStep {
+                        counted: false,
+                        holds: true,
+                        activates: true
+                    }
+                ),
                 BoundedState::Idle
             );
             assert_eq!(
-                monitor.step_each(open(0), true, true, true),
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: true,
+                        activates: true
+                    }
+                ),
                 BoundedState::Reject,
                 "old miss wins before the new true letter"
             );
         } else {
             assert_eq!(
-                monitor.step_each(open(1), true, true, true),
+                monitor.step_each(
+                    open(1),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: true,
+                        activates: true
+                    }
+                ),
                 open(2),
                 "new activation extends the live extent"
             );
             assert_eq!(
-                monitor.step_each(open(0), false, false, false),
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: false,
+                        holds: false,
+                        activates: false
+                    }
+                ),
                 BoundedState::Reject
             );
             assert_eq!(
-                monitor.step_each(open(0), true, false, false),
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: false,
+                        activates: false
+                    }
+                ),
                 BoundedState::Idle,
                 "closed extent reads no failing letter"
             );
             assert_eq!(
-                monitor.step_each(open(0), true, false, true),
+                monitor.step_each(
+                    open(0),
+                    CheckerOnEachStep {
+                        counted: true,
+                        holds: false,
+                        activates: true
+                    }
+                ),
                 BoundedState::Reject,
                 "the new activation does read its letter"
             );
@@ -401,7 +480,14 @@ fn checker_u64_max_horizon_does_not_wrap_or_accept_one_past_it() {
             }
         );
         let after = if monitor.each() {
-            monitor.step_each(first, true, false, true)
+            monitor.step_each(
+                first,
+                CheckerOnEachStep {
+                    counted: true,
+                    holds: false,
+                    activates: true,
+                },
+            )
         } else {
             monitor.step(first, true, false)
         };
@@ -412,7 +498,14 @@ fn checker_u64_max_horizon_does_not_wrap_or_accept_one_past_it() {
             }
         );
         let unchanged = if monitor.each() {
-            monitor.step_each(after, false, false, true)
+            monitor.step_each(
+                after,
+                CheckerOnEachStep {
+                    counted: false,
+                    holds: false,
+                    activates: true,
+                },
+            )
         } else {
             monitor.step(after, false, false)
         };

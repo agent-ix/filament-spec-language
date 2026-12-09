@@ -8,13 +8,13 @@ use std::path::Path;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{ClaimItem, Diagnostic, Payload};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Payload};
 use fsl_command::command::{
     self, CommandLimits, ExportSelection, RequestOverrides, RunError, RunLimits, RunResult,
 };
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::Operation;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, NegotiationOutcome};
 use serde_json::{json, Value};
 
@@ -79,27 +79,29 @@ impl Negotiate for SingleCandidate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         match candidates {
             CandidateOutcome::UnknownBackend(backend) => (
-                Disposition::InvalidRequest,
-                Some(Diagnostic {
+                RouteDisposition::InvalidRequest,
+                Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
             ),
             CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (Disposition::Supported(candidate.clone()), None),
+                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 [] => (
-                    Disposition::Unsupported,
-                    Some(Diagnostic {
+                    RouteDisposition::Unsupported,
+                    Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
                 ),
                 _ => (
-                    Disposition::InvalidRequest,
-                    Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                    RouteDisposition::InvalidRequest,
+                    Some(DispositionDiagnostic::new(
+                        NegotiationOutcome::AmbiguousBackend.code(),
+                    )),
                 ),
             },
         }

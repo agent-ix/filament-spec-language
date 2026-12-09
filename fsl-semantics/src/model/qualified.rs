@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use crate::model::accounting::{
     Charge, NormalizationChargePoint, NormalizationIncomplete, NormalizationMeter,
 };
-use crate::model::admitted::AdmittedPackage;
+use crate::model::admitted::AdmittedModelPackage;
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::key::EffectiveId;
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
@@ -94,7 +94,7 @@ fn unresolved(name: &str, segment: usize, reason: &str) -> ResolveFailure {
 /// holds no effective declaration for the construct, and
 /// `invalid_model_binding`/`wrong-export` when the construct is another kind.
 pub fn resolve_systems(
-    admitted: &AdmittedPackage,
+    admitted: &AdmittedModelPackage,
     view: &EffectiveView,
     aliases: &[ModelAlias<'_>],
     required: Kind,
@@ -170,7 +170,7 @@ pub fn resolve_systems(
 /// the connection conditions for a Connection, the target rule for an
 /// Allocation. A construct admission would refuse does not resolve.
 fn admit_construct(
-    admitted: &AdmittedPackage,
+    admitted: &AdmittedModelPackage,
     view: &EffectiveView,
     resolved: &ResolvedElement,
     meter: &mut NormalizationMeter,
@@ -227,7 +227,7 @@ fn element_owner<'a>(
 /// not a Part, Port or operation) is `wrong-export`, never replaced by the
 /// target end's owner.
 fn effective_owner(
-    admitted: &AdmittedPackage,
+    admitted: &AdmittedModelPackage,
     view: &EffectiveView,
     kind: Kind,
     key: &DeclarationKey,

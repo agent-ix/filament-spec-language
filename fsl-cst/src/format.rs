@@ -210,11 +210,24 @@ pub fn format_with_limits(
             previous,
             token,
             &output.text,
-            generic_angles[index],
-            bound_brackets.contains(&span.start),
-            index
+            if generic_angles[index] {
+                GenericAnglePosition::GenericAngle
+            } else {
+                GenericAnglePosition::Other
+            },
+            if bound_brackets.contains(&span.start) {
+                BoundBracketPosition::BoundBracket
+            } else {
+                BoundBracketPosition::Other
+            },
+            if index
                 .checked_sub(1)
-                .is_some_and(|previous| generic_angles[previous]),
+                .is_some_and(|previous| generic_angles[previous])
+            {
+                GenericAnglePosition::GenericAngle
+            } else {
+                GenericAnglePosition::Other
+            },
         ) {
             output.push(" ", span)?;
         }
@@ -282,13 +295,25 @@ fn whole_source_error(
 /// Whether a token completes the braced construct before it and so stays
 /// on the line of a declaration-level closing brace.
 /// Whether a space separates `current` from the previous significant token.
+#[derive(Clone, Copy)]
+enum GenericAnglePosition {
+    GenericAngle,
+    Other,
+}
+
+#[derive(Clone, Copy)]
+enum BoundBracketPosition {
+    BoundBracket,
+    Other,
+}
+
 fn needs_space(
     previous: Option<&CstToken>,
     current: &CstToken,
     output: &str,
-    current_is_generic_angle: bool,
-    current_is_bound_bracket: bool,
-    previous_is_generic_angle: bool,
+    current_generic_angle: GenericAnglePosition,
+    current_bound_bracket: BoundBracketPosition,
+    previous_generic_angle: GenericAnglePosition,
 ) -> bool {
     let Some(previous) = previous else {
         return false;
@@ -296,16 +321,18 @@ fn needs_space(
     if output.ends_with([' ', '\n']) {
         return false;
     }
-    if current_is_generic_angle {
+    if matches!(current_generic_angle, GenericAnglePosition::GenericAngle) {
         return false;
     }
-    if current_is_bound_bracket {
+    if matches!(current_bound_bracket, BoundBracketPosition::BoundBracket) {
         return true;
     }
     if current.spelling() == b"#" || previous.spelling() == b"#" {
         return false;
     }
-    if previous_is_generic_angle && previous.spelling() == b"<" {
+    if matches!(previous_generic_angle, GenericAnglePosition::GenericAngle)
+        && previous.spelling() == b"<"
+    {
         return false;
     }
     if previous.span().end == current.span().start
@@ -326,7 +353,8 @@ fn needs_space(
         return false;
     }
     if current.spelling() == b"(" {
-        return !previous_is_generic_angle && !is_call_parenthesis(previous);
+        return !matches!(previous_generic_angle, GenericAnglePosition::GenericAngle)
+            && !is_call_parenthesis(previous);
     }
     if current.spelling() == b"@" || previous.spelling() == b"@" {
         return true;

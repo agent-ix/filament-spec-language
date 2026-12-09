@@ -279,7 +279,7 @@ impl MonitorRecord {
     }
 }
 
-/// What settled a clause (FR-643 "Settlement").
+/// What settled a clause (FR-643 "MonitorSettlement").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettleTrigger {
     /// The profile's evaluator decided it.
@@ -318,10 +318,10 @@ pub struct DecidingReading {
     pub through: Option<fsl_package::number::ExactRational>,
 }
 
-/// How a settled clause settled (FR-643 "Settlement"): the report stays
+/// How a settled clause settled (FR-643 "MonitorSettlement"): the report stays
 /// `B(s)`, and this records the reading that made it final.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Settlement {
+pub struct MonitorSettlement {
     /// The call at which the clause settled.
     pub step: u64,
     /// What settled it.
@@ -335,10 +335,10 @@ pub struct Settlement {
 pub struct MonitorOutcome {
     /// One record per selected clause, in request order.
     pub records: Vec<MonitorRecord>,
-    /// For each record, how its clause settled (FR-643 "Settlement"); a clause
+    /// For each record, how its clause settled (FR-643 "MonitorSettlement"); a clause
     /// still pending at the end settles at `finish`. Empty for the one-shot
     /// `monitor`, which settles nothing early.
-    pub settlements: Vec<Settlement>,
+    pub settlements: Vec<MonitorSettlement>,
     /// The session's final progress ledger, for a kind that carries progress.
     pub ledger: Option<fsl_replay::spine::ProgressLedger>,
 }

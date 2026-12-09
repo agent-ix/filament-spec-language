@@ -173,8 +173,8 @@ fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
     assert_eq!(checked.protocol_refusals()[0].declaration, "Broken");
 
     let package = CheckedPackage::link(checked);
-    let results = protocol_results(&package)
-        .expect("the later protocol with an attempt emits independently");
+    let results =
+        protocol_results(&package).expect("the later protocol with an attempt emits independently");
     let [ProtocolEmissionResult::Refused {
         declaration: refused,
         ..

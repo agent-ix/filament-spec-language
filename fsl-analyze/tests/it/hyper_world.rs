@@ -39,7 +39,7 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::CheckedPackage;
@@ -1385,7 +1385,7 @@ impl World {
         product.start().expect("the initial states read");
         let exploration = retain(
             &product,
-            Limits {
+            ExplorationLimits {
                 max_states: usize::MAX,
                 max_transitions: usize::MAX,
             },
@@ -1467,7 +1467,7 @@ impl World {
         product.start().expect("the initial states read");
         let exploration = retain(
             &product,
-            Limits {
+            ExplorationLimits {
                 max_states: usize::MAX,
                 max_transitions: usize::MAX,
             },

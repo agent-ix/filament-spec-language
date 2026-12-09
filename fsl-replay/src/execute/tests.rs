@@ -21,7 +21,7 @@ use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
 use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
 use crate::witness::{
-    CanonicalAssignment, Witness, WitnessBinding, WitnessValue, WitnessValueType,
+    CanonicalAssignment, DecodeRefusal, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
 
 fn replay_operator_parity_with_input(
@@ -1357,7 +1357,7 @@ fn tc_444_disagreement_settlement_is_retained_below_the_replay_gate() {
     };
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
     assert!(
-        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
+        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == crate::ReplayResultVerdict::from_category(Category::Violation) && *replayed == crate::ReplayResultVerdict::from_category(Category::Success))
     );
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
     function_replay_refuses_without_source_observation(p(5));
@@ -1423,18 +1423,31 @@ fn tc_444_a_selection_naming_no_function_refuses() {
             crate::RequestTargetWire::function(selection.clone(), crate::target::test_key());
         let refused = match function_control(wire) {
             Err(refused) => refused,
-            Ok(_) => panic!("expected an unknown function for {selection}"),
+            Ok(_) => panic!(
+                "expected an unknown function for {}",
+                selection.render_double_colon()
+            ),
         };
         let ReplayRefusal::UnknownFunction {
             selection: named,
             package,
         } = &refused
         else {
-            panic!("expected an unknown function for {selection}, got {refused:?}");
+            panic!(
+                "expected an unknown function for {}, got {refused:?}",
+                selection.render_double_colon()
+            );
         };
         assert_eq!(named, &selection);
         assert_eq!(package, &recompiled);
         assert_eq!(refused.code(), Code::MissingDeclaration);
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "missing_declaration/missing-name: package {package} declares no function {}",
+                selection.render_dotted()
+            )
+        );
     }
 }
 
@@ -1463,7 +1476,7 @@ fn tc_166_case_variant_function_names_select_distinct_declarations() {
         let control = function_control(wire.clone()).expect("exact function name selects");
         assert_eq!(
             control.selected.name,
-            fsl_eval::value::QualifiedName::unqualified(function).unwrap()
+            fsl_foundation::QualifiedName::unqualified(function).unwrap()
         );
         function_replay_refuses_without_source_observation(wire);
     }
@@ -2395,8 +2408,9 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
         FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
     };
     use filament_semantic_value::object_closure::ObjectClosure;
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
@@ -2547,8 +2561,9 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     use filament_exact::{ChargePoint, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeFormHead};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::{AdmittedModel, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
@@ -2703,8 +2718,9 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
 fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
     use filament_exact::{ChargePoint, EnumMember, Meter, Value, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::check::{EnumBinding, PackageDeclarations};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::value::enumeration::{

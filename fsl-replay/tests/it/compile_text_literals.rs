@@ -4,7 +4,8 @@
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{admit_text, Meter, Outcome, TextPayload, TextProfile, TextType, Value};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
 use fsl_semantics::model::object_environment::ObjectEnvironment;

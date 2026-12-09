@@ -11,7 +11,6 @@ mod cases;
 mod deep_json;
 #[cfg(any(test, feature = "test-support"))]
 mod differential;
-mod fault;
 mod fault_backend;
 mod matrix;
 mod parity;

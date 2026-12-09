@@ -34,8 +34,8 @@ pub use filament_exact::{LimitKind, Meter, ScalarLimits, Undefined};
 
 pub use super::facts::{ClauseFacts, ClauseFormula};
 pub use activation::{
-    activate, Activation, ActivationFault, ActivationInput, ActivationStop, ClauseShape,
-    Completeness, Contradiction, Disposition, ExecutionDisposition, FaultKind, FaultSubject,
+    activate, Activation, ActivationDisposition, ActivationFault, ActivationInput, ActivationStop,
+    ClauseShape, Completeness, Contradiction, ExecutionDisposition, FaultKind, FaultSubject,
     Instance, InstanceState, SurplusCapture, UnknownKind,
 };
 pub use binding::{
@@ -59,8 +59,8 @@ pub use package::{
 pub use request::{
     ActivationRow, ActivationState, ClockScale, CompletenessRecord, EvidenceIncomplete,
     EvidencePosition, EvidenceRef, EvidenceRequest, EvidenceResult, EvidenceSubject, Indeterminate,
-    NonValue, NonValueKind, Relation, ResultSubject, Settlement, SubjectOccurrence, SupportRef,
-    Truth,
+    NonValue, NonValueKind, Relation, ResultSubject, SubjectOccurrence, SupportRef,
+    TemporalEvidenceSettlement, Truth,
 };
 pub use trigger::{
     CaptureFact, CapturedValue, EmptyIdentity, Evicted, ExecutionOrigin, Payload, Receipt,

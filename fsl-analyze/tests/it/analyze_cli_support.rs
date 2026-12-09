@@ -189,32 +189,34 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
-        use fsl_analyze::analyze::{Diagnostic, Payload};
-        use fsl_route::routing::Disposition;
+        use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
+        use fsl_route::routing::RouteDisposition;
         use fsl_semantics::check::NegotiationOutcome;
         match candidates {
             fsl_route::CandidateOutcome::UnknownBackend(backend) => (
-                Disposition::InvalidRequest,
-                Some(Diagnostic {
+                RouteDisposition::InvalidRequest,
+                Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
             ),
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (Disposition::Supported(candidate.clone()), None),
+                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 [] => (
-                    Disposition::Unsupported,
-                    Some(Diagnostic {
+                    RouteDisposition::Unsupported,
+                    Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
                 ),
                 _ => (
-                    Disposition::InvalidRequest,
-                    Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                    RouteDisposition::InvalidRequest,
+                    Some(DispositionDiagnostic::new(
+                        NegotiationOutcome::AmbiguousBackend.code(),
+                    )),
                 ),
             },
         }

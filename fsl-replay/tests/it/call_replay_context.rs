@@ -390,7 +390,7 @@ fn member_request(
             .members
             .function
             .as_ref()
-            .map(ToString::to_string),
+            .map(QualifiedName::render_double_colon),
         Some(function.to_owned())
     );
     assert_eq!(

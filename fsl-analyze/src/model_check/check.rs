@@ -97,7 +97,8 @@ use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
     BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard,
-    KeyRefusal, Letter, Monitor, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
+    KeyRefusal, Letter, Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId,
+    SubjectKind,
 };
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
@@ -128,11 +129,12 @@ use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
-    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceVerdict, ItemRefusal, Lasso,
-    MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelStep, ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit,
-    ReductionCause, RunStats, Step as FoldStep, SymmetryRefusal, TemporalCounterexample,
-    Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceRecordStep as FoldStep,
+    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
+    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
+    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     Activation, CaptureSite, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
@@ -6207,9 +6209,14 @@ where
                     let holds = holds.unwrap_or(false);
                     canonical.push(match (earlier.get(instance), translation.each()) {
                         (Some(previous), false) => translation.step(*previous, counted, holds),
-                        (Some(previous), true) => {
-                            translation.step_each(*previous, counted, holds, activates)
-                        }
+                        (Some(previous), true) => translation.step_each(
+                            *previous,
+                            OnEachStep {
+                                counted,
+                                holds,
+                                activates,
+                            },
+                        ),
                         (None, false) => translation.start(holds),
                         (None, true) => translation.start_each(holds, activates),
                     });

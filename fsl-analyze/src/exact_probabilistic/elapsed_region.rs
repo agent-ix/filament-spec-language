@@ -1526,9 +1526,11 @@ mod source_admission_tests {
             limits.document.storage_bytes,
             &cancel,
         );
-        assert!(matches!(result, Err(ProductRefusal::PredicateRefused(outcome))
+        assert!(
+            matches!(result, Err(ProductRefusal::PredicateRefused(outcome))
             if matches!(outcome.as_ref(), fsl_eval::simulation::model::ClauseOutcome::Incomplete(error)
-                if error.limit_kind == LimitKind::WorkUnits)));
+                if error.limit_kind == LimitKind::WorkUnits))
+        );
         assert_eq!(work.consumed_work(), 5);
         assert_eq!(storage, 17);
         assert_eq!(

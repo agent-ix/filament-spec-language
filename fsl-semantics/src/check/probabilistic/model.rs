@@ -12,8 +12,8 @@
 //! typed over the operation's parameters and must be an integer or a
 //! quantity.
 
+use crate::check::refusal::internal::semantic_stage;
 use crate::check::Edge;
-use crate::fault::probabilistic_model as fault;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
@@ -1788,6 +1788,11 @@ impl Pass<'_, '_> {
 /// The span of `expression`'s root, or `fallback`.
 fn expression_span(expression: &ExpressionForm, fallback: Span) -> Span {
     expression.spans.at(&[]).unwrap_or(fallback)
+}
+
+/// Builds a located probabilistic-check fault.
+fn fault(location: Location, invariant: &'static str) -> SemanticCheckRefusal {
+    semantic_stage(&location, invariant)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

@@ -53,8 +53,9 @@ use ix_trace_rs::implements;
 
 use crate::value::{
     CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, PostTargets, ProtocolSlot,
-    ProtocolSlotEvaluation, ProtocolSupply, QualifiedName, WrittenCollection,
+    ProtocolSlotEvaluation, ProtocolSupply, WrittenCollection,
 };
+use fsl_foundation::QualifiedName;
 
 /// The reads a body derivation reports, and the reference literals the body
 /// names, which the subject's bindings turn into membership reads.
