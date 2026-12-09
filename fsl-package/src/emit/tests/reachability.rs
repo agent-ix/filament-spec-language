@@ -199,7 +199,7 @@ pub(super) fn lower_package(
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
                     sequence_authority: "test-order-events".into(),
                 },

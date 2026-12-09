@@ -293,7 +293,7 @@ fn a_duration_window_outside_the_clock_unit_node_refuses() {
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 clock_in("s"),
             )
         })
@@ -401,7 +401,7 @@ fn emit_with_clock(
     let [temporal] = probe.temporal_clauses() else {
         panic!("one clause");
     };
-    let span = temporal.clause().span();
+    let span = crate::emit::tests::temporal_span(&graph, temporal);
     let declarations =
         assembled().with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,

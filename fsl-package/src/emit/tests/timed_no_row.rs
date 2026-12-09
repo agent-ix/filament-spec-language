@@ -237,7 +237,7 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
     let [temporal] = graph.temporal_clauses() else {
         panic!("one temporal clause");
     };
-    let span = temporal.clause().span();
+    let span = crate::emit::tests::temporal_span(&graph, temporal);
     let source = graph.source().clone();
     let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
     for clock in [
@@ -327,7 +327,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
     };
     let selection = TemporalClockSelection::new(
         graph.source().clone(),
-        temporal.clause().span(),
+        crate::emit::tests::temporal_span(&graph, temporal),
         ClockConfiguration::EventPosition {
             sequence_authority: "ac52-order".into(),
         },

@@ -1209,7 +1209,7 @@ pub(in crate::emit::tests) fn tc134_selections(
     for temporal in graph.temporal_clauses() {
         selections.push((
             crate::emit::tests::node_id(temporal.identity()),
-            temporal.clause().span(),
+            crate::emit::tests::temporal_span(&graph, temporal),
         ));
     }
     for hyper in graph.hyper_clauses() {

@@ -4,6 +4,7 @@
 //! `read_checked_package_v2`, which runs IR's v2 reader, and the checks
 //! below are made on the bytes it admitted.
 
+use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -84,6 +85,20 @@ fn assemble_units_with_models(
         &filament_exact::Cancel::new(),
     )
     .unwrap()
+}
+
+/// The source span of one checked temporal clause, read from the facts the
+/// checker keeps beside it, which are index-aligned in the graph.
+pub(crate) fn temporal_span(
+    graph: &fsl_semantics::CheckedGraph,
+    clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> fsl_foundation::Span {
+    let index = graph
+        .temporal_clauses()
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, clause))
+        .expect("the clause belongs to the graph");
+    graph.temporal_clause_facts()[index].span()
 }
 
 /// [`super::node_id`] for a test's one id.
@@ -4353,10 +4368,7 @@ fn config_version_model(with_sub: bool) -> fsl_semantics::model::intake::Selecte
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
-        ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
-    };
+    use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationMemberRecord, ValueTypeRef};
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let key = |name: &str| DeclarationKey {

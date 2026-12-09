@@ -7873,7 +7873,7 @@ mod order_tests {
             .map(|clause| {
                 crate::emit::TemporalClockSelection::new(
                     checked.graph().source().clone(),
-                    clause.clause().span(),
+                    crate::emit::tests::temporal_span(checked.graph(), clause),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "sequence".into(),
                     },
@@ -8056,7 +8056,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .map(|clause| {
                 crate::emit::TemporalClockSelection::new(
                     checked.graph().source().clone(),
-                    clause.clause().span(),
+                    crate::emit::tests::temporal_span(checked.graph(), clause),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "sequence".into(),
                     },
@@ -8219,7 +8219,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
                     checked.graph().source().clone(),
-                    temporal.clause().span(),
+                    crate::emit::tests::temporal_span(checked.graph(), temporal),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "population-sequence".into(),
                     },

@@ -128,7 +128,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
                 graph.source().clone(),
-                temporal.clause().span(),
+                crate::emit::tests::temporal_span(&graph, temporal),
                 filament_contract_model::ClockConfiguration::EventPosition {
                     sequence_authority: "test-hybrid-events".into(),
                 },
