@@ -135,7 +135,7 @@ pub(super) fn admit_cyclic_dtmc_reward_subject(
     scope: &mut Scope<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     poll(cancel)?;
-    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form else {
+    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     Subject {

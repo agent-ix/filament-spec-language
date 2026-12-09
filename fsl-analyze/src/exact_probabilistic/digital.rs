@@ -248,7 +248,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
     let member = residual::monitor_key_bytes(&residual);
     let state = DState {
         model: initial.discrete().clone(),
-        activation: builder.claim.activation.is_each()
+        activation: builder.claim.activation().is_each()
             .then_some(ActivationPhase::Waiting),
         clocks: builder.digital(initial.clocks()).map_err(into_refusal)?,
         corner: None,

@@ -76,13 +76,13 @@ pub fn admit_cyclic_eventual_subject_with_identity(
 ) -> Result<(), ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     poll(cancel)?;
-    let infinite = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let infinite = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace);
     let untimed = matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     );
-    if !infinite || !untimed || !claim.fairness.is_empty() {
+    if !infinite || !untimed || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
@@ -91,7 +91,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         meter: &mut meter,
         storage: &mut storage,
     };
-    let predicate = match &claim.form {
+    let predicate = match &claim.form() {
         ProbForm::Reach {
             target: ReachTarget::Eventually(predicate),
             ..
