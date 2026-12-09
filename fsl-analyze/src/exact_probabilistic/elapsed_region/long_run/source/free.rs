@@ -383,7 +383,7 @@ mod retention_tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

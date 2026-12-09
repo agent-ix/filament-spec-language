@@ -888,7 +888,7 @@ use filament_checked::model::probabilistic::ProbForm;
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
     let claim = world.claim("Min");
-    let parameter = claim.over().as_ref().unwrap().node().unwrap();
+    let parameter = claim.over().unwrap().2.unwrap();
     let context = monitor_context(claim, witness.binding.as_ref()).unwrap();
     let [actual] = context.binding.as_slice() else {
         panic!("one admitted binding");

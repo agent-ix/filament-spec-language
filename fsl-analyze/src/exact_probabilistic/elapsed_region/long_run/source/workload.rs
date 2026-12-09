@@ -480,7 +480,7 @@ mod tests {
         let grid =
             super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission)
                 .unwrap();
-        let instance = claim.over().as_ref().map(|over| {
+        let instance = claim.over().map(|over| {
             system
                 .claim_bindings(over.1)
                 .unwrap()
@@ -488,7 +488,7 @@ mod tests {
                 .pop()
                 .expect("the native bound object")
         });
-        let reference = claim.over().as_ref().map(|_| world.reference("c"));
+        let reference = claim.over().map(|_| world.reference("c"));
         every_free_native(
             Subject {
                 timed: &timed,
@@ -761,7 +761,7 @@ mod tests {
         let timed = TimedSystem::new(&system, "M").unwrap();
         let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

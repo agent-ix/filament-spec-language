@@ -40,7 +40,7 @@ fn item(world: &World, index: usize, limits: ExactProbLimits) -> NegotiatedItem 
             request_index: RequestIndex::new(index),
             claim: world
                 .claim("Likely")
-                .occurrence()
+                .facts().occurrence()
                 .expect("authored claim")
                 .clone(),
             kind: Capability::ProbabilisticSatisfaction,
@@ -408,7 +408,7 @@ fn mixed_clause_and_exact_members_keep_input_order() {
             request_index: RequestIndex::new(8),
             claim: world
                 .claim("Likely")
-                .occurrence()
+                .facts().occurrence()
                 .expect("authored claim")
                 .clone(),
             kind: Capability::TemporalSatisfaction,

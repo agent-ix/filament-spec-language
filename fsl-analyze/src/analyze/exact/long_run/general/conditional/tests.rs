@@ -114,7 +114,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
             .unwrap();
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

@@ -283,9 +283,7 @@ mod tests {
         let bound = reference("m1");
         let context = monitor_context(claim, Some(&bound)).expect("a context");
         let parameter = claim
-            .over()
-            .as_ref()
-            .and_then(|over| over.node())
+            .over().and_then(|over| over.2)
             .expect("the over parameter node")
             .clone();
         let expected = StateContext {

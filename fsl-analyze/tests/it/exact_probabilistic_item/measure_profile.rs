@@ -65,7 +65,7 @@ fn check(
 /// The producer's objective for `payoff`, for a hand-assembled document.
 fn objective(
     system: &ModelSystem<'_>,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
     payoff: fsl_replay::MeasurePayoffKind,
 ) -> fsl_replay::MeasureObjective {
     let limits = document_limits();
@@ -1186,7 +1186,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                         })
                         .collect(),
                     numeric_document.ranking.clone(),
-                    objective(&system, world.claim.claim()(name), payoff),
+                    objective(&system, world.claim(name).claim(), payoff),
                     false,
                 )
             };
@@ -1259,7 +1259,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
             Vec::new(),
             objective(
                 &system,
-                activated.claim.claim()("Q"),
+                activated.claim("Q").claim(),
                 fsl_replay::MeasurePayoffKind::Satisfied,
             ),
             true,
@@ -3698,7 +3698,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let produced = objective(
         &system,
-        world.claim.claim()("Q"),
+        world.claim("Q").claim(),
         fsl_replay::MeasurePayoffKind::Shifted,
     );
     let expected = fsl_replay::MeasureObjective {
@@ -3717,7 +3717,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     // comparison either.
     let satisfied = objective(
         &system,
-        world.claim.claim()("Q"),
+        world.claim("Q").claim(),
         fsl_replay::MeasurePayoffKind::Satisfied,
     );
     assert_eq!(
@@ -3726,7 +3726,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     );
     let activated = objective(
         &system,
-        world.claim.claim()("Q"),
+        world.claim("Q").claim(),
         fsl_replay::MeasurePayoffKind::Activated,
     );
     assert_eq!((activated.comparison, activated.threshold), (None, None));

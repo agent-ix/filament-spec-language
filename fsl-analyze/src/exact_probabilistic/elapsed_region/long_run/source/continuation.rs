@@ -220,7 +220,7 @@ mod tests {
         let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

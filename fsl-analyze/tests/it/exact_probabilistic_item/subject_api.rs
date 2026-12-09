@@ -40,7 +40,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .evidence();
     let limits = world.request("False", ModelCheckLimits::default()).limits;
     world.on_both_routes(|route, subject, claims| {
-        let foreign_item = crate::probability_subject_api::route_item(world.claim.claim()("False"));
+        let foreign_item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut foreign_witness = witness.clone();
         foreign_witness.item = foreign_item.clone();
         let on_each_limits =
@@ -82,7 +82,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
             claims.iter().any(|claim| claim.name() == "False"),
             "{route}: the horizon-zero claim is projected"
         );
-        let item = crate::probability_subject_api::route_item(world.claim.claim()("False"));
+        let item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut routed = witness.clone();
         routed.item = item.clone();
         let witness = &routed;
@@ -180,7 +180,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             "{route}: the bounded claim is projected"
         );
         let mut routed = witness.clone();
-        routed.path.item = crate::probability_subject_api::route_item(world.claim.claim()("Open"));
+        routed.path.item = crate::probability_subject_api::route_item(world.claim("Open"));
         let witness = routed;
         for replay in [
             subject.replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new()),
@@ -206,7 +206,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             ),
             "{route}: a forged read position is a parity mismatch"
         );
-        let other = crate::probability_subject_api::route_item(world.claim.claim()("Decided"));
+        let other = crate::probability_subject_api::route_item(world.claim("Decided"));
         assert!(
             matches!(
                 subject.replay_undefined(&other, &witness, &limits, &Cancel::new()),

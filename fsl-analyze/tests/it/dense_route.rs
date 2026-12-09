@@ -302,7 +302,7 @@ fn an_untimed_refinement_record_routes_to_explicit_state_alone() {
     let world = Cas::new(&cas_refines_counter());
     let occurrence = world
         .refinement()
-        .requirement_occurrence()
+        .facts().requirement_occurrence()
         .expect("the refinement has a record");
     let records = world.package().graph().requirements();
     assert!(!records

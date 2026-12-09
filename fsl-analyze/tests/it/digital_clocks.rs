@@ -2103,7 +2103,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     );
     let selected = crate::claims::claim_ref(world.package.graph(), "Nested");
     let identity = selected
-        .occurrence()
+        .facts().occurrence()
         .expect("the claim has a package identity");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,

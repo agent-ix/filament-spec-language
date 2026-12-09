@@ -2645,7 +2645,7 @@ mod tests {
         };
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -3150,7 +3150,7 @@ mod tests {
         };
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -3792,10 +3792,7 @@ mod tests {
         let instance = system
             .claim_bindings(
                 &claim
-                    .over()
-                    .as_ref()
-                    .expect("the original over binding")
-                    .value_type,
+                    .over().expect("the original over binding").1,
             )
             .expect("the original population admits")
             .into_instances()
@@ -3977,7 +3974,7 @@ mod tests {
         let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -4886,7 +4883,7 @@ mod potential_law_tests {
         let claim = crate::test_claims::claim_ref(world.package.graph(), "Upper");
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -5407,7 +5404,7 @@ mod planner_buffer_tests {
         };
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over().as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

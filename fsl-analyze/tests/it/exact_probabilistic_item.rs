@@ -61,7 +61,7 @@ const WORK_REFUTATION: &str = "probabilistic WorkRefutation using ev on M over (
 /// minimum for `>=` and the maximum for `<=`). Reward bases are not read.
 fn reidentified_base(
     doc: &serde_json::Value,
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    claim: fsl_replay::ClaimRef<'_>,
 ) -> ProbabilityCertificateDocument {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use filament_checked::model::probabilistic::Bound;

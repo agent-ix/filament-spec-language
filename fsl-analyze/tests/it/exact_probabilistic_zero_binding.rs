@@ -35,9 +35,9 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
         .over()
         .as_ref()
         .expect("the claim has an over parameter");
-    assert!(matches!(&over.value_type, ValueType::Reference(_)));
+    assert!(matches!(&over.1, ValueType::Reference(_)));
     assert!(system
-        .instances(&over.value_type)
+        .instances(&over.1)
         .expect("the bounded population can enumerate its instances")
         .is_empty());
     assert_eq!(
@@ -46,7 +46,7 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     );
 
     let occurrence = claim
-        .occurrence()
+        .facts().occurrence()
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();
@@ -83,7 +83,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
         .as_ref()
         .expect("the claim has an over parameter");
     assert!(matches!(
-        system.claim_instances(&over.value_type),
+        system.claim_instances(&over.1),
         Err(fsl_eval::simulation::model::NoClaimInstances::NoInitialState)
     ));
     assert_eq!(
@@ -92,7 +92,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     );
 
     let occurrence = claim
-        .occurrence()
+        .facts().occurrence()
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();

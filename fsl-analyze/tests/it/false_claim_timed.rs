@@ -686,7 +686,7 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
         "no unbuilt-route cause: the region route built the claim"
     );
     let route = world.checker().timed_certificate_route(
-        claim,
+        claim.claim(),
         fsl_replay::ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 16_000_000,

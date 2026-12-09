@@ -2298,14 +2298,14 @@ mod tests {
                 .expect("the probability adapter constructs engine work");
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
-                    assert_eq!(request.claim.occurrence(), Some(occurrence));
+                    assert_eq!(request.claim.facts().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
                 (
                     fsl_route::EvidenceKind::Statistical,
                     super::ProbabilityWork::Statistical(request),
                 ) => {
-                    assert_eq!(request.claim.occurrence(), Some(occurrence));
+                    assert_eq!(request.claim.facts().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
                 _ => panic!("the adapter must construct the requested evidence kind"),

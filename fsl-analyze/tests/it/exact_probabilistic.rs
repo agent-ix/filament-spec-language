@@ -278,7 +278,7 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
     let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
         .expect("the pre-read key is a digital product key");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
         .expect("a timed subject");
     assert!(
         !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),
@@ -484,7 +484,7 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
         "probabilistic FairTerminates using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.99 [ eventually holds(p.done) ] }",
     ));
     let claim = world.claim("FairTerminates");
-    let occurrence = claim.occurrence().expect("the package claim occurrence");
+    let occurrence = claim.facts().occurrence().expect("the package claim occurrence");
     let boolean = crate::fixture_ids::node_key([99]);
     let record = RequirementRecord::model_claim(
         claim.requirements(occurrence.node().clone()),
@@ -1113,7 +1113,7 @@ fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
     let ordinary = built(&world, "Deliver");
     let fair = built(&world, "DeliverFair");
     let fair_claim = crate::claims::claim_ref(world.package.graph(), "DeliverFair");
-    let checked_fairness = fair_claim.fairness.clone();
+    let checked_fairness = fair_claim.fairness().clone();
     let result = fsl_analyze::exact_probabilistic::decide_fair_bounded_event(
         &fair,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(97, 100)),
@@ -4828,7 +4828,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         .as_ref()
         .expect("the upper claim binds over objects");
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(&over.1)
         .expect("both bindings are admitted");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
@@ -4840,7 +4840,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         for instance in instances.as_slice() {
             let reference = system
                 .written_reference(
-                    match &over.value_type {
+                    match &over.1 {
                         filament_exact::ValueType::Reference(object) => object.clone(),
                         _ => panic!("object reference binding"),
                     },
@@ -4932,11 +4932,11 @@ fn exact_expected_reward_checks_every_product_initial_root() {
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
     let over = claim.over().as_ref().expect("the claim binds over objects");
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let filament_exact::ValueType::Reference(object) = &over.1 else {
         panic!("the binding names an object type");
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(&over.1)
         .expect("both bindings admit");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
@@ -5027,11 +5027,11 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     let claim = world.claim("Lower");
     let over = claim.over().as_ref().expect("the claim binds over an object");
     let instance = system
-        .claim_instances(&over.value_type)
+        .claim_instances(&over.1)
         .expect("the binding is admitted");
     let reference = system
         .written_reference(
-            match &over.value_type {
+            match &over.1 {
                 filament_exact::ValueType::Reference(object) => object.clone(),
                 _ => panic!("the binding names an object type"),
             },
