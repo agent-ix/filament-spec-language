@@ -1251,7 +1251,7 @@ fn replay_observed_temporal(
 
 /// Which input a [`replay`] evaluates from.
 #[derive(Clone, Copy, Debug)]
-pub enum ReplayRoute<'a> {
+pub(crate) enum ReplayRoute<'a> {
     /// Decode the request and recompile its source (FR-098).
     Source {
         /// Explicit clock configurations for checked temporal clauses.
@@ -1277,13 +1277,13 @@ pub struct ParseCounts {
 /// What one [`replay`] reads and spends.
 pub struct ReplayJob<'a> {
     /// The typed request.
-    pub wire: ReplayRequestWire,
+    pub(crate) wire: ReplayRequestWire,
     /// The admitted domain packages.
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// Which input the replay evaluates from.
-    pub route: ReplayRoute<'a>,
+    pub(crate) route: ReplayRoute<'a>,
     /// The caller's replay limits.
-    pub limits: ReplayLimits,
+    pub(crate) limits: ReplayLimits,
     /// The caller's original [`Cancel`] handle (ADR-029, FR-277); `None`
     /// leaves the replay uncancelled.
     ///
@@ -1292,13 +1292,13 @@ pub struct ReplayJob<'a> {
     /// [`ReplayRefusal::Supplied`] with the original cause and its phase
     /// context, one observed during the call [`ReplayRefusal::Cancelled`],
     /// and neither is ever read as a limit.
-    pub cancel: Option<&'a Cancel>,
+    pub(crate) cancel: Option<&'a Cancel>,
     /// The caller's output admission.
-    pub output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
+    pub(crate) output_owner: &'a mut fsl_foundation::budget::OutputAdmission,
     /// Caller-owned parser counters for the source route, with no
     /// process-global instrumentation.
     #[cfg(feature = "bench-counters")]
-    pub parse_counts: Option<&'a mut ParseCounts>,
+    pub(crate) parse_counts: Option<&'a mut ParseCounts>,
 }
 
 impl<'a> ReplayJob<'a> {

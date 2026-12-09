@@ -16,7 +16,7 @@ use fsl_replay::{OpenArgumentRows, PackageRefinement, RefinementRead, Refinement
 mod fact;
 mod simulation;
 
-pub use fact::OperationContractFact;
+pub(crate) use fact::OperationContractFact;
 
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;

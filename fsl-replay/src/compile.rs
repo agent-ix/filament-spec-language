@@ -42,29 +42,30 @@ pub struct CompileUnit<'a> {
 /// as a replay's does, so a caller can raise it.
 pub struct CompileRequest<'a> {
     /// The source unit.
-    pub unit: CompileUnit<'a>,
+    pub(crate) unit: CompileUnit<'a>,
     /// The domain packages a unit's `model` selections name.
-    pub packages: &'a ModelPackageInput,
+    pub(crate) packages: &'a ModelPackageInput,
     /// The supplied libraries.
-    pub dependencies: &'a DependencyInput,
+    pub(crate) dependencies: &'a DependencyInput,
     /// Accepted state-clause execution points keyed by exact authored state
     /// clause name (FR-104-AC-15), so the emitted clauses carry them. A point
     /// for no authored clause, or one the clause kind does not accept, is the
     /// checker's refusal and no package is emitted. `None` supplies none.
-    pub execution_points: Option<&'a spine::StateClauseExecutionPoints>,
+    pub(crate) execution_points: Option<&'a spine::StateClauseExecutionPoints>,
     /// Explicit per-declaration temporal clock selections.
-    pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
+    pub(crate) temporal_selections: &'a [fsl_package::TemporalClockSelection],
     /// The exact owner-admitted `div`/`rem` law, admitted by
     /// [`crate::admit_integer_division`], retained by checking and emitted on
     /// this unit's division applications. It does not substitute a law for
     /// separately owned imported libraries, and never changes `mod`'s
     /// Euclidean semantics. A demanded law that is absent is the checker's
     /// typed missing-selection refusal.
-    pub integer_division: Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
+    pub(crate) integer_division:
+        Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
     /// The stage limits.
-    pub limits: StageLimits,
+    pub(crate) limits: StageLimits,
     /// The replay limits.
-    pub replay_limits: ReplayLimits,
+    pub(crate) replay_limits: ReplayLimits,
 }
 
 impl<'a> CompileRequest<'a> {

@@ -892,7 +892,9 @@ pub(super) struct InvocationSelection {
 }
 
 impl InvocationSelection {
-    pub(super) fn document_ref(&self) -> filament_semantic_value::value_path::InvocationDocumentRef {
+    pub(super) fn document_ref(
+        &self,
+    ) -> filament_semantic_value::value_path::InvocationDocumentRef {
         filament_semantic_value::value_path::InvocationDocumentRef {
             authority: self.authority.clone(),
             identity: self.identity.clone(),

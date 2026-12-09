@@ -14,7 +14,7 @@ pub mod emit_checked_v2;
 pub mod formal_source;
 pub mod replay_request;
 pub mod sources;
-pub mod unique_json;
+pub(crate) mod unique_json;
 
 pub use sources::Sources;
 

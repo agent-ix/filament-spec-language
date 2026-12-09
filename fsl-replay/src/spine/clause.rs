@@ -72,6 +72,7 @@ pub use progress::{
     ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
     ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
 };
+pub use temporal::TemporalBounds;
 use temporal::TemporalRun;
 pub use temporal::SAMPLE_AUTHORITY;
 pub use temporal::{
@@ -82,9 +83,9 @@ pub use temporal::{
     FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure,
     PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
     ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport, SharedWindowEvaluation,
-    TemporalAuthentication, TemporalBounds, TimedObservation, TimestampedCover,
-    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput, DEFAULT_MODEL_MAX_CANDIDATES,
+    TemporalAuthentication, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    DEFAULT_MODEL_MAX_CANDIDATES,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
@@ -2128,7 +2129,9 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// declarations take their configurations from `request.clocks` by clock
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
-pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
+pub fn run_clause<'a>(
+    run: impl Into<ClauseRun<'a>>,
+) -> Result<ClauseRunReport, ClauseRunRefusal> {
     let ClauseRun {
         request,
         temporal_selections,

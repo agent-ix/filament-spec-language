@@ -117,7 +117,9 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
             "type identity {original} is the structural declaration key"
         );
         assert_eq!(
-            fsl_semantics::model::key::EffectiveDeclarationPreimage::validate_derivation(entry),
+            fsl_semantics::model::key::EffectiveDeclarationPreimage::validate_derivation_detail(
+                entry
+            ),
             Ok(())
         );
     }
@@ -144,7 +146,9 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
             "member identity under {owner_key} includes that effective owner"
         );
         assert_eq!(
-            fsl_semantics::model::key::EffectiveDeclarationPreimage::validate_derivation(member),
+            fsl_semantics::model::key::EffectiveDeclarationPreimage::validate_derivation_detail(
+                member
+            ),
             Ok(())
         );
     }
@@ -153,7 +157,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
     let mut unsorted = d_x.clone();
     unsorted.derivation.swap(0, 1);
     let DerivationDefect { cause, .. } = unsorted
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("swapped ordinals refuse");
     assert!(matches!(
         cause,
@@ -182,7 +186,7 @@ fn effective_declaration_identity_is_structural_and_derivation_refusals_are_type
         ],
     };
     let DerivationDefect { cause, .. } = duplicate
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("same rule and inputs refuse");
     assert!(matches!(
         cause,
@@ -221,7 +225,7 @@ fn exact_qualify_duplicate_path_is_rejected_from_another_crate() {
     };
 
     let DerivationDefect { cause, .. } = preimage
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("duplicate qualify path is refused");
     assert_eq!(
         cause,

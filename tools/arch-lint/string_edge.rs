@@ -396,14 +396,12 @@ mod tests {
             let request = ScanRequest {
                 base_dir: workspace_root(),
                 crate_roots: vec![PathBuf::from(crate_root)],
-                rules: EdgeRules {
-                    allow_list: vec![fsl_string_edge::AllowListEntry::new(
-                        file.to_owned(),
-                        item.to_owned(),
-                        "test: a real ADR-010 section 4.3 production dispatch site".to_owned(),
-                    )
-                    .expect("test reason is non-empty")],
-                },
+                rules: EdgeRules::from_json(&format!(
+                    r#"{{"allow_list":[{{"file":{},"item":{},"reason":"test: a real ADR-010 section 4.3 production dispatch site"}}]}}"#,
+                    serde_json::to_string(file).expect("JSON path"),
+                    serde_json::to_string(item).expect("JSON item"),
+                ))
+                .expect("test rule parses"),
             };
             let error = scan(&request).expect_err("the entry must be refused");
             assert!(

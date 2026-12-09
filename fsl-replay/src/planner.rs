@@ -91,12 +91,15 @@ pub use request::{
     ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
     DEFAULT_MAX_WORK, FORMAT,
 };
-pub use result_pair::{PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT};
+pub(crate) use result_pair::{
+    PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT,
+};
 pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,
 };
-pub use step_for_step::{ContradictoryFact, StepArm, StepForStep, StepRow};
+pub(crate) use step_for_step::ContradictoryFact;
+pub use step_for_step::{StepArm, StepForStep, StepRow};
 pub use transfer::{
     settle_transfer, SettledTransfer, TransferFacts, TransferPremiseValue, TransferSettlement,
 };

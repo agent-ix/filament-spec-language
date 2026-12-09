@@ -2480,7 +2480,7 @@ mod held_identity;
 mod package_run;
 #[cfg(feature = "test-support")]
 pub use package_run::simulation_extents;
-pub use package_run::OperationContractFact;
+pub(crate) use package_run::OperationContractFact;
 mod quire_assignment;
 pub use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;

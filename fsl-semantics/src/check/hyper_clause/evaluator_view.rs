@@ -6,7 +6,7 @@ use super::*;
 impl CheckedModelRelation {
     /// Project the relation's source-free body and identity for evaluators.
     #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedModelRelation {
+    pub(crate) fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedModelRelation {
         let executions = self
             .executions
             .iter()

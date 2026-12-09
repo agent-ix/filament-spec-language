@@ -37,7 +37,7 @@ impl AssemblyRefusal {
 
     /// Returns the refusal errors in assembly order.
     pub fn errors(&self) -> &[AssemblyError] {
-        self.errors.as_slice()
+        &self.errors
     }
 
     /// Consumes the refusal and returns its errors.

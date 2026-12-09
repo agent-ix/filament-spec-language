@@ -647,7 +647,8 @@ fn a_choice_can_decide_on_a_listed_field_of_its_channel_receive() {
         ProtocolAnchorCause::Exhaustiveness {
             failed,
             ..
-        } if failed.as_slice() == [super::super::refusal::ArmFault::DuplicateArm]
+        } if failed.iter().copied().collect::<Vec<_>>()
+            == [super::super::refusal::ArmFault::DuplicateArm]
     ));
 
     let repeat = format!(

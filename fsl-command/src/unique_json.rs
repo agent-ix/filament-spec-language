@@ -12,18 +12,18 @@ use serde_json::Value;
 /// [`Value`] recurse once per level). Serialization writes through
 /// [`serde_json`]'s raw value, so it is for a JSON text writer, not for a
 /// conversion back to a bare [`Value`].
-pub struct Deep(Value);
+pub(crate) struct Deep(Value);
 
 impl Deep {
     /// Own `value`.
     #[must_use]
-    pub fn new(value: Value) -> Self {
+    pub(crate) fn new(value: Value) -> Self {
         Self(value)
     }
 
     /// Copy `value`, a tree borrowed from anywhere, into a new owner.
     #[must_use]
-    pub fn copy(value: &Value) -> Self {
+    pub(crate) fn copy(value: &Value) -> Self {
         enum Task<'a> {
             Read(&'a Value),
             Array(usize),
@@ -76,7 +76,7 @@ impl Deep {
     /// # Errors
     ///
     /// The JSON writer's error for a scalar it cannot write.
-    pub fn text_of(value: &Value) -> serde_json::Result<Vec<u8>> {
+    pub(crate) fn text_of(value: &Value) -> serde_json::Result<Vec<u8>> {
         enum Task<'a> {
             Value(&'a Value),
             Name(&'a str),
@@ -119,7 +119,7 @@ impl Deep {
     /// Take the tree out. The caller then releases it without recursing, with
     /// [`fsl_foundation::node_wire::discard_node_json`].
     #[must_use]
-    pub fn into_inner(mut self) -> Value {
+    pub(crate) fn into_inner(mut self) -> Value {
         std::mem::take(&mut self.0)
     }
 }
@@ -193,7 +193,7 @@ impl Drop for Deep {
 
 /// Why bytes do not read as one JSON document with unique member names.
 #[derive(Debug, thiserror::Error)]
-pub enum UniqueJsonError {
+pub(crate) enum UniqueJsonError {
     /// The input length does not fit the reader's byte bound.
     #[error(transparent)]
     Length(#[from] std::num::TryFromIntError),
@@ -233,7 +233,7 @@ pub enum UniqueJsonError {
 /// # Errors
 ///
 /// [`UniqueJsonError`] for malformed JSON or a duplicate member name.
-pub fn read(bytes: &[u8]) -> std::result::Result<Deep, UniqueJsonError> {
+pub(crate) fn read(bytes: &[u8]) -> std::result::Result<Deep, UniqueJsonError> {
     use filament_canonical::{Node, NodeRef, ReadError};
 
     // The file was admitted under the caller's byte ceiling. The shared

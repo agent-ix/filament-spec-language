@@ -409,14 +409,11 @@ pub use claims::{
     SiteGuard, SitePathConditionView, ValueClaim,
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
-pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
-pub use profile::{
-    integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
-};
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,
 };
+pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
@@ -436,6 +433,9 @@ pub use node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 pub use node_path::BuiltinScalar;
+pub use profile::{
+    integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
+};
 
 /// Carry a declared node identity from an admitted package name and its
 /// explicit, ordered path segments. An opaque IR declaration string is one
@@ -641,8 +641,8 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    admitted_source, declaration, empty_scope, fixture_source, json_depth,
-    received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
+    admitted_source, declaration, empty_scope, fixture_source, json_depth, received_kernel_causes,
+    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
     CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,

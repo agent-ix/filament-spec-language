@@ -276,7 +276,7 @@ impl RunWithReplayContext {
 
 /// What one [`run_with_replay_context`] reads: the run's inputs (FR-100) and
 /// what its replay context copies into each request it builds.
-pub struct ReplayContextRun<'a> {
+pub(crate) struct ReplayContextRun<'a> {
     /// The program.
     pub unit: CompileUnit<'a>,
     /// The admitted domain packages.

@@ -337,7 +337,16 @@ impl EffectiveDeclarationPreimage {
         clippy::result_large_err,
         reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
     )]
-    pub fn validate_derivation(&self) -> Result<(), DerivationDefect> {
+    pub fn validate_derivation(&self) -> Result<(), ()> {
+        self.validate_derivation_defect().map_err(|_| ())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn validate_derivation_detail(&self) -> Result<(), DerivationDefect> {
+        self.validate_derivation_defect()
+    }
+
+    fn validate_derivation_defect(&self) -> Result<(), DerivationDefect> {
         for (position, fact) in self.derivation.iter().enumerate() {
             if fact.ordinal != position {
                 return Err(DerivationDefect {
@@ -380,11 +389,19 @@ impl EffectiveDeclarationPreimage {
 /// the facts at fault.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{detail}")]
+#[cfg(feature = "test-support")]
 pub struct DerivationDefect {
     /// The FR-150 cause.
     pub cause: ModelRefusalCause,
     /// The offending positions, in words.
     pub detail: String,
+}
+
+#[cfg(not(feature = "test-support"))]
+#[derive(Debug)]
+struct DerivationDefect {
+    cause: ModelRefusalCause,
+    detail: String,
 }
 
 /// A lowercase hex encoding of `bytes`.
