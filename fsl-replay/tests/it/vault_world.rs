@@ -2364,9 +2364,25 @@ mod tp4 {
             .temporal_clause
             .as_ref()
             .expect("the TP-1 clause is checked");
-        let altered = original
-            .clone()
-            .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension); // gap: the provider record has no after-S3 mutator
+        let altered = filament_checked::construct::checked_temporal_clause(
+            original.name().to_owned(),
+            TemporalProfile::EventPositionFalseExtension,
+            original.over().clone(),
+            original.clock().to_owned(),
+            original.clock_binding().clone(),
+            original.horizon(),
+            original.formula().clone(),
+            original.activation(),
+            original.trigger().cloned(),
+            original.captures().to_vec(),
+            original.fairness().to_vec(),
+            original.protocol_fairness().to_vec(),
+            original.claim().clone(),
+            original.capture_site(),
+            original.aggregates().clone(),
+            original.property_form(),
+            original.timed_form().is_some(),
+        );
         let rebuilt = fsl_eval::smt::encode_smt_query(
             &world.subject(),
             fsl_eval::smt::SmtItem::Clause(&altered),
