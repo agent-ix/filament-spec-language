@@ -35,9 +35,7 @@ use super::domain::{Domain, Odometer};
 use super::frames;
 use super::walk::{rows_of, walk_of, Applied};
 use super::SharedClauseOutcome;
-use super::{ClauseInfo, ModelFinding, ModelSimState, ModelSystem};
-#[cfg(test)]
-use super::ClauseOutcome;
+use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
 
 /// The kind of a state clause the system evaluates.

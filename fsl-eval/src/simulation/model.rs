@@ -112,12 +112,9 @@ mod terminal;
 mod timed;
 mod walk;
 pub(crate) use walk::{
-    DiagnosticNodeBuild, DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission,
+    DiagnosticClauseStop, DiagnosticNodeBuild, DiagnosticOutcome, DiagnosticReceiverOrigin,
+    DiagnosticRecommendation, DiagnosticRecommendationVisitor, DiagnosticValueAdmission,
     DiagnosticValueBuild, DiagnosticValueConstructor,
-};
-#[cfg(test)]
-pub(crate) use walk::{
-    DiagnosticClauseStop, DiagnosticReceiverOrigin, DiagnosticRecommendationVisitor,
 };
 
 use ix_trace_rs::implements;

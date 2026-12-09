@@ -9,9 +9,7 @@ use filament_semantic_value::model_transition::{ModelTransition, TransitionFundi
 
 use super::super::domain::values::Values;
 use super::super::walk::{ContractFinding, Walk};
-use super::super::{encode, ModelFinding, ModelKeyError, ModelKeyExpansionError};
-#[cfg(test)]
-use super::super::ClauseOutcome;
+use super::super::{encode, ClauseOutcome, ModelFinding, ModelKeyError, ModelKeyExpansionError};
 use super::{Application, ExpansionStop, Row};
 use crate::simulation::StateKey;
 

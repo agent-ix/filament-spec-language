@@ -12,11 +12,9 @@ use ix_trace_rs::implements;
 
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
 use super::{
-    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem,
+    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, SharedClauseOutcome,
     BROKEN,
 };
-#[cfg(test)]
-use super::SharedClauseOutcome;
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 

@@ -40,10 +40,8 @@ pub mod chain_oracle;
 mod clause_set;
 pub(crate) use clause_set::{
     evaluate_policy as evaluate_clause_set_policy,
-    ClauseSetPolicy,
+    evaluate_with_meter_factory as evaluate_clause_set_using, ClauseHost, ClauseSetPolicy,
 };
-#[cfg(test)]
-pub(crate) use clause_set::{evaluate_with_meter_factory as evaluate_clause_set_using, ClauseHost};
 
 mod closure;
 pub(super) mod collection_write;
@@ -64,15 +62,12 @@ pub use slot_admission::object_environment_refusal;
 use slot_supply::SourceView;
 mod value_invariants;
 
-#[cfg(test)]
 pub(crate) use bare::evaluate_generated_package_protocol_frame_diagnostic;
 pub(crate) use bare::evaluate_generated_package_protocol_proof;
 pub(crate) use bare::evaluate_generated_package_protocol_slot;
-#[cfg(test)]
 pub(crate) use bare::evaluate_generated_package_protocol_slot_diagnostic;
 pub(crate) use bare::evaluate_owned_package_protocol_frame_diagnostic;
 pub(crate) use bare::evaluate_owned_package_protocol_frame_with_points_diagnostic;
-#[cfg(test)]
 pub(crate) use bare::evaluate_prepared_package_state_clause_frame_diagnostic;
 pub(crate) use bare::evaluate_prepared_package_state_clause_frame_with_points_diagnostic;
 pub use bare::evaluate_selected_protocol_slot as bare_evaluate_selected_protocol_slot;
@@ -125,11 +120,8 @@ pub use consequent::{
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, refusal_record};
 pub(crate) use filament_semantic_value::value_path::{
-    ObservationIdentity, RuntimeValuePath,
-};
-#[cfg(test)]
-pub(crate) use filament_semantic_value::value_path::{
-    InvocationBinding, InvocationIdentity, ValuePathStep, ValuePathSubject,
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
+    ValuePathSubject,
 };
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,

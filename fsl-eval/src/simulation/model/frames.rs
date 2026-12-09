@@ -48,11 +48,9 @@ use super::walk::{
     stop, Applied, CandidateCount, ContractFinding, FindingCase, Row, Selected, Walk,
 };
 use super::{
-    handler_anchor, identity_limits, state_document, Application, ClauseInfo,
+    handler_anchor, identity_limits, state_document, Application, ClauseInfo, ClauseOutcome,
     FieldChange, ModelFinding, ModelSystem, StepEffect, WrittenSlots, BROKEN, EXHAUSTED,
 };
-#[cfg(test)]
-use super::ClauseOutcome;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
@@ -813,7 +811,7 @@ fn apply_argument(
                         transition.as_ref(),
                         transition_bytes.as_ref(),
                         None,
-                        clause.to_owned(),
+                        clause.clone(),
                         evaluation,
                     )?;
                     continue;
@@ -821,11 +819,11 @@ fn apply_argument(
                 contract.push(ContractFinding {
                     transition: transition_bytes.to_vec(),
                     candidate: None,
-                    clause: clause.to_owned(),
+                    clause: clause.clone(),
                     finding: ModelFinding::ContractUndetermined {
                         transition: transition.as_ref().clone(),
                         candidate: None,
-                        clause: clause.to_owned(),
+                        clause: clause.clone(),
                         evaluation,
                     },
                     case: Some(Box::new(FindingCase {
@@ -3668,7 +3666,7 @@ impl Run<'_, '_, '_> {
                                 self.transition,
                                 self.transition_bytes,
                                 Some(&state_key),
-                                clause.to_owned(),
+                                clause.clone(),
                                 evaluation,
                             )?;
                             continue;
@@ -3680,7 +3678,7 @@ impl Run<'_, '_, '_> {
                                 self.walk.key_policy,
                                 state_key.as_bytes(),
                             )?),
-                            clause: clause.to_owned(),
+                            clause: clause.clone(),
                             finding: ModelFinding::ContractUndetermined {
                                 transition: self.transition.clone(),
                                 candidate: Some(crate::simulation::StateKey::from_canonical_bytes(
@@ -3689,7 +3687,7 @@ impl Run<'_, '_, '_> {
                                         state_key.as_bytes(),
                                     )?,
                                 )),
-                                clause: clause.to_owned(),
+                                clause: clause.clone(),
                                 evaluation,
                             },
                             case: Some(Box::new(FindingCase {

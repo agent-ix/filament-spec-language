@@ -28,11 +28,9 @@ use super::consequent::{
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 use super::s6a::separation::{
     locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
-    InvocationBinding, Provenance, RuntimeValuePath, Separation,
+    InvocationBinding, InvocationIdentity, Provenance, RuntimeValuePath, Separation,
     SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
 };
-#[cfg(test)]
-use super::s6a::separation::InvocationIdentity;
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
 use filament_checked::key::DeclarationKey;

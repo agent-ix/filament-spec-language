@@ -397,6 +397,7 @@ pub fn evaluate_bare_value_invariant_selection(
             Read::Selection(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
         })?;
     super::value_invariants::evaluate_selection_over_package(
+        package,
         world,
         &invariants,
         observations,

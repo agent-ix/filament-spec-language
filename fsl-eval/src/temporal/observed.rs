@@ -24,9 +24,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::{self, AggregateWindow, TemporalClauseNode};
 
 use super::engine::DecisiveSearch;
-use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation};
-#[cfg(test)]
-use super::finite_window::WindowEvaluation;
+use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation, WindowEvaluation};
 use super::observed_aggregate;
 use super::tape::{TapeEntry, TapeLetter, TapeReading};
 use super::window::{
