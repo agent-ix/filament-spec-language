@@ -4876,11 +4876,13 @@ impl PackageDeclarations {
         match canonical_result {
             Err(canonical_refusal)
                 if !units_are_canonical
-                    && matches!(
-                        canonical_refusal.errors()[0].cause,
-                        AssemblyCause::QuantityCycle { .. }
-                            | AssemblyCause::UnitGraphTopology { .. }
-                    ) =>
+                    && canonical_refusal.errors().first().is_some_and(|error| {
+                        matches!(
+                            error.cause,
+                            AssemblyCause::QuantityCycle { .. }
+                                | AssemblyCause::UnitGraphTopology { .. }
+                        )
+                    }) =>
             {
                 match Self::assemble_units_in_order(
                     package_name,

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Production panic ratchet
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  panic-ratchet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check production panic-site ceilings
+        run: cargo run --locked -p arch-lint -- panic-ratchet --fsl .

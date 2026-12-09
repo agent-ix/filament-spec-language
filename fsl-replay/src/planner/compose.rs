@@ -285,7 +285,10 @@ pub(super) fn selected_guarantee(
         .copied()
         .chain((0..request.guarantees.len()).filter(|index| !named.contains(index)))
     {
-        if composition.discharges(derived, &request.guarantees[index]) {
+        let Some(guarantee) = request.guarantees.get(index) else {
+            continue;
+        };
+        if composition.discharges(derived, guarantee) {
             return Ok(Some(index));
         }
     }

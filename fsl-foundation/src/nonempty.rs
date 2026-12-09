@@ -77,6 +77,11 @@ impl<T> NonEmptyVec<T> {
     pub fn into_vec(self) -> Vec<T> {
         self.0
     }
+
+    /// Maps every item while preserving the non-empty collection invariant.
+    pub fn map<U>(self, map: impl FnMut(T) -> U) -> NonEmptyVec<U> {
+        NonEmptyVec(self.0.into_iter().map(map).collect())
+    }
 }
 
 impl<T> TryFrom<Vec<T>> for NonEmptyVec<T> {

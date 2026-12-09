@@ -34,20 +34,12 @@ impl LocatedAssemblyRefusal {
         refusal: AssemblyRefusal,
         mut locate: impl FnMut(&AssemblyError) -> Option<SourceRegion>,
     ) -> Self {
-        let pairs = refusal
-            .into_errors()
-            .into_iter()
-            .map(|error| {
-                let region = locate(&error);
-                PairedItem::new(error, region)
-            })
-            .collect::<Vec<_>>();
+        let pairs = refusal.into_errors().map(|error| {
+            let region = locate(&error);
+            PairedItem::new(error, region)
+        });
         let regions = pairs.iter().map(|pair| pair.second().clone()).collect();
-        Self {
-            pairs: NonEmptyVec::try_from_vec(pairs)
-                .expect("assembly refusals contain at least one error"),
-            regions,
-        }
+        Self { pairs, regions }
     }
 
     /// Returns every error and its associated region.
