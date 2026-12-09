@@ -48,6 +48,13 @@ mod command_harness;
     reason = "each root binary uses the part of the shared helpers its modules need"
 )]
 pub(crate) mod examples;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "each root binary uses the part of the shared helpers its modules need"
+)]
+#[path = "../support/emit_checked_v2_helpers.rs"]
+mod emit_checked_v2;
 pub(crate) mod negotiation;
 #[allow(
     dead_code,
@@ -61,22 +68,18 @@ pub(crate) mod support;
 
 mod abstraction_relation_inert;
 mod architecture_fixture_spine;
-mod check_imports;
 mod checked_clause_kind_unique;
 mod checked_package_state_core;
 mod clock_reach;
 mod complete_cst;
 mod complete_editor;
-mod compound_quantity_types;
 mod config_version_spine;
-mod control_node_lowered_type;
 mod diagnostic_golden;
 mod dimension_node_v2;
 mod dispatch_emission;
 mod division_law_editor;
 mod doc_snippets;
 mod effect_boundary;
-mod emit_checked_v2;
 mod emit_readback_agreement;
 mod error_producer_inputs;
 mod evaluate_reads_no_display_strings;
@@ -100,7 +103,6 @@ mod layer_crate_reexports;
 mod lifecycle_boundaries;
 mod limit_name_patterns;
 mod lowering_intake_boundaries;
-mod mapping_support_occurrences;
 mod modulo_claim_bounds;
 mod name_resolution_confinement;
 mod native_boundaries;
@@ -112,8 +114,6 @@ mod package_run_route;
 mod parse_operation;
 mod port_role_identity;
 mod producer_unit_identity;
-mod quantity_negation_v2;
-mod quantity_power_v2;
 mod record_sample_counterexample;
 mod refinement_source_routes;
 mod replay_library_clocks;
@@ -134,7 +134,6 @@ mod temporal_selection_members;
 mod temporal_uncertain_late;
 mod temporal_v1_retired;
 mod text_enum_identity;
-mod text_size_v2;
 mod timed_clock_unit;
 mod union_nodes;
 mod value_parity_profile_selections;

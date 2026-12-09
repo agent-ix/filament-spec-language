@@ -53,7 +53,7 @@ fn producer_name(path: &Path) -> String {
     format!("source:{}", path.display())
 }
 
-#[path = "../support/emit_checked_v2_helpers.rs"]
+#[path = "../../../tests/support/emit_checked_v2_helpers.rs"]
 mod helpers;
 pub(crate) use helpers::{producer_bytes, read_back};
 
