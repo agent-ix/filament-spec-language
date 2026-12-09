@@ -303,7 +303,7 @@ pub(super) fn request_from_package(
     documents: &[(DocumentRef, Vec<u8>)],
     target: ReplayTarget,
 ) -> ReplayRequestWire {
-    let function_target = target.member() == crate::TargetMember::Function;
+    let function_target = target.member() == Ok(crate::TargetMember::Function);
     let byte_provision = vec![(
         AUTHORITY.to_owned(),
         IDENTITY.to_owned(),
@@ -1101,7 +1101,7 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
                 },
             );
             if replace_node {
-                let mut packet = case.envelope.to_packet();
+                let mut packet = case.envelope.to_packet().expect("external target packet");
                 packet.clause_node = Some(
                     filament_exact::NodeKey::new(
                         "fixture",
@@ -1134,7 +1134,7 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
                     assert_eq!(**target, request_target);
                     assert_eq!(*entry, crate::ReplayEntry::ReplayFrame);
                     assert_eq!(*member, crate::TargetMember::FrameOperation);
-                    assert_eq!(target.member().pointer(), "/replay/function");
+                    assert_eq!(target.member().unwrap().pointer(), "/replay/function");
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                 }
                 (

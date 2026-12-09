@@ -40,12 +40,10 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
             let payload = argument.parameter_type().clone();
             let present = match label {
                 StepLabel::Stutter | StepLabel::Ended => None,
-                StepLabel::Operation(step)
-                    if step.operation() != operation_text(argument.operation()) =>
-                {
-                    None
-                }
                 StepLabel::Operation(step) => {
+                    if step.operation() != operation_text(argument.operation()).map_err(|_| ())? {
+                        return Ok(OptionValue::from_admitted(payload, None));
+                    }
                     let text = step.arguments().get(argument.index()).ok_or(())?;
                     Some(decode(text, &payload).ok_or(())?)
                 }
@@ -56,7 +54,9 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
     }
 }
 
-fn operation_text(operation: &filament_checked::model::operation::OperationKey) -> String {
+fn operation_text(
+    operation: &filament_checked::model::operation::OperationKey,
+) -> Result<String, filament_canonical::Error> {
     fsl_semantics::model::key::declaration_identity_text(&filament_checked::key::DeclarationKey {
         package: operation.declaring.package.clone(),
         node: format!(

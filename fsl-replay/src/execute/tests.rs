@@ -1178,7 +1178,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
         assert_eq!(**named, target);
         assert_eq!(*entry, crate::ReplayEntry::Replay);
         assert_eq!(*member, TargetMember::Function);
-        assert_eq!(named.member().pointer(), pointer);
+        assert_eq!(named.member_pointer(), pointer);
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(refusal.cause(), Some("unknown-member"));
 
