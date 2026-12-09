@@ -43,6 +43,7 @@ thiserror = "2.0.20"
 serde_json_canonicalizer = { version = "0.3.2", optional = true }
 
 [dev-dependencies]
+filament-observation = { workspace = true, features = ["test-support"] }
 fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
