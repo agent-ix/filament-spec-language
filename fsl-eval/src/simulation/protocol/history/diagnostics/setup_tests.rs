@@ -50,10 +50,10 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
             panic!("native String literal")
         };
         assert_eq!(source_text, native_text);
-        assert_ne!(
+        assert_eq!(
             source_text.as_ptr(),
             native_text.as_ptr(),
-            "original native view owns its real separate scalar buffer"
+            "FR-400: the source view and the evaluator view are one buffer, no second arena"
         );
         let owner = DiagnosticBudget::new(
             1_000_000,
@@ -69,7 +69,7 @@ fn setup_registers_actual_evaluator_view_inputs_and_only_one_repeated_root() {
         assert_eq!(roots.values.len(), 1);
         assert_eq!(roots.types.len(), 1);
         assert!(std::ptr::eq(roots.values[0], &native.0));
-        assert!(!std::ptr::eq(roots.values[0], &source.0));
+        assert!(std::ptr::eq(roots.values[0], &source.0));
         let before = owner.usage();
         roots
             .source_body(body, &mut producers)
