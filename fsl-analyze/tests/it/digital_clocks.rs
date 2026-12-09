@@ -453,9 +453,9 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
     let mut occurrences = Vec::new();
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for world in &worlds {
-        let claims = world.package.graph().probabilistic_model().claims();
+        let claims = crate::claims::claim_refs(world.package.graph());
         assert_eq!(claims.len(), 1);
-        let claim = &claims[0];
+        let claim = claims[0];
         let built = build_product(
             ProductRequest {
                 subject: ModelSubject {
@@ -471,7 +471,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             matches!(built, Ok(ProbBuild::Built(_))),
             "the timed form builds a product: {built:?}"
         );
-        let identity = claim.occurrence().cloned().expect("package identity");
+        let identity = claim.facts().occurrence().cloned().expect("package identity");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -800,10 +800,10 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
             deadline_claim("Deadline", "under every scheduler", ">= 0.99", "eventually")
         ),
     );
-    let claims = world.package.graph().probabilistic_model();
+    let claims = world.package.graph();
     let node = |fill: u8| crate::fixture_ids::node_key([fill]);
     let record = |name: &str, fill: u8| {
-        let claim = claims.claim(name).expect("the claim checks");
+        let claim = crate::claims::claim_ref(claims, name);
         RequirementRecord::model_claim(fsl_semantics::check::probabilistic_claim_requirements(claim.claim(), node(fill)), node(99))
     };
     let exact = record("Deadline", 1);
@@ -1669,12 +1669,9 @@ fn time_forms_over_a_timed_model_check() {
     let world = retx(GUARD, true, "", claims);
     for name in ["MeanLate", "ElapsedLate", "StepsLate"] {
         assert!(
-            world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim(name)
-                .is_some(),
+            crate::claims::claim_refs(world.package.graph())
+                .iter()
+                .any(|claim| claim.name() == name),
             "{name} checks"
         );
     }
@@ -1696,47 +1693,45 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
          probabilistic ElapsedSeconds using ev on M over (c: M::Call) under every scheduler on origin \
          { quantile 0.5 of (elapsed from holds(not c.late) until holds(c.late) within 5 ms) <= 0.003 s }\n";
     let world = retx(GUARD, true, "", claims);
-    let model = world.package.graph().probabilistic_model();
-    let long_run = model.claim("DelayLongRun").expect("delay long-run checks");
+    let model = world.package.graph();
+    let long_run = crate::claims::claim_ref(model, "DelayLongRun");
     assert!(matches!(
-        &long_run.form,
+        &long_run.form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Delay),
             ..
         }
     ));
-    let unweighted = model
-        .claim("UnweightedLongRun")
-        .expect("unweighted long-run checks");
-    assert_ne!(long_run.normal_form, unweighted.normal_form);
+    let unweighted = crate::claims::claim_ref(model, "UnweightedLongRun");
+    assert_ne!(long_run.facts().normal_form(), unweighted.facts().normal_form());
 
-    let fraction = model.claim("DelayFraction").expect("delay fraction checks");
+    let fraction = crate::claims::claim_ref(model, "DelayFraction");
     assert!(matches!(
-        &fraction.form,
+        &fraction.form(),
         ProbForm::Probability {
             event: Event::Compare {
                 measure: BoundedMeasure::Fraction(measure),
                 ..
             },
             ..
-        } if measure.weight() == Some(Weighting::Delay)
+        } if measure.weight() == Some(&Weighting::Delay)
     ));
 
     for name in ["ElapsedMillis", "ElapsedSeconds"] {
-        let claim = model.claim(name).expect("elapsed quantile checks");
+        let claim = crate::claims::claim_ref(model, name);
         assert!(
             matches!(
-                &claim.form,
+                &claim.form(),
                 ProbForm::Quantile {
                     q,
                     measure: BoundedMeasure::Elapsed { within, .. },
                     threshold: Bound::AtMost(threshold),
-                } if *q == ratio(1, 2)
-                    && *within == ratio(5, 1)
-                    && *threshold == ratio(3, 1)
+                } if q == &ratio(1, 2)
+                    && within == &ratio(5, 1)
+                    && threshold == &ratio(3, 1)
             ),
             "{name}: {:?}",
-            claim.form
+            claim.form()
         );
     }
 }
@@ -1752,18 +1747,16 @@ fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
     let claims = "probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin \
          { long_run_fraction holds(c.late) weighted by delay <= 0.5 }\n";
     let world = retx(GUARD, true, "", claims);
-    let model = world.package.graph().probabilistic_model();
+    let model = world.package.graph();
     assert!(matches!(
-        &model
-            .claim("DelayLongRun")
-            .expect("FR-186 delay claim checks")
-            .form,
+        &crate::claims::claim_ref(model, "DelayLongRun")
+            .form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Delay),
             ..
         }
     ));
-    let claim = model.claim("DelayLongRun").expect("delay claim checks");
+    let claim = crate::claims::claim_ref(model, "DelayLongRun");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1818,13 +1811,8 @@ fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
          { long_run_fraction holds(c.late) weighted by cost <= 0.5 }\n";
     let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
     assert!(matches!(
-        &world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("CostLongRun")
-            .expect("the reward-weighted claim checks")
-            .form,
+        &crate::claims::claim_ref(world.package.graph(), "CostLongRun")
+            .form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Reward(_)),
             ..
@@ -1836,10 +1824,10 @@ fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
 /// Each named claim settles EN-5's `unsupported_construct/not-yet-implemented`
 /// disposition with no terminal, value or witness.
 fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
-    let model = world.package.graph().probabilistic_model();
+    let model = world.package.graph();
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for &(name, ownership) in rows {
-        let claim = model.claim(name).expect("the guarded claim checks");
+        let claim = crate::claims::claim_ref(model, name);
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -1969,12 +1957,10 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
                   on origin { long_run_fraction holds(c.late) <= 0.5 }\n";
     let world = retx(GUARD, true, "", claims);
     let identity = |name: &str| {
-        world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .and_then(|claim| claim.occurrence().cloned())
+        crate::claims::claim_refs(world.package.graph())
+            .into_iter()
+            .find(|claim| claim.name() == name)
+            .and_then(|claim| claim.facts().occurrence().cloned())
             .expect("the claim has a package identity")
     };
 
@@ -2017,16 +2003,14 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
     let world = retx(GUARD, true, "", &claims);
 
     for (name, _, expected_formula_nodes) in cases {
-        let selected_claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
+        let selected_claim = crate::claims::claim_refs(world.package.graph())
+            .into_iter()
+            .find(|claim| claim.name() == name)
             .unwrap_or_else(|| panic!("{name} is a checked claim"));
         let (claim, member) = timed_form_shape(&world, name);
         assert_eq!(
             claim,
-            selected_claim.occurrence().cloned(),
+            selected_claim.facts().occurrence().cloned(),
             "{name} refusal retains the selected claim identity"
         );
         let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
@@ -2035,7 +2019,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
         let ProbForm::Probability {
             event: Event::Formula { formula, .. },
             ..
-        } = &selected_claim.form
+        } = &selected_claim.form()
         else {
             panic!("{name} is a bounded formula claim");
         };
@@ -2051,8 +2035,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
             };
             chain.push(next);
         }
-        let expected_member = selected_claim
-            .formula_member_path(&chain)
+        let expected_member = fsl_semantics::check::formula_member_path(selected_claim.facts(), &chain)
             .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
         assert_eq!(
             member.formulas, expected_member.formulas,
@@ -2288,12 +2271,7 @@ fn settle_trio(
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(claim)
-            .expect("the claim checks"),
+        claim: crate::claims::claim_ref(world.package.graph(), claim),
         limits: ExactProbLimits::default(),
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
