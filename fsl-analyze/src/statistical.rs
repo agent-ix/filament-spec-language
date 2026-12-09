@@ -41,7 +41,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::setting::Setting;
+use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_replay::statistical::{
     ClaimForm, Decision, IdleTailUndecided, MeasureHorizon, MeasureValue, SampledUndefined,
     SampledWitness, StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod,
@@ -671,6 +671,27 @@ struct Plan<'r> {
     clause_meter: Meter,
 }
 
+#[derive(Clone, Debug)]
+struct RuntimeSettingBounds(Vec<(Setting, u64)>);
+
+impl SettingLimits for RuntimeSettingBounds {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        self.0.clone()
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let Some((_, current)) = self
+            .0
+            .iter_mut()
+            .find(|(candidate, _)| *candidate == setting)
+        else {
+            return false;
+        };
+        *current = bound;
+        true
+    }
+}
+
 /// Whether `cancel` has been cancelled, and why.
 fn cancelled(cancel: &Cancel) -> Option<CancelCause> {
     if cancel.poll() {
@@ -823,12 +844,19 @@ fn undefined(
 }
 
 impl Plan<'_> {
+    #[implements("FR-254-AC-3")]
     fn budget(&self) -> Budget {
-        Budget::from_settings(
-            &self.request.limits,
-            *self.clause_meter.limits(),
-            self.cancel,
-        )
+        let mut limits = RuntimeSettingBounds(self.request.limits.bounds());
+        if !limits.set_bound(
+            Setting::StatisticalMaxSampleSteps,
+            self.request.timed_sampling.max_sample_steps,
+        ) {
+            limits.0.push((
+                Setting::StatisticalMaxSampleSteps,
+                self.request.timed_sampling.max_sample_steps,
+            ));
+        }
+        Budget::from_settings(&limits, *self.clause_meter.limits(), self.cancel)
     }
 
     fn budget_stop(
@@ -855,7 +883,7 @@ impl Plan<'_> {
 
     /// One Okamoto or SPRT test (FR-189 "Methods"): sample `i` at trace
     /// index `i · m + j`, until the method decides or a budget is reached.
-    #[implements("FR-191-AC-8")]
+    #[implements("FR-191-AC-8", "FR-254-AC-3")]
     fn sampled_test<S: BehaviourSampler>(
         &mut self,
         index: u32,
@@ -1012,6 +1040,27 @@ impl Plan<'_> {
                             return false;
                         }
                         expected_index += 1;
+                        let sample_steps = match &drawn {
+                            Ok(draw) => Some(u64::try_from(draw.steps.len()).unwrap_or(u64::MAX)),
+                            Err(SampleHalt::MaxSampleSteps { value }) => {
+                                Some(value.saturating_add(1))
+                            }
+                            Err(_) => None,
+                        };
+                        if let Some(sample_steps) = sample_steps {
+                            if let Err(stop) =
+                                budget.admit_size(Setting::StatisticalMaxSampleSteps, sample_steps)
+                            {
+                                let limit = StatisticalLimit::MaxSampleSteps {
+                                    value: self.request.timed_sampling.max_sample_steps,
+                                };
+                                match self.budget_stop(stop, limit) {
+                                    Ok(stopped) => end = Some(stopped),
+                                    Err(error) => failure = Some(error),
+                                }
+                                return false;
+                            }
+                        }
                         if let Err(stop) = budget
                             .admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
                         {

@@ -1286,9 +1286,10 @@ fn judge_plan<'r, S>(
                 // more clocks than the construction builds is no form EN-6
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
+                let max_automaton_states = budget.bound(Setting::ZoneCheckMaxAutomatonStates);
                 let automaton = position_automaton(
                     &evaluator_clause,
-                    request.limits.max_automaton_states,
+                    max_automaton_states,
                     Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
                         .with_cancel(cancel.clone()),
                 )
