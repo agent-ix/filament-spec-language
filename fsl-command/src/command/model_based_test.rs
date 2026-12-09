@@ -144,7 +144,7 @@ fn resolve_clause<'a>(
             } else {
                 graph
                     .callable(name)
-                    .map(|callable| (package, callable.identity, false))
+                    .map(|callable| (package, callable.identity().clone(), false))
             }
         }
         ClauseSelector::Identity(identity) => std::iter::once(package)
@@ -789,10 +789,10 @@ pub(super) fn prepare(
         .flatten();
     if !is_state_clause {
         let callable = callable.expect("callable selected above");
-        if callable.result != &filament_exact::ValueType::Boolean {
+        if callable.result() != &filament_exact::ValueType::Boolean {
             return Err(refuse("clause", "invalid-value"));
         }
-        if callable.parameters.iter().any(|(_, value_type)| {
+        if callable.parameters().iter().any(|(_, value_type)| {
             !matches!(
                 value_type,
                 filament_exact::ValueType::Integer

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1030: the native-run refinement-transfer route.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -19,9 +20,7 @@ use fsl_replay::planner::{
 };
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
-use fsl_semantics::check::{
-    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode,
-};
+use fsl_semantics::check::{AbstractSide, CheckedRefinement, StepClass, StepTarget};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
@@ -156,7 +155,7 @@ struct Transfer<'a> {
 /// The declarations FR-1031's selection rows resolve.
 struct Selected<'g> {
     refinement: &'g CheckedRefinement,
-    clauses: Vec<&'g TemporalClauseNode>,
+    clauses: Vec<&'g CheckedTemporalClauseNode>,
 }
 
 /// One subject's selection and the snapshots it reads.
@@ -302,7 +301,7 @@ impl Transfer<'_> {
 
         let dense = graph.time_sources().iter().any(|time| {
             time.model == self.member.concrete.model
-                && matches!(time.source, fsl_semantics::check::TimeSourceKind::Dense)
+                && matches!(time.source, filament_checked::model::temporal::TimeSourceKind::Dense)
         });
         let step_for_step = step_for_step_fact(refinement, dense);
         let concrete_subject = json!({
@@ -335,6 +334,14 @@ impl Transfer<'_> {
                     (analyze_record(record)?, true)
                 }
             };
+            let graph = self.checked.package().graph();
+            let clause_facts = graph
+                .temporal_clauses()
+                .iter()
+                .zip(graph.temporal_clause_facts())
+                .find(|(candidate, _)| candidate.identity() == node.identity())
+                .map(|(_, facts)| facts)
+                .ok_or(RunCause::AnalyzeFault)?;
             let liveness = matches!(node.clause().property_form(), Some(PropertyForm::Liveness));
             let unimplied = node
                 .clause()
@@ -345,12 +352,12 @@ impl Transfer<'_> {
             let facts = TransferFacts {
                 package: package_name(self.checked.source().identity()),
                 refinement: refinement_node.clone(),
-                clause: node.identity(),
+                clause: node.identity().clone(),
                 subject: concrete_subject.clone(),
                 refinement_identity: refinement_premise.identity.clone(),
                 abstract_claim_identity: premise.identity,
                 step_for_step: step_for_step.clone(),
-                fragment_operator: node.clause().position_counting_operator(),
+                fragment_operator: fsl_semantics::source::position_counting_operator(clause_facts),
                 fairness_implied: unimplied.is_none(),
                 unimplied_constraint: unimplied,
                 liveness,

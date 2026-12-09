@@ -1819,7 +1819,7 @@ fn checked_term_text(
             checked_term_text(no, model, graph)?,
         )),
         HybridTerm::Call(function, arguments) => {
-            let name = graph.function_state(function.get())?.name;
+            let name = graph.function_state(function.get())?.name();
             let arguments = arguments
                 .iter()
                 .map(|argument| checked_term_text(argument, model, graph))

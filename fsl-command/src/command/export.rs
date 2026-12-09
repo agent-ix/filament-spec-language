@@ -813,7 +813,7 @@ fn compile_and_map(
                     name: clause.name().to_owned(),
                     obligation: (clause.kind()
                         == filament_semantic_value::temporal::StateClauseKind::Invariant)
-                        .then(|| clause.identity()),
+                        .then(|| clause.identity().clone()),
                     construct: "state/state_clause",
                     bounded: !clause.population_bounds().is_empty(),
                     population_bounds: clause
@@ -834,7 +834,7 @@ fn compile_and_map(
                 })
                 .chain(graph.temporal_clauses().iter().map(|node| map::ClauseFact {
                     name: node.clause().name().to_owned(),
-                    obligation: Some(node.identity()),
+                    obligation: Some(node.identity().clone()),
                     construct: "temporal/temporal_clause",
                     bounded: false,
                     population_bounds: Vec::new(),
