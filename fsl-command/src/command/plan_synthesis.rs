@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use filament_exact::{Cancel, Integer, ValueType};
+use filament_exact::{Cancel, Integer};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter::ScheduleFailure;
 use fsl_analyze::plan_search::{
@@ -271,14 +271,9 @@ pub(super) fn run(
             )
         })?,
     };
-    let model_alias = checked
-        .grammar_model()
-        .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
-    let model_identity = package
-        .graph()
-        .model_package_identity(model_alias)
-        .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
-    let system = ModelSystem::over_model(
+    let system = fsl_analyze::plan_adapter::admit_plan_model(
+        package,
+        checked,
         ModelSimulationRequest {
             input: ModelCheckInput::source(package),
             packages: binding.packages,
@@ -297,143 +292,72 @@ pub(super) fn run(
                 effective.spine.package.use_location_storage,
             ),
         },
-        model_identity,
     )
-    .map_err(|failure| match failure {
-        fsl_semantics::model::observation::AdmissionFailure::Refused(record)
-        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-            RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record,
-            }
+    .map_err(|error| match error {
+        fsl_analyze::plan_adapter::PlanModelError::MissingModelAlias => {
+            method_failure("the checked plan grammar has no model alias")
         }
-        fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-            method_failure("initial snapshot admission violated its invariant")
+        fsl_analyze::plan_adapter::PlanModelError::MissingModel => {
+            method_failure("the checked plan grammar has no admitted model")
         }
-    })?;
-    // Source bounds are part of snapshot admission even when no expression
-    // happens to call allInstances and observe the population's cardinality.
-    use fsl_eval::simulation::TransitionSystem;
-    for bound in package
-        .graph()
-        .population_bounds()
-        .iter()
-        .filter(|bound| bound.model == model_alias)
-    {
-        let shape = checked
-            .plan()
-            .ok_or_else(|| method_failure("plan shape missing"))?
-            .shape();
-        let population = shape
-            .populations
-            .iter()
-            .find(|population| population.field == bound.population.as_str())
-            .ok_or_else(|| {
-                method_failure("the checked population bound has no admitted plan population")
-            })?;
-        for state in system
-            .try_initial()
-            .map_err(|stop| plan_failure(PlanSearchError::Expansion(stop)))?
-        {
-            let count = state
-                .state()
-                .populations
-                .get(&population.key)
-                .map_or(0, |objects| objects.len());
-            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum {
-                return Err(RunCause::SynthesisSnapshot {
-                    file: initial.to_owned(),
-                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                        catalog: filament_semantic_value::catalog::CatalogCode::new(
-                            "cardinality_out_of_bound",
-                            "above-maximum",
-                        ),
-                        fields: std::collections::BTreeMap::from([
-                            ("population", population.field.clone()),
-                            ("count", count.to_string()),
-                            ("maximum", bound.maximum.to_string()),
-                        ]),
-                        path: Vec::new(),
-                        kernel: None,
-                    }),
-                });
-            }
+        fsl_analyze::plan_adapter::PlanModelError::InvalidCheckedPlan(reason) => {
+            method_failure(reason)
         }
-    }
-
-    let mut policies = Vec::with_capacity(request.policy.len());
-    for (position, name) in request.policy.iter().enumerate() {
-        let node = package
-            .graph()
-            .temporal_clauses()
-            .iter()
-            .find(|node| node.clause().name() == name)
-            .ok_or_else(|| RunCause::SynthesisRequest {
-                last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-                code: Code::MissingDeclaration,
-                cause: "missing-name",
-                reason: format!("no temporal clause is named `{name}`"),
-            })?;
-        let same_model = match (&node.clause().over().1, checked.grammar()) {
-            (ValueType::Reference(over), ValueType::Reference(grammar)) => {
-                let graph = package.graph();
-                graph
-                    .object_type_key(over.clone())
-                    .zip(graph.object_type_key(grammar.clone()))
-                    .is_some_and(|(over, grammar)| over.package == grammar.package)
-            }
-            _ => false,
-        };
-        if !same_model {
-            return Err(RunCause::SynthesisRequest {
-                last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-                code: Code::IllTyped,
-                cause: "type-mismatch",
-                reason: format!(
-                    "the clause `{name}` is not over an object of the plan grammar's model"
+        fsl_analyze::plan_adapter::PlanModelError::InitialExpansion(error) => plan_failure(error),
+        fsl_analyze::plan_adapter::PlanModelError::PopulationOutOfBound {
+            population,
+            count,
+            maximum,
+        } => RunCause::SynthesisSnapshot {
+            file: initial.to_owned(),
+            record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+                catalog: filament_semantic_value::catalog::CatalogCode::new(
+                    "cardinality_out_of_bound",
+                    "above-maximum",
                 ),
-            });
-        }
-        if lengths.max() > 0 && !SourcePlan::supports_positive_policy(node) {
-            return Err(RunCause::SynthesisRequest {
+                fields: std::collections::BTreeMap::from([
+                    ("population", population),
+                    ("count", count.to_string()),
+                    ("maximum", maximum.to_string()),
+                ]),
+                path: Vec::new(),
+                kernel: None,
+            }),
+        },
+        fsl_analyze::plan_adapter::PlanModelError::Admission(
+            fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+            | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+        ) => RunCause::SynthesisSnapshot {
+            file: initial.to_owned(),
+            record,
+        },
+        fsl_analyze::plan_adapter::PlanModelError::Admission(
+            fsl_semantics::model::observation::AdmissionFailure::Fault(_),
+        ) => method_failure("initial snapshot admission violated its invariant"),
+    })?;
+    let policies =
+        fsl_analyze::plan_adapter::select_plan_policies(package, checked, lengths, &request.policy)
+            .map_err(|refusal| RunCause::SynthesisRequest {
                 last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-                code: Code::UnsupportedConstruct,
-                cause: "not-yet-implemented",
-                reason: format!("positive-length policy `{name}` is outside the infinite-trace model-steps adapter"),
-            });
-        }
-        policies.push(node);
-    }
-    for policy in &policies {
-        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
-        {
-            let identity = if population.key.node.starts_with("ix://") {
-                population.key.node.clone()
-            } else {
-                let package = population
-                    .key
-                    .package
-                    .strip_prefix("ix://")
-                    .unwrap_or(&population.key.package);
-                format!("ix://{package}/{}", population.key.node)
-            };
-            return Err(RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                    catalog: filament_semantic_value::catalog::CatalogCode::new(
-                        "incomplete_population",
-                        "missing-required-artifact",
-                    ),
-                    fields: std::collections::BTreeMap::from([("population", identity)]),
-                    path: Vec::new(),
-                    kernel: None,
-                }),
-            });
-        }
-    }
+                path: format!("{NATIVE_RUN_POINTER}/policy/{}", refusal.position),
+                code: refusal.code,
+                cause: refusal.cause,
+                reason: refusal.reason,
+            })?;
+    fsl_analyze::plan_adapter::check_plan_policy_populations(&system, &policies).map_err(
+        |identity| RunCause::SynthesisSnapshot {
+            file: initial.to_owned(),
+            record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+                catalog: filament_semantic_value::catalog::CatalogCode::new(
+                    "incomplete_population",
+                    "missing-required-artifact",
+                ),
+                fields: std::collections::BTreeMap::from([("population", identity)]),
+                path: Vec::new(),
+                kernel: None,
+            }),
+        },
+    )?;
     let cancel = Cancel::new();
     system.cancel_plan_with(&cancel);
     let deadline = request

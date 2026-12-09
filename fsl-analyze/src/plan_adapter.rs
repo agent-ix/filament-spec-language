@@ -3,7 +3,9 @@
 //! native plan search and return its typed result.
 
 use filament_exact::{IeeeWidth, Integer, Rational, ScalarLimits, ValueType};
+use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedSynthesis, TemporalClauseNode};
 use ix_trace_rs::implements;
@@ -122,6 +124,182 @@ pub enum PlanLengthsError {
     OutOfRange,
     /// The checked range has no admissible lengths.
     Empty,
+}
+
+/// A failure while admitting the model and initial snapshot for plan search.
+#[derive(Debug)]
+pub enum PlanModelError {
+    /// The checked grammar has no model alias.
+    MissingModelAlias,
+    /// The checked grammar's model was not admitted in the package.
+    MissingModel,
+    /// The checked plan shape or its source bound is inconsistent.
+    InvalidCheckedPlan(&'static str),
+    /// The initial state could not be expanded under the request limits.
+    InitialExpansion(PlanSearchError),
+    /// The initial snapshot violates a declared population bound.
+    PopulationOutOfBound {
+        /// The bounded population's authored name.
+        population: String,
+        /// The observed number of instances.
+        count: usize,
+        /// The checked maximum.
+        maximum: u64,
+    },
+    /// Model admission refused or could not complete.
+    Admission(fsl_semantics::model::observation::AdmissionFailure),
+}
+
+/// A policy name or policy model that cannot be used by plan search.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanPolicyRefusal {
+    /// The policy's position in the request.
+    pub position: usize,
+    /// The policy's authored name.
+    pub name: String,
+    /// The stable refusal code.
+    pub code: fsl_foundation::Code,
+    /// The refusal cause.
+    pub cause: &'static str,
+    /// The human-readable refusal reason.
+    pub reason: String,
+}
+
+/// Admit the selected plan model and verify its initial population bounds.
+#[implements("FR-1012-AC-12")]
+pub fn admit_plan_model<'a>(
+    package: &'a CheckedPackage,
+    synthesis: &CheckedSynthesis,
+    request: ModelSimulationRequest<'a>,
+) -> Result<ModelSystem<'a>, PlanModelError> {
+    let model_alias = synthesis
+        .grammar_model()
+        .ok_or(PlanModelError::MissingModelAlias)?;
+    let model_identity = package
+        .graph()
+        .model_package_identity(model_alias)
+        .ok_or(PlanModelError::MissingModel)?;
+    let system =
+        ModelSystem::over_model(request, model_identity).map_err(PlanModelError::Admission)?;
+    for bound in package
+        .graph()
+        .population_bounds()
+        .iter()
+        .filter(|bound| bound.model == model_alias)
+    {
+        let shape = synthesis
+            .plan()
+            .ok_or(PlanModelError::InvalidCheckedPlan("plan shape missing"))?
+            .shape();
+        let population = shape
+            .populations
+            .iter()
+            .find(|population| population.field == bound.population.as_str())
+            .ok_or(PlanModelError::InvalidCheckedPlan(
+                "the checked population bound has no admitted plan population",
+            ))?;
+        for state in system
+            .try_initial()
+            .map_err(|stop| PlanModelError::InitialExpansion(PlanSearchError::Expansion(stop)))?
+        {
+            let count = state
+                .state()
+                .populations
+                .get(&population.key)
+                .map_or(0, |objects| objects.len());
+            if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum {
+                return Err(PlanModelError::PopulationOutOfBound {
+                    population: population.field.clone(),
+                    count,
+                    maximum: bound.maximum,
+                });
+            }
+        }
+    }
+    Ok(system)
+}
+
+/// Select and validate the temporal policies named by a plan request.
+#[implements("FR-1012-AC-12")]
+pub fn select_plan_policies<'a>(
+    package: &'a CheckedPackage,
+    synthesis: &CheckedSynthesis,
+    lengths: PlanLengths,
+    names: &[String],
+) -> Result<Vec<&'a TemporalClauseNode>, PlanPolicyRefusal> {
+    let mut policies = Vec::with_capacity(names.len());
+    for (position, name) in names.iter().enumerate() {
+        let refuse = |code, cause: &'static str, reason: String| PlanPolicyRefusal {
+            position,
+            name: name.clone(),
+            code,
+            cause,
+            reason,
+        };
+        let node = package
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause().name() == name)
+            .ok_or_else(|| {
+                refuse(
+                    fsl_foundation::Code::MissingDeclaration,
+                    "missing-name",
+                    format!("no temporal clause is named `{name}`"),
+                )
+            })?;
+        let same_model = match (&node.clause().over().1, synthesis.grammar()) {
+            (ValueType::Reference(over), ValueType::Reference(grammar)) => {
+                let graph = package.graph();
+                graph
+                    .object_type_key(over.clone())
+                    .zip(graph.object_type_key(grammar.clone()))
+                    .is_some_and(|(over, grammar)| over.package == grammar.package)
+            }
+            _ => false,
+        };
+        if !same_model {
+            return Err(refuse(
+                fsl_foundation::Code::IllTyped,
+                "type-mismatch",
+                format!("the clause `{name}` is not over an object of the plan grammar's model"),
+            ));
+        }
+        if lengths.max() > 0 && !SourcePlan::supports_positive_policy(node) {
+            return Err(refuse(
+                fsl_foundation::Code::UnsupportedConstruct,
+                "not-yet-implemented",
+                format!("positive-length policy `{name}` is outside the infinite-trace model-steps adapter"),
+            ));
+        }
+        policies.push(node);
+    }
+    Ok(policies)
+}
+
+/// Refuse a selected policy whose model has an unlisted overlapping population.
+#[implements("FR-1012-AC-12")]
+pub fn check_plan_policy_populations(
+    system: &ModelSystem<'_>,
+    policies: &[&TemporalClauseNode],
+) -> Result<(), String> {
+    for policy in policies {
+        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
+        {
+            let identity = if population.key.node.starts_with("ix://") {
+                population.key.node.clone()
+            } else {
+                let package = population
+                    .key
+                    .package
+                    .strip_prefix("ix://")
+                    .unwrap_or(&population.key.package);
+                format!("ix://{package}/{}", population.key.node)
+            };
+            return Err(identity);
+        }
+    }
+    Ok(())
 }
 
 /// Convert the checked synthesis domain to the search's bounded length range.
