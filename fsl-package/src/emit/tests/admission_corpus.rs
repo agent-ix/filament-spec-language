@@ -1897,8 +1897,12 @@ fn a_protocol_refinement_writes_its_own_requirement_record() {
         .iter()
         .find(|refinement| refinement.name() == "R")
         .expect("the protocol refinement is checked");
-    let occurrence = refinement
-        .requirement_occurrence()
+    let occurrence = graph
+        .refinement_facts()
+        .iter()
+        .zip(graph.refinements())
+        .find(|(_, found)| found.name() == refinement.name())
+        .and_then(|(facts, _)| facts.requirement_occurrence())
         .expect("the emitted refinement has its declaration occurrence");
     let record = graph
         .requirements()
@@ -2142,7 +2146,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     assert!(dependency
         .graph()
         .protocol_node_keys("Twice")
-        .and_then(|keys| keys.clause.as_ref())
+        .and_then(|keys| keys.clause())
         .is_some());
     let root_models = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
         .expect("concrete model package");
@@ -2168,18 +2172,19 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .refinements()
         .first()
         .expect("checked refinement");
+    let checked_facts = &root.graph().refinement_facts()[0];
     let fsl_semantics::check::AbstractSide::Protocol {
         clause,
         dependency: Some(dependency_id),
-    } = checked.abstract_side()
+    } = checked_facts.abstract_side()
     else {
         panic!(
             "dependency protocol identity is retained: {:?}",
-            checked.abstract_side()
+            checked_facts.abstract_side()
         );
     };
-    assert_eq!(checked.abstract_internal().len(), 1);
-    assert_eq!(checked.abstract_internal()[0].spelling(), "Twice::Done");
+    assert_eq!(checked_facts.abstract_internal().len(), 1);
+    assert_eq!(checked_facts.abstract_internal()[0].spelling(), "Twice::Done");
     assert_eq!(
         dependency
             .graph()
@@ -2188,17 +2193,17 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
             .node()
             .as_ref()
             .expect("emitted dependency protocol node"),
-        checked
+        &checked
             .abstract_protocol()
             .expect("resolved dependency protocol")
     );
     assert_eq!(clause, "Twice");
     assert_eq!(dependency_id.as_str(), "test/protocol-dependency");
     assert_eq!(
-        checked.abstract_model_selection().identity,
+        checked_facts.abstract_model_selection().identity,
         "example/refinement-abstract"
     );
-    let occurrence = checked
+    let occurrence = checked_facts
         .requirement_occurrence()
         .expect("dependency refinement has its own requirement occurrence");
     let requirement = root
@@ -2254,14 +2259,15 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .refinements()
         .first()
         .expect("local checked refinement");
+    let local_facts = &local.graph().refinement_facts()[0];
     assert_eq!(
-        local_checked.abstract_side(),
+        local_facts.abstract_side(),
         &fsl_semantics::check::AbstractSide::Protocol {
             clause: "Twice".to_owned(),
             dependency: None,
         }
     );
-    let local_occurrence = local_checked
+    let local_occurrence = local_facts
         .requirement_occurrence()
         .expect("local protocol refinement requirement occurrence");
     for key in [occurrence.node(), local_occurrence.node()] {
@@ -2329,7 +2335,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     let external_model_root = dependency
         .graph()
         .model_roots()
-        .find(|(selection, _)| selection.identity == checked.abstract_model_selection().identity)
+        .find(|(selection, _)| selection.identity == checked_facts.abstract_model_selection().identity)
         .map(|(_, root)| root)
         .expect("dependency graph retains the selected abstract model root");
     assert_eq!(
@@ -2372,16 +2378,16 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .protocol_node_keys("Twice")
         .expect("dependency node keys");
     let dependency_keys: Vec<_> = dependency_keys
-        .clause
-        .iter()
-        .chain(dependency_keys.nodes.values())
-        .chain(dependency_keys.channels.values())
-        .chain(dependency_keys.roles.values())
+        .clause()
+        .into_iter()
+        .chain(dependency_keys.nodes().values())
+        .chain(dependency_keys.channels().values())
+        .chain(dependency_keys.roles().values())
         .collect();
     let (finish_node, _) = dependency
         .graph()
         .protocol("Twice")
-        .and_then(|protocol| protocol.finish.clone())
+        .and_then(|protocol| protocol.finish().clone())
         .expect("dependency finish identity");
     let finish_key = dependency_keys
         .iter()
@@ -2389,7 +2395,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
             dependency
                 .graph()
                 .protocol_node_keys("Twice")
-                .and_then(|keys| keys.nodes.get(&finish_node))
+                .and_then(|keys| keys.nodes().get(&finish_node))
                 == Some(*key)
         })
         .expect("dependency finish key");
@@ -2650,8 +2656,8 @@ fn assert_dependency_node_rows_check_the_receiver() {
     let nodes: Vec<_> = checked
         .steps()
         .iter()
-        .filter_map(|step| match &step.target {
-            fsl_semantics::check::StepTarget::Node { node, .. } => Some(node.as_str()),
+        .filter_map(|step| match &step.target() {
+            filament_checked::model::refinement::CheckedStepTarget::Node { node, .. } => Some(node.as_str()),
             _ => None,
         })
         .collect();
@@ -4669,9 +4675,9 @@ fn a_refinement_or_step_relation_claim_writes_no_operation_contract_record() {
         for emitted in fixture.emit() {
             let graph = emitted.package.graph();
             let relation_claims: Vec<_> = graph
-                .refinements()
+                .refinement_facts()
                 .iter()
-                .filter_map(|refinement| refinement.requirement_occurrence())
+                .filter_map(|facts| facts.requirement_occurrence())
                 .chain(
                     graph
                         .step_relations()

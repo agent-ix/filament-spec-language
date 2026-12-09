@@ -205,40 +205,42 @@ pub(super) fn lower_package(
                 },
             )
         })
-        .chain(graph.protocols().iter().flat_map(|protocol| {
+        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
-                .obligations
-                .compensations
+                .obligations()
+                .compensations()
                 .iter()
-                .filter(|template| {
-                    template.temporal_profile
+                .enumerate()
+                .filter(|(_, template)| {
+                    template.temporal_profile()
                         == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
-                .map(|template| {
+                .map(|(index, _)| {
                     crate::emit::TemporalClockSelection::new(
                         graph.source().clone(),
-                        template.span,
+                        facts.compensation_span(index).expect("a template span"),
                         filament_contract_model::ClockConfiguration::EventPosition {
                             sequence_authority: "test-order-events".into(),
                         },
                     )
                 })
         }))
-        .chain(graph.protocols().iter().flat_map(|protocol| {
+        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
-                .awaits
+                .awaits()
                 .iter()
-                .filter(|awaited| {
+                .enumerate()
+                .filter(|(_, awaited)| {
                     matches!(
-                        awaited.profile,
+                        awaited.profile(),
                         Some(
                             filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
                                 | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                         )
                     )
                 })
-                .map(|awaited| {
-                    let clock = match awaited.profile {
+                .map(|(index, awaited)| {
+                    let clock = match awaited.profile() {
                         Some(
                             filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,
                         ) => filament_contract_model::ClockConfiguration::EventPosition {
@@ -262,7 +264,7 @@ pub(super) fn lower_package(
                     };
                     crate::emit::TemporalClockSelection::new(
                         graph.source().clone(),
-                        awaited.span,
+                        facts.await_span(index).expect("an await span"),
                         clock,
                     )
                 })

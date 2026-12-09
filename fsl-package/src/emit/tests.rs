@@ -4507,7 +4507,7 @@ fn check_attempt_unit(
 /// checked attempt, each state clause's identity, the number of
 /// requirement records keyed at the attempt's frame node, and the wire.
 struct AttemptEmission {
-    attempt: fsl_semantics::check::CheckedAttempt,
+    attempt: filament_checked::model::protocol::CheckedAttempt,
     clauses: Vec<filament_exact::NodeKey>,
     frame_records: usize,
     wire: Value,
@@ -4521,8 +4521,8 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
     let [protocol] = graph.protocols() else {
         panic!("one protocol: {:?}", graph.protocols());
     };
-    let [attempt] = protocol.attempts.as_slice() else {
-        panic!("one attempt: {:?}", protocol.attempts);
+    let [attempt] = protocol.attempts() else {
+        panic!("one attempt: {:?}", protocol.attempts());
     };
     let attempt = attempt.clone();
     let clauses = graph
@@ -4530,7 +4530,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
         .iter()
         .map(|clause| clause.identity().clone())
         .collect();
-    let frame = attempt.frame.clone();
+    let frame = attempt.frame().clone();
     let frame_records = graph
         .requirements()
         .keys()
@@ -4629,17 +4629,17 @@ fn an_attempt_and_its_clause_share_one_frame_node_through_emission() {
         ),
         false,
     );
-    assert_eq!(emitted.attempt.contracts, emitted.clauses);
+    assert_eq!(emitted.attempt.contracts(), emitted.clauses);
     assert_eq!(emitted.clauses.len(), 1);
     let anchor = only_node(&emitted.wire, "operation_anchor");
     let frame = only_node(&emitted.wire, "frame");
     assert_eq!(
         anchor["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.anchor)
+        node_id_of(&emitted.wire, &emitted.attempt.anchor())
     );
     assert_eq!(
         frame["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.frame)
+        node_id_of(&emitted.wire, &emitted.attempt.frame())
     );
     assert_frame_modifies_version_number(frame);
     assert_eq!(emitted.frame_records, 1);
@@ -4672,17 +4672,17 @@ fn an_operation_named_only_by_an_attempt_emits_its_anchor_frame_and_record() {
         &attempt_frame_unit("", "Config::ConfigVersion::attemptUpdate", ""),
         false,
     );
-    assert!(emitted.attempt.contracts.is_empty());
+    assert!(emitted.attempt.contracts().is_empty());
     assert!(emitted.clauses.is_empty());
     let anchor = only_node(&emitted.wire, "operation_anchor");
     let frame = only_node(&emitted.wire, "frame");
     assert_eq!(
         anchor["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.anchor)
+        node_id_of(&emitted.wire, &emitted.attempt.anchor())
     );
     assert_eq!(
         frame["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.frame)
+        node_id_of(&emitted.wire, &emitted.attempt.frame())
     );
     assert_frame_modifies_version_number(frame);
     assert_eq!(emitted.frame_records, 1);
@@ -4704,11 +4704,11 @@ fn an_inherited_operation_binds_its_declaring_types_anchor_and_frame() {
     let frame = only_node(&emitted.wire, "frame");
     assert_eq!(
         anchor["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.anchor)
+        node_id_of(&emitted.wire, &emitted.attempt.anchor())
     );
     assert_eq!(
         frame["node_id"],
-        node_id_of(&emitted.wire, &emitted.attempt.frame)
+        node_id_of(&emitted.wire, &emitted.attempt.frame())
     );
     // The context both nodes name is `ConfigVersion`'s own object node:
     // the node the same unit binds over the package without `Sub`, where no

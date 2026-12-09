@@ -34,11 +34,11 @@ fn record() -> Recording {
         .iter()
         .flat_map(|protocol| {
             protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .map(|control| format!("{:?}|{:?}", control.node, control.children))
-                .chain([format!("anchors|{:?}", protocol.resolved_anchors)])
+                .map(|control| format!("{:?}|{:?}", control.node(), control.children()))
+                .chain([format!("anchors|{:?}", protocol.resolved_anchors())])
         })
         .collect::<Vec<_>>();
     recording.section("Compensation|nodes", &nodes);
