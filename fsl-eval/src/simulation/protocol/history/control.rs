@@ -6,9 +6,9 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
+use filament_checked::model::protocol::ControlStep;
 use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::source::ControlStep;
 
 use super::admission::ProjectionStop;
 use crate::simulation::protocol::program::{Cursor, Program, Rest};
@@ -340,13 +340,10 @@ impl Control {
                         }
                     }
                     ControlStep::Finish => return Ok(Action::Finish),
-                    ControlStep::CompensateTemplate => {
+                    ControlStep::CompensationTemplate => {
                         return Err(
                             ProtocolRefusal::fault("a-template-is-not-in-the-run-tree").into()
                         )
-                    }
-                    ControlStep::Unstepped(_) => {
-                        return Err(ProtocolRefusal::fault("a-stepped-construct-is-admitted").into())
                     }
                 },
                 Cursor::Guard(node) => return Ok(Action::RepeatGuard(node)),

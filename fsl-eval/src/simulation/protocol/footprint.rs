@@ -81,8 +81,8 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use filament_semantic_value::protocol::ChannelOverflow;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
@@ -1272,10 +1272,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .flatten()
             .map(|slot| {
                 protocol
-                    .slots
-                    .binders
+                    .slots()
+                    .scopes()
+                    .binders()
                     .get(*slot)
-                    .map(|binder| (binder.name.clone(), binder.value_type.clone()))
+                    .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
                     .ok_or_else(|| ProtocolRefusal::fault("a-root-binder-has-a-slot"))
             })
             .collect()

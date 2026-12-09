@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
+use filament_checked::model::probabilistic::CheckedReward as Reward;
 use filament_checked::model::task::Workload;
 use filament_exact::{
     EffectiveId, Identifier, Integer, ObjectReference, Outcome, Quantity, Rational, Value,
@@ -29,7 +30,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
-use fsl_semantics::source::Reward;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -325,9 +325,9 @@ impl Tables {
     /// The tables of `model`.
     pub(super) fn of(
         model: &CheckedProbabilisticModel,
-        source_model: Option<&fsl_semantics::source::CheckedProbabilisticModel>,
         read_rewards: Option<&PackageRewards>,
     ) -> Result<Self, AdmissionFailure> {
+        let source_model = Some(model);
         let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>> = BTreeMap::new();
         for parameter in model.random_parameters() {
             let operation = parameter.operation();
@@ -431,7 +431,7 @@ impl<'m> DeclaredReward<'m> {
     /// refuses at the same one on either.
     fn order(
         model: &'m CheckedProbabilisticModel,
-        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
+        source_model: Option<&'m filament_checked::model::probabilistic::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Vec<RewardSlot> {
         let source_rewards = source_model.map_or(0, |source| source.rewards().len());
@@ -458,7 +458,7 @@ impl<'m> DeclaredReward<'m> {
     fn at(
         slot: RewardSlot,
         model: &'m CheckedProbabilisticModel,
-        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
+        source_model: Option<&'m filament_checked::model::probabilistic::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Option<Self> {
         match slot {
@@ -501,7 +501,7 @@ impl<'m> DeclaredReward<'m> {
 
     fn operation_declaring(&self) -> EffectiveId {
         match self {
-            Self::Source(reward) => reward.operation().declaring(),
+            Self::Source(reward) => reward.operation().declaring().clone(),
             Self::Read { reward, .. } => reward.operation().declaring().clone(),
         }
     }
@@ -797,7 +797,7 @@ impl ModelSystem<'_> {
             DeclaredReward::at(
                 *slot,
                 self.declarations(),
-                self.input.source_probabilistic,
+                Some(self.input.probabilistic),
                 self.input.read_rewards,
             )
         })
@@ -807,7 +807,7 @@ impl ModelSystem<'_> {
     #[implements("FR-940-AC-39")]
     pub fn reward_value_type(
         &self,
-        subject: &fsl_semantics::source::ModelSubjectRef,
+        subject: &filament_checked::model::probabilistic::ModelSubjectRef,
         name: &str,
     ) -> Option<&ValueType> {
         self.declared_rewards()

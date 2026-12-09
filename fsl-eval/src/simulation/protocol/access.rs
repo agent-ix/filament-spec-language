@@ -24,12 +24,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedProtocol, ControlStep};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
-use fsl_semantics::source::{CheckedProtocol, ControlStep};
 use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
@@ -742,8 +742,8 @@ fn classify_with(
     let mut reader_chains: BTreeMap<ProtocolNodeId, Chain> = BTreeMap::new();
     let parameters: Vec<(String, ValueType)> = protocol
         .into_iter()
-        .flat_map(|protocol| protocol.slots.binders.iter())
-        .map(|binder| (binder.name.clone(), binder.value_type.clone()))
+        .flat_map(|protocol| protocol.slots().scopes().binders().iter())
+        .map(|binder| (binder.name().to_owned(), binder.value_type().clone()))
         .collect();
     let constraints = program
         .events
@@ -960,12 +960,12 @@ fn classify_with(
             .collect(),
         None => protocol
             .into_iter()
-            .flat_map(|protocol| protocol.memory.accesses.iter())
+            .flat_map(|protocol| protocol.memory().accesses().iter())
             .map(|access| {
                 (
-                    access.node,
+                    access.node(),
                     access
-                        .ordering
+                        .ordering()
                         .map(fsl_semantics::evaluator::access_ordering),
                 )
             })
@@ -1054,14 +1054,14 @@ pub(crate) fn classify_enabled_state(
     readers: Vec<EnabledReader>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
     let ordering_of = protocol
-        .memory
-        .accesses
+        .memory()
+        .accesses()
         .iter()
         .map(|access| {
             (
-                access.node,
+                access.node(),
                 access
-                    .ordering
+                    .ordering()
                     .map(fsl_semantics::evaluator::access_ordering),
             )
         })

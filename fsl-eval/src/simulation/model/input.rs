@@ -16,9 +16,16 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationDeclaration;
+use filament_checked::model::operation::OperationTable;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
+use filament_checked::model::protocol::CheckedProtocolNodeKeys;
 use filament_checked::model::refinement::CheckedRow;
+use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -28,12 +35,9 @@ use fsl_package::{
     BarePackage, CheckedNodeId, CheckedPackage, ClauseBinder, PackageTerminalDeclaration,
     TerminalResolveRefusal, UnreadModelForm,
 };
-use filament_checked::model::observation::Observation;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
-use filament_checked::model::operation::OperationDeclaration;
-use filament_checked::model::operation::OperationTable;
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
@@ -41,20 +45,15 @@ use fsl_semantics::source::footprint::{
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
     FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::source::CheckedProtocolNodeKeys;
-use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
-use filament_checked::model::state_graph::StatePredicate;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
-use fsl_semantics::source::{
-    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedProtocol, EnumBinding,
-    ModelTimeSource, PredicateRole, Reward, VariantTypeDeclaration,
-};
+use filament_checked::model::probabilistic::CheckedReward as Reward;
+use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::terminal::CheckedTerminalPredicate;
-use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::model::timed::CheckedClockWritten;
+use filament_checked::model::timed::CheckedTimedModel;
+use fsl_semantics::source::{EnumBinding, ModelTimeSource, PredicateRole, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
 use crate::value::{
@@ -209,10 +208,10 @@ pub struct ModelCheckInput<'a> {
     pub time_sources: &'a [ModelTimeSource],
     /// The `random`, `reward` and `workload` declarations (FR-185).
     pub probabilistic: &'a CheckedProbabilisticModel,
-    /// The admitted claims and region records, with source reward bodies on
-    /// the source route. Package claims are projected from admitted nodes;
-    /// package reward bodies are read from provider projections instead.
-    pub source_probabilistic: Option<&'a SourceProbabilisticModel>,
+    /// The FSL-only facts of the claims of [`Self::probabilistic`], index
+    /// aligned with its claims. Package claims are projected from admitted
+    /// nodes; package reward bodies are read from provider projections.
+    pub probabilistic_facts: Option<&'a fsl_semantics::source::ProbabilisticModelFacts>,
     /// The state clauses, in the package's order.
     pub state_clauses: Vec<StateClauseEntry>,
     /// The `terminal` declarations (FR-411), or the refusal of their
@@ -320,8 +319,8 @@ impl<'a> ModelCheckInput<'a> {
             timed_models: graph.timed_models(),
             clock_declarations: Some(graph.clock_declaration_table()),
             time_sources: graph.time_sources(),
-            probabilistic: graph.evaluator_probabilistic_model(),
-            source_probabilistic: Some(graph.probabilistic_model()),
+            probabilistic: graph.probabilistic_model(),
+            probabilistic_facts: Some(graph.probabilistic_facts()),
             state_clauses: graph
                 .state_clauses()
                 .iter()
@@ -674,7 +673,7 @@ struct ProbabilisticParts {
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
-    probabilistic: SourceProbabilisticModel,
+    nodes: fsl_semantics::check::PackageProbabilistic,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -784,15 +783,12 @@ impl ProbabilisticParts {
                 },
             ));
         }
-        let probabilistic = model
-            .probabilistic_model(&operations, &nodes)
-            .map_err(PendingPackageForm::Probabilistic)?;
         Ok(Self {
             world,
             model,
             model_selections,
             operations,
-            probabilistic,
+            nodes,
             unit_names,
             clock_declarations: clock_table,
         })
@@ -890,7 +886,7 @@ impl PackageRewards {
     fn of(
         package: &BarePackage<'_>,
         world: fsl_package::BareWorld,
-        model: &SourceProbabilisticModel,
+        model: &CheckedProbabilisticModel,
     ) -> Result<Self, PendingPackageForm> {
         let projected = model
             .read_rewards()
@@ -929,7 +925,7 @@ pub struct PackageModelInput<'p> {
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
     probabilistic: CheckedProbabilisticModel,
-    source_probabilistic: SourceProbabilisticModel,
+    probabilistic_facts: fsl_semantics::source::ProbabilisticModelFacts,
     rewards: PackageRewards,
     terminals: Vec<fsl_package::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
@@ -1241,7 +1237,7 @@ impl<'p> PackageModelInput<'p> {
             mut model,
             model_selections,
             operations,
-            probabilistic: mut source_probabilistic,
+            nodes,
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
@@ -1271,6 +1267,7 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
+        let mut claims = Vec::new();
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration
@@ -1291,7 +1288,7 @@ impl<'p> PackageModelInput<'p> {
                 ),
             );
             match package.probability_claim_form(&occurrence) {
-                Ok(form) => source_probabilistic.push_package_claim(form),
+                Ok(form) => claims.push(form),
                 Err(fsl_package::BareClauseRefusal::Pending { .. }) => {}
                 Err(fsl_package::BareClauseRefusal::Selection(failure)) => {
                     return Err(PendingPackageForm::World(failure));
@@ -1325,8 +1322,10 @@ impl<'p> PackageModelInput<'p> {
         world
             .read_dense_model_data(&mut model, &time_sources, &unit_names)
             .map_err(PendingPackageForm::Operations)?;
-        let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
-        let probabilistic = fsl_semantics::evaluator::probabilistic_model(&source_probabilistic);
+        let (probabilistic, probabilistic_facts) =
+            fsl_semantics::check::package_probabilistic_model(&model, &operations, &nodes, claims)
+                .map_err(PendingPackageForm::Probabilistic)?;
+        let rewards = PackageRewards::of(package, world.clone(), &probabilistic)?;
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
         let state_clauses = package
@@ -1356,7 +1355,7 @@ impl<'p> PackageModelInput<'p> {
             model_selections,
             operations,
             probabilistic,
-            source_probabilistic,
+            probabilistic_facts,
             rewards,
             state_clauses,
             terminals,
@@ -1389,22 +1388,29 @@ impl<'p> PackageModelInput<'p> {
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    ) -> Result<SourceProbabilisticModel, PendingPackageForm> {
+    ) -> Result<CheckedProbabilisticModel, PendingPackageForm> {
         if let Some((form, node)) = package.first_unread_node_form() {
             return Err(PendingPackageForm::Form {
                 form,
                 node: node.clone(),
             });
         }
-        Ok(ProbabilisticParts::read(
+        let parts = ProbabilisticParts::read(
             package,
             packages,
             normalization,
             &filament_exact::Cancel::new(),
             true,
             None,
-        )?
-        .probabilistic)
+        )?;
+        fsl_semantics::check::package_probabilistic_model(
+            &parts.model,
+            &parts.operations,
+            &parts.nodes,
+            Vec::new(),
+        )
+        .map(|(model, _facts)| model)
+        .map_err(PendingPackageForm::Probabilistic)
     }
 
     /// FR-940: the package form of the temporal clause declared at the
@@ -1557,12 +1563,9 @@ impl<'p> PackageModelInput<'p> {
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        let source = fsl_semantics::source::package_run_clause(
-            form,
-            self.world.types(),
-            position_limit,
-        )
-        .map_err(PendingClauseForm::Build)?;
+        let source =
+            fsl_semantics::source::package_run_clause(form, self.world.types(), position_limit)
+                .map_err(PendingClauseForm::Build)?;
         Ok(source)
     }
 
@@ -1590,7 +1593,7 @@ impl<'p> PackageModelInput<'p> {
         form.bind_populations(&self.model);
         fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
             .map(|(clause, _facts)| clause)
-        .map_err(PendingClauseForm::Build)
+            .map_err(PendingClauseForm::Build)
     }
 
     /// Rebuild a package hyper clause as a paired provider evaluator value
@@ -1634,7 +1637,8 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
-    ) -> Result<filament_checked::model::state_graph::CheckedStateGraphClaim, PendingClauseForm> {
+    ) -> Result<filament_checked::model::state_graph::CheckedStateGraphClaim, PendingClauseForm>
+    {
         let form = if self.time_sources.is_empty() {
             self.package.state_graph_claim_form(claim)
         } else {
@@ -1785,7 +1789,7 @@ impl<'p> PackageModelInput<'p> {
             clock_declarations: self.clock_declarations.as_ref(),
             time_sources: &self.time_sources,
             probabilistic: &self.probabilistic,
-            source_probabilistic: Some(&self.source_probabilistic),
+            probabilistic_facts: Some(&self.probabilistic_facts),
             state_clauses: self.state_clauses.clone(),
             terminals: Ok(self
                 .terminals
@@ -2948,12 +2952,14 @@ impl ModelEvaluator for CheckedPackage {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|found| found.occurrence() == Some(claim))
+            .zip(self.graph().probabilistic_facts().claims())
+            .find(|(_, facts)| facts.occurrence() == Some(claim))
+            .map(|(found, _)| found)
             .ok_or_else(|| InternalFault::new("FR-940", "probability-claim-resolves"))?;
-        let fsl_semantics::source::ProbForm::Reach {
-            target: fsl_semantics::source::ReachTarget::Eventually(predicate),
+        let filament_checked::model::probabilistic::ProbForm::Reach {
+            target: filament_checked::model::probabilistic::ReachTarget::Eventually(predicate),
             ..
-        } = &found.form
+        } = &found.form()
         else {
             return Err(PACKAGE_FORM);
         };
@@ -3201,8 +3207,10 @@ impl ModelEvaluator for CheckedPackage {
                     formula,
                     filament_checked::model::temporal::FormulaNode::Holds
                 ) {
-                    if let Some((condition, _)) =
-                        node.conditions().get(&index).map(|(body, slots)| (body.root(), *slots))
+                    if let Some((condition, _)) = node
+                        .conditions()
+                        .get(&index)
+                        .map(|(body, slots)| (body.root(), *slots))
                     {
                         super::reference_bindings::collect_literals(
                             self.graph(),

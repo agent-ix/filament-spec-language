@@ -13,8 +13,8 @@
 
 use std::ops::ControlFlow;
 
+use filament_checked::model::protocol::ControlStep;
 use filament_checked::model::protocol::ProtocolNodeId;
-use fsl_semantics::source::ControlStep;
 use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
@@ -98,8 +98,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let evaluation = match proof {
             super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
                 match target.kind {
-                    super::ProtocolLoopProofKind::Invariant => &proof.invariant,
-                    super::ProtocolLoopProofKind::Termination => &proof.variant,
+                    super::ProtocolLoopProofKind::Invariant => &proof.invariant(),
+                    super::ProtocolLoopProofKind::Termination => &proof.variant(),
                 },
                 frame,
                 model,
@@ -158,7 +158,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     }
                 };
                 let variant_type = match proof {
-                    super::program::LoopProof::Source(proof) => proof.variant.root().value_type(),
+                    super::program::LoopProof::Source(proof) => proof.variant().root().value_type(),
                     super::program::LoopProof::Package(proof) => proof.variant.value_type(),
                 };
                 if let Some(previous) = instance.loop_variants.get(&(node, path.clone())) {
@@ -247,7 +247,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     | ControlStep::Event
                     | ControlStep::Fence => return Ok(Settled::Rest(Rest::Node(node))),
                     ControlStep::Finish => return Ok(Settled::Rest(Rest::Finish)),
-                    ControlStep::CompensateTemplate => {
+                    ControlStep::CompensationTemplate => {
                         return Err(
                             ProtocolRefusal::fault("a-template-is-not-in-the-run-tree").into()
                         );
@@ -333,11 +333,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         } else {
                             Cursor::Guard(node)
                         }
-                    }
-                    ControlStep::Unstepped(_) => {
-                        return Err(
-                            ProtocolRefusal::fault("a-stepped-construct-is-admitted").into()
-                        );
                     }
                 },
                 Cursor::Guard(node) => {

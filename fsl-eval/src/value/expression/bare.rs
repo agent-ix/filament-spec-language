@@ -2228,11 +2228,11 @@ impl ProjectedReward {
     /// the projection cannot read, or of a node that is no function.
     pub fn of(
         package: &BarePackage<'_>,
-        reward: &fsl_semantics::source::ReadReward,
+        reward: &filament_checked::model::probabilistic::CheckedReadReward,
     ) -> Result<Self, BareSelectionFailure> {
-        let projection = package.project_clause_function(&reward.function)?;
+        let projection = package.project_clause_function(&reward.function())?;
         let selected = projection.selected_function().ok_or_else(|| {
-            fsl_package::SlotSelectionFailure::MalformedNode(reward.function.clone())
+            fsl_package::SlotSelectionFailure::MalformedNode(reward.function().clone())
         })?;
         let (slots, value_type) = (selected.slots, selected.result_type.clone());
         Ok(Self {

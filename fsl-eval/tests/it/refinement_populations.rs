@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::refinement::{CheckedRefinement, PopulationValue};
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
@@ -17,7 +18,6 @@ use filament_semantic_value::catalog::UndefinedReason;
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedRefinement, PopulationValue};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead, ReadLog};
 use fsl_semantics::model::observation::{declared_type_universe_for, DocumentRef};

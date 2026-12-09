@@ -3469,11 +3469,7 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
         let clauses = Self::clauses_of(&input.state_clauses)?;
-        let probabilistic = probabilistic::Tables::of(
-            input.probabilistic,
-            input.source_probabilistic,
-            input.read_rewards,
-        )?;
+        let probabilistic = probabilistic::Tables::of(input.probabilistic, input.read_rewards)?;
         let system = Self {
             identity: identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {

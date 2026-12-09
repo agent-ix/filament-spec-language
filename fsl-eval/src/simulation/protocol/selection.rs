@@ -13,11 +13,11 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::protocol_view::{ControlOperation, ProtocolExecutionView};
-use fsl_semantics::source::CheckedProtocol;
 
 use crate::simulation::model::ProtocolDefinition;
 
@@ -293,22 +293,22 @@ impl Tree {
         let mut paths = BTreeMap::new();
         let mut scoped = BTreeMap::new();
         let mut parent = BTreeMap::new();
-        for control in &protocol.controls.controls {
-            let path = std::iter::once(protocol.name.as_str())
-                .chain(control.path.iter().map(String::as_str))
+        for control in protocol.controls().controls() {
+            let path = std::iter::once(protocol.name())
+                .chain(control.path().iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join("::");
-            paths.insert(path.clone(), control.node);
-            scoped.insert(control.node, path);
-            for child in &control.children {
-                parent.insert(*child, control.node);
+            paths.insert(path.clone(), control.node());
+            scoped.insert(control.node(), path);
+            for child in control.children() {
+                parent.insert(*child, control.node());
             }
         }
         let defaults = protocol
-            .memory
-            .parallels
+            .memory()
+            .parallels()
             .iter()
-            .map(|parallel| (parallel.node, parallel.memory))
+            .map(|parallel| (parallel.node(), parallel.memory()))
             .collect();
         Self {
             paths,

@@ -58,6 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
+use filament_checked::model::protocol::{CheckedActivation, CheckedProtocol};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::bound::DomainKey;
@@ -66,7 +67,6 @@ use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::source::{CheckedActivation, CheckedProtocol};
 
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
@@ -1338,38 +1338,38 @@ pub fn protocol_domains(
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
 ) -> Vec<(NodeKey, ValueType)> {
-    let Some(keys) = evaluator.protocol_node_keys(&protocol.name) else {
+    let Some(keys) = evaluator.protocol_node_keys(&protocol.name()) else {
         return Vec::new();
     };
     let binders = protocol
-        .slots
-        .binders
+        .slots()
+        .scopes()
+        .binders()
         .iter()
-        .filter(|binder| binder.ranged)
+        .filter(|binder| binder.ranged())
         .filter_map(|binder| {
             // The admitted parameter node of the binder the introducing
             // node declares under this name.
-            let introducing = binder.node?;
-            let key = keys
-                .binders
-                .iter()
-                .find(|key| key.introducing == Some(introducing) && key.name == binder.name)?;
+            let introducing = binder.node()?;
+            let key = keys.binders().iter().find(|key| {
+                key.introducing() == Some(introducing) && key.name() == binder.name()
+            })?;
             Some((
-                key.node.clone(),
-                super::model::root_classification_type(&binder.value_type),
+                key.node().clone(),
+                super::model::root_classification_type(binder.value_type()),
             ))
         });
     // A `cattempt` takes one record of its template's attempt type (ST-11).
     let attempts = protocol
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
         .enumerate()
         .filter_map(|(index, template)| {
-            let node = keys.compensations.get(&index)?;
+            let node = keys.compensations().get(&index)?;
             Some((
                 node.clone(),
-                super::model::root_classification_type(&template.attempt_type),
+                super::model::root_classification_type(&template.attempt_type()),
             ))
         });
     binders.chain(attempts).collect()
@@ -1385,17 +1385,17 @@ fn check_attempt_types(
     protocol: &CheckedProtocol,
     evaluator: &dyn ModelEvaluator,
 ) -> Result<(), NotSimulated> {
-    let keys = evaluator.protocol_node_keys(&protocol.name);
+    let keys = evaluator.protocol_node_keys(&protocol.name());
     check_attempt_domains(
         model,
         protocol
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .iter()
             .enumerate()
             .filter_map(|(index, template)| {
-                keys.and_then(|keys| keys.compensations.get(&index))
-                    .map(|key| (key, &template.attempt_type))
+                keys.and_then(|keys| keys.compensations().get(&index))
+                    .map(|key| (key, template.attempt_type()))
             }),
     )
 }
@@ -1643,16 +1643,17 @@ pub(crate) fn over_value(
     over: &ModelInstance,
 ) -> Result<Value, ProtocolRefusal> {
     let input = protocol
-        .slots
-        .binders
+        .slots()
+        .scopes()
+        .binders()
         .first()
-        .filter(|binder| binder.node.is_none())
+        .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
     let refused = || ProtocolRefusal::OverBinding {
-        parameter: input.name.clone(),
+        parameter: input.name().to_owned(),
         object: over.key.clone(),
     };
-    let ValueType::Reference(object_type) = &input.value_type else {
+    let ValueType::Reference(object_type) = input.value_type() else {
         return Err(ProtocolRefusal::fault("over-value-request-is-reference"));
     };
     let instances = model.hyper_bindable(object_type).map_err(|_| refused())?;
@@ -1674,16 +1675,17 @@ fn over_values(
     over: &ModelInstance,
 ) -> Result<BoundedDomain, ProtocolRefusal> {
     let input = protocol
-        .slots
-        .binders
+        .slots()
+        .scopes()
+        .binders()
         .first()
-        .filter(|binder| binder.node.is_none())
+        .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
-    if matches!(input.value_type, ValueType::Reference(_)) {
+    if matches!(input.value_type(), ValueType::Reference(_)) {
         return over_value(model, protocol, over).map(BoundedDomain::single);
     }
     if !model
-        .enumerates(&input.value_type)
+        .enumerates(input.value_type())
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1691,7 +1693,7 @@ fn over_values(
         ));
     }
     model
-        .bounded_domain(&input.value_type, &[])
+        .bounded_domain(input.value_type(), &[])
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -2107,7 +2109,7 @@ pub const DEFAULT_MAX_LIVE_INSTANCES: u64 = 3;
 /// `max_live_instances` and every verdict states that bound (ADR-027 AE-4).
 pub fn activates_on_each(protocol: &CheckedProtocol) -> bool {
     matches!(
-        protocol.obligations.activation,
+        protocol.obligations().activation(),
         CheckedActivation::OnEach { .. }
     )
 }
@@ -2296,23 +2298,23 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             })?;
             let mut roles = Vec::new();
             let mut whole_model_roles = Vec::new();
-            for role in protocol.roles.iter().filter(|role| !role.replicated) {
-                if role.context.is_none() {
+            for role in protocol.roles().iter().filter(|role| !role.replicated()) {
+                if role.context().is_none() {
                     if subject
                         .roles
                         .iter()
-                        .any(|binding| binding.role == role.name)
+                        .any(|binding| binding.role == role.name())
                     {
                         return Err(ProtocolRefusal::RoleMapping {
-                            role: role.name.clone(),
+                            role: role.name().to_owned(),
                         });
                     }
-                    let Some(model) = role.model_selection.as_ref() else {
+                    let Some(model) = role.model_selection() else {
                         return Err(ProtocolRefusal::RoleMapping {
-                            role: role.name.clone(),
+                            role: role.name().to_owned(),
                         });
                     };
-                    let binding = (role.name.clone(), model.clone());
+                    let binding = (role.name().to_owned(), model.to_owned());
                     roles.push(binding.clone());
                     whole_model_roles.push(binding);
                     continue;
@@ -2320,29 +2322,30 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 let binding = subject
                     .roles
                     .iter()
-                    .find(|binding| binding.role == role.name)
+                    .find(|binding| binding.role == role.name())
                     .ok_or_else(|| ProtocolRefusal::RoleMapping {
-                        role: role.name.clone(),
+                        role: role.name().to_owned(),
                     })?;
                 let admits = role
-                    .context
+                    .context()
                     .clone()
-                    .and_then(|context| model.declaring_package(context))
+                    .and_then(|context| model.declaring_package(context.clone()))
                     .is_some_and(|declaring| declaring == binding.model);
                 if !admits {
                     return Err(ProtocolRefusal::RoleMapping {
-                        role: role.name.clone(),
+                        role: role.name().to_owned(),
                     });
                 }
-                roles.push((role.name.clone(), binding.model.clone()));
+                roles.push((role.name().to_owned(), binding.model.clone()));
             }
             // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
             // the protocol admits.
-            if let Some(unknown) = subject
-                .roles
-                .iter()
-                .find(|binding| !protocol.roles.iter().any(|role| role.name == binding.role))
-            {
+            if let Some(unknown) = subject.roles.iter().find(|binding| {
+                !protocol
+                    .roles()
+                    .iter()
+                    .any(|role| role.name() == binding.role)
+            }) {
                 return Err(ProtocolRefusal::RoleMapping {
                     role: unknown.role.clone(),
                 });
@@ -2411,7 +2414,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, model) in governing {
                 if model.is_weak()
-                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                    && program.control(*node)?.step
+                        == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2454,7 +2458,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .expect("construction moves its model once"),
                 evaluator: prepared.evaluator,
                 protocol: prepared.protocol,
-                protocol_name: protocol.name.clone(),
+                protocol_name: protocol.name().to_owned(),
                 program: prepared.program,
                 package_program: prepared.package_program,
                 package_subject: prepared.package_subject,
@@ -2723,7 +2727,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, resolved) in governing {
                 if resolved.is_weak()
-                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                    && program.control(*node)?.step
+                        == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2991,17 +2996,18 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let path = transition.node()?;
         if let Some(protocol) = self.protocol {
             let control = protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|control| control.path.join("/") == path)?;
+                .find(|control| control.path().join("/") == path)?;
             return Some(
                 protocol
-                    .slots
-                    .binders
+                    .slots()
+                    .scopes()
+                    .binders()
                     .iter()
-                    .filter(|binder| binder.node == Some(control.node))
-                    .map(|binder| binder.name.clone())
+                    .filter(|binder| binder.node() == Some(control.node()))
+                    .map(|binder| binder.name().to_owned())
                     .collect(),
             );
         }
@@ -3042,19 +3048,20 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         };
         if let Some(protocol) = self.protocol {
             let mut controls = protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .filter(|control| matches(&control.path));
+                .filter(|control| matches(&control.path()));
             let (Some(control), None) = (controls.next(), controls.next()) else {
                 return Vec::new();
             };
             return protocol
-                .slots
-                .binders
+                .slots()
+                .scopes()
+                .binders()
                 .iter()
-                .filter(|binder| binder.node == Some(control.node))
-                .map(|binder| binder.value_type.clone())
+                .filter(|binder| binder.node() == Some(control.node()))
+                .map(|binder| binder.value_type().clone())
                 .collect();
         }
         let Some(program) = self.package_program.as_ref() else {

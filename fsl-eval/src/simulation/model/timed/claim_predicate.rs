@@ -13,9 +13,9 @@
 //! `t0 + d` has the clocks of the tail's first position advanced by `d`,
 //! since nothing resets a clock there (FSpec FR-416 "Positions").
 
+use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
-use fsl_semantics::source::CheckedPredicate;
 use ix_trace_rs::implements;
 
 use super::super::state_predicate::PredicateReading;
@@ -370,19 +370,7 @@ impl TimedSystem<'_, '_> {
                 };
                 match data {
                     PredicateReading::True => {
-                        // 4f: `ClaimClockPart::clocks()` yields (constraint, site) pairs once the
-                        // probabilistic records move; `placed` takes constraints only.
-                        placed.push(
-                            self.placed(
-                                state.discrete(),
-                                object,
-                                &part
-                                    .clocks()
-                                    .iter()
-                                    .map(|(c, _)| c.clone())
-                                    .collect::<Vec<_>>(),
-                            )?,
-                        );
+                        placed.push(self.placed(state.discrete(), object, part.clocks())?);
                     }
                     PredicateReading::False => {}
                     other => {

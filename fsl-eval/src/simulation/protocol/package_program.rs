@@ -84,9 +84,9 @@ pub struct PackageControl {
 
 #[derive(Clone, Debug)]
 pub(super) struct PackageJoin {
-    pub(super) policy: fsl_semantics::source::CheckedJoinPolicy,
+    pub(super) policy: filament_checked::model::protocol::CheckedJoinPolicy,
     pub(super) joined: Vec<String>,
-    pub(super) outstanding: Option<fsl_semantics::source::CheckedOutstanding>,
+    pub(super) outstanding: Option<filament_checked::model::protocol::CheckedOutstanding>,
 }
 
 /// An admitted channel and its queue premises, before subject binding.
@@ -807,7 +807,9 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let join = match &control.body {
                 ControlBody::Parallel { join, .. } => {
-                    use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding};
+                    use filament_checked::model::protocol::{
+                        CheckedJoinPolicy, CheckedOutstanding,
+                    };
                     let policy = match join.policy {
                         ParallelJoinPolicy::All => CheckedJoinPolicy::All,
                         ParallelJoinPolicy::Any => CheckedJoinPolicy::Any,

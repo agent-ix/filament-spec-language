@@ -4,17 +4,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::CheckedLifetime;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::CheckedNode as EvaluatorCheckedNode;
 use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::state::{StateModel, StatePopulation};
-use fsl_semantics::source::{CheckedLifetime};
-use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -246,19 +246,19 @@ impl ReferenceBindings {
             for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
                 if matches!(formula_node, FormulaNode::Holds { .. }) {
                     if let Some((condition, _)) = clause
-                .conditions()
-                .get(&index)
-                .map(|(body, slots)| (body.root(), *slots))
-            {
+                        .conditions()
+                        .get(&index)
+                        .map(|(body, slots)| (body.root(), *slots))
+                    {
                         collect_literals(graph, condition, &mut literals);
                     }
                 }
                 if matches!(formula_node, FormulaNode::Aggregate { .. }) {
                     if let Some(aggregate) = clause
-                .aggregates()
-                .get(&index)
-                .map(|conditions| conditions.read())
-            {
+                        .aggregates()
+                        .get(&index)
+                        .map(|conditions| conditions.read())
+                    {
                         if let Some((value, _)) = aggregate.value {
                             collect_literals(graph, value, &mut literals);
                         }
@@ -328,44 +328,48 @@ impl ReferenceBindings {
             }
         }
         for protocol in graph.protocols() {
-            let slots = &protocol.slots;
-            for body in &slots.bodies {
-                collect_literals(graph, body.body.root(), &mut literals);
-                if protocol.controls.control(body.node).is_some_and(|control| {
-                    control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
-                }) {
-                    collect_literals(graph, body.body.root(), &mut barred);
+            let slots = &protocol.slots();
+            for body in slots.bodies() {
+                collect_literals(graph, body.body().root(), &mut literals);
+                if protocol
+                    .controls()
+                    .control(body.node())
+                    .is_some_and(|control| {
+                        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    })
+                {
+                    collect_literals(graph, body.body().root(), &mut barred);
                 }
             }
-            for choice in &slots.choices {
-                for visible in &choice.visible {
+            for choice in slots.choices() {
+                for visible in choice.visible() {
                     collect_literals(graph, visible.root(), &mut literals);
                     collect_literals(graph, visible.root(), &mut barred);
                 }
-                for case in &choice.cases {
-                    collect_literals(graph, case.guard.root(), &mut literals);
-                    collect_literals(graph, case.guard.root(), &mut barred);
+                for case in choice.cases() {
+                    collect_literals(graph, case.guard().root(), &mut literals);
+                    collect_literals(graph, case.guard().root(), &mut barred);
                 }
             }
-            for repeat in &slots.repeats {
-                collect_literals(graph, repeat.guard.root(), &mut literals);
-                collect_literals(graph, repeat.guard.root(), &mut barred);
-                for visible in &repeat.visible {
+            for repeat in slots.repeats() {
+                collect_literals(graph, repeat.guard().root(), &mut literals);
+                collect_literals(graph, repeat.guard().root(), &mut barred);
+                for visible in repeat.visible() {
                     collect_literals(graph, visible.root(), &mut literals);
                     collect_literals(graph, visible.root(), &mut barred);
                 }
-                if let Some(proof) = &repeat.loop_proof {
-                    collect_literals(graph, proof.invariant.root(), &mut literals);
-                    collect_literals(graph, proof.variant.root(), &mut literals);
+                if let Some(proof) = &repeat.loop_proof() {
+                    collect_literals(graph, proof.invariant().root(), &mut literals);
+                    collect_literals(graph, proof.variant().root(), &mut literals);
                 }
             }
-            for role in &slots.roles {
-                if let CheckedLifetime::Until { predicate, .. } = &role.lifetime {
+            for role in slots.replicated_roles() {
+                if let CheckedLifetime::Until { predicate, .. } = &role.lifetime() {
                     collect_literals(graph, predicate.root(), &mut literals);
                 }
             }
-            for related in &slots.related {
-                for end in &related.ends {
+            for related in slots.related() {
+                for end in related.ends() {
                     collect_literals(graph, end.root(), &mut literals);
                 }
             }
