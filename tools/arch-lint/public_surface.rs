@@ -13,7 +13,7 @@ use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
 const ORIGIN_FINGERPRINT: u64 = 0xf1a9_f08f_0c7c_e9b3;
-const ACTIVE_FINGERPRINT: u64 = 0x51e1_76fd_e436_b4e8;
+const ACTIVE_FINGERPRINT: u64 = 0x74d049513438ce58;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -205,6 +205,7 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
         }
     }
     let item_index = index_items(&items);
+    let trait_items_by_owner = trait_items_by_owner(&item_index);
 
     let mut production_uses = BTreeSet::new();
     let mut test_uses = BTreeSet::new();
@@ -232,7 +233,14 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
         for source in source_files(&workspace_root, &consumer.root.join("src"), false)? {
-            let source_uses = file_uses(&workspace_root, &source, &aliases, &type_paths)?;
+            let source_uses = file_uses(
+                &workspace_root,
+                &source,
+                &aliases,
+                &type_paths,
+                &item_index,
+                &trait_items_by_owner,
+            )?;
             for reference in source_uses
                 .into_iter()
                 .filter(|reference| reference.package != consumer.name)
@@ -241,7 +249,14 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
             }
         }
         for source in source_files(&workspace_root, &consumer.root.join("tests"), true)? {
-            let source_uses = file_uses(&workspace_root, &source, &aliases, &type_paths)?;
+            let source_uses = file_uses(
+                &workspace_root,
+                &source,
+                &aliases,
+                &type_paths,
+                &item_index,
+                &trait_items_by_owner,
+            )?;
             for reference in source_uses
                 .into_iter()
                 .filter(|reference| reference.package != consumer.name)
@@ -960,6 +975,8 @@ fn file_uses(
     path: &Path,
     aliases: &BTreeMap<String, String>,
     type_paths: &BTreeSet<Reference>,
+    item_index: &ItemIndex,
+    trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
 ) -> Result<BTreeSet<Reference>, String> {
     let syntax = syntax_file(workspace_root, path)?;
     let mut imports = ImportCollector {
@@ -972,6 +989,9 @@ fn file_uses(
         dependencies: aliases,
         local_aliases: &imports.local_aliases,
         type_paths,
+        item_index,
+        trait_items_by_owner,
+        external_types: BTreeSet::new(),
         bindings: Vec::new(),
         references: imports.references,
     };
@@ -1059,6 +1079,9 @@ struct UseVisitor<'a> {
     dependencies: &'a BTreeMap<String, String>,
     local_aliases: &'a BTreeMap<String, Reference>,
     type_paths: &'a BTreeSet<Reference>,
+    item_index: &'a ItemIndex,
+    trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
+    external_types: BTreeSet<Reference>,
     bindings: Vec<BTreeMap<String, Reference>>,
     references: BTreeSet<Reference>,
 }
@@ -1091,10 +1114,16 @@ impl UseVisitor<'_> {
     }
 
     fn resolve_type(&self, ty: &syn::Type) -> Option<Reference> {
-        let syn::Type::Path(path) = ty else {
-            return None;
-        };
-        self.resolve_path(&path.path)
+        match ty {
+            syn::Type::Path(path) => self.resolve_path(&path.path),
+            syn::Type::TraitObject(object) => object.bounds.iter().find_map(|bound| {
+                let syn::TypeParamBound::Trait(bound) = bound else {
+                    return None;
+                };
+                self.resolve_path(&bound.path)
+            }),
+            _ => None,
+        }
     }
 
     fn bind_pattern(&mut self, pattern: &syn::Pat, reference: Option<Reference>) {
@@ -1147,15 +1176,98 @@ impl UseVisitor<'_> {
             owner.path.push(member.to_owned());
             self.references.insert(owner);
         }
+        for mut owner in self.external_types.iter().cloned() {
+            owner.path.push(member.to_owned());
+            let path = owner.path.join("::");
+            if self
+                .item_index
+                .get(&(owner.package.clone(), path))
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|item| matches!(item.kind.as_str(), "field" | "method" | "trait-item"))
+                })
+            {
+                self.references.insert(owner);
+            }
+        }
     }
 }
 
 impl<'ast> Visit<'ast> for UseVisitor<'_> {
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        fn identifiers(stream: proc_macro2::TokenStream, names: &mut BTreeSet<String>) {
+            for token in stream {
+                match token {
+                    proc_macro2::TokenTree::Ident(ident) => {
+                        names.insert(ident.to_string());
+                    }
+                    proc_macro2::TokenTree::Group(group) => identifiers(group.stream(), names),
+                    _ => {}
+                }
+            }
+        }
+        let mut names = BTreeSet::new();
+        identifiers(mac.tokens.clone(), &mut names);
+        for name in names {
+            for mut owner in self.external_types.iter().cloned() {
+                owner.path.push(name.clone());
+                let path = owner.path.join("::");
+                if self
+                    .item_index
+                    .get(&(owner.package.clone(), path))
+                    .is_some_and(|items| {
+                        items.iter().any(|item| {
+                            matches!(item.kind.as_str(), "field" | "method" | "trait-item")
+                        })
+                    })
+                {
+                    self.references.insert(owner);
+                }
+            }
+        }
+        syn::visit::visit_macro(self, mac);
+    }
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if let Some(reference) = self.resolve_path(path) {
+            if self.type_paths.contains(&reference) {
+                self.external_types.insert(reference.clone());
+            }
+            if let Some(trait_items) = self.trait_items_by_owner.get(&reference) {
+                self.references.extend(trait_items.iter().cloned());
+            }
             self.references.insert(reference);
         }
         syn::visit::visit_path(self, path);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if let Some((_, trait_path, _)) = &item.trait_ {
+            if let Some(reference) = self.resolve_path(trait_path) {
+                for member in &item.items {
+                    let name = match member {
+                        syn::ImplItem::Fn(function) => Some(function.sig.ident.to_string()),
+                        syn::ImplItem::Const(constant) => Some(constant.ident.to_string()),
+                        syn::ImplItem::Type(associated) => Some(associated.ident.to_string()),
+                        _ => None,
+                    };
+                    if let Some(name) = name {
+                        let mut member_reference = reference.clone();
+                        member_reference.path.push(name);
+                        let path = member_reference.path.join("::");
+                        if self
+                            .item_index
+                            .get(&(member_reference.package.clone(), path))
+                            .is_some_and(|items| items.iter().any(|item| item.kind == "trait-item"))
+                        {
+                            self.references.insert(member_reference);
+                        }
+                    }
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, item);
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
@@ -1232,6 +1344,31 @@ fn index_items(items: &BTreeMap<ApiKey, ApiItem>) -> ItemIndex {
             .push(item.key.clone());
     }
     index
+}
+
+fn trait_items_by_owner(index: &ItemIndex) -> BTreeMap<Reference, Vec<Reference>> {
+    let mut owners = BTreeMap::<Reference, Vec<Reference>>::new();
+    for ((package, path), items) in index {
+        if !items.iter().any(|item| item.kind == "trait-item") {
+            continue;
+        }
+        let Some((owner, _)) = path.rsplit_once("::") else {
+            continue;
+        };
+        owners
+            .entry(Reference {
+                package: package.clone(),
+                path: owner.split("::").map(str::to_owned).collect(),
+                glob: false,
+            })
+            .or_default()
+            .push(Reference {
+                package: package.clone(),
+                path: path.split("::").map(str::to_owned).collect(),
+                glob: false,
+            });
+    }
+    owners
 }
 
 fn mark_reference(index: &ItemIndex, reference: &Reference, used: &mut BTreeSet<ApiKey>) {
@@ -1344,11 +1481,11 @@ mod tests {
         .unwrap();
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
         fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();
-        fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{PublicAlias, Service, Used, ViaGlob};\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; }\n").unwrap();
+        fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0 } }; assert_eq!(wrapped.metrics.used, 1); }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
             "use provider::{SupportOnly, TestOnly};\nfn exercise(_: SupportOnly, _: TestOnly) {}\n",
@@ -1365,9 +1502,12 @@ mod tests {
         let paths: Vec<_> = unused.keys().map(|key| key.path.as_str()).collect();
         assert!(paths.contains(&"Unused"));
         assert!(paths.contains(&"Service::dormant"));
+        assert!(paths.contains(&"Metrics::dormant"));
         assert!(paths.contains(&"TestOnly"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
+        assert!(!paths.contains(&"Metrics::used"));
+        assert!(!paths.contains(&"Hooks::called"));
         assert!(!paths.contains(&"PublicAlias"));
         assert!(!paths.contains(&"PublicAlias::works"));
         assert!(!paths.contains(&"ViaGlob"));
