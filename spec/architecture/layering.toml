@@ -18,6 +18,7 @@ external = [
     "filament-driver",
     "filament-eval",
     "filament-exact",
+    "filament-mltl",
     "filament-observation",
     "filament-plugin-host",
     "filament-semantic-value",
