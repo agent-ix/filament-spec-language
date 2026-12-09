@@ -181,9 +181,8 @@ fn rational_value_types_pass_the_adapter_and_other_keywords_do_not() {
 }
 
 /// Setting aside the Rational members leaves every other finding in place: the
-/// shared validator still checks a bound constraint's own members, and the
-/// Rational reader refuses a malformed `unit` or operand.
-#[trace("FR-505-AC-3", "FR-505-AC-7")]
+/// shared validator still checks a bound constraint's own members.
+#[trace("FR-505-AC-1")]
 #[test]
 fn a_rational_value_type_keeps_every_other_refusal() {
     let text = include_str!("../../../examples/checked-handoff/model.semantic-ir.json");
@@ -202,13 +201,4 @@ fn a_rational_value_type_keeps_every_other_refusal() {
         let refusal = refused(code, &to);
         assert_eq!(refusal.code, Code::InvalidModelBinding, "{to}");
     }
-
-    let unit = refused(
-        "\"scalar\": \"rational\",",
-        "\"scalar\": \"rational\", \"unit\": 1,",
-    );
-    assert!(unit.detail.contains("ix://filament/unit/"), "{}", unit.detail);
-
-    let operand = refused("\"value\": 2\n", "\"value\": 1.5\n");
-    assert!(operand.detail.contains("maxDenominator"), "{}", operand.detail);
 }

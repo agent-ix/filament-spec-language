@@ -215,7 +215,7 @@ impl Environment for Double {
 
     fn check(
         &self,
-        selection: &Selection,
+        selection: &CheckedHandoffSelection,
         package: &CheckedPackageV2,
     ) -> Result<(), SelectionRefusal> {
         selection.check(package)
@@ -661,7 +661,7 @@ fn the_reader_refuses_each_vector() {
 }
 
 /// FR-517-AC-2: the package read with evidence from the written files is
-/// admitted, `Selection::check` passes, and the sidecar rows name the
+/// admitted, `CheckedHandoffSelection::check` passes, and the sidecar rows name the
 /// clauses and clock rows of the package.
 #[trace("FR-517-AC-2", "FR-048-AC-10", "TC-1312", "TC-135")]
 #[test]
@@ -677,7 +677,7 @@ fn the_written_package_is_admitted_and_matches_its_sidecar() {
         )
         .expect("models/0.json is the document the evidence holds");
         let package = admitted(&files["checked-package.json"], &held);
-        let selection = Selection::read(&files["selection.json"]).expect("sidecar parses");
+        let selection = CheckedHandoffSelection::read(&files["selection.json"]).expect("sidecar parses");
         // FR-048-AC-10: the lock keeps every selection the request makes, as
         // exactly this role list (the protocol profile only where the unit
         // has a protocol clause), the selected library, and the domain
@@ -1350,7 +1350,7 @@ fn command_owns_the_default_handoff_surface() {
 }
 
 /// FR-517-AC-9: a package with one clock value changed is admitted by the
-/// reader and refused by `Selection::check` naming its axis; the module has
+/// reader and refused by `CheckedHandoffSelection::check` naming its axis; the module has
 /// no reader of its own.
 #[trace("FR-517-AC-9", "TC-1312")]
 #[test]
@@ -1361,7 +1361,7 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
     package["temporal_bindings"][0]["clock"]["sequence_authority"] = "another-authority".into();
     let held = evidence(&request("event_position", Corpus::None)).unwrap();
     let changed = admitted(&serde_json::to_vec(&package).unwrap(), &held);
-    let selection = Selection::read(&files["selection.json"]).unwrap();
+    let selection = CheckedHandoffSelection::read(&files["selection.json"]).unwrap();
     let refusal = selection.check(&changed).unwrap_err();
     assert_eq!(refusal.axis, SelectionAxis::ClockSequenceAuthority);
     for file in [
@@ -1692,7 +1692,7 @@ fn every_case_gets_the_refusal_of_its_row() {
         let files = tree(&out);
         let held = evidence(&request(kind, Corpus::Standard)).unwrap();
         let wire: Value = serde_json::from_slice(&files["checked-package.json"]).unwrap();
-        let selection = Selection::read(&files["selection.json"]).unwrap();
+        let selection = CheckedHandoffSelection::read(&files["selection.json"]).unwrap();
         assert_eq!(
             selection.check(&admitted(&files["checked-package.json"], &held)),
             Ok(())
@@ -1900,7 +1900,7 @@ fn the_definition_cases_are_refused_on_identity_and_authority() {
     let (_holder, out) = written("event_position", Corpus::Standard, &Double::default());
     let files = tree(&out);
     let held = evidence(&request("event_position", Corpus::Standard)).unwrap();
-    let selection = Selection::read(&files["selection.json"]).unwrap();
+    let selection = CheckedHandoffSelection::read(&files["selection.json"]).unwrap();
     for (case, axis) in [
         ("definition-identity", SelectionAxis::DefinitionIdentity),
         (
@@ -2035,7 +2035,7 @@ fn sidecar_fixture() -> (Value, Box<CheckedPackageV2>) {
 }
 
 fn axis_of(sidecar: &Value, package: &CheckedPackageV2) -> Option<SelectionAxis> {
-    let selection = Selection::read(&serde_json::to_vec(sidecar).unwrap())
+    let selection = CheckedHandoffSelection::read(&serde_json::to_vec(sidecar).unwrap())
         .expect("an edited sidecar still parses");
     selection.check(package).err().map(|refusal| refusal.axis)
 }
@@ -2114,7 +2114,7 @@ fn each_sidecar_compensation_row_names_its_own_templates_node() {
     }
 }
 
-/// Selection::check compares every sidecar value with the package; each edit
+/// CheckedHandoffSelection::check compares every sidecar value with the package; each edit
 /// of one sidecar value, against the unchanged admitted package, is refused
 /// on that value's own axis. Deleting any comparison turns one row red.
 #[trace("FR-517-AC-2", "FR-517-AC-9", "FR-518-AC-12", "TC-1312", "TC-1313")]
@@ -2255,22 +2255,22 @@ fn the_clause_name_is_checked_against_the_package_name_row() {
     assert_eq!(axis_of(&sidecar, &package), Some(SelectionAxis::ClauseName));
 }
 
-/// Selection::read refuses bytes that are not a sidecar of this format.
+/// CheckedHandoffSelection::read refuses bytes that are not a sidecar of this format.
 #[test]
 fn a_sidecar_that_does_not_parse_is_refused() {
     use fsl_command::checked_handoff::SelectionReadError as E;
-    assert!(matches!(Selection::read(b"not json"), Err(E::Malformed(_))));
-    assert!(matches!(Selection::read(b"{}"), Err(E::Malformed(_))));
+    assert!(matches!(CheckedHandoffSelection::read(b"not json"), Err(E::Malformed(_))));
+    assert!(matches!(CheckedHandoffSelection::read(b"{}"), Err(E::Malformed(_))));
     let (mut sidecar, _package) = sidecar_fixture();
     sidecar["format"] = "filament.checked-handoff.selection/2".into();
-    let error = Selection::read(&serde_json::to_vec(&sidecar).unwrap()).unwrap_err();
+    let error = CheckedHandoffSelection::read(&serde_json::to_vec(&sidecar).unwrap()).unwrap_err();
     assert!(
         matches!(&error, E::Format(format) if format == "filament.checked-handoff.selection/2")
     );
     sidecar["format"] = "filament.checked-handoff.selection/1".into();
     sidecar["extra"] = 1.into();
     assert!(matches!(
-        Selection::read(&serde_json::to_vec(&sidecar).unwrap()),
+        CheckedHandoffSelection::read(&serde_json::to_vec(&sidecar).unwrap()),
         Err(E::Malformed(_))
     ));
 }
@@ -2356,7 +2356,7 @@ fn a_differing_declared_clause_name_is_refused_on_clause_name() {
     let files = tree(&out);
     let mut package: Value = serde_json::from_slice(&files["checked-package.json"]).unwrap();
     let held = evidence(&request("event_position", Corpus::None)).unwrap();
-    let selection = Selection::read(&files["selection.json"]).unwrap();
+    let selection = CheckedHandoffSelection::read(&files["selection.json"]).unwrap();
     let original = admitted(&serde_json::to_vec(&package).unwrap(), &held);
     selection
         .check(&original)
@@ -2874,7 +2874,7 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
     for kind in KINDS {
         let (_holder, out) = written(kind, Corpus::None, &Double::default());
         let handoff = compile(&out).expect("the directory compiles back");
-        let selection = Selection::read(&tree(&out)["selection.json"]).unwrap();
+        let selection = CheckedHandoffSelection::read(&tree(&out)["selection.json"]).unwrap();
         selection
             .check(handoff.admitted())
             .expect("the admitted package passes its sidecar");
@@ -3056,7 +3056,7 @@ fn hyper_handoff(
     write(&request, &out).expect("the handoff of a unit with a hyper clause is written");
     let sidecar = serde_json::from_slice(&tree(&out)["selection.json"]).unwrap();
     let handoff = compile(&out).expect("the directory compiles back");
-    Selection::read(&tree(&out)["selection.json"])
+    CheckedHandoffSelection::read(&tree(&out)["selection.json"])
         .unwrap()
         .check(handoff.admitted())
         .expect("the admitted package passes its sidecar");
@@ -3085,7 +3085,7 @@ const HYBRID: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
 
 /// FR-517-AC-25 (TC-3128): the sidecar counts a hyper clause's body wrapper
 /// with the temporal clauses and its `hyperproperty` node, so the handoff
-/// compiles back and passes `Selection::check`, and a sidecar whose
+/// compiles back and passes `CheckedHandoffSelection::check`, and a sidecar whose
 /// `temporal/temporal_clause` count is 1 is refused on `package.nodes`. A
 /// hybrid claim joins the count.
 #[trace("TC-3128", "FR-517-AC-25")]
@@ -3098,7 +3098,7 @@ fn a_handoff_of_a_unit_with_a_hyper_clause_passes_its_selection_check() {
 
     let mut edited = sidecar.clone();
     edited["package"]["node_counts"]["temporal/temporal_clause"] = 1.into();
-    let refusal = Selection::read(&serde_json::to_vec(&edited).unwrap())
+    let refusal = CheckedHandoffSelection::read(&serde_json::to_vec(&edited).unwrap())
         .unwrap()
         .check(handoff.admitted())
         .expect_err("the count of one is refused");
@@ -3113,7 +3113,7 @@ fn a_handoff_of_a_unit_with_a_hyper_clause_passes_its_selection_check() {
 
 /// FR-517-AC-26 (TC-3128): a hyper clause under the event-position profile
 /// writes one binding row per quantifier on its `hyperproperty` node, the
-/// sidecar expects them, and the handoff passes `Selection::check`, which
+/// sidecar expects them, and the handoff passes `CheckedHandoffSelection::check`, which
 /// refuses a differing clock and a trace whose row is missing.
 #[trace("TC-3128", "FR-517-AC-26")]
 #[test]
@@ -3162,7 +3162,7 @@ fn a_clocked_hyper_clause_handoff_carries_one_binding_row_per_quantifier() {
     let check = |edit: &dyn Fn(&mut Value)| {
         let mut edited = sidecar.clone();
         edit(&mut edited);
-        Selection::read(&serde_json::to_vec(&edited).unwrap())
+        CheckedHandoffSelection::read(&serde_json::to_vec(&edited).unwrap())
             .unwrap()
             .check(handoff.admitted())
             .expect_err("the departing sidecar is refused")
