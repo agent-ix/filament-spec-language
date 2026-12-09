@@ -12,8 +12,8 @@ use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
-const ORIGIN_FINGERPRINT: u64 = 0xf1a9_f08f_0c7c_e9b3;
-const ACTIVE_FINGERPRINT: u64 = 0x74d049513438ce58;
+const ORIGIN_FINGERPRINT: u64 = 0xf1a9f08f0c7ce9b3;
+const ACTIVE_FINGERPRINT: u64 = 0xf00c2a258f356e9f;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -991,10 +991,13 @@ fn file_uses(
         type_paths,
         item_index,
         trait_items_by_owner,
-        external_types: BTreeSet::new(),
         bindings: Vec::new(),
+        field_bindings: Vec::new(),
+        local_types: Vec::new(),
+        local_struct_fields: BTreeMap::new(),
         references: imports.references,
     };
+    LocalStructCollector { uses: &mut visitor }.visit_file(&syntax);
     visitor.visit_file(&syntax);
     Ok(visitor.references)
 }
@@ -1081,8 +1084,10 @@ struct UseVisitor<'a> {
     type_paths: &'a BTreeSet<Reference>,
     item_index: &'a ItemIndex,
     trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
-    external_types: BTreeSet<Reference>,
     bindings: Vec<BTreeMap<String, Reference>>,
+    field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
+    local_types: Vec<BTreeMap<String, String>>,
+    local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
     references: BTreeSet<Reference>,
 }
 
@@ -1126,6 +1131,58 @@ impl UseVisitor<'_> {
         }
     }
 
+    fn local_type_from_type(&self, ty: &syn::Type) -> Option<String> {
+        let syn::Type::Path(path) = ty else {
+            return None;
+        };
+        let name = path.path.segments.last()?.ident.to_string();
+        self.local_struct_fields.contains_key(&name).then_some(name)
+    }
+
+    fn local_type_from_expr(&self, expression: &syn::Expr) -> Option<String> {
+        let path = match expression {
+            syn::Expr::Struct(structure) => &structure.path,
+            syn::Expr::Call(call) => {
+                let syn::Expr::Path(path) = call.func.as_ref() else {
+                    return None;
+                };
+                &path.path
+            }
+            _ => return None,
+        };
+        path.segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .find(|name| self.local_struct_fields.contains_key(name))
+    }
+
+    fn bind_local_type(&mut self, pattern: &syn::Pat, local_type: Option<String>) {
+        let (Some(name), Some(local_type), Some(scope)) = (
+            pattern_name(pattern),
+            local_type,
+            self.local_types.last_mut(),
+        ) else {
+            return;
+        };
+        scope.insert(name, local_type);
+    }
+
+    fn record_local_struct(&mut self, item: &syn::ItemStruct) {
+        let name = item.ident.to_string();
+        let fields = item
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let name = field.ident.as_ref()?.to_string();
+                let reference = self.resolve_type(&field.ty)?;
+                self.type_paths
+                    .contains(&reference)
+                    .then_some((name, reference))
+            })
+            .collect();
+        self.local_struct_fields.insert(name, fields);
+    }
+
     fn bind_pattern(&mut self, pattern: &syn::Pat, reference: Option<Reference>) {
         let Some(reference) = reference else {
             return;
@@ -1147,6 +1204,33 @@ impl UseVisitor<'_> {
                     .rev()
                     .find_map(|scope| scope.get(&name).cloned())
             }
+            syn::Expr::Field(field) => {
+                let syn::Member::Named(member) = &field.member else {
+                    return None;
+                };
+                let syn::Expr::Path(base) = field.base.as_ref() else {
+                    return None;
+                };
+                if base.path.segments.len() != 1 {
+                    return None;
+                }
+                let name = base.path.segments.first()?.ident.to_string();
+                self.field_bindings
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(&name)?.get(&member.to_string()).cloned())
+                    .or_else(|| {
+                        let local_type = self
+                            .local_types
+                            .iter()
+                            .rev()
+                            .find_map(|scope| scope.get(&name))?;
+                        self.local_struct_fields
+                            .get(local_type)?
+                            .get(&member.to_string())
+                            .cloned()
+                    })
+            }
             syn::Expr::Reference(reference) => self.binding(&reference.expr),
             syn::Expr::Paren(paren) => self.binding(&paren.expr),
             syn::Expr::Group(group) => self.binding(&group.expr),
@@ -1165,10 +1249,14 @@ impl UseVisitor<'_> {
 
     fn with_scope(&mut self) {
         self.bindings.push(BTreeMap::new());
+        self.field_bindings.push(BTreeMap::new());
+        self.local_types.push(BTreeMap::new());
     }
 
     fn leave_scope(&mut self) {
         self.bindings.pop();
+        self.field_bindings.pop();
+        self.local_types.pop();
     }
 
     fn add_member_reference(&mut self, base: &syn::Expr, member: &str) {
@@ -1176,54 +1264,48 @@ impl UseVisitor<'_> {
             owner.path.push(member.to_owned());
             self.references.insert(owner);
         }
-        for mut owner in self.external_types.iter().cloned() {
-            owner.path.push(member.to_owned());
-            let path = owner.path.join("::");
-            if self
-                .item_index
-                .get(&(owner.package.clone(), path))
-                .is_some_and(|items| {
-                    items
-                        .iter()
-                        .any(|item| matches!(item.kind.as_str(), "field" | "method" | "trait-item"))
-                })
-            {
-                self.references.insert(owner);
-            }
+    }
+}
+
+struct LocalStructCollector<'a, 'uses> {
+    uses: &'a mut UseVisitor<'uses>,
+}
+
+impl<'ast> Visit<'ast> for LocalStructCollector<'_, '_> {
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.uses.record_local_struct(item);
+        syn::visit::visit_item_struct(self, item);
+    }
+}
+
+struct MacroUseVisitor<'a, 'uses> {
+    uses: &'a mut UseVisitor<'uses>,
+}
+
+impl<'ast> Visit<'ast> for MacroUseVisitor<'_, '_> {
+    fn visit_expr_method_call(&mut self, method: &'ast syn::ExprMethodCall) {
+        self.uses
+            .add_member_reference(&method.receiver, &method.method.to_string());
+        syn::visit::visit_expr_method_call(self, method);
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
+        if let syn::Member::Named(name) = &field.member {
+            self.uses
+                .add_member_reference(&field.base, &name.to_string());
         }
+        syn::visit::visit_expr_field(self, field);
     }
 }
 
 impl<'ast> Visit<'ast> for UseVisitor<'_> {
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        fn identifiers(stream: proc_macro2::TokenStream, names: &mut BTreeSet<String>) {
-            for token in stream {
-                match token {
-                    proc_macro2::TokenTree::Ident(ident) => {
-                        names.insert(ident.to_string());
-                    }
-                    proc_macro2::TokenTree::Group(group) => identifiers(group.stream(), names),
-                    _ => {}
-                }
-            }
-        }
-        let mut names = BTreeSet::new();
-        identifiers(mac.tokens.clone(), &mut names);
-        for name in names {
-            for mut owner in self.external_types.iter().cloned() {
-                owner.path.push(name.clone());
-                let path = owner.path.join("::");
-                if self
-                    .item_index
-                    .get(&(owner.package.clone(), path))
-                    .is_some_and(|items| {
-                        items.iter().any(|item| {
-                            matches!(item.kind.as_str(), "field" | "method" | "trait-item")
-                        })
-                    })
-                {
-                    self.references.insert(owner);
-                }
+        use syn::parse::Parser;
+        let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        if let Ok(expressions) = parser.parse2(mac.tokens.clone()) {
+            let mut visitor = MacroUseVisitor { uses: self };
+            for expression in &expressions {
+                visitor.visit_expr(expression);
             }
         }
         syn::visit::visit_macro(self, mac);
@@ -1231,15 +1313,17 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if let Some(reference) = self.resolve_path(path) {
-            if self.type_paths.contains(&reference) {
-                self.external_types.insert(reference.clone());
-            }
             if let Some(trait_items) = self.trait_items_by_owner.get(&reference) {
                 self.references.extend(trait_items.iter().cloned());
             }
             self.references.insert(reference);
         }
         syn::visit::visit_path(self, path);
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.record_local_struct(item);
+        syn::visit::visit_item_struct(self, item);
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
@@ -1275,6 +1359,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         for input in &item.sig.inputs {
             if let syn::FnArg::Typed(argument) = input {
                 self.bind_pattern(&argument.pat, self.resolve_type(&argument.ty));
+                self.bind_local_type(&argument.pat, self.local_type_from_type(&argument.ty));
             }
         }
         syn::visit::visit_item_fn(self, item);
@@ -1286,6 +1371,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         for input in &item.sig.inputs {
             if let syn::FnArg::Typed(argument) = input {
                 self.bind_pattern(&argument.pat, self.resolve_type(&argument.ty));
+                self.bind_local_type(&argument.pat, self.local_type_from_type(&argument.ty));
             }
         }
         syn::visit::visit_impl_item_fn(self, item);
@@ -1299,6 +1385,46 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
+        let field_bindings = local.init.as_ref().and_then(|init| {
+            let syn::Expr::Struct(structure) = init.expr.as_ref() else {
+                return None;
+            };
+            let fields: BTreeMap<_, _> = structure
+                .fields
+                .iter()
+                .filter_map(|field| {
+                    let syn::Member::Named(name) = &field.member else {
+                        return None;
+                    };
+                    let reference = match &field.expr {
+                        syn::Expr::Struct(value) => self.resolve_path(&value.path),
+                        _ => self.binding(&field.expr),
+                    }?;
+                    self.type_paths
+                        .contains(&reference)
+                        .then(|| (name.to_string(), reference))
+                })
+                .collect();
+            (!fields.is_empty()).then_some(fields)
+        });
+        if let (Some(name), Some(fields), Some(scope)) = (
+            pattern_name(&local.pat),
+            field_bindings,
+            self.field_bindings.last_mut(),
+        ) {
+            scope.insert(name, fields);
+        }
+        let local_type = match &local.pat {
+            syn::Pat::Type(pattern) => self.local_type_from_type(&pattern.ty),
+            _ => None,
+        }
+        .or_else(|| {
+            local
+                .init
+                .as_ref()
+                .and_then(|init| self.local_type_from_expr(&init.expr))
+        });
+        self.bind_local_type(&local.pat, local_type);
         let reference = match &local.pat {
             syn::Pat::Type(pattern) => self.resolve_type(&pattern.ty),
             _ => None,
@@ -1481,11 +1607,11 @@ mod tests {
         .unwrap();
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
         fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();
-        fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0 } }; assert_eq!(wrapped.metrics.used, 1); }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
+        fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0, value: 0 } }; assert_eq!(wrapped.metrics.used, 1); let decoy = LocalDecoy { value: 2 }; assert_eq!(decoy.value, 2); }\npub struct LocalDecoy { value: usize }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
             "use provider::{SupportOnly, TestOnly};\nfn exercise(_: SupportOnly, _: TestOnly) {}\n",
@@ -1503,6 +1629,7 @@ mod tests {
         assert!(paths.contains(&"Unused"));
         assert!(paths.contains(&"Service::dormant"));
         assert!(paths.contains(&"Metrics::dormant"));
+        assert!(paths.contains(&"Metrics::value"));
         assert!(paths.contains(&"TestOnly"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
