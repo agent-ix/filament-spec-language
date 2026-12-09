@@ -154,6 +154,7 @@ dependencies = [
  "glob",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "proc-macro2",
+ "quire-rs",
  "quote",
  "serde",
  "serde_json",
