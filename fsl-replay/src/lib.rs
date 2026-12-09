@@ -206,10 +206,6 @@ pub use shared_wire::{
     RecordedDiagnosticStream,
 };
 pub mod settle;
-pub use settle::{
-    settle_contract_cross_model_state, settle_contract_outcome, settle_contract_unsupported,
-    settle_value_outcome, settle_value_unsupported,
-};
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;

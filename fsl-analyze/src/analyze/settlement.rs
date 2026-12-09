@@ -11,7 +11,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::contract_check::ContractCounterexample;
 use fsl_replay::outcome::engine::ContractWire;
-use fsl_replay::{
+use fsl_replay::settle::{
     settle_contract_cross_model_state, settle_contract_outcome, settle_contract_unsupported,
     settle_value_outcome, settle_value_unsupported,
 };
