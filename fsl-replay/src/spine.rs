@@ -99,7 +99,7 @@ pub use lifecycle::{
     parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
     parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
     AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
-    FrontEndFailurePayload, ObligationState, PackageLimits, ParseReport, ParseRequest,
+    FrontEndFailurePayload, ObligationState, PackageEmissionLimits, ParseReport, ParseRequest,
     ParsedUnitSource, PendingObligation, ProfileCatalogInput, ProfileCheckFailure,
     ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
@@ -269,17 +269,17 @@ pub use clause::{
     run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
     run_value_invariants, sample_position, settle_correction, settle_run_correction,
     temporal_batch_exit_code, temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition,
-    AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument,
-    ClauseArgumentValue, ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
-    ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal,
-    ClauseRunReport, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage,
-    ClauseRunUsage, ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind,
-    ConsequentContextRef, ConsequentEventRefusal, ConsequentObservationLimits,
-    ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState, ContradictedDimension,
-    CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError,
-    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
-    FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs, LedgerBinding,
-    NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
+    AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure,
+    CarriedClauseLimits, ClauseArgument, ClauseArgumentValue, ClauseDisposition, ClauseMark,
+    ClauseOpen, ClauseProgress, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome,
+    ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport, ClauseRunRequest, ClauseRunSelection,
+    ClauseRunSource, ClauseRunStage, ClauseRunUsage, ClauseState, ClauseTraceKind,
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+    ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
+    ContradictedDimension, CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile,
+    EvidenceLedgerReadError, FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport,
+    FiniteWindowReportView, FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs,
+    LedgerBinding, NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
     PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
     PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
     PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
@@ -999,6 +999,7 @@ impl CompileRefusal {
                 | Setting::ZoneCheckMaxAutomatonStates
                 | Setting::ZoneCheckMaxZoneBytes
                 | Setting::ZoneCheckMaxCheckWork
+                | Setting::TaskProductMaxWork
                 | Setting::AnalysisRetainedBytes
                 | Setting::CertificateCheckMaxCertificateEdges
                 | Setting::CertificateCheckMaxCertificateBytes
@@ -3447,7 +3448,7 @@ impl ImportRefusal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpineLimits {
     /// S1: the lexer and parser ceilings.
-    pub source: fsl_cst::Limits,
+    pub source: fsl_cst::SyntaxLimits,
     /// I1: domain package normalization ceilings.
     pub model: ModelNormalizationLimits,
     /// S3: the checker's ceilings.
@@ -3465,7 +3466,7 @@ pub struct SpineLimits {
     /// E4's ceiling on the canonical bytes of each emitted package
     /// (`emit.output_bytes`, FR-264 Behavior 5): the library compiles of the
     /// closure and the unit itself.
-    pub package: PackageLimits,
+    pub package: PackageEmissionLimits,
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
@@ -3486,14 +3487,14 @@ pub const EMIT_OUTPUT_BYTES_DEFAULT: u64 = 16_777_216;
 impl Default for SpineLimits {
     fn default() -> Self {
         Self {
-            source: fsl_cst::Limits::default(),
+            source: fsl_cst::SyntaxLimits::default(),
             model: ModelNormalizationLimits::default(),
             checking: CheckingLimits::default(),
             dependencies: DependencyLimits::default(),
             assembly: AssemblyLimits::default(),
             imports: fsl_package::V2ReadLimits::bounded(I2_NATIVE_JOIN_STORAGE_DEFAULT),
             progress: ProgressLimits::default(),
-            package: PackageLimits::default(),
+            package: PackageEmissionLimits::default(),
             export: ExportLimits::default(),
             evidence: EvidenceLimits::default(),
         }

@@ -1220,7 +1220,7 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     )
     .expect("the unit checks")
     .into_value();
-    let emitted = crate::spine::package(&checked, crate::spine::PackageLimits::default(), &cancel)
+    let emitted = crate::spine::package(&checked, crate::spine::PackageEmissionLimits::default(), &cancel)
         .expect("the unit emits")
         .into_value();
 

@@ -19,7 +19,7 @@ fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows(
         identity.clone(),
         "../../../rules/values/collections/coll-cart.fsl",
         COLL_CART.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the coll-cart unit parses");
     assert_eq!(parsed.diagnostics(), []);
@@ -165,7 +165,7 @@ function example using v(): Boolean pure { let q: Sequence<Int[0, 9]> = sequence
         identity.clone(),
         "../rules/recursion-size-measure-dropfirst-with-fact.fsl",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the recursive example unit parses");
     assert_eq!(parsed.diagnostics(), []);

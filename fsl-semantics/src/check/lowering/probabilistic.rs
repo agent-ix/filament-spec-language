@@ -1393,7 +1393,7 @@ mod stack_safe_tests {
                     fsl_foundation::SourceIdentity::new("predicate", "unit"),
                     "unit.native",
                     text.as_bytes(),
-                    fsl_cst::Limits::default(),
+                    fsl_cst::SyntaxLimits::default(),
                 )
                 .expect("the source parses");
                 let unit = fsl_forms::build_unit(&parsed).expect("the forms build");

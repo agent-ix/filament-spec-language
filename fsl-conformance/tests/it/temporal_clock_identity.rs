@@ -10,7 +10,7 @@ use fsl_package::{
 };
 use fsl_replay::spine::{
     check, package_with_temporal_selections, parse, select, CompileRefusal, DependencyInput,
-    PackageLimits, ParseRequest, RequestClocks, SpineLimits,
+    PackageEmissionLimits, ParseRequest, RequestClocks, SpineLimits,
 };
 use fsl_replay::StateGraphIdentity;
 use ix_trace_rs::trace;
@@ -47,7 +47,7 @@ fn prepared_unit() -> (
             path: "unit.native",
             bytes: SOURCE,
         },
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &cancel,
     )
     .expect("S1 and S2 admit the fixture")
@@ -156,7 +156,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
     let emitted = package_with_temporal_selections(
         &checked,
         &selections,
-        PackageLimits::default(),
+        PackageEmissionLimits::default(),
         &Cancel::new(),
     )
     .expect("whole package emission admits the selected clock")

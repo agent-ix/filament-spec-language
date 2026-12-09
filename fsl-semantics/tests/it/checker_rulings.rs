@@ -48,7 +48,7 @@ fn check_source(temporal: bool, body: &str) -> Result<CheckedGraph, Vec<Semantic
         fsl_foundation::SourceIdentity::new("test", "checker-rulings"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());

@@ -47,7 +47,7 @@ fn try_package(functions: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefus
         fsl_foundation::SourceIdentity::new("test", "native-scalars"),
         "native-scalars.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

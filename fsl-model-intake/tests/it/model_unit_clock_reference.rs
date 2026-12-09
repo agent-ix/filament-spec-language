@@ -19,7 +19,7 @@ fn a_model_unit_emits_a_clock_reference_definition() {
         fsl_foundation::SourceIdentity::new("test", "clock-reference"),
         "model.fsl",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source parses");
     let compiled =
@@ -53,7 +53,7 @@ fn a_model_unit_emits_a_clock_reference_definition() {
         fsl_foundation::SourceIdentity::new("test", "rpc-selection"),
         "select.fsl",
         selection.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("selection parses");
     let unit = fsl_forms::build_unit(&parsed).expect("selection builds");

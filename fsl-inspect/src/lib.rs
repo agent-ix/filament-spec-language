@@ -442,7 +442,7 @@ pub(crate) mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:inspect"),
             "program.native",
             FIXTURE,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 admits the checked-package fixture");
         assert_eq!(parsed.diagnostics(), []);

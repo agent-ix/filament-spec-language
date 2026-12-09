@@ -66,7 +66,7 @@ fn assemble_as(
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1402,16 +1402,16 @@ fn the_assembler_tests_reach_fsl_cst_only_to_run_s1() {
 #[test]
 fn the_s1_scan_refuses_a_parser_context_that_feeds_no_s1_call() {
     let admitted = "fn s1(t: &[u8]) { let _ = fsl_cst::parse(&fsl_cst::ParserContext::new(), \
-                    id(), \"u\", t, fsl_cst::Limits::default()); \
+                    id(), \"u\", t, fsl_cst::SyntaxLimits::default()); \
                     let _ = fsl_cst::parse_source(&fsl_cst::ParserContext::new(), \
-                    s(), fsl_cst::Limits::default()); }";
+                    s(), fsl_cst::SyntaxLimits::default()); }";
     let (refused, seen) = s1_reach(admitted);
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(seen, 6, "each parse, context and limits edge is seen");
     for refusal in [
         "fn f() { let c = fsl_cst::ParserContext::new(); }",
         "fn f(t: &[u8]) { let c = fsl_cst::ParserContext::new(); \
-         let _ = fsl_cst::parse(&c, id(), \"u\", t, fsl_cst::Limits::default()); }",
+         let _ = fsl_cst::parse(&c, id(), \"u\", t, fsl_cst::SyntaxLimits::default()); }",
         "fn f() { g(&fsl_cst::ParserContext::new()); }",
         "fn f() { fsl_cst::parse_with_cancel(&fsl_cst::ParserContext::new(), a, b, c, d, e); }",
         "fn f() { let _ = fsl_cst::parse(&fsl_cst::ParserContext::default(), a, b, c, d); }",
@@ -2867,7 +2867,7 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -4259,7 +4259,7 @@ fn a_declaration_named_quantity_is_invalid_syntax() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .is_ok_and(|parsed| parsed.is_admissible());
     assert!(!admissible, "`Quantity` is reserved");
@@ -4675,7 +4675,7 @@ fn a_union_is_bounded_only_by_the_configured_ceilings() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         let unit = build_unit(&parsed).expect("S2 builds the unit");
@@ -4844,7 +4844,7 @@ fn parsed_unit_as(
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

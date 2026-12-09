@@ -12,8 +12,8 @@ use ix_trace_rs::trace;
 const SOURCE_LIMIT: usize = 2_000_000;
 const S3_WORK_LIMIT: u64 = 1 << 42;
 
-fn source_limits() -> fsl_cst::Limits {
-    fsl_cst::Limits {
+fn source_limits() -> fsl_cst::SyntaxLimits {
+    fsl_cst::SyntaxLimits {
         source_bytes: 1 << 28,
         tokens: SOURCE_LIMIT,
         nodes: SOURCE_LIMIT,

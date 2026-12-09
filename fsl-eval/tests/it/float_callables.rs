@@ -52,7 +52,7 @@ fn run(result: &str, body: &str) -> (Outcome<Value>, Vec<ValueLoss>) {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -170,7 +170,7 @@ fn checked_module(items: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -387,7 +387,7 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
             fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal-refusal"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 runs");
         let [diagnostic] = parsed.diagnostics() else {
@@ -435,7 +435,7 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
             fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal-type-refusal"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 runs");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -999,7 +999,7 @@ fn spend(result: &str, body: &str, p: u64, q: u64, limits: ScalarLimits) -> (Out
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

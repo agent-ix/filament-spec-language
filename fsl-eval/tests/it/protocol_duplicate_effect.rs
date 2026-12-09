@@ -102,7 +102,7 @@ fn fixture(
         fsl_foundation::SourceIdentity::new("qsl-2208", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source read");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

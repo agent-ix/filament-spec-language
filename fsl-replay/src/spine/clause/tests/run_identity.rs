@@ -229,7 +229,7 @@ fn the_strict_reader_refuses_a_defective_identity_member() {
             Err(error) => error,
         };
         let named = match &error {
-            NativeRunReadError::Invalid { member, .. } => (*member).to_owned(),
+            NativeRunReadError::Invalid(located) => located.at.clone(),
             NativeRunReadError::MalformedMember { member, .. } => member.clone(),
             other => panic!("{member}: unexpected {other}"),
         };
@@ -249,7 +249,7 @@ fn the_strict_reader_refuses_a_defective_identity_member() {
         assert!(
             matches!(
                 read(&named),
-                Err(NativeRunReadError::Invalid { member: found, .. }) if found == member
+                Err(NativeRunReadError::Invalid(located)) if located.at == member
             ),
             "{member} beside a compile stage must refuse"
         );

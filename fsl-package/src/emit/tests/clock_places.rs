@@ -1474,7 +1474,7 @@ pub(super) fn assemble_units_with_models(
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 text.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("S1 admits the unit");
             assert_eq!(parsed.diagnostics(), []);

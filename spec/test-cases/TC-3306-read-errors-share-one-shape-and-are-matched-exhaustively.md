@@ -14,7 +14,7 @@ Verify FR-1067 with the `arch-lint read-errors` check over fixture workspaces
 and over this workspace.
 
 Catches a new type that is only a location and a reason, a catch-all arm that
-maps a new read-error variant to a default, a baseline that gains an allowance,
+maps a new read-error variant to a default, a site that a baseline file could excuse,
 a folded refusal whose text changed, and a scan that passes because it read
 nothing.
 
@@ -24,9 +24,8 @@ nothing.
    FR-1067-AC-4.
 2. Run the check over one fixture per accepted form of FR-1067-AC-2 and
    FR-1067-AC-4.
-3. Judge a scan against a baseline that omits a site, one that holds a stale
-   entry, one that adds an entry the origin section lacks and one whose origin
-   section changed.
+3. Scan a fixture with a site and read the finding; confirm no baseline file
+   exists.
 4. Run the check over each broken input of FR-1067-AC-5.
 5. Render each folded refusal and compare it with its former text.
 6. Run the check over this workspace.

@@ -19,7 +19,7 @@ use fsl_package::{
 };
 use fsl_replay::spine::{
     check, package, parse_with_context, select, CheckedUnit, CompileRefusal, DependencyInput,
-    FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
+    FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
 use fsl_semantics::library::bundle::DefinitionCatalog;
 use fsl_semantics::library::LibraryName;
@@ -331,7 +331,7 @@ impl Input {
     }
 
     fn round_trip(&self, checked: &CheckedUnit, inputs: &ModelPackageInput) {
-        let emitted = package(checked, PackageLimits::default(), &Cancel::new())
+        let emitted = package(checked, PackageEmissionLimits::default(), &Cancel::new())
             .unwrap_or_else(|e| panic!("accepted source did not emit: {e:?}\n{}", self.source))
             .into_value();
         let bytes = emitted.package().bytes();
@@ -352,7 +352,7 @@ impl Input {
             LibraryName::new(emitted.package().name()).expect("emitted name"),
             inputs,
             limits,
-            PackageLimits::default().emit(),
+            PackageEmissionLimits::default().emit(),
         )
         .unwrap_or_else(|e| panic!("source package did not admit: {e:?}"));
         assert_eq!(

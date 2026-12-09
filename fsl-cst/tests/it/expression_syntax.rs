@@ -2,7 +2,7 @@
 //! FR-002-AC-2, AC-5 and AC-6: the `1-draft` expression grammar refuses a
 //! chained comparison at its second operator, a parenthesized expression
 //! spans its parentheses, and a bounded malformed corpus never panics.
-use fsl_cst::{CompleteCode, Limits, ParsedSource};
+use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource};
 use fsl_foundation::{Phase, SourceIdentity};
 use ix_trace_rs::trace;
 
@@ -22,7 +22,7 @@ fn parse(bytes: &[u8]) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>>
         SourceIdentity::new("test", "test:expression-syntax"),
         "expression.native",
         bytes,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
 }
 

@@ -44,7 +44,7 @@ fn assemble_document(document: &Value, alias: &str, declarations: &str) -> Packa
         SourceIdentity::new("test", "child-composite"),
         "child-composite.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

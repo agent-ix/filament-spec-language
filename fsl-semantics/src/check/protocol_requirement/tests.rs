@@ -81,7 +81,7 @@ fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarati
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
@@ -532,7 +532,7 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
             SourceIdentity::new("repo", identity),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());

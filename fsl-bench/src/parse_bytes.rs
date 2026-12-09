@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded byte and keyword-splice inputs for the S1 parser (FR-002-AC-6).
 
-use fsl_cst::{CompleteCause, CompleteDiagnostic, Limits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteDiagnostic, SyntaxLimits, ParsedSource};
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::source::render_offered;
 use ix_trace_rs::trace;
@@ -38,7 +38,7 @@ pub(crate) fn parse_checked(text: &str) -> Option<ParsedSource> {
             },
             "fuzz.native",
             text.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         );
         match result {
             Ok(parsed) => {

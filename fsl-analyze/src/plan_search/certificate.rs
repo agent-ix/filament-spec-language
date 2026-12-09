@@ -7,6 +7,8 @@
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
 use super::{
@@ -196,9 +198,16 @@ pub(crate) fn write<R: PlanRules>(
         order.extend(layer);
     }
     let bound = search.request.limits.get(PlanLimit::MaxCertificateEntries);
-    if u64::try_from(order.len()).map_or(true, |entries| entries > bound) {
-        return Err(limit_reached(PlanLimit::MaxCertificateEntries, bound));
-    }
+    let entries = u64::try_from(order.len()).unwrap_or(u64::MAX);
+    search
+        .budget
+        .admit_size(Setting::PlanSearchMaxCertificateEntries, entries)
+        .map_err(|stop| match stop {
+            BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+            BudgetStop::Limit(_) | BudgetStop::Accounting(_) => {
+                limit_reached(PlanLimit::MaxCertificateEntries, bound)
+            }
+        })?;
     let mut position = vec![0; search.nodes.len()];
     for (entry, node) in order.iter().enumerate() {
         position[*node] = entry;
@@ -289,21 +298,21 @@ fn potentials<R: PlanRules>(
 /// The checker's own meter: one `max_check_work` unit per entry read and
 /// per successor re-derived.
 struct CheckMeter<'c> {
-    used: u64,
-    bound: u64,
-    cancel: &'c Cancel,
+    budget: Budget,
+    _cancel: &'c Cancel,
 }
 
 impl CheckMeter<'_> {
     fn charge(&mut self) -> Result<(), PlanStopCause> {
-        if let Some(cause) = self.cancel.cause() {
-            return Err(PlanStopCause::Cancelled(cause));
-        }
-        if self.used >= self.bound {
-            return Err(limit_reached(PlanLimit::MaxCheckWork, self.bound));
-        }
-        self.used += 1;
-        Ok(())
+        let bound = self.budget.bound(Setting::PlanSearchMaxCheckWork);
+        self.budget
+            .charge(Setting::PlanSearchMaxCheckWork, 1)
+            .map_err(|stop| match stop {
+                BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
+                BudgetStop::Limit(_) | BudgetStop::Accounting(_) => {
+                    limit_reached(PlanLimit::MaxCheckWork, bound)
+                }
+            })
     }
 }
 
@@ -327,13 +336,13 @@ pub(crate) fn check<R: PlanRules>(
     certificate: &Certificate,
     lengths: PlanLengths,
     limits: PlanSearchLimits,
+    budget: Budget,
     cancel: &Cancel,
     plan_value: Option<&Rational>,
 ) -> Result<CertificateOutcome, PlanStopCause> {
     let mut meter = CheckMeter {
-        used: 0,
-        bound: limits.get(PlanLimit::MaxCheckWork),
-        cancel,
+        budget,
+        _cancel: cancel,
     };
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let entries = &certificate.entries;
@@ -1344,7 +1353,7 @@ mod tests {
             SourceIdentity::new("agent-ix", "qsl3561"),
             "qsl3561.native",
             unit,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the unit parses");
         assert!(
@@ -1363,7 +1372,7 @@ mod tests {
             fsl_forms::parse_clause_text(
                 &fsl_cst::ParserContext::new(),
                 text,
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
         })
         .expect("the operation clause parses");
@@ -1480,13 +1489,17 @@ mod tests {
                     successors: Vec::<(PlanStep, usize)>::new(),
                 }],
             };
+            let limits = PlanSearchLimits::default();
+            let cancel = Cancel::new();
+            let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let stop = check(
                 system,
                 &mut Rules,
                 &certificate,
                 PlanLengths::new(0, 1).expect("valid lengths"),
-                PlanSearchLimits::default(),
-                &Cancel::new(),
+                limits,
+                budget,
+                &cancel,
                 None,
             )
             .expect_err("the checker refuses its undefined reachable expansion");

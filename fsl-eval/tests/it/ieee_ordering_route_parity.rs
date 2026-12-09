@@ -118,7 +118,7 @@ fn checked_unit(functions: &str) -> (CheckedPackage, fsl_package::Emission) {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
@@ -814,7 +814,7 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         SOURCE_OBJECT_UNIT.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
@@ -896,7 +896,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         fsl_foundation::SourceIdentity::new("agent-ix", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source object unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source object unit");
@@ -1258,7 +1258,7 @@ fn probe_a_source_field_read_on_both_routes() {
         fsl_foundation::SourceIdentity::new("agent-ix", "qsl-3404"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source-object unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source-object unit");
@@ -1418,7 +1418,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
         fsl_foundation::SourceIdentity::new("agent-ix", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source-operation unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source-operation unit");

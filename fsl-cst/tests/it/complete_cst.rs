@@ -6,7 +6,7 @@
 //! which stays covered by the root's own `tests/it/complete_cst.rs`.
 use std::collections::BTreeSet;
 
-use fsl_cst::{CompleteCause, CompleteCode, Limits, Production, TokenClass};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, Production, TokenClass};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -53,7 +53,7 @@ fn complete_source_builds_a_byte_exact_trivia_preserving_cst() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid UTF-8 and resource bounds");
 
@@ -139,13 +139,13 @@ fn exact_syntax_node_limit_admits_the_boundary_and_refuses_one_less() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let node_count = baseline.cst().nodes().len();
-    let exact = Limits {
+    let exact = SyntaxLimits {
         nodes: node_count,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     assert!(fsl_cst::parse(
         &qsl3309_parser_context,
@@ -156,9 +156,9 @@ fn exact_syntax_node_limit_admits_the_boundary_and_refuses_one_less() {
     )
     .unwrap()
     .is_admissible());
-    let below = Limits {
+    let below = SyntaxLimits {
         nodes: node_count - 1,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     assert_eq!(
         fsl_cst::parse(
@@ -185,13 +185,13 @@ fn token_limit_charges_every_retained_cst_leaf_at_the_exact_boundary() {
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let leaf_count = baseline.cst().tokens().len();
-    let exact = Limits {
+    let exact = SyntaxLimits {
         tokens: leaf_count,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let accepted = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -205,9 +205,9 @@ fn token_limit_charges_every_retained_cst_leaf_at_the_exact_boundary() {
     assert!(accepted.is_admissible());
 
     let first_excess = baseline.cst().tokens()[leaf_count - 1].span();
-    let below = Limits {
+    let below = SyntaxLimits {
         tokens: leaf_count - 1,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let refusal = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -231,9 +231,9 @@ fn token_limit_charges_every_retained_cst_leaf_at_the_exact_boundary() {
             identity(),
             "complete.native",
             source.as_bytes(),
-            Limits {
+            SyntaxLimits {
                 tokens: 0,
-                ..Limits::default()
+                ..SyntaxLimits::default()
             },
         )
         .unwrap_err();
@@ -253,9 +253,9 @@ fn large_single_lexeme_refuses_at_the_first_excess_leaf() {
         identity(),
         "large.native",
         source.as_bytes(),
-        Limits {
+        SyntaxLimits {
             tokens: 8,
-            ..Limits::default()
+            ..SyntaxLimits::default()
         },
     )
     .unwrap_err();
@@ -274,7 +274,7 @@ fn invalid_source_retains_bytes_and_exposes_recovery_without_admission() {
         identity(),
         "broken.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("recoverable syntax is still a parsed source artifact");
 
@@ -296,7 +296,7 @@ fn rendering_an_exchanged_clone_from_the_same_cst_succeeds() {
         identity(),
         "clone.native",
         SOURCE.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     let exchanged = parsed.cst().root().clone();
@@ -322,7 +322,7 @@ fn r04_a_sum_declaration_is_invalid_syntax_at_variant() {
         },
         "tc-188.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap();
     assert!(!parsed.is_admissible());
@@ -348,7 +348,7 @@ fn recover(body: &str) -> (String, fsl_cst::ParsedSource) {
         identity(),
         "recovery.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid UTF-8 within the S1 limits");
     (text, parsed)
@@ -526,7 +526,7 @@ fn the_s1_diagnostics_setting_moves_only_the_report_cut() {
     let body: String = (0..150)
         .map(|n| format!("record R{n} {{ z: ; }}\n"))
         .collect();
-    let mut limits = Limits::default();
+    let mut limits = SyntaxLimits::default();
     assert!(fsl_foundation::SettingLimits::set_bound(
         &mut limits,
         fsl_foundation::Setting::S1Diagnostics,
@@ -559,7 +559,7 @@ fn a_recovered_unit_is_never_admitted() {
 }
 
 /// Parse `body` after the recovery header under `limits`.
-fn recover_under(body: &str, limits: Limits) -> Result<fsl_cst::ParsedSource, String> {
+fn recover_under(body: &str, limits: SyntaxLimits) -> Result<fsl_cst::ParsedSource, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{RECOVERY_HEADER}{body}");
     fsl_cst::parse(
@@ -577,14 +577,14 @@ fn recover_under(body: &str, limits: Limits) -> Result<fsl_cst::ParsedSource, St
 #[test]
 fn recovery_stops_at_the_work_budget() {
     let records_first_error = |work: usize| {
-        recover_under(THREE_RECORDS, Limits::default().with_work_units(work)).is_ok_and(|parsed| {
+        recover_under(THREE_RECORDS, SyntaxLimits::default().with_work_units(work)).is_ok_and(|parsed| {
             parsed
                 .diagnostics()
                 .first()
                 .is_some_and(|diagnostic| diagnostic.cause == CompleteCause::UnexpectedToken)
         })
     };
-    let (mut low, mut high) = (0_usize, Limits::default().work_units);
+    let (mut low, mut high) = (0_usize, SyntaxLimits::default().work_units);
     assert!(records_first_error(high));
     while low + 1 < high {
         let middle = low + (high - low) / 2;
@@ -594,7 +594,7 @@ fn recovery_stops_at_the_work_budget() {
             low = middle;
         }
     }
-    let parsed = recover_under(THREE_RECORDS, Limits::default().with_work_units(high))
+    let parsed = recover_under(THREE_RECORDS, SyntaxLimits::default().with_work_units(high))
         .expect("the first error is recorded");
     assert!(!parsed.is_admissible());
     let last = parsed.diagnostics().last().expect("diagnostics");

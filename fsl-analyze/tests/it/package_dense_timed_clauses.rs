@@ -139,7 +139,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         );
         if formula == "always holds(c.phase = 1)" {
             use fsl_analyze::analyze::{
-                AnalyzeLimits, ClauseLimits, DeadlineSupply, PackageClauseSubject,
+                AnalyzeLimits, ClauseExplorationLimits, DeadlineSupply, PackageClauseSubject,
             };
             use fsl_analyze::zone_check::{
                 check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome,
@@ -196,7 +196,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 fsl_analyze::analyze::subject_binding(&simulation),
                 limits,
                 &claim,
-                ClauseLimits::default(),
+                ClauseExplorationLimits::default(),
             )
             .expect("package subject");
             assert!(matches!(

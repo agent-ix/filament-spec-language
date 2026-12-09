@@ -88,7 +88,7 @@ fn fixture_with_document(
         fsl_foundation::SourceIdentity::new("qsl-2211", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source read");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -402,7 +402,7 @@ fn an_observed_attempt_refuses_before_the_first_step() {
         fsl_foundation::SourceIdentity::new("qsl-2211", "observed-attempt.native"),
         "observed-attempt.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source read");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

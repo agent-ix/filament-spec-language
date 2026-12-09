@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 
 use super::limits::CommandLimits;
 use super::{
-    check_file_count, intake_with_bytes, wire, FileCounts, NativeResult, Result, RunCause,
-    RunError, RunLimits, RunResult,
+    check_file_count, intake_with_bytes, wire, CommandRunLimits, FileCounts, NativeResult, Result,
+    RunCause, RunError, RunResult,
 };
 use crate::replay_request::RequestDefect;
 
@@ -56,7 +56,7 @@ pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
 /// format, and the replay request reader's and replay's own refusals.
 pub fn replay_with_limits(
     path: &Path,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     caller: &CommandLimits,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     caller

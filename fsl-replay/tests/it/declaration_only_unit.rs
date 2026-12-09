@@ -59,7 +59,7 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
 /// The unit through check and the emitter: its package bytes.
 fn compile(units: &[&str]) -> Result<Vec<u8>, Box<CompileRefusal>> {
     let checked = check(units)?;
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &Cancel::new())
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &Cancel::new())
         .map_err(refusal)?
         .into_value();
     Ok(emitted.package().bytes().to_vec())

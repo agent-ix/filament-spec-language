@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original S1 synthesis and ordered verification-plan near-neighbours.
 use super::time_declaration::{accepts, refuses, PREFIX};
-use fsl_cst::{CompleteCause, CompleteCode, Limits, Production};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -82,7 +82,7 @@ fn step_sum_objective_reads_only_at_the_objective_root() {
         SourceIdentity::new("test", "test:step-sum-format"),
         "step-sum.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid source identity and UTF-8");
     let formatted = fsl_cst::format::format(&parsed).expect("an admissible parse formats");
@@ -91,7 +91,7 @@ fn step_sum_objective_reads_only_at_the_objective_root() {
         SourceIdentity::new("test", "test:step-sum-format"),
         "step-sum.native",
         formatted.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("valid source identity and UTF-8");
     assert!(reparsed.is_admissible(), "{:?}", reparsed.diagnostics());
@@ -130,7 +130,7 @@ fn step_sum_objective_reads_only_at_the_objective_root() {
             SourceIdentity::new("test", "test:step-sum-refusal"),
             "step-sum.native",
             text.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .expect("valid source identity and UTF-8");
         let diagnostic = parsed.diagnostics().first().expect("a located refusal");

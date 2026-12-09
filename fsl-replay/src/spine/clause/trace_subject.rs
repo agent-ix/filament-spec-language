@@ -226,7 +226,7 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         package_name: request.package.emitted_package_name().unwrap_or_default(),
         sources: request.sources,
         progress_capacity: 0,
-        emit: crate::spine::PackageLimits::default().emit(),
+        emit: crate::spine::PackageEmissionLimits::default().emit(),
     };
     run_subject(
         &run,

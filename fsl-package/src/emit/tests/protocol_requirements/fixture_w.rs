@@ -425,7 +425,7 @@ fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
         fsl_foundation::SourceIdentity::new("agent-ix", "tc134-overflow"),
         "tc134.native",
         overflow_unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source retains its typed parser result");
     let overflow_refusals = parsed.diagnostics();

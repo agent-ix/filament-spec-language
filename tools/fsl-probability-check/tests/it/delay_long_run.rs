@@ -172,7 +172,7 @@ fn timed_delay_long_run_half_passes_fresh_source_and_package_checkers() {
         let (checked, _) = compile_source_with(source, &domain());
         let emitted = fsl_replay::spine::package(
             &checked,
-            fsl_replay::spine::PackageLimits::default(),
+            fsl_replay::spine::PackageEmissionLimits::default(),
             &Cancel::new(),
         )
         .unwrap()

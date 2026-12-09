@@ -73,7 +73,7 @@ fn assemble_refusal(documents: &[(&str, &str)]) -> (Vec<String>, AssemblyRefusal
             fsl_foundation::SourceIdentity::new("qualification", *identity),
             "unit-diagnostic.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source intake");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

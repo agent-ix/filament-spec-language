@@ -636,7 +636,7 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     let unit = fsl_forms::build_unit(&parsed).unwrap();

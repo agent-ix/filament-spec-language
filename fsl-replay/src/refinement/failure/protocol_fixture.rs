@@ -77,7 +77,7 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("unit parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

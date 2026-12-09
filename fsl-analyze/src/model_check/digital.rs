@@ -63,6 +63,8 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::source::Span;
+use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::{Combined, InstanceFold, InstanceRecordStep, InstanceVerdict, NotDigitisable};
 use std::num::NonZeroUsize;
 
@@ -90,6 +92,32 @@ pub struct DigitalLimits {
     pub max_transitions: u64,
     /// The most claim-automaton states the run materialises.
     pub max_automaton_states: u64,
+}
+
+impl SettingLimits for DigitalLimits {
+    #[implements("FR-255-AC-3")]
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::ModelCheckMaxStates, self.max_states),
+            (Setting::ModelCheckMaxTransitions, self.max_transitions),
+            (
+                Setting::ModelCheckMaxAutomatonStates,
+                self.max_automaton_states,
+            ),
+        ]
+    }
+
+    #[implements("FR-255-AC-3")]
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::ModelCheckMaxStates => &mut self.max_states,
+            Setting::ModelCheckMaxTransitions => &mut self.max_transitions,
+            Setting::ModelCheckMaxAutomatonStates => &mut self.max_automaton_states,
+            _ => return false,
+        };
+        *slot = bound;
+        true
+    }
 }
 
 /// One digital-clock item: an authored clause over a timed subject.
@@ -199,9 +227,10 @@ pub fn check_digital<L: ModelLetters>(
     }
     let evaluator_clause = request.clause.evaluator_view();
     let meter = request.subject.system().meter_limits();
+    let budget = Budget::from_settings(&request.limits, meter, cancel);
     let mut automaton = match position_automaton(
         &evaluator_clause,
-        request.limits.max_automaton_states,
+        budget.bound(Setting::ModelCheckMaxAutomatonStates),
         Meter::new(meter).with_cancel(cancel.clone()),
     ) {
         Ok(automaton) => automaton,
@@ -236,7 +265,7 @@ pub fn check_digital<L: ModelLetters>(
         }
         Err(_) => return Err(DigitalRefusal::UnsupportedForm),
     };
-    let mut run = Digital::new(request, &automaton, cancel)?;
+    let mut run = Digital::new(request, &automaton, cancel, budget)?;
     let outcome = match run.decide(&mut automaton) {
         Ok(outcome) => outcome,
         Err(Halt::Outcome(outcome)) => *outcome,
@@ -401,6 +430,7 @@ struct UndefinedAt {
 struct Digital<'q, 'r, 's, 'a, L> {
     request: &'q DigitalRequest<'r, 's, 'a, L>,
     cancel: &'q Cancel,
+    budget: Budget,
     /// One unit, `1 / scale`.
     unit: Rational,
     /// The model clocks' cap: one unit past the largest constant.
@@ -427,6 +457,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         request: &'q DigitalRequest<'r, 's, 'a, L>,
         automaton: &PositionAutomaton,
         cancel: &'q Cancel,
+        budget: Budget,
     ) -> Result<Self, DigitalRefusal> {
         let timed = request.subject;
         let mut model_constants: Vec<Rational> =
@@ -456,6 +487,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         Ok(Self {
             request,
             cancel,
+            budget,
             unit,
             cap,
             automaton_cap,
@@ -766,7 +798,25 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             return Ok(None);
         }
         let limits = self.request.limits;
-        if self.stats.product_states >= limits.max_states {
+    let automaton_states = u64::try_from(vertex.q.index())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    if let Err(stop) = self
+        .budget
+        .admit_size(Setting::ModelCheckMaxAutomatonStates, automaton_states)
+    {
+        if matches!(stop, BudgetStop::Cancelled(_)) {
+            return Err(self.cancelled());
+        }
+        return Err(self.limit(
+            ModelCheckLimit::MaxAutomatonStates,
+            limits.max_automaton_states,
+        ));
+    }
+        if let Err(stop) = self.budget.charge(Setting::ModelCheckMaxStates, 1) {
+            if matches!(stop, BudgetStop::Cancelled(_)) {
+                return Err(self.cancelled());
+            }
             return Err(self.limit(ModelCheckLimit::MaxStates, limits.max_states));
         }
         self.stats.product_states += 1;
@@ -790,7 +840,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         via: Via,
     ) -> Result<(), Halt> {
         let limits = self.request.limits;
-        if self.stats.product_edges >= limits.max_transitions {
+        if let Err(stop) = self.budget.charge(Setting::ModelCheckMaxTransitions, 1) {
+            if matches!(stop, BudgetStop::Cancelled(_)) {
+                return Err(self.cancelled());
+            }
             return Err(self.limit(ModelCheckLimit::MaxTransitions, limits.max_transitions));
         }
         self.stats.product_edges += 1;
