@@ -163,11 +163,10 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     assert_eq!(upper.unit.name, "s");
     assert_eq!(source_span(&positive, upper.span), "0.003 s");
     let checked = s3_result(&positive).expect("the positive interval checks");
-    let [clause] = checked.package().graph().temporal_clauses() else {
+    let [facts] = checked.package().graph().temporal_clause_facts() else {
         panic!("one checked temporal clause");
     };
-    let intervals: Vec<_> = clause
-        .clause()
+    let intervals: Vec<_> = facts
         .operators()
         .iter()
         .filter_map(|operator| match &operator.interval {

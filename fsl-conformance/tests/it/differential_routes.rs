@@ -95,7 +95,11 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, 
         .package
         .graph()
         .probabilistic_model()
-        .claim("Generated")
+        .claims()
+        .iter()
+        .zip(world.package.graph().probabilistic_facts().claims())
+        .find(|(claim, _)| claim.name() == "Generated")
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
     else {
         return RouteResult::NonDecision("generated-claim-checks".to_owned());
     };
