@@ -17,6 +17,7 @@ use arch_lint::error;
 mod metadata;
 use arch_lint::layering;
 mod crate_split;
+mod panic_ratchet;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
@@ -49,6 +50,7 @@ fn usage() -> Error {
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
@@ -489,6 +491,30 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 .map(|report| (report, true))
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
         }
+        "panic-ratchet" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            let snapshot = take_bool(&mut args, "--snapshot");
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            let scan = || {
+                if snapshot {
+                    panic_ratchet::baseline_snapshot(&root)
+                } else {
+                    panic_ratchet::run(&root)
+                }
+            };
+            let result = if arch_lint::workspace::has_shared_index(&root) {
+                scan()
+            } else {
+                arch_lint::workspace::with_shared_walk(&root, |_| scan())
+                    .map_err(|error| Error::new(Code::SourceParse, error.to_string()))?
+            };
+            result
+                .map(|report| (report, true))
+                .map_err(|message| Error::new(Code::PanicRatchet, message))
+        }
         _ => Err(usage()),
     }
 }
@@ -604,6 +630,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         .map(str::to_owned)
         .collect(),
         vec!["size-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["panic-ratchet", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
