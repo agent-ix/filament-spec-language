@@ -337,7 +337,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
             .system()
             .input()
             .types
-            .attributes(timed.model().clocks()[0].owner())
+            .attributes(timed.model().clocks()[0].owner().clone())
             .expect("the timed object's complete data declaration")
             .iter()
             .map(|attribute| attribute.field().clone())
@@ -1172,7 +1172,7 @@ fn a_package_route_system_steps_the_operations_of_its_domain_packages() {
     );
     assert_ne!(
         *package.graph().scope().operations(),
-        fsl_semantics::model::operation::OperationTable::default(),
+        filament_checked::model::operation::OperationTable::default(),
         "the Counter declares operations"
     );
     let mut request = source.simulation.clone();
@@ -2034,7 +2034,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             },
             fsl_replay::ReplayLimits::default(),
         );
-        (claim.span(), replayed)
+        (crate::fixture_ids::state_graph_span(world.package.graph(), claim), replayed)
     };
     for (name, rule) in [
         ("Back", NotDigitisableRule::AlwaysPossible),

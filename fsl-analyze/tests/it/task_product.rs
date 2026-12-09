@@ -33,9 +33,7 @@ fn replay_inputs(
     let request = world.request();
     (
         fsl_replay::checked_subject(&request, Vec::new()).expect("the native task subject"),
-        claim
-            .occurrence()
-            .expect("the task claim has its authored occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(claim).expect("the task claim has its authored occurrence"),
     )
 }
 
@@ -1644,7 +1642,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         closure_stutters: Vec::new(),
     };
     let claim = &world.package.graph().task_sets().claims()[0];
-    let occurrence = claim.occurrence().expect("the claim has an occurrence");
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim).expect("the claim has an occurrence");
     let request = world.request();
     let refused = crate::model_intake_support::replay_model_trace(
         crate::model_settle_support::request(
@@ -1668,7 +1666,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         },
         &crate::model_settle_support::envelope_at(
             projection,
-            claim.node_id().expect("the claim has a node").clone(),
+            claim.node().expect("the claim has a node").clone(),
             occurrence,
         ),
         None,
@@ -1713,8 +1711,8 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
         .next()
         .expect("the task product has a source transition");
     let claim = &world.package.graph().task_sets().claims()[0];
-    let node = claim.node_id().expect("the claim has a node").clone();
-    let occurrence = claim.occurrence().expect("the claim has an occurrence");
+    let node = claim.node().expect("the claim has a node").clone();
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim).expect("the claim has an occurrence");
     let payload = TemporalCounterexample::<ModelTransition> {
         initial_state: 0,
         prefix: vec![ModelStep {

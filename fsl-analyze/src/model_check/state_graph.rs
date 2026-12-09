@@ -938,7 +938,7 @@ fn check_state_graph_with_accounting(
                 .map(|view| {
                     let outcome = decide::decide_with_replay(
                         &explored.graph,
-                        entry.claim.form(),
+                        fsl_route::StateGraphFormKind::of(entry.claim.form()),
                         view,
                         sampled.witnesses(view),
                         Some(&system),

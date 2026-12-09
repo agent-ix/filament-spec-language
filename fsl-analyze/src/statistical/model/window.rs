@@ -1454,8 +1454,8 @@ mod idle_tail_tests {
         };
         let node = match choice {
             0 => FormulaNode::Constant(rng.below(2) == 0),
-            1 | 2 => FormulaNode::Holds { span: SPAN },
-            3 => FormulaNode::Aggregate { span: SPAN },
+            1 | 2 => FormulaNode::Holds,
+            3 => FormulaNode::Aggregate,
             4 => FormulaNode::Not(id(child(rng, nodes))),
             5 => FormulaNode::Implies(id(child(rng, nodes)), id(child(rng, nodes))),
             6 | 7 => FormulaNode::And(id(child(rng, nodes)), id(child(rng, nodes))),
@@ -1609,7 +1609,7 @@ mod idle_tail_tests {
                 // Node 0 reads `true`; each level wraps the previous one so
                 // the value stays `true`: `not not`, `and true`, `or`,
                 // `implies`.
-                let mut nodes = vec![FormulaNode::Holds { span: SPAN }];
+                let mut nodes = vec![FormulaNode::Holds];
                 for level in 0..DEPTH {
                     let previous = nodes.len() - 1;
                     match level % 4 {

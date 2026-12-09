@@ -55,10 +55,8 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("the package form");
-    let rebuilt =
-        CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
-    let rebuilt = rebuilt;
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
     let source = source;
     std::fs::write(ws.path("program.fsl"), b"not a native unit").expect("overwrite source");
@@ -166,11 +164,9 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
-    let rebuilt =
-        CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
     let source = source;
-    let rebuilt = rebuilt;
     let present = objects(&handoff, 0);
     let absent = ObjectEnvironment::default();
     let reference = counter(&present);
@@ -251,11 +247,9 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
     let form = bare
         .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
-    let rebuilt =
-        CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
+    let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(form, bare.world().expect("world").types(), 1_000_000)
             .expect("the package clause");
-    let claim = rebuilt.assembled_occurrence().expect("claim occurrence");
-    let rebuilt = rebuilt;
+    let claim = rebuilt.occurrence().expect("claim occurrence");
     let environment = objects(&handoff, 0);
     for (bindings, components) in [
         (vec![], vec![&environment, &environment]),
@@ -332,13 +326,12 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
             let form = bare
                 .hyper_clause_form(clause.occurrence().expect("claim occurrence"))
                 .expect("Linked package form");
-            let rebuilt = CheckedHyperClause::of_package_form(
+            let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
                 form,
                 bare.world().expect("world").types(),
                 1_000_000,
             )
             .expect("the package clause");
-            let rebuilt = rebuilt;
             assert!(rebuilt.condition(atom(&rebuilt)).is_none());
             let source_clause = clause;
             let observed = |parent: bool, version: i64| {

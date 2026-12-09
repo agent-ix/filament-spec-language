@@ -68,7 +68,7 @@ fn universal_parity(bound: u64, expected: &str) {
     let form = bare
         .hyper_clause_form(&occurrence)
         .expect("existing universal package form is readable");
-    let rebuilt = filament_checked::model::hyper::CheckedHyperClause::of_package_form(
+    let (rebuilt, rebuilt_facts) = fsl_semantics::source::package_hyper_clause(
         form,
         bare.world().expect("package world").types(),
         1_000_000,
@@ -76,7 +76,7 @@ fn universal_parity(bound: u64, expected: &str) {
     .expect("existing source-free constructor accepts Equal");
     assert_eq!(
         rebuilt.form(),
-        Some(&filament_checked::model::hyper::HyperForm::Universal)
+        Some(filament_checked::model::hyper::HyperForm::Universal)
     );
     let tight = (expected == "proved").then(|| {
         let selected = bare.claim_name("Tight").expect("named tight claim");
@@ -91,7 +91,7 @@ fn universal_parity(bound: u64, expected: &str) {
         let form = bare
             .hyper_clause_form(&occurrence)
             .expect("the tight claim's form is readable");
-        filament_checked::model::hyper::CheckedHyperClause::of_package_form(
+        fsl_semantics::source::package_hyper_clause(
             form,
             bare.world().expect("package world").types(),
             1_000_000,
@@ -102,9 +102,9 @@ fn universal_parity(bound: u64, expected: &str) {
         &ws,
         &bare,
         &models,
-        &rebuilt,
+        (&rebuilt, &rebuilt_facts),
         expected == "proved",
-        tight.as_ref(),
+        tight.as_ref().map(|(clause, _)| clause),
     );
     ws.write("program.fsl", b"not a native unit");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -422,7 +422,10 @@ fn check_universal_atoms_and_certificate<'a>(
     ws: &Workspace,
     bare: &'a BarePackage<'a>,
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    (clause, facts): (
+        &filament_checked::model::hyper::CheckedHyperClause,
+        &fsl_semantics::source::HyperClauseFacts,
+    ),
     holds: bool,
     tight: Option<&filament_checked::model::hyper::CheckedHyperClause>,
 ) {
@@ -498,7 +501,7 @@ fn check_universal_atoms_and_certificate<'a>(
         .next()
         .expect("one Counter");
     let instance = [ParameterBinding {
-        parameter: parameter.name().clone(),
+        parameter: parameter.name().to_owned(),
         instance,
     }];
     let initial = package_system
@@ -533,7 +536,7 @@ fn check_universal_atoms_and_certificate<'a>(
     let mut evaluated = 0;
     for left in &states {
         for right in &states {
-            for (index, formula) in clause.body().nodes().iter().enumerate() {
+            for (index, formula) in clause.formula().nodes().iter().enumerate() {
                 if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
                     continue;
                 }
@@ -592,6 +595,7 @@ fn check_universal_atoms_and_certificate<'a>(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause,
+            facts,
             evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()

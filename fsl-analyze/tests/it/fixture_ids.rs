@@ -76,3 +76,45 @@ pub(crate) fn evidence_document(
     filament_canonical::to_vec(&wire, filament_canonical::Limits::new(u64::MAX))
         .expect("the evidence is canonical")
 }
+
+/// The facts the graph keeps beside the temporal clause `node`.
+pub(crate) fn temporal_facts<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> &'g fsl_semantics::source::TemporalClauseFacts {
+    graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+        .find(|(candidate, _)| candidate.identity() == node.identity())
+        .map(|(_, facts)| facts)
+        .expect("the clause has facts")
+}
+
+/// The facts the graph keeps beside the timed model `model`.
+pub(crate) fn timed_facts<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    model: &filament_checked::model::timed::CheckedTimedModel,
+) -> &'g fsl_semantics::source::TimedModelFacts {
+    graph
+        .timed_models()
+        .iter()
+        .zip(graph.timed_model_facts())
+        .find(|(candidate, _)| candidate.model() == model.model())
+        .map(|(_, facts)| facts)
+        .expect("the timed model has facts")
+}
+
+/// The span of the declaration of state-graph claim `claim` of `graph`.
+pub(crate) fn state_graph_span(
+    graph: &fsl_semantics::CheckedGraph,
+    claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
+) -> fsl_foundation::Span {
+    graph
+        .state_graph_claims()
+        .iter()
+        .zip(graph.state_graph_claim_facts())
+        .find(|(candidate, _)| candidate.name() == claim.name())
+        .map(|(_, facts)| facts.span())
+        .expect("the claim has facts")
+}

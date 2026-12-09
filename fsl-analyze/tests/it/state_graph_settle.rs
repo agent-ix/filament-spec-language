@@ -694,7 +694,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     for quantifier in hyper.quantifiers() {
         let mut selection = fsl_package::TemporalClockSelection::new(
             world.package.graph().source().clone(),
-            hyper.span(),
+            world.package.graph().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
@@ -797,7 +797,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     for quantifier in hyper.quantifiers() {
         let mut selection = fsl_package::TemporalClockSelection::new(
             package.graph().source().clone(),
-            hyper.span(),
+            world.package.graph().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },

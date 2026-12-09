@@ -937,8 +937,8 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
              {{ always (holds(c.late) implies eventually[2 ms, 2 ms] holds(c.retried)) }}\n"
         ),
     );
-    let clause = punctual.package.graph().temporal_clauses()[0].clause();
-    let span = clause.unsupported_punctual().expect("a punctual interval");
+    let span = punctual.package.graph().temporal_clause_facts()[0]
+        .unsupported_punctual().expect("a punctual interval");
     let disposed = UnsupportedItem::PunctualInterval { span };
     let record = settle_zone_check::<&'static str>(
         ZoneItem::Unsupported(&disposed),

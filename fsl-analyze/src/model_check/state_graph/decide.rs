@@ -22,8 +22,7 @@
 //! both is undefined. `Witnessed` and `Holds` need a run that completed with
 //! no open node.
 
-use filament_checked::model::state_graph::CheckedStatePredicate;
-use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
+use fsl_route::StateGraphFormKind;
 use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -45,17 +44,17 @@ use fsl_eval::simulation::model::ModelSystem;
 /// per initial state (empty when phase 0 drew none for the instance).
 pub(super) fn decide_with_replay(
     graph: &ExploredStateGraph,
-    form: &StateGraphForm,
+    form: StateGraphFormKind,
     view: &InstanceView<'_>,
     sampled: &[Option<GraphWitness>],
     system: Option<&ModelSystem<'_>>,
     replay: Option<&StateReplay>,
 ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
     let reader = Reader::new(graph, view, system, replay);
-    match form.view() {
-        StateGraphFormView::Possible { .. } => reader.possible(sampled),
-        StateGraphFormView::AlwaysPossible { .. } => reader.always_possible(),
-        StateGraphFormView::UniquePath { .. } => reader.unique_path(),
+    match form {
+        StateGraphFormKind::Possible => reader.possible(sampled),
+        StateGraphFormKind::AlwaysPossible => reader.always_possible(),
+        StateGraphFormKind::UniquePath => reader.unique_path(),
     }
 }
 
@@ -767,7 +766,8 @@ mod tests {
     use fsl_replay::{
         GraphWitness, ModelPath, OpenCause, RunEnd, StateGraphOutcome, WitnessSource,
     };
-    use fsl_semantics::check::{PredicateRole};
+    use fsl_route::StateGraphFormKind;
+    use fsl_semantics::check::PredicateRole;
 
     use super::super::{
         ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,
@@ -818,9 +818,7 @@ mod tests {
             subject_undefined: None,
             fingerprint: None,
         };
-        let form = StateGraphFormView::Possible {
-            target: CheckedStatePredicate::ConstantTrue,
-        };
+        let form = StateGraphFormKind::Possible;
         let paths = vec![GraphWitness {
             path: ModelPath {
                 initial: 0,
@@ -832,7 +830,7 @@ mod tests {
             paths: unchecked,
             end,
             open,
-        } = decide_with_replay(&graph, &form, &view(0), &[], None, None).expect("decides")
+        } = decide_with_replay(&graph, form, &view(0), &[], None, None).expect("decides")
         else {
             panic!("the refused reading must remain an unchecked witness");
         };
@@ -841,7 +839,7 @@ mod tests {
         assert_eq!(open, BTreeSet::from([OpenCause::UndecidedSuccessor]));
         let StateGraphOutcome::Witnessed {
             paths: witnessed, ..
-        } = decide_with_replay(&graph, &form, &view(1), &[], None, None).expect("decides")
+        } = decide_with_replay(&graph, form, &view(1), &[], None, None).expect("decides")
         else {
             panic!("item 1 is witnessed");
         };
@@ -1098,12 +1096,9 @@ mod tests {
             ],
             ..view(0)
         };
-        let form = StateGraphFormView::UniquePath {
-            from: CheckedStatePredicate::ConstantTrue,
-            to: CheckedStatePredicate::ConstantTrue,
-        };
+        let form = StateGraphFormKind::UniquePath;
         let StateGraphOutcome::Holds { certificate } =
-            decide_with_replay(&graph, &form, &view, &[], None, None).expect("decides")
+            decide_with_replay(&graph, form, &view, &[], None, None).expect("decides")
         else {
             panic!("one path leaves the only `from` node");
         };

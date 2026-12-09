@@ -265,7 +265,7 @@ fn relation_claims(package: &CheckedPackage) -> (OccurrenceKey, OccurrenceKey) {
     };
     let model = relation.occurrence().expect("the model claim").clone();
     let node = relation.identity().expect("assembled");
-    assert_eq!(model.node(), &node);
+    assert_eq!(model.node(), node);
     assert_eq!(
         graph
             .requirements()
@@ -279,7 +279,7 @@ fn relation_claims(package: &CheckedPackage) -> (OccurrenceKey, OccurrenceKey) {
         .requirements()
         .iter()
         .filter(|(occurrence, record)| {
-            occurrence.node() == &node
+            occurrence.node() == node
                 && record.requirements().kind() == Capability::OperationContract
         })
         .map(|(occurrence, _)| occurrence.clone())
