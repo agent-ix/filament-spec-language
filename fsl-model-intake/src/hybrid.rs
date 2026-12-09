@@ -94,6 +94,7 @@ fn exact_literal_ref(expression: fsl_forms::ExprRef<'_>) -> Option<Rational> {
     }
 }
 
+#[implements("FSpec-FR-819-AC-1")]
 fn expression_name(expression: fsl_forms::ExprRef<'_>) -> Option<&str> {
     match expression.node() {
         ExprNode::Name(name) => Some(name.name.as_str()),

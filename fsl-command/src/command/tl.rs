@@ -324,6 +324,11 @@ pub(super) fn lower_over_package(
         })?;
     let view = temporal_subject(package, &row.declaration)
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
+    // Preserve source-route refusal order: classify the checked profile before
+    // doing package observation, which may read snapshots and build a world.
+    let profile =
+        fsl_semantics::check::TemporalProfile::from_identity(&view.profile().definition.identity)
+            .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
     let key = view
         .declaration_key()
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
@@ -344,6 +349,7 @@ pub(super) fn lower_over_package(
     fsl_analyze::tl_adapter::lower_package_clause(
         bare,
         &lowering.clause,
+        profile,
         observed.positions.as_ref(),
         observed.behaviours.as_ref(),
         lowering.correspondence,

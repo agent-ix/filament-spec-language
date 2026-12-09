@@ -577,6 +577,7 @@ pub fn lowering_record(
 pub fn lower_package_clause(
     bare: &fsl_package::BarePackage<'_>,
     name: &str,
+    profile: TemporalProfile,
     positions: Option<&ObservedValuation>,
     behaviours: Option<&fsl_replay::BehaviourValuations>,
     named: Option<TlTarget>,
@@ -594,9 +595,7 @@ pub fn lower_package_clause(
         .find(|row| row.name.as_ref() == name)
         .ok_or_else(|| fault("a selected temporal clause name exists"))?;
     let view = temporal_subject(package, &row.declaration)
-        .map_err(|_| fault("a selected clause reads as a temporal clause"))?;
-    let profile = TemporalProfile::from_identity(&view.profile().definition.identity)
-        .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
+        .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     let graph = view.formula_graph();
     // Equal terms share one node (FR-337), so a node is one arena entry at
     // its first use in pre-order, as the source arena numbers them.
