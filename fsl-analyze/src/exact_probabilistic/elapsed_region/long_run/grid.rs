@@ -71,7 +71,7 @@ pub(crate) fn derive(
                     .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockConstraint>()),
             )
             .map_err(|_| denied(budget))?;
-        constraints.extend(part.clocks());
+        constraints.extend(part.clocks().iter().map(|(constraint, _)| constraint));
     }
     let resets = crate::exact_probabilistic::reset_long_run::source_reset_values_with_budget(
         timed,

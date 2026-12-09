@@ -2201,7 +2201,9 @@ fn hyper_clause_extent(
     else {
         return Ok(None);
     };
-    let metadata = fsl_semantics::source::hyper_clause_metadata(clause, claim.node());
+    let facts =
+        crate::source_facts::hyper_clause_facts(package.graph(), clause).ok_or(())?;
+    let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
         .as_ref()
@@ -3009,7 +3011,7 @@ fn resolve_one_at_occurrence(
             Some(form) => fsl_route::request::requirement_candidates(
                 &fsl_semantics::family::Requirements::hyper_form(
                     fsl_semantics::family::ClaimExtent::Bounded,
-                    form,
+                    &form,
                 ),
                 registry,
                 named.as_ref(),
@@ -3466,8 +3468,8 @@ fn resolve_schedule_claim(
         .task_sets()
         .claims()
         .iter()
-        .find(|checked| checked.name() == name)?
-        .occurrence()?;
+        .find(|checked| checked.name() == name)
+        .and_then(fsl_semantics::source::schedule_claim_occurrence)?;
     if selection
         .kind
         .as_deref()
@@ -4224,7 +4226,7 @@ fn default_items(
     let mut nodes: Vec<filament_exact::NodeKey> = graph
         .temporal_clauses()
         .iter()
-        .map(|clause| clause.identity())
+        .map(|clause| clause.identity().clone())
         .collect();
     for record in &records {
         if !nodes.contains(record.node()) {
@@ -4254,11 +4256,12 @@ fn default_items(
             .or_else(|| {
                 // A temporal clause's own declaration span lies in the
                 // program unit when its occurrence records no region.
-                let clause = graph
+                let (_, facts) = graph
                     .temporal_clauses()
                     .iter()
-                    .find(|clause| clause.identity() == node)?;
-                let start = u64::try_from(clause.clause().span().start).ok()?;
+                    .zip(graph.temporal_clause_facts())
+                    .find(|(clause, _)| clause.identity() == node)?;
+                let start = u64::try_from(facts.span().start).ok()?;
                 Some((units.first()?.clone(), start))
             });
         region.map_or((usize::MAX, u64::MAX), |(source, start)| {
@@ -4331,7 +4334,7 @@ fn default_items(
     // claims in source order.
     for claim in graph.task_sets().claims() {
         let selection = ItemSelection {
-            claim: Some(claim.name().clone()),
+            claim: Some(claim.name().to_owned()),
             kind: Some(capability_wire(Capability::Schedulability).to_owned()),
             ..ItemSelection::default()
         };
@@ -4415,7 +4418,7 @@ fn append_hyper_subject_items(
         {
             aliases.extend(
                 clause
-                    .aliases()
+                    .identity().aliases()
                     .iter()
                     .map(|alias| alias.as_str().to_owned()),
             );

@@ -2777,13 +2777,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 clause_extent(clause),
                 self.registry.restrict_to_timing(
                     fsl_route::request::requirement_candidates(
-                        &clause
-                            .claim()
-                            .requirements_over(fsl_semantics::family::ClaimExtent::Bounded),
+                        &fsl_semantics::source::claim_requirements_over(
+                            clause.claim(),
+                            clause_subject.facts().unsupported_punctual(),
+                            fsl_semantics::family::ClaimExtent::Bounded,
+                        ),
                         self.registry,
                         named.as_ref(),
                     ),
-                    clause.timed(),
+                    clause_subject.facts().timed(),
                 ),
             )
         } else {
@@ -3505,7 +3507,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 note: None,
             })
         };
-        let (source_clause, evaluator_clause, source) = input
+        let (clause, facts, source) = input
             .hyper_clause_with_source(&claim, crate::plan::MODEL_BASED_POSITIONS)
             .map_err(|refusal| match refusal {
                 PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
@@ -3515,7 +3517,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
         package
-            .hyper_reference_literals(&evaluator_clause)
+            .hyper_reference_literals(&clause)
             .map_err(|_| pending("hyper-reference-bindings"))?;
         // Hyper requirements are reconstructed from the authenticated form.
         // requirement_items currently carries HP-1 rows only. Every admitted
@@ -3591,8 +3593,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }),
             Box::new(PackageHyperSubject::new(
                 input,
-                source_clause,
-                evaluator_clause,
+                clause,
+                facts,
                 source,
                 self.binding.clone(),
                 self.limits,
@@ -3911,7 +3913,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 self.registry.restrict_to_state_graph_form(
                     self.registry.restrict_to_timing(
                         fsl_route::request::requirement_candidates(
-                            &subject.claim().claim().requirements(key),
+                            &fsl_semantics::source::state_graph_requirements(subject.claim().claim(), key.clone()),
                             self.registry,
                             named.as_ref(),
                         ),
@@ -4409,7 +4411,7 @@ fn reads_no_clocks(selection: &ItemSelection) -> bool {
 /// form is under the infinite-trace profile, whose formula domain makes the
 /// extent unbounded already, so they do not change it.
 fn clause_extent(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> ExtentClassification {
-    let kinds = clause.claim().domain_kinds();
+    let kinds = fsl_semantics::source::claim_domain_kinds(clause.claim());
     if kinds.is_empty() {
         return ExtentClassification::Bounded;
     }
@@ -4655,7 +4657,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     protocol: None,
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
-                if subject.clause().time_binding().is_some() {
+                if subject.facts().time_binding().is_some() {
                     subject
                         .configured(form.clone())
                         .zone_item(item.request_index)

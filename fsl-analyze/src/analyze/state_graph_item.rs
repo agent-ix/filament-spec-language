@@ -87,7 +87,7 @@ fn item_instance(
     let (Some(parameter), Some(over)) = (claim.over(), over) else {
         return Ok(None);
     };
-    fsl_replay::StateGraphInstance::new(Some(parameter.name().as_str()), Some(over)).map(Some)
+    fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(over)).map(Some)
 }
 
 /// The EN-1 item that decides the state-graph claim at `key` over the
@@ -447,7 +447,10 @@ fn run_digital(
     }
     // FR-243: `always possible` and `unique path` quantify over timed states
     // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(read.claim)) {
+    match digitisation_decline(DigitalItem::StateGraph(
+        read.claim,
+        crate::source_facts::state_graph_claim_span(package.graph(), read.claim),
+    )) {
         Ok(None) => {}
         Ok(Some(declined)) => {
             return EngineReport::Refused(super::digital_item::not_digitisable(declined));
@@ -1970,7 +1973,7 @@ fn evidence_wire(
     fsl_replay::graph_evidence_wire(
         evidence,
         property_form(read.claim.form()),
-        read.claim.over().map(|over| over.name().as_str()),
+        read.claim.over().map(|over| over.name()),
         over,
         locus.as_ref(),
     )

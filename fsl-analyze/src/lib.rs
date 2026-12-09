@@ -118,6 +118,7 @@ pub mod claim_family;
 pub mod contract_check;
 pub mod exact_probabilistic;
 mod extent_failure;
+pub(crate) mod source_facts;
 pub mod model_check;
 /// Read package refinement mappings through the producer-owned admission.
 pub use model_check::refinement_kernel::read_package_refinement;

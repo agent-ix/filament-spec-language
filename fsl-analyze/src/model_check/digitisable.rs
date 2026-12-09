@@ -28,9 +28,10 @@ pub(crate) enum DigitalItem<'a, 's, 'm> {
     Temporal {
         subject: &'a TimedSystem<'s, 'm>,
         clause: &'a CheckedTemporalClause,
+        facts: &'a fsl_semantics::source::TemporalClauseFacts,
     },
-    /// A state-graph claim.
-    StateGraph(&'a CheckedStateGraphClaim),
+    /// A state-graph claim with the span of its declaration.
+    StateGraph(&'a CheckedStateGraphClaim, Option<fsl_foundation::Span>),
 }
 
 /// An invariant the digitisation reading found broken.
@@ -81,9 +82,13 @@ pub(crate) fn digitisation_decline(
     item: DigitalItem<'_, '_, '_>,
 ) -> Result<Option<NotDigitisable>, DigitalInvariant> {
     const NO_SPAN: DigitalInvariant = DigitalInvariant::SourceSpan;
-    let (subject, clause) = match item {
-        DigitalItem::Temporal { subject, clause } => (subject, clause),
-        DigitalItem::StateGraph(claim) => {
+    let (subject, clause, facts) = match item {
+        DigitalItem::Temporal {
+            subject,
+            clause,
+            facts,
+        } => (subject, clause, facts),
+        DigitalItem::StateGraph(claim, span) => {
             let item = match claim.form().view() {
                 StateGraphFormView::Possible { .. } => SearchItem::Possible,
                 StateGraphFormView::AlwaysPossible { .. } => SearchItem::AlwaysPossible,
@@ -96,7 +101,7 @@ pub(crate) fn digitisation_decline(
             }
             return match item {
                 SearchItem::AlwaysPossible | SearchItem::UniquePath => {
-                    Ok(NotDigitisable::of_state_graph(claim))
+                    Ok(NotDigitisable::of_state_graph(claim, span.ok_or(NO_SPAN)?))
                 }
                 SearchItem::DigitisableTemporalClaim
                 | SearchItem::Possible
@@ -181,7 +186,7 @@ pub(crate) fn digitisation_decline(
     }
     let mut spanned = Vec::with_capacity(counted.len());
     for (id, two_sided, nested) in counted {
-        let span = clause.formula_span(id).ok_or(NO_SPAN)?;
+        let span = facts.formula_span(id).ok_or(NO_SPAN)?;
         spanned.push((span, two_sided, nested));
     }
     spanned.sort_by_key(|(span, ..)| (span.start, std::cmp::Reverse(span.end)));
@@ -204,11 +209,11 @@ pub(crate) fn digitisation_decline(
     }
     // (f): a disabled constrained operation can be a strict clock region the
     // integer grid misses.
-    let fair = !clause.fairness().is_empty() || clause.protocol_fairness().next().is_some();
+    let fair = !clause.fairness().is_empty() || !clause.protocol_fairness().is_empty();
     if fair && !crate::exact_probabilistic::model_constraints(subject).is_empty() {
         return Ok(Some(NotDigitisable {
             rule: NotDigitisableRule::FairnessOverClockConstraint,
-            span: clause.first_fairness_span().ok_or(NO_SPAN)?,
+            span: facts.first_fairness_span().ok_or(NO_SPAN)?,
         }));
     }
     Ok(None)

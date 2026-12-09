@@ -1292,6 +1292,11 @@ impl<'a> PackageClauseSubject<'a> {
         &self.source_clause
     }
 
+    /// The FSL-only facts the checker keeps beside the clause.
+    pub fn facts(&self) -> &fsl_semantics::source::TemporalClauseFacts {
+        &self.facts
+    }
+
     /// The clause's claim occurrence, read from its `temporal_clause_names`
     /// row.
     pub fn occurrence(&self) -> &OccurrenceKey {
@@ -1620,7 +1625,7 @@ impl<'a> PackageClauseSubject<'a> {
         self.facts
             .time_binding()
             .map(|binding| fsl_replay::TimedReplay {
-                model: binding.model().clone(),
+                model: binding.model().to_owned(),
                 exploration: ExplorationLimits::default(),
                 max_clocks: self
                     .temporal

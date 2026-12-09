@@ -101,6 +101,10 @@ pub struct DigitalRequest<'r, 's, 'a, L> {
     pub subject: &'r TimedSystem<'s, 'a>,
     /// The authored clause.
     pub clause: &'r CheckedTemporalClause,
+    /// The facts the checker keeps beside the clause.
+    pub facts: &'r fsl_semantics::source::TemporalClauseFacts,
+    /// The facts the checker keeps beside the subject's timed model.
+    pub model_facts: &'r fsl_semantics::source::TimedModelFacts,
     /// The clause's letters over the subject's model states.
     pub letters: &'r L,
     /// The run's budgets.
@@ -189,12 +193,16 @@ pub fn check_digital<L: ModelLetters>(
     if !request.letters.captured_reads().is_empty() {
         return Err(DigitalRefusal::UnsupportedForm);
     }
-    if let Some(strict) = strict_element(request.subject, request.clause) {
+    if let Some(strict) = strict_element(
+        request.subject,
+        (request.clause, request.model_facts),
+    ) {
         return Err(DigitalRefusal::Strict(strict));
     }
     if let Some(declined) = digitisation_decline(DigitalItem::Temporal {
         subject: request.subject,
         clause: request.clause,
+        facts: request.facts,
     })
     .map_err(|broken| DigitalRefusal::Fault(broken.invariant()))?
     {
@@ -276,14 +284,17 @@ pub fn check_digital<L: ModelLetters>(
 
 /// TA-2: the first strict clock constraint of the subject, in declaration
 /// order, then the first strict timed interval of the claim.
-fn strict_element(timed: &TimedSystem<'_, '_>, clause: &CheckedTemporalClause) -> Option<Strict> {
-    let constraint = crate::exact_probabilistic::model_constraints(timed)
+fn strict_element(
+    timed: &TimedSystem<'_, '_>,
+    (clause, model_facts): (&CheckedTemporalClause, &fsl_semantics::source::TimedModelFacts),
+) -> Option<Strict> {
+    let constraint = crate::exact_probabilistic::model_constraint_sites(timed.model(), model_facts)
         .into_iter()
-        .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
-    if let Some(constraint) = constraint {
-        return Some(match constraint.site() {
-            fsl_semantics::check::TimedSite::Source(span) => Strict::Constraint(*span),
-            fsl_semantics::check::TimedSite::PackageOrigin(node) => {
+        .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
+    if let Some((_, site)) = constraint {
+        return Some(match site {
+            fsl_semantics::source::TimedSite::Source(span) => Strict::Constraint(*span),
+            fsl_semantics::source::TimedSite::PackageOrigin(node) => {
                 Strict::PackageConstraint(node.clone())
             }
         });

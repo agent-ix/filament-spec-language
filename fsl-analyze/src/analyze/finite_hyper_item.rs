@@ -112,6 +112,7 @@ pub(super) fn item<'a>(
                 }
             };
             let record_fields: Vec<_> = expression
+                .term()
                 .parameters()
                 .iter()
                 .map(|(name, field_type)| (name.clone(), field_type.clone()))

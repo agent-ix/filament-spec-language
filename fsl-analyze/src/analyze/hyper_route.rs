@@ -66,6 +66,7 @@ pub(super) fn hyper_item<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(key))?;
+    let facts = crate::source_facts::hyper_clause_facts(analysis.package.graph(), clause)?;
     let package = analysis.package;
     let input = analysis.model.clone();
     let binding = binding.clone();
@@ -100,8 +101,8 @@ pub(super) fn hyper_item<'a>(
                     // form": a trace is read over its own model), and the system of each
                     // trace variable out of them, in quantifier order.
                     let provisions = alias_provisions(&simulation, clause);
-                    let mut owned = Vec::with_capacity(clause.aliases().len());
-                    for (index, alias) in clause.aliases().iter().enumerate() {
+                    let mut owned = Vec::with_capacity(clause.identity().aliases().len());
+                    for (index, alias) in clause.identity().aliases().iter().enumerate() {
                         let provision = provisions.get(index).and_then(Option::as_ref);
                         match alias_system(&simulation, provision, alias.as_str()) {
                             Ok(system) => owned.push(system),
@@ -110,13 +111,13 @@ pub(super) fn hyper_item<'a>(
                     }
                     let slot_of = |name: &str| {
                         clause
-                            .aliases()
+                            .identity().aliases()
                             .iter()
                             .position(|alias| alias.as_str() == name)
                     };
                     let mut systems = Vec::with_capacity(clause.quantifiers().len());
                     for quantifier in clause.quantifiers() {
-                        match slot_of(quantifier.alias.as_str()).and_then(|slot| owned.get(slot)) {
+                        match slot_of(quantifier.model_alias()).and_then(|slot| owned.get(slot)) {
                             Some(system) => systems.push(system),
                             None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                         }
@@ -178,8 +179,9 @@ pub(super) fn hyper_item<'a>(
                                 .spill_memory_ceiling_bytes,
                             clause,
                             evaluator_clause: &evaluator_clause,
+                            facts,
                             subjects: clause
-                                .aliases()
+                                .identity().aliases()
                                 .iter()
                                 .map(|_| ModelSubject {
                                     simulation: simulation.clone(),
@@ -203,7 +205,7 @@ pub(super) fn hyper_item<'a>(
                     };
                     // The certificate is checked over each alias's own model, as the
                     // engine built it.
-                    let subjects = (0..clause.aliases().len())
+                    let subjects = (0..clause.identity().aliases().len())
                         .map(|slot| {
                             let mut simulation = simulation.clone();
                             if let Some(provision) = provisions.get(slot).and_then(Option::as_ref) {
@@ -261,7 +263,7 @@ pub(super) fn hyper_item<'a>(
                                 super::accounting::hyper_parameters(
                                     core,
                                     &record,
-                                    clause.form(),
+                                    clause.form().as_ref(),
                                     used_reductions.get(),
                                 )
                             });
@@ -440,14 +442,14 @@ fn single(
             for (index, (parameter, instance)) in
                 clause.parameters().iter().zip(evidence.over()).enumerate()
             {
-                let Some(declared) = clause.parameter_object_type(index) else {
+                let Some(declared) = clause.parameters().get(index).map(|parameter| parameter.object()) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let reference = match system.written_reference(declared.clone(), instance) {
                     Ok(reference) => reference,
                     Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 };
-                references.push((parameter.name().as_str(), reference));
+                references.push((parameter.name(), reference));
             }
             let bindings: Vec<_> = references
                 .iter()
@@ -549,7 +551,7 @@ fn item_binding(
 ) -> Option<Option<fsl_replay::StateGraphInstance>> {
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
-        clause.parameter_object_type(0),
+        clause.parameters().get(0).map(|parameter| parameter.object()),
         instance.first(),
     ) else {
         return Some(None);
@@ -562,7 +564,7 @@ fn item_binding(
         .iter()
         .find(|found| &found.key == key)?;
     let reference = system.written_reference(declared.clone(), bound).ok()?;
-    fsl_replay::StateGraphInstance::new(Some(parameter.name().as_str()), Some(&reference))
+    fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(&reference))
         .ok()
         .map(Some)
 }
@@ -580,12 +582,7 @@ pub(super) fn relation_item<'a>(
     form: &TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<AnalyzeItem<'a>> {
-    let checked = analysis
-        .package
-        .graph()
-        .step_relations()
-        .iter()
-        .find(|relation| relation.occurrence() == Some(key))?;
+    let (checked, facts) = fsl_semantics::source::step_relation(analysis.package.graph(), key)?;
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
@@ -603,6 +600,7 @@ pub(super) fn relation_item<'a>(
             fsl_eval::simulation::model::ModelRelationDescriptor::of_source_form(
                 analysis.package,
                 checked,
+                facts,
                 &package_form,
             )
             .ok()
@@ -610,6 +608,7 @@ pub(super) fn relation_item<'a>(
         None => fsl_eval::simulation::model::ModelRelationDescriptor::of_source(
             analysis.package,
             checked,
+            facts,
         )
         .ok(),
     };

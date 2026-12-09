@@ -209,7 +209,7 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
                 .task_sets()
                 .claims()
                 .iter()
-                .any(|schedule| schedule.node_id() == Some(key))
+                .any(|schedule| schedule.node() == Some(key))
                 .then_some((NodeTag::Claim, Form::Schedulability))
         })
         .or_else(|| {

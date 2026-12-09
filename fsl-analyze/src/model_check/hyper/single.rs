@@ -152,7 +152,7 @@ pub(crate) fn check_single_existential_capturing(
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
         return Err(HyperRefusal::NotSingleExistential {
-            form: clause.form().cloned(),
+            form: clause.form(),
         }
         .into());
     }
@@ -162,9 +162,9 @@ pub(crate) fn check_single_existential_capturing(
         max_candidates: request.subject.simulation.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
-    let Some(alias) = clause.aliases().first() else {
+    let Some(alias) = clause.identity().aliases().first() else {
         return Err(HyperRefusal::NotSingleExistential {
-            form: clause.form().cloned(),
+            form: clause.form(),
         }
         .into());
     };
@@ -767,7 +767,7 @@ impl<'a> Run<'_, 'a, '_> {
             .clause
             .quantifiers()
             .first()
-            .map_or(&[], |quantifier| quantifier.fairness().as_slice())
+            .map_or(&[], |quantifier| quantifier.fairness())
     }
 
     /// Explore `instance`'s product under the limits `shared` leaves, adding

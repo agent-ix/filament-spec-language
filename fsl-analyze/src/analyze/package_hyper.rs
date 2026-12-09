@@ -29,7 +29,7 @@ use crate::model_check::{check_hyper_capturing_reductions, manifest, HyperCheckR
 pub(super) struct PackageHyperSubject<'a> {
     input: ModelCheckInput<'a>,
     source_clause: filament_checked::model::hyper::CheckedHyperClause,
-    evaluator_clause: CheckedHyperClause,
+    facts: fsl_semantics::source::HyperClauseFacts,
     source: fsl_semantics::source::HyperClauseMetadata,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
@@ -40,7 +40,7 @@ impl<'a> PackageHyperSubject<'a> {
     pub(super) fn new(
         input: &'a PackageModelInput<'a>,
         source_clause: filament_checked::model::hyper::CheckedHyperClause,
-        clause: CheckedHyperClause,
+        facts: fsl_semantics::source::HyperClauseFacts,
         source: fsl_semantics::source::HyperClauseMetadata,
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
@@ -48,7 +48,7 @@ impl<'a> PackageHyperSubject<'a> {
         Self {
             input: input.input(),
             source_clause,
-            evaluator_clause: clause,
+            facts,
             source,
             binding,
             limits,
@@ -113,7 +113,7 @@ impl<'a> PackageHyperSubject<'a> {
             };
             let subjects: Vec<_> = self
                 .source_clause
-                .aliases()
+                .identity().aliases()
                 .iter()
                 .map(|_| ModelSubject {
                     simulation: simulation.clone(),
@@ -135,7 +135,7 @@ impl<'a> PackageHyperSubject<'a> {
                 meter: limits.accounting,
             };
             let source_clause = &self.source_clause;
-            let evaluator_clause = self.evaluator_clause.clone();
+            let evaluator_clause = self.source_clause.clone();
             let Some(package_models) = self.source.subject_models() else {
                 return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
             };
@@ -214,6 +214,7 @@ impl<'a> PackageHyperSubject<'a> {
                         .spill_memory_ceiling_bytes,
                     clause: source_clause,
                     evaluator_clause: &evaluator_clause,
+                    facts: &self.facts,
                     subjects: subjects
                         .iter()
                         .map(|subject| ModelSubject {
@@ -269,7 +270,7 @@ impl<'a> PackageHyperSubject<'a> {
                         super::accounting::hyper_parameters(
                             core,
                             &record,
-                            source_clause.form(),
+                            source_clause.form().as_ref(),
                             used_reductions.get(),
                         )
                     });
@@ -416,7 +417,7 @@ impl<'a> PackageHyperSubject<'a> {
             });
             let wire = if let Some(evidence) = settled.evidence.as_ref() {
                 let reference = match (
-                    source_clause.parameter_object_type(0),
+                    source_clause.parameters().get(0).map(|parameter| parameter.object()),
                     evidence.over().first(),
                 ) {
                     (Some(declared), Some(instance)) => {
@@ -434,7 +435,7 @@ impl<'a> PackageHyperSubject<'a> {
                     source_clause
                         .parameters()
                         .first()
-                        .map(|parameter| parameter.name().as_str()),
+                        .map(|parameter| parameter.name()),
                     reference.as_ref(),
                     source_clause.occurrence(),
                 ) {
