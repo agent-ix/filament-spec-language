@@ -674,7 +674,7 @@ pub(super) fn memberships(
             || timed.is_free_delay()
             || timed.tick_period().is_some()
             || timed.source().source != filament_checked::model::temporal::TimeSourceKind::Dense
-            || !matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+            || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
             || super::super::super::admission::delays_of(timed.system(), claim)?
                 != fsl_eval::simulation::model::DelayClass::Free
         {

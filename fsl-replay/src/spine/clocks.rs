@@ -592,7 +592,7 @@ fn declarations(
         });
     }
     for protocol in graph.protocols() {
-        for await_form in &protocol.awaits {
+        for await_form in protocol.awaits() {
             let Some(profile) = await_form.profile else {
                 continue;
             };
@@ -606,7 +606,7 @@ fn declarations(
                 span: await_form.span,
             });
         }
-        for template in &protocol.obligations.compensations {
+        for template in &protocol.obligations().compensations() {
             let Some(profile) = template.temporal_profile else {
                 continue;
             };

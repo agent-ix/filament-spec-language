@@ -27,7 +27,9 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
 use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
-use fsl_semantics::check::{CheckedProtocol, CheckedScheduling, ControlStep};
+use filament_checked::model::protocol::CheckedProtocol;
+use filament_checked::model::protocol::CheckedScheduling;
+use filament_checked::model::protocol::ControlStep;
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
@@ -301,7 +303,7 @@ impl<'a> ProtocolRouteName<'a> {
 impl ProtocolRoute<'_> {
     fn name(&self) -> ProtocolRouteName<'_> {
         match self {
-            Self::Source(protocol) => ProtocolRouteName::Source(&protocol.name),
+            Self::Source(protocol) => ProtocolRouteName::Source(&protocol.name()),
             Self::Package { view, .. } => ProtocolRouteName::Package(&view.name),
         }
     }
@@ -450,9 +452,9 @@ fn route_target(
         CheckedProtocolTarget::AttemptNode { node } => {
             let control_path = match route {
                 ProtocolRoute::Source(protocol) => protocol
-                    .controls
+                    .controls()
                     .control(ProtocolNodeId::new(node.index()))
-                    .map(|control| control.path.join("/")),
+                    .map(|control| control.path().join("/")),
                 ProtocolRoute::Package { view, .. } => {
                     let control = view
                         .controls
@@ -472,9 +474,9 @@ fn route_target(
         CheckedProtocolTarget::Branch { parallel, branch } => {
             let parallel_path = match route {
                 ProtocolRoute::Source(protocol) => protocol
-                    .controls
+                    .controls()
                     .control(ProtocolNodeId::new(parallel.index()))
-                    .map(|control| control.path.join("/")),
+                    .map(|control| control.path().join("/")),
                 ProtocolRoute::Package { view, .. } => {
                     let control = view
                         .controls
@@ -496,10 +498,10 @@ fn route_target(
         CheckedProtocolTarget::CompensationTemplate { index } => {
             let template = match route {
                 ProtocolRoute::Source(protocol) => protocol
-                    .obligations
-                    .compensations
+                    .obligations()
+                    .compensations()
                     .get(*index)
-                    .map(|compensation| format!("{}::{}", protocol.name, compensation.name)),
+                    .map(|compensation| format!("{}::{}", protocol.name(), compensation.name)),
                 ProtocolRoute::Package { view, admitted } => {
                     let package = admitted.ok_or_else(unknown)?;
                     let declarations =
@@ -564,7 +566,7 @@ fn route_scheduler(
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
     let adversarial = match route {
         ProtocolRoute::Source(protocol) => {
-            protocol.slots.scheduling == CheckedScheduling::Adversarial
+            protocol.slots().scheduling == CheckedScheduling::Adversarial
         }
         ProtocolRoute::Package { view, .. } => {
             view.protocol.scheduling() == Some(Scheduling::Adversarial)
@@ -576,8 +578,8 @@ fn route_scheduler(
     let mut members = vec![scheduler(ProtocolTarget::Root)];
     match route {
         ProtocolRoute::Source(protocol) => {
-            let tree = &protocol.controls;
-            for control in &tree.controls {
+            let tree = &protocol.controls();
+            for control in &tree.controls() {
                 if control.step() != ControlStep::Parallel {
                     continue;
                 }
@@ -592,9 +594,9 @@ fn route_scheduler(
                     }
                 }
             }
-            for compensation in &protocol.obligations.compensations {
+            for compensation in &protocol.obligations().compensations() {
                 members.push(scheduler(ProtocolTarget::CompensationTemplate {
-                    template: format!("{}::{}", protocol.name, compensation.name),
+                    template: format!("{}::{}", protocol.name(), compensation.name),
                 }));
             }
         }
@@ -639,8 +641,8 @@ fn route_branches(
     let mut branches = Vec::new();
     match route {
         ProtocolRoute::Source(protocol) => {
-            let tree = &protocol.controls;
-            for control in &tree.controls {
+            let tree = &protocol.controls();
+            for control in &tree.controls() {
                 if control.step() != ControlStep::Parallel {
                     continue;
                 }

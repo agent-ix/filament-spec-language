@@ -6,9 +6,7 @@
 
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{
-    AssemblyCause, CheckCause, I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault,
-};
+use fsl_semantics::check::{AssemblyCause, CheckCause, I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
 use ix_trace_rs::trace;
 
 use super::{compose, CompileRefusal, ComposedUnit, DependencyInput, SpineLimits, SpineStage};

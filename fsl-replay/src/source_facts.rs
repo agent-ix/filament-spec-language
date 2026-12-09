@@ -67,3 +67,41 @@ pub(crate) fn state_graph_claim_span(
         })
         .map(|(_, facts)| facts.span())
 }
+
+/// The facts the graph keeps beside probabilistic claim `claim`.
+pub(crate) fn probabilistic_claim_facts<'g>(
+    graph: &'g CheckedGraph,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+) -> Option<&'g fsl_semantics::source::ClaimFacts> {
+    graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+        .find(|(candidate, _)| *candidate == claim)
+        .map(|(_, facts)| facts)
+}
+
+/// The facts the graph keeps beside refinement `refinement`.
+pub(crate) fn refinement_facts<'g>(
+    graph: &'g CheckedGraph,
+    refinement: &filament_checked::model::refinement::CheckedRefinement,
+) -> Option<&'g fsl_semantics::source::RefinementFacts> {
+    let index = graph
+        .refinements()
+        .iter()
+        .position(|candidate| candidate.name() == refinement.name())?;
+    graph.refinement_facts().get(index)
+}
+
+/// The facts the graph keeps beside protocol `protocol`.
+pub(crate) fn protocol_facts<'g>(
+    graph: &'g CheckedGraph,
+    protocol: &filament_checked::model::protocol::CheckedProtocol,
+) -> Option<&'g fsl_semantics::source::ProtocolFacts> {
+    let index = graph
+        .protocols()
+        .iter()
+        .position(|candidate| candidate == protocol)?;
+    graph.protocol_facts().get(index)
+}

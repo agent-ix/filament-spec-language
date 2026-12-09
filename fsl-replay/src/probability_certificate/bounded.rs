@@ -8,7 +8,7 @@ use fsl_eval::automaton::{
     StateContext,
 };
 use fsl_eval::simulation::model::PredicateReading;
-use fsl_semantics::check::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use ix_trace_rs::implements;
 
 /// Derive FR-338's monitor context from the assembled claim and its actual
@@ -18,14 +18,14 @@ pub(crate) fn probabilistic_formula_monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
-    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         // The checker refuses a non-temporal profile (`not-temporal-profile`,
         // probabilistic/claim.rs), so a checked claim always has one.
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let binding = match (&claim.over, binding) {
+    let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),
         (Some(over), Some(reference)) => vec![ContextBinding {
             parameter: over

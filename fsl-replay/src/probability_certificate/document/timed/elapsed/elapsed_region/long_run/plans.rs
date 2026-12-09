@@ -1089,7 +1089,7 @@ mod tests {
                 &ages,
                 &due,
                 &inventory,
-                &fsl_semantics::check::ProbScheduler::Workload("W".into()),
+                &filament_checked::model::probabilistic::ProbScheduler::Workload("W".into()),
                 &source,
                 &mut budget,
             );

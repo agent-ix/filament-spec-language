@@ -40,7 +40,7 @@ pub(super) fn note_choices(
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || graph.residual_choice {
+    if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || graph.residual_choice {
         return Ok(());
     }
     let SourceContext {

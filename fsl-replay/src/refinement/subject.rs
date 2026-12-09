@@ -336,19 +336,19 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         .protocol(clause)
         .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
     let roles = protocol
-        .roles
+        .roles()
         .iter()
         .filter(|role| !role.replicated)
         .map(|role| {
-            role.model_selection
+            role.model_selection()
                 .clone()
                 .or_else(|| {
-                    role.context
+                    role.context()
                         .as_ref()
                         .map(|context| context.original().package().to_owned())
                 })
                 .map(|model| RoleBinding {
-                    role: role.name.clone(),
+                    role: role.name().clone(),
                     model,
                 })
                 .ok_or(SubjectRefusal::ProtocolAbstractSide)

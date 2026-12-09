@@ -1089,7 +1089,7 @@ fn lift_type(
 
 #[cfg(test)]
 mod tests {
-    use fsl_semantics::check::PopulationRow;
+    use filament_checked::model::refinement::CheckedPopulationRow;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1205,7 +1205,7 @@ mod tests {
     #[trace("TC-545", "FR-140-AC-15")]
     #[test]
     fn population_rows_sort_by_abstract_node_key_digest() {
-        let later_digest = PopulationRow {
+        let later_digest = CheckedPopulationRow {
             abstract_population: DeclarationKey {
                 package: "p".to_owned(),
                 node: "a".to_owned(),
@@ -1216,7 +1216,7 @@ mod tests {
                 node: "first".to_owned(),
             },
         };
-        let earlier_digest = PopulationRow {
+        let earlier_digest = CheckedPopulationRow {
             abstract_population: DeclarationKey {
                 package: "p".to_owned(),
                 node: "z".to_owned(),

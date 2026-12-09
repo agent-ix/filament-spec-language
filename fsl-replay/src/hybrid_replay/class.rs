@@ -5,9 +5,7 @@
 //! unary `-`, `+`, `-` and `*`; guards, resets, invariants and initial
 //! conditions are Boolean combinations of comparisons of such terms.
 
-use fsl_semantics::check::{
-    ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
-};
+use fsl_semantics::check::{ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
 use fsl_semantics::CheckedGraph;
 use std::ops::ControlFlow;
 

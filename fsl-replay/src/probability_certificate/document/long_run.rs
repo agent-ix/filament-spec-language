@@ -852,18 +852,18 @@ fn subject(
         bound,
         predicate,
         weight,
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if !matches!(
-        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity()),
         Some(
             filament_checked::model::temporal::TemporalProfile::InfiniteTrace
                 | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);
@@ -872,8 +872,8 @@ fn subject(
     let reference = binding.as_ref().map(|b| &b.reference);
     // `None` is `under every scheduler`: the graph keeps every action as a choice.
     let workload = claim_workload(system, claim)?;
-    let optimization = LongRunOptimization::of(&claim.scheduler, bound);
-    let fairness = if claim.fairness.is_empty() {
+    let optimization = LongRunOptimization::of(&claim.scheduler(), bound);
+    let fairness = if claim.fairness().is_empty() {
         Vec::new()
     } else {
         super::fairness::records(
@@ -910,7 +910,7 @@ fn subject(
         }
         None => None,
     };
-    if workload.is_none() && objective.is_some() && !claim.fairness.is_empty() {
+    if workload.is_none() && objective.is_some() && !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut weights = BTreeMap::new();
@@ -943,7 +943,7 @@ fn subject(
     let mut issue = None;
     let graph = enumerate_model_graph_with_distributions(
         system,
-        None::<&fsl_semantics::check::CheckedPredicate>,
+        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
         reference,
         limits.states,
         limits.edges,
@@ -1197,7 +1197,7 @@ fn subject(
         graph,
         optimization,
         fairness,
-        constraints: claim.fairness.clone(),
+        constraints: claim.fairness().clone(),
         reference: reference.cloned(),
         bound: bound.clone(),
         weight: objective,

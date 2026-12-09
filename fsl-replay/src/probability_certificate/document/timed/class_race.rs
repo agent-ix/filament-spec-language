@@ -614,8 +614,8 @@ impl Race<'_, '_> {
         // race even when expiry during its delay has fixed the verdict.
         let committed_deadline =
             matches!(
-                self.run.claim.scheduler,
-                fsl_semantics::check::ProbScheduler::Workload(_)
+                self.run.claim.scheduler(),
+                filament_checked::model::probabilistic::ProbScheduler::Workload(_)
             ) && matches!(self.run.watch, Watch::Deadline(_) | Watch::Bounded { .. });
         if state.phase.decided()
             && !matches!(self.run.watch, Watch::Residual { .. })
@@ -625,8 +625,8 @@ impl Race<'_, '_> {
         }
         if tied.len() > 1
             && !matches!(
-                self.run.claim.scheduler,
-                fsl_semantics::check::ProbScheduler::Workload(_)
+                self.run.claim.scheduler(),
+                filament_checked::model::probabilistic::ProbScheduler::Workload(_)
             )
         {
             return Ok(vec![(
@@ -639,8 +639,8 @@ impl Race<'_, '_> {
         }
         let mut orders = Vec::new();
         if matches!(
-            self.run.claim.scheduler,
-            fsl_semantics::check::ProbScheduler::Workload(_)
+            self.run.claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Workload(_)
         ) {
             let weighted = tied
                 .iter()

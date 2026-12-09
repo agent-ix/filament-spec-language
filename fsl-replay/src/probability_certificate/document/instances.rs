@@ -25,7 +25,6 @@ use filament_canonical::Encode;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
-use fsl_semantics::check::{ActivationGuard, ClaimActivation};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -403,8 +402,8 @@ impl Spent {
 
 struct Subject<'a> {
     claim: &'a CheckedProbabilisticClaim,
-    guard: Option<ActivationGuard<'a>>,
-    target: &'a fsl_semantics::check::CheckedPredicate,
+    guard: Option<&'a filament_checked::model::probabilistic::CheckedPredicate>,
+    target: &'a filament_checked::model::probabilistic::CheckedPredicate,
     bound: &'a Bound,
     workload: Option<&'a Workload>,
     instance_type: &'a filament_exact::ValueType,
@@ -422,7 +421,7 @@ fn each_claim<'a>(
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
-    if !matches!(claim.activation, ClaimActivation::Each { .. }) {
+    if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     Ok(claim)
@@ -447,30 +446,30 @@ fn admit<'a>(
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(target),
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+    let Some(value_type) = claim.activation().value_type() else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    if !claim.fairness.is_empty()
-        || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    if !claim.fairness().is_empty()
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let workload = claim_workload(system, claim)?;
-    if workload.is_none() && !claim.fairness.is_empty() {
+    if workload.is_none() && !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     Ok(Subject {
         claim,
-        guard: claim.activation.guard(),
+        guard: claim.activation().guard(),
         target,
         bound,
         workload,
@@ -940,12 +939,12 @@ impl Instances {
         system: &ModelSystem<'_>,
         claim: &CheckedProbabilisticClaim,
     ) -> Result<Self, ProbabilityDocumentError> {
-        let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        let Some(value_type) = claim.activation().value_type() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
-        let overs = match &claim.over {
+        let overs = match &claim.over() {
             None => vec![None],
-            Some(over) => instances_of(system, &over.value_type)?
+            Some(over) => instances_of(system, over.1)?
                 .into_iter()
                 .map(Some)
                 .collect(),
@@ -2780,7 +2779,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     let claim = bind_claim(claims, item, cancel)?;
-    if matches!(claim.activation, ClaimActivation::Each { .. })
+    if claim.activation().is_each()
         && super::timed::is_window_claim(claim)
         && evidence.instance.is_some()
         && evidence.subsystem.is_some()
@@ -3019,7 +3018,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
     {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
-    let over = match (&subject.claim.over, &evidence.binding) {
+    let over = match (&subject.claim.over(), &evidence.binding) {
         (None, None) => None,
         (Some(_), Some(binding)) => {
             let found = instances
@@ -3339,7 +3338,7 @@ fn replay_on_each_window_subsystem(
     {
         return Ok(Replay::Parity);
     }
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let initials = timed.initial()?;
     let Some(initial) = initials.get(root.initial_index as usize) else {
@@ -3393,7 +3392,7 @@ fn replay_on_each_window_subsystem(
     let Some(value) = row else {
         return Ok(Replay::Parity);
     };
-    let bound = match &claim.form {
+    let bound = match &claim.form() {
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
@@ -4328,9 +4327,9 @@ mod rebuilt {
         root_indexed: bool,
     ) -> Result<Graph, ProbabilityDocumentError> {
         let claim = subject.claim;
-        let overs: Vec<Option<(ModelInstance, ObjectReference)>> = match &claim.over {
+        let overs: Vec<Option<(ModelInstance, ObjectReference)>> = match &claim.over() {
             None => vec![None],
-            Some(over) => instances_of(system, &over.value_type)?
+            Some(over) => instances_of(system, over.1)?
                 .into_iter()
                 .map(Some)
                 .collect(),
@@ -5593,18 +5592,18 @@ fn check_timed_windows_mode(
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
-    if !matches!(claim.activation, ClaimActivation::Each { .. })
+    if !claim.activation().is_each()
         || !super::timed::is_window_claim(claim)
-        || !matches!(claim.scheduler, ProbScheduler::Workload(_))
-        || !claim.fairness.is_empty()
+        || !matches!(claim.scheduler(), ProbScheduler::Workload(_))
+        || !claim.fairness().is_empty()
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let bound = match &claim.form {
+    let bound = match &claim.form() {
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
     let starts = timed.initial()?;

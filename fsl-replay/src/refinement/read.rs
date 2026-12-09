@@ -10,10 +10,16 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    AbstractSide, AbstractStepClass, CheckedRefinement, CheckedRow, FieldRow, HistoryRow,
-    ObjectRow, PopulationRow, StepClass, StepRow, StepTarget,
-};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass};
+use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::refinement::CheckedRow;
+use filament_checked::model::refinement::CheckedFieldRow;
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedObjectRow;
+use filament_checked::model::refinement::CheckedPopulationRow;
+use filament_checked::model::refinement::CheckedStepClass;
+use filament_checked::model::refinement::CheckedStepRow;
+use filament_checked::model::refinement::CheckedStepTarget;
 use ix_trace_rs::implements;
 
 pub(crate) mod sealed {
@@ -24,10 +30,10 @@ impl sealed::Sealed for CheckedPackage {}
 impl sealed::Sealed for PackageModelInput<'_> {}
 impl sealed::Sealed for CheckedRefinement {}
 impl sealed::Sealed for CheckedRow {}
-impl sealed::Sealed for PopulationRow {}
-impl sealed::Sealed for FieldRow {}
-impl sealed::Sealed for ObjectRow {}
-impl sealed::Sealed for StepRow {}
+impl sealed::Sealed for CheckedPopulationRow {}
+impl sealed::Sealed for CheckedFieldRow {}
+impl sealed::Sealed for CheckedObjectRow {}
+impl sealed::Sealed for CheckedStepRow {}
 
 /// The already constructed subject input used by both sides of a refinement.
 pub trait RefinementWorld: sealed::Sealed {
@@ -112,15 +118,15 @@ pub trait PopulationMapping: sealed::Sealed {
     fn order_key(&self) -> &NodeKey;
 }
 
-impl PopulationMapping for PopulationRow {
+impl PopulationMapping for CheckedPopulationRow {
     fn abstract_population(&self) -> &DeclarationKey {
-        &self.abstract_population
+        &self.abstract_population()
     }
     fn concrete_population(&self) -> &DeclarationKey {
-        &self.concrete_population
+        &self.concrete_population()
     }
     fn order_key(&self) -> &NodeKey {
-        &self.order_key
+        &self.order_key()
     }
 }
 
@@ -132,19 +138,19 @@ pub trait FieldMapping: sealed::Sealed {
     fn expression(&self) -> &dyn MappingExpression;
 }
 
-impl FieldMapping for FieldRow {
+impl FieldMapping for CheckedFieldRow {
     fn field(&self) -> &DeclarationKey {
-        &self.field
+        &self.field()
     }
     fn expression(&self) -> &dyn MappingExpression {
-        &self.expression
+        &self.expression()
     }
 }
 
 /// A borrowed object association and its visible and hidden fields.
 pub enum ObjectMappingView<'a> {
     /// The original checked source object row.
-    Source(&'a ObjectRow),
+    Source(&'a CheckedObjectRow),
     /// The original admitted package object row.
     Package(&'a super::package::Object<'a>),
 }
@@ -163,21 +169,21 @@ pub trait ObjectMapping: sealed::Sealed {
     fn hidden(&self) -> &[DeclarationKey];
 }
 
-impl ObjectMapping for ObjectRow {
+impl ObjectMapping for CheckedObjectRow {
     fn member_view(&self) -> ObjectMappingView<'_> {
         ObjectMappingView::Source(self)
     }
     fn abstract_type(&self) -> &DeclarationKey {
-        &self.abstract_type
+        &self.abstract_type()
     }
     fn concrete_type(&self) -> &DeclarationKey {
-        &self.concrete_type
+        &self.concrete_type()
     }
     fn fields(&self) -> Box<dyn Iterator<Item = &dyn FieldMapping> + '_> {
-        Box::new(self.fields.iter().map(|row| row as &dyn FieldMapping))
+        Box::new(self.fields().iter().map(|row| row as &dyn FieldMapping))
     }
     fn hidden(&self) -> &[DeclarationKey] {
-        &self.hidden
+        &self.hidden()
     }
 }
 
@@ -215,7 +221,7 @@ pub enum MappingTarget<'a> {
 /// One borrowed concrete class and its original abstract target.
 pub enum StepMappingView<'a> {
     /// The original checked source step row.
-    Source(&'a StepRow),
+    Source(&'a CheckedStepRow),
     /// The original admitted package step row.
     Package(&'a super::package::RefinementPackageStep<'a>),
 }
@@ -225,21 +231,21 @@ pub trait StepMapping: sealed::Sealed {
     /// Borrow the original native row without assembling its target.
     fn member_view(&self) -> StepMappingView<'_>;
     /// The exact declared concrete class.
-    fn class(&self) -> &StepClass;
+    fn class(&self) -> &CheckedStepClass;
     /// The actual target, without converting package data into checked source.
     fn target(&self) -> MappingTarget<'_>;
 }
 
-impl StepMapping for StepRow {
+impl StepMapping for CheckedStepRow {
     fn member_view(&self) -> StepMappingView<'_> {
         StepMappingView::Source(self)
     }
-    fn class(&self) -> &StepClass {
-        &self.class
+    fn class(&self) -> &CheckedStepClass {
+        &self.class()
     }
     fn target(&self) -> MappingTarget<'_> {
-        match &self.target {
-            StepTarget::Abstract {
+        match &self.target() {
+            CheckedStepTarget::Abstract {
                 operation,
                 target_type,
                 receiver,
@@ -255,7 +261,7 @@ impl StepMapping for StepRow {
                     .collect(),
                 binds_result: *binds_result,
             },
-            StepTarget::Node {
+            CheckedStepTarget::Node {
                 protocol,
                 node,
                 arguments,
@@ -267,8 +273,8 @@ impl StepMapping for StepRow {
                     .map(|row| row.as_ref().map(|row| row as &dyn MappingExpression))
                     .collect(),
             },
-            StepTarget::Stutter => MappingTarget::Stutter,
-            StepTarget::Any => MappingTarget::Any,
+            CheckedStepTarget::Stutter => MappingTarget::Stutter,
+            CheckedStepTarget::Any => MappingTarget::Any,
         }
     }
 }
@@ -347,7 +353,7 @@ pub trait RefinementRead: sealed::Sealed {
     /// Actual generated step-simulation occurrences in their stored order.
     fn step_simulation_occurrences(&self) -> Box<dyn Iterator<Item = (&str, u64)> + '_>;
     /// Original history rows; unsupported package histories are refused at admission.
-    fn history(&self) -> &[HistoryRow];
+    fn history(&self) -> &[CheckedHistoryRow];
     /// The original abstract internal classes.
     fn abstract_internal(&self) -> &[AbstractStepClass];
     /// Original internal class names from the selected native representation.
@@ -383,14 +389,14 @@ impl RefinementRead for CheckedRefinement {
             .first()
             .map(|row| {
                 (
-                    &*row.concrete_population.package,
-                    &*row.abstract_population.package,
+                    &*row.concrete_population().package,
+                    &*row.abstract_population().package,
                 )
             })
             .or_else(|| {
                 self.objects()
                     .first()
-                    .map(|row| (&*row.concrete_type.package, &*row.abstract_type.package))
+                    .map(|row| (&*row.concrete_type().package, &*row.abstract_type().package))
             })
     }
     fn selected_model_packages(&self) -> Option<(&str, &str)> {
@@ -424,7 +430,7 @@ impl RefinementRead for CheckedRefinement {
             (origin.role().as_str(), origin.ordinal())
         }))
     }
-    fn history(&self) -> &[HistoryRow] {
+    fn history(&self) -> &[CheckedHistoryRow] {
         self.history()
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {

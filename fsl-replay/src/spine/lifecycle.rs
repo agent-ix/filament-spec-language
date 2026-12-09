@@ -100,11 +100,7 @@ use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
-use fsl_semantics::check::{
-    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
-    CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations,
-    SemanticCheckRefusal,
-};
+use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1232,16 +1228,16 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
         })
         .collect();
     for protocol in graph.protocols() {
-        if let Some(keys) = graph.protocol_node_keys(&protocol.name) {
-            for control in protocol.controls.controls.iter().filter(|control| {
+        if let Some(keys) = graph.protocol_node_keys(&protocol.name()) {
+            for control in protocol.controls().controls().iter().filter(|control| {
                 control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
             }) {
-                let Some(node) = keys.nodes.get(&control.node) else {
+                let Some(node) = keys.nodes().get(&control.node) else {
                     continue;
                 };
                 let Some(body) = protocol
-                    .slots
-                    .bodies
+                    .slots()
+                    .bodies()
                     .iter()
                     .find(|body| body.node == control.node)
                 else {
@@ -1273,7 +1269,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
                 });
             }
         }
-        for requirement in &protocol.requirements {
+        for requirement in protocol.requirements() {
             let Some(temporal) = graph.temporal_clauses().get(requirement.temporal) else {
                 continue;
             };
@@ -1330,24 +1326,24 @@ fn protocol_check_sites(
                 return None;
             };
             let protocol = graph.protocol(&protocol_form.name.name)?;
-            let keys = graph.protocol_node_keys(&protocol.name)?;
+            let keys = graph.protocol_node_keys(&protocol.name())?;
             Some(
                 protocol
-                    .controls
-                    .controls
+                    .controls()
+                    .controls()
                     .iter()
                     .filter(|control| {
                         control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
                     })
                     .filter_map(|control| {
-                        let key = keys.nodes.get(&control.node)?;
+                        let key = keys.nodes().get(&control.node)?;
                         let obligation = report.obligations.iter().find(|obligation| {
                             &obligation.node == key
                                 && obligation.capability_kind
                                     == capability_wire(filament_checked::model::capability::Capability::GlobalConformance)
                         })?;
                         Some(ProtocolCheckSite {
-                            protocol: protocol.name.clone(),
+                            protocol: protocol.name().clone(),
                             clause: control.name.clone(),
                             region: obligation.span,
                         })

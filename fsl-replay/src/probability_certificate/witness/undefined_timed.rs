@@ -4,7 +4,7 @@
 use super::*;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use fsl_semantics::check::Event;
+use filament_checked::model::probabilistic::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
     serde_json::from_slice::<serde_json::Value>(key.as_bytes())
@@ -55,7 +55,7 @@ pub(super) fn replay(
             },
         );
     }
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
     let mut meter = work
         .map_or_else(
@@ -113,7 +113,7 @@ pub(super) fn replay(
     {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if claim.bounded_measure() && elapsed_quantile.is_none() {
+    if fsl_semantics::check::claim_bounded_measure(claim) && elapsed_quantile.is_none() {
         match replay_measure_control(system, claim, witness, limits, cancel, work)? {
             ProbabilityWitnessReplay::Reproduced(_) => {}
             replay => {
@@ -237,7 +237,7 @@ pub(super) fn replay(
                 None => return Err(ProbabilityWitnessError::Refused),
             }
         }
-        if matches!(claim.scheduler, ProbScheduler::Every) && !used.insert(source_key.clone()) {
+        if matches!(claim.scheduler(), ProbScheduler::Every) && !used.insert(source_key.clone()) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         let actual_source = position == 0
@@ -358,7 +358,7 @@ pub(super) fn replay(
             activated = matches!(guard, PredicateReading::True);
         }
         bounded::admit_state(&supplied.post_key, &mut seen_product, &mut storage, limits)?;
-        if matches!(claim.scheduler, ProbScheduler::Every) && used.contains(&supplied.post_key) {
+        if matches!(claim.scheduler(), ProbScheduler::Every) && used.contains(&supplied.post_key) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         if let Some((from, until, _)) = elapsed_quantile {
@@ -580,10 +580,10 @@ fn activation_instance<'a>(
     claim: &CheckedProbabilisticClaim,
     named: Option<&'a filament_exact::ObjectReference>,
 ) -> Result<Option<&'a filament_exact::ObjectReference>, ProbabilityWitnessError> {
-    match (&claim.activation, named) {
-        (fsl_semantics::check::ClaimActivation::Origin, None) => Ok(None),
-        (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(named)) => {
-            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+    match (claim.activation().value_type(), named) {
+        (None, None) => Ok(None),
+        (Some(value_type), Some(named)) => {
+            let filament_exact::ValueType::Reference(object) = value_type else {
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system
@@ -596,8 +596,7 @@ fn activation_instance<'a>(
             }
             Err(ProbabilityWitnessError::Refused)
         }
-        (fsl_semantics::check::ClaimActivation::Origin, Some(_))
-        | (fsl_semantics::check::ClaimActivation::Each { .. }, None) => {
+        (None, Some(_)) | (Some(_), None) => {
             Err(ProbabilityWitnessError::Refused)
         }
     }
@@ -614,7 +613,7 @@ fn activation_reading(
     state: &fsl_eval::simulation::model::ModelSimState,
     cancel: &Cancel,
 ) -> Result<PredicateReading, ProbabilityWitnessError> {
-    let (Some(instance), Some(guard)) = (instance, claim.activation.guard()) else {
+    let (Some(instance), Some(guard)) = (instance, claim.activation().guard()) else {
         return Ok(PredicateReading::True);
     };
     let mut readings = system
@@ -870,7 +869,7 @@ fn source_claim_undecided(
     elapsed: &Elapsed<'_>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    if claim.bounded_measure() {
+    if fsl_semantics::check::claim_bounded_measure(claim) {
         if elapsed_quantile_predicates(claim).is_none() {
             // `measure::replay_undefined` independently replays the exact control
             // and accumulator for this pre-read state.
@@ -920,7 +919,7 @@ fn source_claim_undecided(
             }
         };
     }
-    Ok(match &claim.form {
+    Ok(match &claim.form() {
         ProbForm::Reach {
             target: ReachTarget::Eventually(predicate),
             ..
@@ -952,7 +951,7 @@ fn source_claim_undecided(
 fn read_bool(
     timed: &TimedSystem<'_, '_>,
     state: &TimedState,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
@@ -970,7 +969,7 @@ fn read_bool(
 fn read_predicate(
     timed: &TimedSystem<'_, '_>,
     state: &TimedState,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
 ) -> Result<PredicateReading, ProbabilityWitnessError> {
@@ -1014,8 +1013,8 @@ enum TimedOperator {
 
 /// A timed formula's operands, operator and interval.
 type TimedFormula<'a> = (
-    Option<&'a fsl_semantics::check::CheckedPredicate>,
-    Option<&'a fsl_semantics::check::CheckedPredicate>,
+    Option<&'a filament_checked::model::probabilistic::CheckedPredicate>,
+    Option<&'a filament_checked::model::probabilistic::CheckedPredicate>,
     TimedOperator,
     &'a TimedInterval,
 );
@@ -1032,7 +1031,7 @@ fn timed_formula<'a>(
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Ok(None);
     };
@@ -1112,7 +1111,7 @@ fn formula_timed_interval(claim: &CheckedProbabilisticClaim) -> Option<&TimedInt
                 ..
             },
         ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return None;
     };
@@ -1142,14 +1141,14 @@ fn measure_phase(key: &ProbabilityProductKey) -> Option<String> {
 fn elapsed_quantile_predicates(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<(
-    &fsl_semantics::check::CheckedPredicate,
-    &fsl_semantics::check::CheckedPredicate,
+    &filament_checked::model::probabilistic::CheckedPredicate,
+    &filament_checked::model::probabilistic::CheckedPredicate,
     &Rational,
 )> {
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Quantile {
             measure:
-                fsl_semantics::check::BoundedMeasure::Elapsed {
+                filament_checked::model::probabilistic::BoundedMeasure::Elapsed {
                     from,
                     until,
                     within,
@@ -1169,8 +1168,8 @@ fn elapsed_measure_monitor(phase: Option<&str>) -> Option<serde_json::Value> {
 fn elapsed_truths(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    from: &fsl_semantics::check::CheckedPredicate,
-    until: &fsl_semantics::check::CheckedPredicate,
+    from: &filament_checked::model::probabilistic::CheckedPredicate,
+    until: &filament_checked::model::probabilistic::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
 ) -> Result<Option<(bool, bool)>, ProbabilityWitnessError> {
@@ -1220,12 +1219,12 @@ fn update_elapsed_phase(
 }
 
 fn measure_window(claim: &CheckedProbabilisticClaim) -> Option<&Rational> {
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Quantile {
-            measure: fsl_semantics::check::BoundedMeasure::Elapsed { within, .. },
+            measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { within, .. },
             ..
         } => Some(within),
-        ProbForm::MeanOfFraction { fraction, .. } => fraction.timed_window.as_ref(),
+        ProbForm::MeanOfFraction { fraction, .. } => fraction.timed_window().as_ref(),
         _ => None,
     }
 }
@@ -1283,7 +1282,7 @@ fn key_matches_timed_state(
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let discrete: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let unit = serde_json::json!([
         "declared",
@@ -1338,12 +1337,12 @@ fn key_matches_timed_state(
         ),
         (
             "monitor",
-            (!claim.bounded_measure() || elapsed_measure)
+            (!fsl_semantics::check::claim_bounded_measure(claim) || elapsed_measure)
                 && root.get(5) != Some(&monitor.unwrap_or(serde_json::Value::Null)),
         ),
         (
             "accumulators",
-            (!claim.bounded_measure() || elapsed_measure)
+            (!fsl_semantics::check::claim_bounded_measure(claim) || elapsed_measure)
                 && root.get(6).is_none_or(|value| !value.is_null()),
         ),
         (
@@ -1463,7 +1462,7 @@ fn region_clocks_match(
         .get(4)
         .and_then(serde_json::Value::as_array)
         .ok_or(ProbabilityWitnessError::Refused)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject)
+    let timed = TimedSystem::for_subject(system, &claim.subject())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     if timed.places().len() != entries.len()
         || timed.places().len() != state.clocks().values().len()
@@ -1612,12 +1611,12 @@ fn undefined_read_matches(
     witness: &ProbabilityUndefinedWitness,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    if claim.bounded_measure() && elapsed_quantile_predicates(claim).is_none() {
+    if fsl_semantics::check::claim_bounded_measure(claim) && elapsed_quantile_predicates(claim).is_none() {
         // The measure replay above verifies the exact undefined locus, cause,
         // and pre-read control without reading outside-window predicates.
         return Ok(true);
     }
-    let predicate = match (&claim.form, &witness.evaluation.site.locus) {
+    let predicate = match (&claim.form(), &witness.evaluation.site.locus) {
         (
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
@@ -1656,14 +1655,14 @@ fn undefined_read_matches(
         ) => Some(until),
         (
             ProbForm::Quantile {
-                measure: fsl_semantics::check::BoundedMeasure::Elapsed { from, .. },
+                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { from, .. },
                 ..
             },
             crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::From),
         ) => Some(from.as_ref()),
         (
             ProbForm::Quantile {
-                measure: fsl_semantics::check::BoundedMeasure::Elapsed { until, .. },
+                measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { until, .. },
                 ..
             },
             crate::UndefinedLocus::ClaimPredicate(crate::ClaimPredicate::Until),

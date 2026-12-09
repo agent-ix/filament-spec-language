@@ -5,7 +5,7 @@ use super::*;
 use crate::probability_certificate::bounded_monitor::{
     BoundedMonitor, Handle, MonitorError, Verdict,
 };
-use fsl_semantics::check::Event;
+use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-32", "FR-1051-AC-25")]
@@ -26,12 +26,12 @@ pub(super) fn replay(
                 timed_horizon: None,
                 ..
             },
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     };
-    let fair_unbounded_eventual = !claim.fairness.is_empty()
-        && claim.scheduler == fsl_semantics::check::ProbScheduler::Every
+    let fair_unbounded_eventual = !claim.fairness().is_empty()
+        && claim.scheduler() == filament_checked::model::probabilistic::ProbScheduler::Every
         && *horizon == 0
         && matches!(
             formula
@@ -44,16 +44,16 @@ pub(super) fn replay(
                 ..
             })
         )
-        && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace);
     match bound {
         Bound::AtLeast(threshold) | Bound::AtMost(threshold) => {
             check_bits(threshold, limits.max_rational_bits)?
         }
     }
-    if !claim.fairness.is_empty() && !fair_unbounded_eventual
+    if !claim.fairness().is_empty() && !fair_unbounded_eventual
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject),
+            TimedSystem::for_subject(system, &claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

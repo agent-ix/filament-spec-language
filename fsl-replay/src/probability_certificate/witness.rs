@@ -541,7 +541,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 #[implements("FR-196-AC-15", "FR-204-AC-46", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
 #[implements("FR-877-AC-14", "FR-877-AC-18", "FR-875-AC-11")]
 fn replay_probabilistic_witness_impl(
-    probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
+    probabilistic: &filament_checked::model::probabilistic::CheckedProbabilisticModel,
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
     witness: &ProbabilisticCounterexample,
@@ -582,7 +582,7 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
-        if matches!(claim.form, ProbForm::MeanTime { .. }) {
+        if matches!(claim.form(), ProbForm::MeanTime { .. }) {
             return super::document::replay_mean_subsystem(
                 system,
                 claim,
@@ -609,7 +609,7 @@ fn replay_probabilistic_witness_impl(
                 system, claim, witness, limits, cancel, work,
             );
         }
-        return if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
+        return if matches!(claim.form(), ProbForm::MeanOfFraction { .. }) {
             measure::replay_subsystem(system, claim, witness, limits, cancel, work)
         } else {
             subsystem::replay(system, claim, witness, limits, cancel, work)
@@ -618,23 +618,23 @@ fn replay_probabilistic_witness_impl(
     if super::document::is_timed_witness_claim(system, claim) {
         return super::document::replay_timed_witness(system, claim, witness, limits, cancel, work);
     }
-    if claim.bounded_measure() {
+    if fsl_semantics::check::claim_bounded_measure(claim) {
         return measure::replay(system, claim, witness, limits, cancel, work);
     }
-    if matches!(claim.form, ProbForm::Probability { .. }) {
+    if matches!(claim.form(), ProbForm::Probability { .. }) {
         return bounded::replay(system, claim, witness, limits, cancel, work);
     }
-    let ProbForm::Reach { bound, target } = &claim.form else {
+    let ProbForm::Reach { bound, target } = &claim.form() else {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     };
-    let fair_unbounded_eventual = !claim.fairness.is_empty()
+    let fair_unbounded_eventual = !claim.fairness().is_empty()
         && matches!(target, ReachTarget::Eventually(_))
-        && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace);
     if !matches!(target, ReachTarget::Eventually(_))
-        && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
-        || !claim.fairness.is_empty() && !fair_unbounded_eventual
+        || !claim.fairness().is_empty() && !fair_unbounded_eventual
     {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     }
@@ -644,7 +644,7 @@ fn replay_probabilistic_witness_impl(
         }
     }
     if !matches!(
-        TimedSystem::for_subject(system, &claim.subject),
+        TimedSystem::for_subject(system, &claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -673,7 +673,7 @@ fn replay_probabilistic_witness_impl(
     let mut issue = None;
     let graph = enumerate_model_graph_with_keys_and_reservation(
         system,
-        None::<&fsl_semantics::check::CheckedPredicate>,
+        None::<&filament_checked::model::probabilistic::CheckedPredicate>,
         reference,
         None,
         limits.model.limits.max_states,
@@ -769,7 +769,7 @@ fn replay_probabilistic_witness_impl(
     if witness.scheduler.len() > limits.model.limits.max_states {
         return Err(ExactProbabilityGraphError::LimitReached.into());
     }
-    let workload = match &claim.scheduler {
+    let workload = match &claim.scheduler() {
         ProbScheduler::Every => None,
         ProbScheduler::Workload(name) => Some(
             system
@@ -819,7 +819,7 @@ fn replay_probabilistic_witness_impl(
             }
             ProbabilisticSchedulerChoice::Randomized(distribution) => {
                 // Randomized policies belong to claims with a fairness set (FR-202).
-                if claim.fairness.is_empty() {
+                if claim.fairness().is_empty() {
                     return Err(ProbabilityWitnessError::Refused);
                 }
                 validate_randomized_entry(
@@ -843,7 +843,7 @@ fn replay_probabilistic_witness_impl(
         }
         scheduler.insert(key, entry);
     }
-    if !claim.fairness.is_empty()
+    if !claim.fairness().is_empty()
         && !witness_is_fair(
             system,
             claim,
@@ -1263,7 +1263,7 @@ struct FairNode<S = crate::Schedule> {
 #[allow(clippy::too_many_arguments)]
 fn witness_is_fair(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     target: &ReachTarget,
     reference: Option<&ObjectReference>,
     graph: &CheckerGraph,
@@ -1388,8 +1388,8 @@ fn witness_is_fair(
         // Nodes are numbered in discovery order, which is queue order.
         nodes.push(node);
     }
-    let mut constraints = Vec::with_capacity(claim.fairness.len());
-    for constraint in &claim.fairness {
+    let mut constraints = Vec::with_capacity(claim.fairness().len());
+    for constraint in claim.fairness() {
         let text = system
             .operation_text(
                 constraint.operation().declaring_type(),
