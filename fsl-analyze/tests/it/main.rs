@@ -67,6 +67,7 @@ mod provider_test_support;
 mod provision_contract;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+mod recording_fixture;
 mod reference_literal_binding;
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_fixture;
