@@ -1,0 +1,85 @@
+# QSL-4441: ADR-043's base -> read -> write module ownership map.
+# Ratchets are the current static census; cuts may only lower them.
+
+version = 1
+source = "fsl-package/src"
+
+[ratchet]
+upward = 13
+sideways = 0
+scc_modules = 28
+
+[[crates]]
+name = "fsl-package-base"
+rank = 0
+paths = [
+    "checked",
+    "native_row",
+    "number",
+    "obligation_identity",
+    "term_scan",
+]
+
+[[crates]]
+name = "fsl-package-read"
+rank = 1
+paths = [
+    "abstraction_bindings",
+    "analysis_view",
+    "bare",
+    "bare_probability",
+    "bare_slot",
+    "bare_state_graph",
+    "bare_synthesis",
+    "bare_term",
+    "bare_term_aggregate",
+    "bare_terminal",
+    "bare_timed",
+    "bare_type_invariant",
+    "bare_units",
+    "bare_world",
+    "checked_v2",
+    "checked_views",
+    "clock_authority",
+    "composition_context",
+    "composition_view",
+    "dependency_artifact",
+    "equality_file",
+    "evaluation_view",
+    "export",
+    "heavy_test",
+    "introduced_binders",
+    "model_input_form",
+    "model_relation_form",
+    "native_join_failure",
+    "occurrence_source",
+    "package_admission",
+    "probabilistic_read",
+    "protocol_activation",
+    "protocol_artifact_v1",
+    "protocol_artifact_v2",
+    "protocol_occurrence",
+    "protocol_occurrence_key",
+    "protocol_selection",
+    "protocol_view",
+    "reader_protocol_projection",
+    "reference_catalog",
+    "refinement_view",
+    "semantic_reference",
+    "source_enum_catalog",
+    "source_model_read",
+    "source_operation",
+    "verification_plan",
+    "wire_form",
+]
+
+[[crates]]
+name = "fsl-package-write"
+rank = 2
+paths = [
+    "analysis_emission",
+    "emit",
+    "emit_own_evidence",
+    "source_supply",
+    "verification_plan::native",
+]

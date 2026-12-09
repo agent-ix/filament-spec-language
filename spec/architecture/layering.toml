@@ -404,6 +404,12 @@ exact_normal = [
 ]
 
 [[module_rules]]
+name = "fsl-package"
+plan = "spec/architecture/package-split.toml"
+upward = 13
+sideways = 0
+
+[[module_rules]]
 name = "fsl-semantics"
 plan = "spec/architecture/semantics-split.toml"
 upward = 19
