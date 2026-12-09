@@ -4266,9 +4266,10 @@ mod tests {
 
     use crate::model::domain_package::{
         AliasTypeRecord, ClauseRecord, FieldMemberRecord, Multiplicity, NamespaceRecord,
-        NativeValueType, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-        OptionTypeRecord, ValueTypeRef,
+        NativeValueType, OperationMemberRecord, OperationParameterRecord, OptionTypeRecord,
+        ValueTypeRef,
     };
+    use filament_checked::model::domain_package::OperationEffect;
 
     use super::*;
 
@@ -5072,7 +5073,8 @@ mod tests {
     #[trace("FR-056-AC-1")]
     #[test]
     fn operation_clause_owner_is_admitted() {
-        use crate::model::domain_package::{OperationEffect, OperationMemberRecord};
+        use crate::model::domain_package::OperationMemberRecord;
+        use filament_checked::model::domain_package::OperationEffect;
         let owner = DeclarationKey::fixture("model.Order/place");
         let clause_key = DeclarationKey::fixture("model.Order/place/Contract");
         let package = package(vec![
@@ -5158,10 +5160,10 @@ mod tests {
     #[test]
     fn operation_signature_admits_records_and_refuses_non_type_names() {
         use crate::model::domain_package::{
-            Multiplicity, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-            OperationResult, RecordValueTypeRecord, RelationshipDirection, RelationshipEnd,
-            RelationshipRecord,
+            Multiplicity, OperationMemberRecord, OperationParameterRecord, OperationResult,
+            RecordValueTypeRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord,
         };
+        use filament_checked::model::domain_package::OperationEffect;
         let operation_key = DeclarationKey::fixture("model.Order/change");
         let parameter_key = DeclarationKey::fixture("model.Order/change/value");
         let multiplicity = Multiplicity {
@@ -5274,9 +5276,8 @@ mod tests {
     #[trace("FSpec-TC-235")]
     #[test]
     fn persistence_interface_owns_its_declared_operations() {
-        use crate::model::domain_package::{
-            OperationEffect, OperationMemberRecord, PersistenceInterfaceRecord,
-        };
+        use crate::model::domain_package::{OperationMemberRecord, PersistenceInterfaceRecord};
+        use filament_checked::model::domain_package::OperationEffect;
 
         let interface = DeclarationKey::fixture("model.Store");
         let order = DeclarationKey::fixture("model.Order");

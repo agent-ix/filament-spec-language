@@ -15,6 +15,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::internal::semantic_stage;
 use crate::check::Edge;
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
@@ -36,7 +37,6 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::refusal::{CheckCause, SemanticCheckRefusal};
-use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::super::time_units::TimeUnits;
 use super::super::AdmittedModel;
@@ -45,9 +45,9 @@ use super::{
     exact, refusal, DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner,
 };
 use crate::family::CheckContext;
-use crate::model::operation::{OperationDeclaration, OperationLookup};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::operation::{OperationDeclaration, OperationLookup};
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
@@ -569,7 +569,7 @@ pub(crate) fn precondition_reads(
     body: CheckedNode<'_>,
     site: &PreconditionSite,
 ) -> Vec<PreconditionRead> {
-    let declared = operation.declaration.parameters();
+    let declared = operation.declaration().parameters();
     let first = parameters.len().saturating_sub(declared.len());
     body.descendants()
         .into_iter()
@@ -577,8 +577,8 @@ pub(crate) fn precondition_reads(
             NodeKind::Local(slot) if *slot >= first => {
                 let (parameter, _) = declared.get(slot - first)?;
                 Some(PreconditionRead {
-                    declaring: operation.declaring.clone(),
-                    operation: operation.declaration.name().to_owned(),
+                    declaring: operation.declaring().clone(),
+                    operation: operation.declaration().name().to_owned(),
                     parameter: parameter.clone(),
                     site: site.clone(),
                     location: node.location().clone(),
@@ -908,10 +908,8 @@ impl<'a> ProbabilisticInput<'a> {
                 OperationLookup::Missing => return Err(Unresolved::Missing),
                 OperationLookup::Ambiguous(_) => return Err(Unresolved::Ambiguous),
             };
-        let resolved = ClauseOperation {
-            declaring: declaring.clone(),
-            declaration: declaration.clone(),
-        };
+        let resolved =
+            filament_checked::construct::clause_operation(declaring.clone(), declaration.clone());
         let key = self
             .models
             .iter()

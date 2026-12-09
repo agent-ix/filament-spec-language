@@ -1285,7 +1285,7 @@ pub(crate) fn check(
                 {
                     pushed.unreadable = Some(None);
                 } else {
-                    let result = attempt.operation.declaration.result();
+                    let result = attempt.operation.declaration().result();
                     if result != Some(&pushed.value_type) {
                         pushed.unreadable = Some(result.cloned());
                     }

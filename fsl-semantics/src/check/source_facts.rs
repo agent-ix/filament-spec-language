@@ -50,6 +50,31 @@ impl NodeFacts {
     }
 }
 
+/// The FSL facts of one checked state clause, keyed by its node identity and
+/// claim occurrence (FR-104-AC-6: equal clauses share an identity, never an
+/// occurrence).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StateClauseFacts {
+    /// The spans of the declaration's parts.
+    pub(crate) spans: fsl_forms::DeclarationSpans,
+    /// Whether the postcondition stays its presence-read expression and has
+    /// no package clause node (CW-05).
+    pub(crate) presence_only: bool,
+}
+
+/// The key of a kept operation clause: its operation, whether it is a
+/// `requires`, and its position among the operation's clauses of that kind.
+pub(crate) type OperationClauseKey = (filament_checked::key::DeclarationKey, bool, usize);
+
+/// The FSL facts of one kept operation clause.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OperationClauseFacts {
+    /// The source artifact identity of the kept clause, when supplied.
+    pub(crate) artifact: Option<String>,
+    /// The kept clause's source span, when supplied.
+    pub(crate) span: Option<fsl_foundation::source::LocatedSpan>,
+}
+
 /// What the accumulator holds for one published body. The entry keeps a
 /// clone of the body's token so its key stays valid, and a hit is confirmed
 /// with `ptr_eq`.
@@ -64,6 +89,8 @@ struct BodyEntry {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SourceFacts {
     bodies: BTreeMap<BodyLookupKey, BodyEntry>,
+    state_clauses: BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), StateClauseFacts>,
+    operation_clauses: BTreeMap<OperationClauseKey, OperationClauseFacts>,
 }
 
 impl SourceFacts {
@@ -238,6 +265,44 @@ impl BodyBuilder {
 pub struct SourceFactsCell(std::sync::Arc<std::sync::Mutex<SourceFacts>>);
 
 impl SourceFactsCell {
+    /// Record the FSL facts of `clause`.
+    pub(crate) fn set_state_clause_facts(
+        &self,
+        clause: &filament_checked::model::state_clause::CheckedStateClause,
+        facts: StateClauseFacts,
+    ) {
+        self.with(|all| {
+            all.state_clauses
+                .insert((clause.identity().clone(), clause.claim().clone()), facts);
+        });
+    }
+
+    /// Record the FSL facts of a kept operation clause.
+    pub(crate) fn set_operation_clause_facts(
+        &self,
+        key: OperationClauseKey,
+        facts: OperationClauseFacts,
+    ) {
+        self.with(|all| {
+            all.operation_clauses.insert(key, facts);
+        });
+    }
+
+    /// Move out the facts recorded for kept operation clauses.
+    pub(crate) fn take_operation_clause_facts(
+        &self,
+    ) -> BTreeMap<OperationClauseKey, OperationClauseFacts> {
+        self.with(|all| std::mem::take(&mut all.operation_clauses))
+    }
+
+    /// Move out the facts recorded for state clauses, to hold them on the
+    /// checked graph.
+    pub(crate) fn take_state_clause_facts(
+        &self,
+    ) -> BTreeMap<(filament_exact::NodeKey, filament_exact::Origin), StateClauseFacts> {
+        self.with(|all| std::mem::take(&mut all.state_clauses))
+    }
+
     fn with<R>(&self, read: impl FnOnce(&mut SourceFacts) -> R) -> R {
         let mut guard = self
             .0

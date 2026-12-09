@@ -29,7 +29,7 @@ use fsl_foundation::Span;
 use super::{CheckedRow, Checker, RefinementCause, RowContext};
 use crate::check::check::ScopedHistory;
 use crate::check::refusal::CheckCause;
-use crate::check::state_clause::{ClauseDeclarations, ClauseOperation};
+use crate::check::state_clause::ClauseDeclarations;
 use crate::check::type_form::resolve_type_form;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
@@ -345,10 +345,9 @@ impl<'c, 'a> Checker<'c, 'a> {
                     continue;
                 }
                 firsts.insert(concrete.name().to_owned(), update.span);
-                let key = self.concrete_side.model.operation_key(&ClauseOperation {
-                    declaring,
-                    declaration: concrete.clone(),
-                });
+                let key = self.concrete_side.model.operation_key(
+                    &filament_checked::construct::clause_operation(declaring, concrete.clone()),
+                );
                 let Some(key) = key.cloned() else {
                     self.fault("concrete-operation-has-a-declaration-key");
                     complete = false;

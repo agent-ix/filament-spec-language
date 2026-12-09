@@ -7,6 +7,7 @@
 //! names an object by its role in the operation ([`FootprintObject`]); the
 //! engine instantiates the roles per transition identity.
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
@@ -14,12 +15,11 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
-use crate::check::observation::Observations;
-use crate::check::{CheckedStateClause, FslCheckedGraph};
-use crate::model::clause_observation::Observation;
-use crate::model::operation::OperationDeclaration;
+use crate::check::FslCheckedGraph;
 use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 
@@ -428,12 +428,12 @@ fn source_clauses_using<'clause, P: FootprintProvision>(
         provision.push(
             &mut found,
             DerivationClause {
-                identity: &clause.identity,
+                identity: &clause.identity(),
                 owner: clause
                     .operation()
-                    .map(|owner| (&owner.declaring, owner.declaration.name())),
+                    .map(|owner| (owner.declaring(), owner.declaration().name())),
                 scope: BodyScope::of_clause(clause),
-                root: clause.body(),
+                root: clause.body().root(),
             },
         )?;
     }
@@ -1083,8 +1083,8 @@ pub fn derive_constraint_reads(
     constraint_reads_of(
         &reader,
         &BodyScope::of_clause(clause),
-        clause.body(),
-        &clause.context(),
+        clause.body().root(),
+        clause.context(),
     )
 }
 
@@ -1160,7 +1160,7 @@ struct BodyScope<'c> {
 #[derive(Clone, Copy)]
 enum Observed<'c> {
     None,
-    Clause(&'c Observations),
+    Clause(&'c BTreeMap<Location, Observation>),
     Pre(&'c dyn PreReadLocations),
 }
 
@@ -1171,14 +1171,14 @@ impl<'c> BodyScope<'c> {
             receivers: &[0],
             binds_result: clause.binds_result(),
             parameters: Parameters::Owned(clause.parameters()),
-            observed: Observed::Clause(&clause.observations),
+            observed: Observed::Clause(clause.read_observations()),
             observation: clause.observation(),
         }
     }
 
     fn observation_of(&self, location: Option<&Location>) -> Observation {
         let found = match (self.observed, location) {
-            (Observed::Clause(observations), Some(location)) => observations.of_read(location),
+            (Observed::Clause(observations), Some(location)) => observations.get(location).copied(),
             (Observed::Pre(pre), Some(location)) => {
                 pre.contains(location).then_some(Observation::Pre)
             }
@@ -1197,7 +1197,11 @@ impl<'c> BodyScope<'c> {
         let mut work = |units| admission.visit(units);
         let found = match (self.observed, location) {
             (Observed::Clause(observations), Some(location)) => {
-                observations.of_read_with_work(location, &mut work)?
+                super::observation::observation_of_read_with_work(
+                    observations,
+                    location,
+                    &mut work,
+                )?
             }
             (Observed::Pre(pre), Some(location)) => pre
                 .contains_with_work(location, &mut work)?

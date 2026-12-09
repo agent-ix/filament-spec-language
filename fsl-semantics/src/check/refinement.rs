@@ -84,18 +84,19 @@ use super::check::{
 };
 use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
-use super::observation::Observations;
+use super::observation::observations_of;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::state_clause::{observation_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
+use super::state_clause::{observation_of, ClauseDeclarations, PopulationDomain};
 use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
 use crate::model::domain_package::PopulationRecord;
 use crate::model::intake::type_identity_segment;
-use crate::model::operation::OperationLookup;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::observation::Observations;
+use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
@@ -520,11 +521,13 @@ impl CheckedRow {
             .reads()
             .map(|(location, observation)| {
                 let observation = match observation {
-                    crate::model::clause_observation::Observation::Current => {
+                    filament_checked::model::observation::Observation::Current => {
                         EvaluatorObservation::Current
                     }
-                    crate::model::clause_observation::Observation::Pre => EvaluatorObservation::Pre,
-                    crate::model::clause_observation::Observation::Post => {
+                    filament_checked::model::observation::Observation::Pre => {
+                        EvaluatorObservation::Pre
+                    }
+                    filament_checked::model::observation::Observation::Post => {
                         EvaluatorObservation::Post
                     }
                 };
@@ -4012,7 +4015,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         match typed {
             Ok((body, slots, slot_names, uses)) => {
                 let observations =
-                    Observations::of(body.root(), observation_of(kind), parameters.len());
+                    observations_of(body.root(), observation_of(kind), parameters.len());
                 Some(CheckedRow {
                     parameters,
                     body,
@@ -4199,10 +4202,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                 continue;
             }
             first_rows.insert((declaring.clone(), concrete.name().to_owned()), row.span);
-            let clause_operation = ClauseOperation {
-                declaring: declaring.clone(),
-                declaration: concrete.clone(),
-            };
+            let clause_operation =
+                filament_checked::construct::clause_operation(declaring.clone(), concrete.clone());
             let Some(key) = self.concrete_side.model.operation_key(&clause_operation) else {
                 self.fault("concrete-operation-has-a-declaration-key");
                 continue;
@@ -4308,7 +4309,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     ) -> Option<(
         &'t ObjectType,
         EffectiveId,
-        &'a crate::model::operation::OperationDeclaration,
+        &'a filament_checked::model::operation::OperationDeclaration,
     )> {
         let scope = self.declarations.scope;
         let lookup = split_member(&name.name).and_then(|(type_name, member)| {
@@ -4351,7 +4352,10 @@ impl<'c, 'a> Checker<'c, 'a> {
         row_span: Span,
         node: &fsl_forms::NameForm,
         arguments: &[ArgumentForm],
-        (object, concrete): (&ObjectType, &crate::model::operation::OperationDeclaration),
+        (object, concrete): (
+            &ObjectType,
+            &filament_checked::model::operation::OperationDeclaration,
+        ),
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
     ) -> Option<StepTarget> {
         if !self.protocol_subject {
@@ -4468,7 +4472,10 @@ impl<'c, 'a> Checker<'c, 'a> {
         row_span: Span,
         operation: &fsl_forms::NameForm,
         arguments: &[ArgumentForm],
-        (object, concrete): (&ObjectType, &crate::model::operation::OperationDeclaration),
+        (object, concrete): (
+            &ObjectType,
+            &filament_checked::model::operation::OperationDeclaration,
+        ),
         abstract_types: &[ObjectType],
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
     ) -> Option<(StepTarget, Vec<ValueType>)> {
@@ -4486,10 +4493,13 @@ impl<'c, 'a> Checker<'c, 'a> {
         if !self.maps_complete {
             return None;
         }
-        let key = self.abstract_side.model.operation_key(&ClauseOperation {
-            declaring,
-            declaration: abstract_operation.clone(),
-        });
+        let key =
+            self.abstract_side
+                .model
+                .operation_key(&filament_checked::construct::clause_operation(
+                    declaring,
+                    abstract_operation.clone(),
+                ));
         let Some(key) = key.cloned() else {
             self.fault("abstract-operation-has-a-declaration-key");
             return None;

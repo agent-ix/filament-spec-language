@@ -228,7 +228,7 @@ pub(super) fn with_checking<R>(
     use fsl_foundation::selection::AuthoredProfileSelection;
 
     use super::super::family::fixtures::{empty_scope, root_location, SCALAR_LIMITS_UNLIMITED};
-    use super::{Checking, ClauseDeclarations, ClauseOperation, StateClauseDeclaration};
+    use super::{Checking, ClauseDeclarations, StateClauseDeclaration};
     use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
 
     let scope = empty_scope();
@@ -287,15 +287,15 @@ pub(super) fn with_checking<R>(
         presence_places: Vec::new(),
         presence_only_postcondition: false,
     };
-    let operation = ClauseOperation {
-        declaring: fixture.context.clone(),
-        declaration: crate::model::operation::OperationDeclaration::new(
+    let operation = filament_checked::construct::clause_operation(
+        fixture.context.clone(),
+        filament_checked::construct::operation_declaration(
             "send",
             Vec::new(),
             None,
-            crate::model::domain_package::OperationEffect::default(),
+            filament_checked::model::domain_package::OperationEffect::default(),
         ),
-    };
+    );
     let mut meter = filament_exact::Meter::new(SCALAR_LIMITS_UNLIMITED);
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();

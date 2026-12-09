@@ -27,6 +27,7 @@
 //! one object type the model's populations range over.
 
 use crate::check::Edge;
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_semantic_value::node_table::{
@@ -61,8 +62,8 @@ use super::refusal::{
     UnwrittenTimedMember,
 };
 use super::state_clause::{
-    check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseOperation,
-    ClauseView, PopulationDomain, StateClauseDeclaration,
+    check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseView,
+    PopulationDomain, StateClauseDeclaration,
 };
 use super::state_graph_claim::StatePredicate;
 use super::temporal_clause::{ModelTimeSource, TimeSourceKind};
@@ -4432,9 +4433,9 @@ fn selection_presence(
                 .filter(|clause| {
                     clause.kind == StateClauseKind::Precondition
                         && clause.operation.as_ref().is_some_and(|operation| {
-                            operation.declaring == written.operation.declaring
-                                && operation.declaration.name()
-                                    == written.operation.declaration.name()
+                            operation.declaring() == written.operation.declaring()
+                                && operation.declaration().name()
+                                    == written.operation.declaration().name()
                         })
                 })
                 .any(|clause| {
@@ -4479,8 +4480,9 @@ fn unwritten_presence(
                     .get(*index)
                     .and_then(|clause| clause.operation.as_ref())
                     .is_some_and(|operation| {
-                        operation.declaring == written.operation.declaring
-                            && operation.declaration.name() == written.operation.declaration.name()
+                        operation.declaring() == written.operation.declaring()
+                            && operation.declaration().name()
+                                == written.operation.declaration().name()
                     });
                 same && !parts.is_empty()
                     && parts
@@ -4537,7 +4539,7 @@ fn resets(
     let written: BTreeSet<&DeclarationKey> = clause
         .operation
         .iter()
-        .flat_map(|operation| operation.declaration.effect().written_fields())
+        .flat_map(|operation| operation.declaration().effect().written_fields())
         .collect();
     // A quantifier reading its elements' presences in a form this slice
     // does not read: a requirement, never a write (FSpec FR-415-AC-21).
@@ -5163,10 +5165,10 @@ fn clock_parameters(
     let (Some(operation), Some(key)) = (&clause.operation, &clause.operation_key) else {
         return Vec::new();
     };
-    let effect = operation.declaration.effect();
+    let effect = operation.declaration().effect();
     let written: BTreeSet<&DeclarationKey> = effect.written_fields().collect();
     operation
-        .declaration
+        .declaration()
         .clock_parameters()
         .iter()
         .map(|(position, name)| {
@@ -6195,8 +6197,9 @@ fn prepare_models(
                 for parameter in &parameters {
                     let listed = parameter_ranges.iter().any(|listed: &ClockParameterRange| {
                         listed.position == parameter.position
-                            && listed.operation.declaring == operation.declaring
-                            && listed.operation.declaration.name() == operation.declaration.name()
+                            && listed.operation.declaring() == operation.declaring()
+                            && listed.operation.declaration().name()
+                                == operation.declaration().name()
                     });
                     if !listed {
                         parameter_ranges.push(ClockParameterRange {
@@ -7014,15 +7017,15 @@ mod tests {
             None,
             filament_exact::OriginalDeclarationKey::new("source/test", "ix://source/test/Call"),
         );
-        let operation = super::ClauseOperation {
-            declaring: context.clone(),
-            declaration: crate::model::operation::OperationDeclaration::new(
+        let operation = filament_checked::construct::clause_operation(
+            context.clone(),
+            filament_checked::construct::operation_declaration(
                 "send",
                 Vec::new(),
                 None,
-                crate::model::domain_package::OperationEffect::default(),
+                filament_checked::model::domain_package::OperationEffect::default(),
             ),
-        };
+        );
 
         let guard = super::ClockGuard::from_parts(
             "Send".to_owned(),

@@ -37,9 +37,9 @@ use crate::check::protocol_obligation::CheckedActivation;
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
-use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -1087,7 +1087,10 @@ fn applied_operation(
                 .attempts
                 .iter()
                 .find(|bound| bound.declaration == node.index())?;
-            Some((bound.receiver.clone(), bound.operation.declaration.clone()))
+            Some((
+                bound.receiver.clone(),
+                bound.operation.declaration().clone(),
+            ))
         }
         StepClass::CompensationAttempt(name) => {
             let template = clause
@@ -1097,8 +1100,8 @@ fn applied_operation(
                 .iter()
                 .find(|template| template.name == *name)?;
             Some((
-                template.operation.declaring.clone(),
-                template.operation.declaration.clone(),
+                template.operation.declaring().clone(),
+                template.operation.declaration().clone(),
             ))
         }
         _ => None,

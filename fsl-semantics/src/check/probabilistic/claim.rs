@@ -61,7 +61,7 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
-use super::super::observation::Observations;
+use super::super::observation::observations_of;
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::state_graph_claim::StatePredicate;
@@ -74,9 +74,9 @@ use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
-use crate::model::clause_observation::Observation;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
@@ -1850,7 +1850,7 @@ impl Pass<'_, '_> {
         }
         let slots = typer.slots();
         let guard_slot_names = typer.slot_names().to_vec();
-        let observations = Observations::of(body.root(), Observation::Current, bound.len());
+        let observations = observations_of(body.root(), Observation::Current, bound.len());
         Definedness::new(
             bound.len(),
             input.dispatch_tables,
@@ -3006,7 +3006,7 @@ impl Pass<'_, '_> {
         }
         let slots = typer.slots();
         let slot_names = typer.slot_names().to_vec();
-        let observations = Observations::of(body.root(), Observation::Current, bound.len());
+        let observations = observations_of(body.root(), Observation::Current, bound.len());
         Definedness::new(
             bound.len(),
             input.dispatch_tables,

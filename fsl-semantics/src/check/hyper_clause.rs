@@ -17,12 +17,13 @@
 use crate::check::Edge;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
+use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use crate::fault::hyper_clause as fault;
-use crate::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -42,7 +43,7 @@ use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::abstraction::{AbstractionKey, CheckedAbstractionRelation, OperationKey};
+use super::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use super::check::{HyperTyping, Signatures, Typer};
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
 use super::state_clause::{populations_overlapping, PopulationDomain};
@@ -54,9 +55,9 @@ use super::AdmittedModel;
 use super::Scope;
 use crate::family::requirements::{classify_domains, ClaimExtent, ClassifyFailure, Requirements};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
-use crate::model::operation::OperationLookup;
 use crate::model::state::StateModel;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
@@ -2672,7 +2673,7 @@ fn resolve_operation<'s>(
 ) -> Result<
     (
         FairnessOperation,
-        &'s crate::model::operation::OperationDeclaration,
+        &'s filament_checked::model::operation::OperationDeclaration,
     ),
     TemporalCause,
 > {
@@ -4637,7 +4638,7 @@ fn relation_component_reads(
         .enumerate()
         .map(|(index, execution)| (execution.variable.name.as_str(), index))
         .collect();
-    let observations = super::observation::Observations::of(
+    let observations = super::observation::observations_of(
         typed_body.root(),
         Observation::Current,
         parameter_count,

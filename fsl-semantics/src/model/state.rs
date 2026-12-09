@@ -1577,7 +1577,8 @@ impl StateModel {
     pub fn operation_table(
         &self,
         units: &BTreeMap<String, filament_exact::UnitId>,
-    ) -> Result<crate::model::operation::OperationTable, crate::check::AssemblyRefusal> {
+    ) -> Result<filament_checked::model::operation::OperationTable, crate::check::AssemblyRefusal>
+    {
         crate::check::model_operation_table(self.views.iter().map(|view| &view.view), units)
     }
 

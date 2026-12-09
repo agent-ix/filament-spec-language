@@ -27,8 +27,8 @@ use super::{
     SupportValue, Workload,
 };
 use crate::check::DelayFault;
-use crate::model::operation::{OperationLookup, OperationTable};
 use crate::model::state::StateModel;
+use filament_checked::model::operation::{OperationLookup, OperationTable};
 use filament_checked::model::probabilistic::DelayDistribution;
 
 /// A support value as a package spells it, before its parameter's type
@@ -340,7 +340,7 @@ impl StateModel {
     ) -> Result<
         (
             ProbabilisticOperation,
-            &'o crate::model::operation::OperationDeclaration,
+            &'o filament_checked::model::operation::OperationDeclaration,
         ),
         PackageProbabilisticRefusal,
     > {
@@ -378,10 +378,8 @@ impl StateModel {
         if &declaring != effective {
             return Err(unknown());
         }
-        let resolved = crate::check::state_clause::ClauseOperation {
-            declaring: declaring.clone(),
-            declaration: operation.clone(),
-        };
+        let resolved =
+            filament_checked::construct::clause_operation(declaring.clone(), operation.clone());
         let operation_key = crate::check::AdmittedModel::from_view(&view.view)
             .operation_key(&resolved)
             .cloned()
@@ -403,7 +401,7 @@ impl StateModel {
         declared: usize,
         (operation, declaration): (
             ProbabilisticOperation,
-            &crate::model::operation::OperationDeclaration,
+            &filament_checked::model::operation::OperationDeclaration,
         ),
         read: &PackageRandomParameter,
     ) -> Result<RandomParameter, PackageProbabilisticRefusal> {

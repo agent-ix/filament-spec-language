@@ -84,7 +84,7 @@ fn empty_scope_and_signatures() -> (Scope, Signatures) {
     (
         Scope::new(
             TypeEnvironment::default(),
-            crate::model::operation::OperationTable::default(),
+            filament_checked::model::operation::OperationTable::default(),
             Vec::new(),
             Vec::new(),
             Vec::new(),

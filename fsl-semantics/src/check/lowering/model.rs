@@ -866,13 +866,13 @@ impl AdmittedModel {
 
     pub(crate) fn selected_operation_member(
         &self,
-        operation: &crate::check::state_clause::ClauseOperation,
+        operation: &filament_checked::model::operation::ClauseOperation,
     ) -> Option<SelectedOperationMember> {
         let operation_key = self.operation_key(operation)?;
         let DomainPackageRecord::OperationMember(_) = self.records.get(operation_key)? else {
             return None;
         };
-        let declaring_key = self.types.get(&operation.declaring)?;
+        let declaring_key = self.types.get(&operation.declaring())?;
         let declaring_form = match self.records.get(declaring_key)? {
             DomainPackageRecord::ObjectType(object) if object.interface_features.is_some() => {
                 ModelForm::SystemsInterface
@@ -888,8 +888,8 @@ impl AdmittedModel {
             original_model_identity: declaring_key.node.as_str().into(),
             original_operation_identity: operation_key.node.as_str().into(),
             selected_operation_identity: SelectedOperationIdentity::new(
-                operation.declaring.clone(),
-                operation.declaration.name(),
+                operation.declaring().clone(),
+                operation.declaration().name(),
             ),
         })
     }
@@ -1007,9 +1007,9 @@ impl AdmittedModel {
 
     pub(crate) fn operation_key(
         &self,
-        operation: &crate::check::state_clause::ClauseOperation,
+        operation: &filament_checked::model::operation::ClauseOperation,
     ) -> Option<&DeclarationKey> {
-        let owner = self.types.get(&operation.declaring)?;
+        let owner = self.types.get(&operation.declaring())?;
         self.index
             .operations()
             .find(|record| {
@@ -1017,7 +1017,7 @@ impl AdmittedModel {
                     && crate::model::intake::member_identity_name(
                         &record.owner.node,
                         &record.key.node,
-                    ) == Some(operation.declaration.name())
+                    ) == Some(operation.declaration().name())
             })
             .map(|record| &record.key)
     }
@@ -1125,7 +1125,7 @@ impl AdmittedModel {
     pub(crate) fn parent_projections(
         &self,
         context: EffectiveId,
-        operation: &crate::check::state_clause::ClauseOperation,
+        operation: &filament_checked::model::operation::ClauseOperation,
         staged: &mut filament_semantic_value::declaration::PendingTypeEnvironment,
         ancestor_steps: u64,
     ) -> Result<
@@ -1140,7 +1140,7 @@ impl AdmittedModel {
 
         let (Some(context_key), Some(operation_owner)) = (
             self.types.get(&context),
-            self.types.get(&operation.declaring),
+            self.types.get(&operation.declaring()),
         ) else {
             return Ok(BTreeMap::new());
         };
@@ -1148,7 +1148,7 @@ impl AdmittedModel {
             DomainPackageRecord::OperationMember(writer)
                 if &writer.owner == operation_owner
                     && member_identity_name(&writer.owner.node, &writer.key.node)
-                        == Some(operation.declaration.name()) =>
+                        == Some(operation.declaration().name()) =>
             {
                 Some(writer)
             }

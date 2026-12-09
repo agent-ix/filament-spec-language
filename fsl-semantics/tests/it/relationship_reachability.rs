@@ -6,13 +6,14 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::node::{EndSide, NodeKind};
 use filament_exact::{Presence, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{CheckCause, MemberCandidate, SemanticCheckRefusal};
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, OperationEffect,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity,
     OperationMemberRecord, OperationParameterRecord, PopulationRecord, RelationshipDirection,
     RelationshipEnd, RelationshipRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };

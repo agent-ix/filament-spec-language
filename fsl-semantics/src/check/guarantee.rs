@@ -15,6 +15,7 @@
 //! refusal ([`CheckedImplementationGuarantee::item_refusal`], FSpec
 //! FR-490-AC-6), and no other item of the package is affected.
 
+use filament_checked::model::operation::OperationKey;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -35,7 +36,7 @@ use fsl_foundation::{Code, Span};
 
 use super::abstraction::{
     name_parts, AbstractionKey, AbstractionNodeRefusal, CheckedAbstractionRelation, CheckedBinding,
-    OperationKey, RustPath,
+    RustPath,
 };
 use super::lowering::SemanticNode;
 use super::node_key::{
@@ -1350,7 +1351,7 @@ impl FslCheckedGraph {
             .and_then(|model| model.export(&parts[1]))
             .ok_or_else(missing)?;
         let owner = self.object_types.get(declaring).ok_or_else(missing)?;
-        let crate::model::operation::OperationLookup::Declared {
+        let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
         } = self

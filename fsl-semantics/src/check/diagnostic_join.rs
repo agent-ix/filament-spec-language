@@ -35,6 +35,6 @@ impl FslCheckedGraph {
             .by_identity
             .get(identity)
             .and_then(|index| self.functions.get(*index))
-            .map(|(_, function)| function.body.root()))
+            .map(|(_, function)| function.body().root()))
     }
 }

@@ -41,10 +41,10 @@ use fixture::{obligation_model, obligation_model_with, HEADER};
 /// over it has an undecided extent.
 fn ambiguous_population_model() -> SelectedModel {
     use crate::model::domain_package::{
-        DomainPackageRecord, Extent, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-        PopulationRecord,
+        DomainPackageRecord, Extent, ObjectTypeRecord, OperationMemberRecord, PopulationRecord,
     };
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::OperationEffect;
     let key = |name: &str| DeclarationKey {
         package: "example/protocol-obligations".to_owned(),
         node: format!("ix://example/protocol-obligations/{name}"),

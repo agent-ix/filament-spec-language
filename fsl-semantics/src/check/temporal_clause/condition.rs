@@ -25,11 +25,11 @@ use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
 use crate::check::lowering::{temporal_location, AggregatePart, TemporalSite};
-use crate::check::observation::Observations;
+use crate::check::observation::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
+use filament_checked::model::observation::Observation;
 use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
@@ -642,7 +642,7 @@ fn type_condition(
         let slots = typer.slots();
         let slot_names = typer.slot_names().to_vec();
         let formed_units = typer.into_formed_units();
-        let observations = Observations::of(body.root(), Observation::Current, bound.len());
+        let observations = observations_of(body.root(), Observation::Current, bound.len());
         Definedness::new(
             bound.len(),
             input.dispatch_tables,

@@ -17,6 +17,7 @@
 //! A reset by selection binds its element by a `parameter` node of the
 //! slot's selector domain, `Integer`, which is its one slot term.
 
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -31,7 +32,6 @@ use crate::check::node_key::{
     NodeTag, Operation, Operator, TupleMember, TupleTerm,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use crate::check::state_clause::ClauseOperation;
 use crate::check::timed_model::{
     CheckedTimedPredicate, ClockConstraint, ClockField, ConstraintNodes, ConstraintTargetNodes,
     ElementBinding, GuardNodes, InvariantNodes, PartNodes, ResetNodes, ResetTargetNodes, SlotRef,
@@ -492,8 +492,8 @@ impl Lowering<'_> {
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let anchor = super::AnchorInput {
-            declaring: operation.declaring.clone(),
-            operation: &operation.declaration,
+            declaring: operation.declaring().clone(),
+            operation: &operation.declaration(),
             location,
             reference: location,
         };
@@ -514,8 +514,8 @@ impl Lowering<'_> {
             return Ok(None);
         };
         let anchor = super::AnchorInput {
-            declaring: operation.declaring.clone(),
-            operation: &operation.declaration,
+            declaring: operation.declaring().clone(),
+            operation: &operation.declaration(),
             location,
             reference: location,
         };
@@ -1268,7 +1268,7 @@ fn clock_parameter_name(
     location: &Location,
 ) -> Result<String, SemanticCheckRefusal> {
     operation
-        .declaration
+        .declaration()
         .clock_parameters()
         .iter()
         .find(|(at, _)| *at == position)

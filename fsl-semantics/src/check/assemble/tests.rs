@@ -26,10 +26,10 @@ use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
     AliasTypeRecord, ClauseRecord, DomainPackage, DomainPackageRecord, EnumRecord,
     FieldMemberRecord, MapTypeRecord, Multiplicity, NamespaceRecord, NativeValueType,
-    OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
-    OptionTypeRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain,
-    SequenceTypeRecord, StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord,
-    TuplePositionRecord, TupleValueTypeRecord, ValueTypeRef, VariantRecord,
+    OperationMemberRecord, OperationParameterRecord, OperationResult, OptionTypeRecord,
+    RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, SequenceTypeRecord,
+    StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, TuplePositionRecord,
+    TupleValueTypeRecord, ValueTypeRef, VariantRecord,
 };
 use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
 use crate::model::intake::SelectedModel;
@@ -37,6 +37,7 @@ use crate::model::normalize::{normalize, NormalizeOutcome};
 use crate::value::layer::{HeaderLayer, LayerForm};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -5022,7 +5023,7 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
         checked
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect()
@@ -5170,7 +5171,7 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
     let parameters: Vec<ValueType> = checked
         .callable("local")
         .expect("local is checked")
-        .parameters
+        .parameters()
         .iter()
         .map(|(_, value_type)| value_type.clone())
         .collect();
@@ -5269,7 +5270,7 @@ fn two_units_name_one_package_through_their_own_aliases() {
         checked
             .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect()
@@ -5304,7 +5305,7 @@ fn first_parameter(checked: &crate::check::FslCheckedGraph, function: &str) -> V
     checked
         .callable(function)
         .unwrap_or_else(|| panic!("{function} is checked"))
-        .parameters[0]
+        .parameters()[0]
         .1
         .clone()
 }
@@ -5317,7 +5318,8 @@ fn clause_context(checked: &crate::check::FslCheckedGraph, clause: &str) -> Valu
             .iter()
             .find(|checked| checked.name() == clause)
             .unwrap_or_else(|| panic!("{clause} is checked"))
-            .context(),
+            .context()
+            .clone(),
     )
 }
 
@@ -5391,7 +5393,7 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
     let b = first_parameter(&checked, "fb");
-    let m = checked.callable("fa").expect("fa is checked").parameters[1]
+    let m = checked.callable("fa").expect("fa is checked").parameters()[1]
         .1
         .clone();
     assert!(matches!(&a, ValueType::Reference(_)), "{a:?}");
@@ -5699,7 +5701,10 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     let second = assemble(vec![(source_a.clone(), unit_a), (source_b.clone(), unit_b)]);
 
     let callable = first.callable("px").expect("px is checked");
-    assert!(matches!(&callable.parameters[0].1, ValueType::Composite(_)));
+    assert!(matches!(
+        &callable.parameters()[0].1,
+        ValueType::Composite(_)
+    ));
     let region = first
         .region(&Location::root(Origin::TypeDeclaration {
             name: "Point".to_owned(),

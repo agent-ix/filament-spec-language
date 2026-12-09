@@ -518,7 +518,7 @@ impl ProtocolClasses {
             let Some(declaration) = form.declarations.get(bound.declaration) else {
                 continue;
             };
-            let operation = &bound.operation.declaration;
+            let operation = &bound.operation.declaration();
             let record = std::iter::once(ValueType::Reference(bound.receiver.clone()))
                 .chain(operation.parameters().iter().map(|(_, ty)| ty.clone()))
                 .chain(operation.result().cloned())

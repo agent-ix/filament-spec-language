@@ -5,7 +5,8 @@
 
 use crate::check::protocol_controls::CheckedChannel;
 use crate::check::protocol_obligation::CheckedObligations;
-use crate::check::state_clause::{ClauseOperation, PopulationDomain};
+use crate::check::state_clause::PopulationDomain;
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,

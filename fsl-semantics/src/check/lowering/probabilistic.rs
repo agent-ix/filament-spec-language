@@ -1413,7 +1413,7 @@ mod stack_safe_tests {
                     &crate::check::test_support::ZeroRewardEvaluator,
                 )
                 .expect("the source checks");
-                graph.function_state(0).expect("f").body.body().clone()
+                graph.function_state(0).expect("f").body().body().clone()
             };
         }
         BODY.with(Clone::clone)

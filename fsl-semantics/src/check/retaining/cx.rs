@@ -14,7 +14,6 @@ use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::DomainPackage;
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::EffectiveView;
-use crate::model::operation::OperationTable;
 use crate::value::definition::AdmittedIeeeProfile;
 use crate::value::definition::DefinitionReference;
 use crate::value::layer::HeaderLayer;
@@ -22,6 +21,7 @@ use crate::value::member::TypeArgumentAlias;
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::operation::OperationTable;
 use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
 use filament_contract_model::{
     SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
@@ -347,15 +347,14 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) refinements: Late<Vec<CheckedRefinement>>,
     pub(in crate::check) selected_protocols: Late<Vec<Option<refinement::SelectedProtocol>>>,
     pub(in crate::check) timed_models: Late<Vec<TimedModel>>,
-    pub(in crate::check) evaluator_type_invariants:
-        Late<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
-    pub(in crate::check) operation_clauses: Late<Vec<operation_clause::CheckedOperationClause>>,
+    pub(in crate::check) operation_clauses:
+        Late<Vec<filament_checked::model::operation_clause::CheckedOperationClause>>,
     pub(in crate::check) precondition_reads: Late<Vec<probabilistic::PreconditionRead>>,
     pub(in crate::check) state_clause_forms: Late<Vec<StateClauseDeclaration>>,
     pub(in crate::check) state_clause_names: Late<Vec<(String, Span)>>,
-    pub(in crate::check) terminals: Late<Vec<CheckedTerminal>>,
+    pub(in crate::check) terminals: Late<Vec<terminal::TerminalDraft>>,
     pub(in crate::check) type_invariant_carried: Late<Vec<bool>>,
-    pub(in crate::check) type_invariants: Late<Vec<CheckedTypeInvariant>>,
+    pub(in crate::check) type_invariants: Late<Vec<type_invariant::TypeInvariantDraft>>,
     pub(in crate::check) typed_clauses: Late<Vec<state_clause::TypedStateClause>>,
     pub(in crate::check) contract_diagnostics: Late<crate::family::DiagnosticSink>,
     pub(in crate::check) contract_limits: Late<crate::family::StageLimits>,

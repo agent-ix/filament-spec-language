@@ -17,7 +17,7 @@
 
 use crate::check::Edge;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
-use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::temporal::StateClauseKind;
 use ix_trace_rs::implements;
 
@@ -26,38 +26,8 @@ use super::state_clause::ClauseView;
 use crate::model::domain_package::ParsedTypeInvariant;
 use crate::model::refusal::MemberPath;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
 use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
-
-/// The type whose values an invariant ranges over, as a value shows it: a
-/// record or event value shows the declaration node of its most-specific
-/// type, an object its effective identity.
-#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum TypeSlot {
-    /// A record value type or an event type, by its composite declaration.
-    Composite(NodeKey),
-    /// An object type, a state machine or a process, by its effective
-    /// identity.
-    Object(EffectiveId),
-}
-
-impl DebugWith for TypeSlot {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        match self {
-            Self::Composite(value0) => f
-                .debug_tuple("Composite")
-                .field(&NodeKeyDebug(value0, table))
-                .finish(),
-            Self::Object(value0) => f.debug_tuple("Object").field(&value0).finish(),
-        }
-    }
-}
-
-impl std::fmt::Debug for TypeSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
 
 /// A [`ParsedTypeInvariant`] with its owner resolved by the assembler.
 #[derive(Clone, Debug)]
@@ -179,10 +149,11 @@ impl SemanticCheckRefusal {
     }
 }
 
-/// One checked type invariant: its owner's clause, the types it is an
-/// effective invariant of, and the checked Boolean body evaluation runs with
-/// `self` bound to a value of the type.
-pub struct CheckedTypeInvariant {
+/// One checked type invariant while checking and lowering: the provider's
+/// record fields, the names each evaluation slot was bound under, and the
+/// graph nodes lowering gives it. Published once, as the provider
+/// [`CheckedTypeInvariant`] with its FSL facts.
+pub(crate) struct TypeInvariantDraft {
     pub(crate) clause: DeclarationKey,
     pub(crate) owner: DeclarationKey,
     pub(crate) applies_to: Vec<TypeSlot>,
@@ -196,6 +167,40 @@ pub struct CheckedTypeInvariant {
     /// The graph nodes lowering gave the clause; `None` for a clause the
     /// shared carrier does not hold.
     pub(crate) lowered: Option<LoweredTypeInvariant>,
+}
+
+/// The FSL facts of one published type invariant.
+#[derive(Clone)]
+pub(crate) struct TypeInvariantFacts {
+    pub(crate) clause_id: Option<String>,
+    pub(crate) lowered: Option<LoweredTypeInvariant>,
+}
+
+/// The key of a published type invariant's facts: its clause and its owner.
+pub(crate) type TypeInvariantKey = (DeclarationKey, DeclarationKey);
+
+impl TypeInvariantDraft {
+    /// The provider record of this draft, with the facts the graph keeps.
+    #[implements("FR-400-AC-2")]
+    pub(crate) fn publish(self) -> (CheckedTypeInvariant, TypeInvariantKey, TypeInvariantFacts) {
+        let key = (self.clause.clone(), self.owner.clone());
+        let checked = filament_checked::construct::checked_type_invariant(
+            self.clause,
+            self.owner,
+            self.applies_to,
+            self.parameters,
+            self.body,
+            self.slots,
+        );
+        (
+            checked,
+            key,
+            TypeInvariantFacts {
+                clause_id: self.clause_id,
+                lowered: self.lowered,
+            },
+        )
+    }
 }
 
 /// The graph nodes of one lowered type invariant: its original declaring
@@ -239,80 +244,5 @@ impl DebugWith for LoweredTypeInvariant {
             .field("body", &NodeKeyDebug(&self.body, table))
             .field("applies_to", &self.applies_to.len())
             .finish()
-    }
-}
-
-filament_semantic_value::debug_with_struct!(CheckedTypeInvariant, "CheckedTypeInvariant" { clause: plain, owner: plain, applies_to: with, parameters: plain, body: plain, slots: plain, lowered: with });
-
-impl CheckedTypeInvariant {
-    /// Project evaluator values while retaining the FSL type and source
-    /// records on the checked graph.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::type_invariant::CheckedTypeInvariant {
-        use filament_checked::construct;
-        use filament_checked::model::type_invariant::TypeSlot as EvaluatorTypeSlot;
-
-        let applies_to = self
-            .applies_to
-            .iter()
-            .map(|slot| match slot {
-                TypeSlot::Composite(node) => EvaluatorTypeSlot::Composite(node.clone()),
-                TypeSlot::Object(identity) => EvaluatorTypeSlot::Object(identity.clone()),
-            })
-            .collect();
-        construct::checked_type_invariant(
-            self.clause.clone(),
-            self.owner.clone(),
-            applies_to,
-            self.parameters.clone(),
-            self.body.clone(),
-            self.slots,
-        )
-    }
-
-    /// The clause's declaration key.
-    pub fn clause(&self) -> &DeclarationKey {
-        &self.clause
-    }
-
-    /// The type that owns the clause.
-    pub fn owner(&self) -> &DeclarationKey {
-        &self.owner
-    }
-
-    /// Whether the clause is an effective invariant of the type `slot`.
-    pub fn applies_to(&self, slot: TypeSlot) -> bool {
-        self.applies_to.contains(&slot)
-    }
-
-    /// `self` with its type: the one slot the body is checked over.
-    pub fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
-    }
-
-    /// The checked Boolean body.
-    pub fn body(&self) -> CheckedNode<'_> {
-        self.body.root()
-    }
-
-    /// The number of evaluation slots of the body.
-    pub fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// The clause's original identity in its owner's selected document.
-    pub fn clause_id(&self) -> Option<&str> {
-        self.clause_id.as_deref()
-    }
-
-    /// The graph nodes the clause was lowered to, when the shared carrier
-    /// holds it.
-    pub fn lowered(&self) -> Option<&LoweredTypeInvariant> {
-        self.lowered.as_ref()
-    }
-
-    /// The effective types the clause applies to.
-    pub fn applicable_types(&self) -> &[TypeSlot] {
-        &self.applies_to
     }
 }

@@ -25,8 +25,8 @@ use crate::model::object_environment::{
     ObjectEnvironment, ReferenceOriginBuilder, ReferenceOriginLocus, ReferenceOriginPrefix,
     ReferenceOrigins,
 };
-use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_semantic_value::declaration::{
     CompositeShape, FieldDeclaration, FieldRef, ObjectTypeDeclaration, TypeEnvironment,
 };
@@ -5841,12 +5841,13 @@ pub fn unit_id_named(
 mod tests {
     use super::*;
     use crate::model::domain_package::{
-        DomainPackageRecord, EnumRecord, OperationEffect, TuplePositionRecord,
-        TupleValueTypeRecord, ValueTypeRef, VariantRecord,
+        DomainPackageRecord, EnumRecord, TuplePositionRecord, TupleValueTypeRecord, ValueTypeRef,
+        VariantRecord,
     };
     use crate::model::observation::{normalize_view, ModelNormalizationLimits};
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_checked::model::domain_package::OperationEffect;
     use filament_exact::ValueType;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, UnionMemberDeclaration,
@@ -6157,13 +6158,15 @@ mod tests {
 
     #[test]
     fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
-        let operation = OperationDeclaration::new(
-            "sample",
-            vec![("maybe".to_owned(), ValueType::option(ValueType::Integer))],
-            None,
-            OperationEffect::default(),
-        )
-        .with_optional_parameters(&[true]);
+        let operation = filament_checked::construct::operation_declaration_with_optional_parameters(
+            filament_checked::construct::operation_declaration(
+                "sample",
+                vec![("maybe".to_owned(), ValueType::option(ValueType::Integer))],
+                None,
+                OperationEffect::default(),
+            ),
+            &[true],
+        );
         let types = TypeEnvironment::new([], []).expect("an empty environment admits");
         let mut omitted_references =
             References::over(&[], &types, &[]).expect("empty declared catalog");

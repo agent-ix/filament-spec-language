@@ -7,28 +7,29 @@
 
 pub use crate::check::footprint;
 pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
+pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;
+pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
 pub use crate::check::AbstractionKey;
-pub use crate::check::{operation_text, OperationKey};
+pub use crate::check::{operation_clause_member, operation_clause_origin};
 pub use crate::check::{
     AggregateComparison, AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
     CheckedActivation, CheckedAggregate, CheckedAggregateConditionsRef, CheckedCommit,
-    CheckedExpression, CheckedFormula, CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime,
-    CheckedLoopProof, CheckedModelRelation, CheckedOperationClause, CheckedOrdering,
-    CheckedOutstanding, CheckedPlan, CheckedPredicateBody, CheckedProbabilisticModel,
-    CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement, CheckedRow, CheckedScheduling,
-    CheckedStateClause, CheckedStateGraphClaim, CheckedStatePredicate, CheckedTemporalClause,
-    CheckedTerminalMember, CheckedTerminalPredicate, CheckedTimedPredicate, ClauseStepReads,
+    CheckedFormula, CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
+    CheckedModelRelation, CheckedOrdering, CheckedOutstanding, CheckedPlan, CheckedPredicateBody,
+    CheckedProbabilisticModel, CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement,
+    CheckedRow, CheckedScheduling, CheckedStateGraphClaim, CheckedStatePredicate,
+    CheckedTemporalClause, CheckedTerminalMember, CheckedTimedPredicate, ClauseStepReads,
     ClockConstraint, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
-    EnumBinding, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator, PackageStateGraphForm,
-    PlaceStep, Port, PredicateRole, ProbForm, QuantifiedFamily, ReachTarget, ReadReward,
-    RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative, StateGraphForm,
-    StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode, TerminalKeys,
-    TimeSourceKind, TimeUnitCause, TimedModel, UnaryTemporal, Urgency, VariantTypeDeclaration,
-    Written,
+    EnumBinding, ExpressionRecord, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator,
+    PackageStateGraphForm, PlaceStep, Port, PredicateRole, ProbForm, QuantifiedFamily, ReachTarget,
+    ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative,
+    StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode,
+    TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, UnaryTemporal, Urgency,
+    VariantTypeDeclaration, Written,
 };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};

@@ -3,51 +3,6 @@
 
 use ix_trace_rs::implements;
 
-impl crate::model::operation::OperationTable {
-    /// Project declared operations into the provider's evaluator-only table.
-    #[implements("FR-103-AC-1", "FR-230-AC-23", "FR-400-AC-3")]
-    pub(crate) fn evaluator_view(&self) -> filament_checked::model::operation::OperationTable {
-        use filament_checked::construct;
-
-        let mut table = construct::operation_table();
-        for (owner, operations) in self.evaluator_entries() {
-            let operations = operations
-                .iter()
-                .map(|operation| {
-                    let effect = filament_checked::model::domain_package::OperationEffect {
-                        modifies: operation.effect().modifies.clone(),
-                        creates: operation.effect().creates.clone(),
-                        deletes: operation.effect().deletes.clone(),
-                        receiver_modifies: operation.effect().receiver_modifies.clone(),
-                        deletes_receiver: operation.effect().deletes_receiver,
-                        deletes_arguments: operation.effect().deletes_arguments.clone(),
-                    };
-                    let optional = (0..operation.parameters().len())
-                        .map(|index| operation.parameter_is_optional(index))
-                        .collect::<Vec<_>>();
-                    let declaration = construct::operation_declaration(
-                        operation.name().to_owned(),
-                        operation.parameters().to_vec(),
-                        operation.result().cloned(),
-                        effect,
-                    );
-                    let declaration = construct::operation_declaration_with_optional_parameters(
-                        declaration,
-                        &optional,
-                    );
-                    construct::operation_declaration_with_clocks(
-                        declaration,
-                        operation.clock_parameters().to_vec(),
-                        operation.clock_result(),
-                    )
-                })
-                .collect();
-            construct::declare_operations(&mut table, owner.clone(), operations);
-        }
-        table
-    }
-}
-
 /// The canonical operation text used for a terminal stutter step.
 pub const STUTTER_TEXT: &str = "stutter";
 
@@ -616,19 +571,6 @@ pub fn probabilistic_claim(
         confidence,
         over,
     )
-}
-
-impl super::CheckedExpression {
-    /// Source-free expression projection used by evaluator consumers.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
-        filament_checked::construct::checked_expression(
-            self.parameters.clone(),
-            self.root.clone(),
-            self.slots,
-            self.formed_units.evaluator_view(),
-        )
-    }
 }
 
 #[cfg(test)]

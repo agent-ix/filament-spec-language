@@ -5,6 +5,7 @@
 //! evaluation, the footprint and the emission refusal are in `fsl-eval`'s
 //! `named_population`.
 
+use filament_checked::model::observation::Observation;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
 use filament_exact::{
@@ -14,7 +15,6 @@ use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_semantics::check::{BodyTerm, LeafTerm, LiteralValue, NodeTag};
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -44,7 +44,7 @@ fn nodes(root: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
 /// population, and that operand.
 fn named_query<'g>(graph: &'g CheckedGraph, name: &str) -> (CheckedNode<'g>, CheckedNode<'g>) {
     let clause = graph.state_clause(name).expect("the clause");
-    nodes(clause.body())
+    nodes(clause.body().root())
         .into_iter()
         .find_map(|node| match node.kind() {
             NodeKind::AllInstances { population }
@@ -116,7 +116,7 @@ fn domains(
 /// The population domains of the state clause `name`'s claim record.
 fn clause_domains(graph: &CheckedGraph, name: &str) -> Vec<DomainKey> {
     let clause = graph.state_clause(name).expect("the clause");
-    domains(graph, clause.identity(), clause.claim())
+    domains(graph, clause.identity().clone(), clause.claim())
         .into_iter()
         .filter(|(_, kind)| *kind == DomainKind::Population)
         .map(|(key, _)| key)
@@ -331,7 +331,7 @@ fn two_populations_of_one_type_check_to_two_terms() {
 /// The type of the first `count` query of the clause `name`.
 fn count_type(graph: &CheckedGraph, name: &str) -> ValueType {
     let clause = graph.state_clause(name).expect("the clause");
-    nodes(clause.body())
+    nodes(clause.body().root())
         .into_iter()
         .find(|node| {
             matches!(

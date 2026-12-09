@@ -13,6 +13,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeKind;
 use filament_exact::ValueType;
 use filament_semantic_value::bound::DomainKey;
@@ -26,7 +27,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, CheckCause, SemanticCheckRefusal};
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -123,7 +123,7 @@ fn nested_pre_preserves_each_node_and_its_read_anchor() {
         let graph = check(&document, &body).expect("nested historical reads check");
         let clause = graph.state_clause("P").expect("P checked");
         assert_eq!(
-            descendants(clause.body())
+            descendants(clause.body().root())
                 .iter()
                 .filter(|node| matches!(node.kind(), NodeKind::Pre(_)))
                 .count(),
@@ -231,13 +231,16 @@ fn the_configversion_state_clauses_check() {
     // `self` is `Reference<Config::ConfigVersion>`.
     let (self_name, self_type) = &parent_order.parameters()[0];
     assert_eq!(self_name, "self");
-    assert_eq!(self_type, &ValueType::Reference(parent_order.context()));
+    assert_eq!(
+        self_type,
+        &ValueType::Reference(parent_order.context().clone())
+    );
 
     // `self.versionNumber` is an `Attribute` node, typed `Int[0, 1000]`
     // (FR-104-AC-1's bound `VersionNumber` scalar, not the native
     // `Integer`). `self.parent` is an `Attribute` node of
     // `Option<Reference<Config::ConfigVersion>>`.
-    let attribute_types: Vec<&ValueType> = descendants(parent_order.body())
+    let attribute_types: Vec<&ValueType> = descendants(parent_order.body().root())
         .into_iter()
         .filter(|node| matches!(node.kind(), NodeKind::Attribute { .. }))
         .map(|node| node.value_type())
@@ -247,7 +250,7 @@ fn the_configversion_state_clauses_check() {
         attribute_types.contains(&&version_number_type),
         "self.versionNumber: Int[0, 1000]: {attribute_types:?}"
     );
-    let parent_type = ValueType::option(ValueType::Reference(parent_order.context()));
+    let parent_type = ValueType::option(ValueType::Reference(parent_order.context().clone()));
     assert!(
         attribute_types.contains(&&parent_type),
         "self.parent: Option<Reference<Config::ConfigVersion>>: {attribute_types:?}"
@@ -265,7 +268,7 @@ fn the_configversion_state_clauses_check() {
         .iter()
         .all(|observation| *observation == Observation::Current));
     assert!(
-        descendants(no_cycle.body())
+        descendants(no_cycle.body().root())
             .into_iter()
             .any(|node| matches!(node.kind(), NodeKind::Reaches { .. })),
         "NoCycle's body has a Reaches node"
@@ -282,7 +285,7 @@ fn the_configversion_state_clauses_check() {
     // `pre(self.versionNumber)` (`VersionUnchanged`'s right operand) is a
     // `Pre` node over that same `Attribute`.
     assert!(
-        descendants(version_unchanged.body())
+        descendants(version_unchanged.body().root())
             .into_iter()
             .any(|node| matches!(
                 node.kind(),
@@ -331,7 +334,7 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
     // package-declared bound, and `self.parent` is the optional reference.
     let parent = graph.state_clause("Parent").expect("Parent checked");
     assert!(parent.operation().is_none());
-    let attributes: Vec<&ValueType> = descendants(parent.body())
+    let attributes: Vec<&ValueType> = descendants(parent.body().root())
         .into_iter()
         .filter(|node| matches!(node.kind(), NodeKind::Attribute { .. }))
         .map(|node| node.value_type())
@@ -342,7 +345,11 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         2,
         "the dereferenced and the self versionNumber reads: {attributes:?}"
     );
-    assert!(attributes.contains(&&ValueType::option(ValueType::Reference(parent.context()))));
+    assert!(
+        attributes.contains(&&ValueType::option(ValueType::Reference(
+            parent.context().clone()
+        )))
+    );
 
     // Both operation clauses resolve the one declared operation, declared by
     // the context type itself.
@@ -353,8 +360,8 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         let clause = graph.state_clause(name).expect("operation clause checked");
         assert_eq!(clause.kind(), kind);
         let operation = clause.operation().expect("the clause names its operation");
-        assert_eq!(operation.declaration.name(), "attemptUpdate");
-        assert_eq!(operation.declaring, clause.context());
+        assert_eq!(operation.declaration().name(), "attemptUpdate");
+        assert_eq!(operation.declaring().clone(), clause.context().clone());
     }
     assert!(graph.state_clause("After").unwrap().binds_result());
 
@@ -462,16 +469,16 @@ fn subtype_reachability_accepts_an_inherited_supertype_edge() {
         source,
         target,
         edge,
-    } = clause.body().kind()
+    } = clause.body().root().kind()
     else {
         panic!("expected a checked reachability node");
     };
     assert_eq!(
-        clause.body().at(*source).value_type(),
-        &ValueType::Reference(clause.context())
+        clause.body().root().at(*source).value_type(),
+        &ValueType::Reference(clause.context().clone())
     );
     assert_eq!(
-        clause.body().at(*target).value_type(),
+        clause.body().root().at(*target).value_type(),
         &ValueType::Reference(edge.owner.clone())
     );
 }
@@ -540,7 +547,7 @@ fn a_postcondition_reads_result_typed_as_the_operations_result() {
     let body = "post R using v on Config::ConfigVersion::attemptUpdate { result }\n";
     let graph = check(&document, body).expect("`result` checks in a postcondition");
     let r = graph.state_clause("R").expect("R checked");
-    assert_eq!(r.body().value_type(), &ValueType::Boolean);
+    assert_eq!(r.body().root().value_type(), &ValueType::Boolean);
 }
 
 /// FR-104-AC-19: a Boolean comparison is accepted as a postcondition root,
@@ -561,6 +568,7 @@ fn postcondition_comparison_is_boolean_and_integer_root_is_refused() {
             .state_clause("Equal")
             .expect("Equal checked")
             .body()
+            .root()
             .value_type(),
         &ValueType::Boolean
     );
@@ -1461,8 +1469,8 @@ fn operation_visibility_on_subtypes_inherits_or_refuses_ambiguous() {
     let clause = graph.state_clause("P").expect("P checked");
     let operation = clause.operation().expect("P names an operation");
     assert_ne!(
-        clause.context(),
-        operation.declaring,
+        clause.context().clone(),
+        operation.declaring().clone(),
         "attemptUpdate's declaring type (ConfigVersion) is not Sub itself"
     );
 
@@ -1736,17 +1744,17 @@ fn run_frame_clause_labeled(
     // reads the checked clause's own facts into `ClauseFacts`/
     // `OperationFacts`, `admit_observations`'s own model-level input.
     let clause_facts = fsl_semantics::model::observation::ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| {
             fsl_semantics::model::observation::OperationFacts {
-                declaring: operation.declaring.clone(),
-                declaration: operation.declaration.clone(),
+                declaring: operation.declaring().clone(),
+                declaration: operation.declaration().clone(),
             }
         }),
         operations: Default::default(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     fsl_semantics::model::observation::admit_observations(
         graph.model_selections(),
@@ -3087,17 +3095,17 @@ fn run_tc465_with_clauses_under(
         invocations: &input.invocations,
     };
     let clause_facts = fsl_semantics::model::observation::ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| {
             fsl_semantics::model::observation::OperationFacts {
-                declaring: operation.declaring.clone(),
-                declaration: operation.declaration.clone(),
+                declaring: operation.declaring().clone(),
+                declaration: operation.declaration().clone(),
             }
         }),
         operations: Default::default(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     let selection = fsl_semantics::model::observation::ClauseSelection {
         name: input.clause_name.to_owned(),
@@ -5769,7 +5777,7 @@ fn tc465_check_frame(
     mutate_pre: impl FnOnce(&mut serde_json::Value),
     mutate_post: impl FnOnce(&mut serde_json::Value),
     mutate_invocation: impl FnOnce(&mut serde_json::Value),
-    effect: &fsl_semantics::model::domain_package::OperationEffect,
+    effect: &filament_checked::model::domain_package::OperationEffect,
 ) -> fsl_semantics::model::observation::FrameVerdict {
     use fsl_semantics::model::observation::{
         admit_frame_invocation, FrameFacts, ObservationLimits, OperationFacts, Provisions,
@@ -5804,8 +5812,8 @@ fn tc465_check_frame(
         context,
         frame: operation_frame.frame(),
         operation: OperationFacts {
-            declaring: operation_frame.operation().declaring.clone(),
-            declaration: operation_frame.operation().declaration.clone(),
+            declaring: operation_frame.operation().declaring().clone(),
+            declaration: operation_frame.operation().declaration().clone(),
         },
     };
     let provisions = Provisions {
@@ -5857,7 +5865,7 @@ fn assert_field_violation(
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-8")]
 #[test]
 fn the_frame_check_scopes_a_receiver_entry_to_the_invocations_self() {
-    use fsl_semantics::model::domain_package::OperationEffect;
+    use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::observation::FrameVerdict;
     let document = tc465_document();
     let check = |effect: &OperationEffect, other_after: i64| {
@@ -5893,7 +5901,7 @@ fn the_frame_check_scopes_a_receiver_entry_to_the_invocations_self() {
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-9")]
 #[test]
 fn the_frame_check_scopes_a_deletion_to_the_receiver_or_the_argument() {
-    use fsl_semantics::model::domain_package::OperationEffect;
+    use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::observation::{FrameChange, FrameVerdict};
     let document = tc465_document();
     let population = "ix://example/config-version/config_history";
@@ -6269,9 +6277,12 @@ fn process_operation_clauses_keep_owner_type_and_temporal_reads() {
         assert_eq!(clause.kind(), expected_kind);
         assert_eq!(
             clause.parameters()[0],
-            ("self".to_owned(), ValueType::Reference(clause.context()))
+            (
+                "self".to_owned(),
+                ValueType::Reference(clause.context().clone())
+            )
         );
-        let attributes: Vec<_> = descendants(clause.body())
+        let attributes: Vec<_> = descendants(clause.body().root())
             .into_iter()
             .filter(|node| matches!(node.kind(), NodeKind::Attribute { .. }))
             .collect();

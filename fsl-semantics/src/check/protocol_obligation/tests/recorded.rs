@@ -110,7 +110,7 @@ fn a_template_shares_the_operations_anchor_and_frame() {
         compensation.effect,
         node(BASE, "Applied", ProtocolNodeKind::Effect)
     );
-    assert_eq!(compensation.operation.declaration.name(), "step");
+    assert_eq!(compensation.operation.declaration().name(), "step");
     let [attempt] = protocol.attempts.as_slice() else {
         panic!("one attempt");
     };

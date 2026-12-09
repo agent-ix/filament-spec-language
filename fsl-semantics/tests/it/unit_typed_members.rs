@@ -216,7 +216,8 @@ fn quantity_types_check_in_every_position_over_the_one_unit_node() {
     // parameter is, `Quantity` of the `ms` unit node (above).
     let f = graph.callable("f").expect("f is callable");
     assert_eq!(
-        parameter, &f.parameters[0].1,
+        parameter,
+        &f.parameters()[0].1,
         "measure's parameter is Quantity<ms>"
     );
     assert!(matches!(parameter, ValueType::Quantity(_)), "{parameter:?}");

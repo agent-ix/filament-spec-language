@@ -41,16 +41,17 @@ use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackage, OperationEffect};
+use crate::model::domain_package::DomainPackage;
 use crate::model::intake::{admit_selections, read_domain_package, ModelPackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
 use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
-use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_semantic_value::declaration::TypeEnvironment;
 
 // ---------------------------------------------------------------------------
@@ -94,7 +95,7 @@ pub struct ClauseFacts {
     /// declaration identity, each with the observation it reads them at:
     /// FR-106 requires each complete in that observation's snapshot.
     /// `check::CheckedStateClause::named_reads` gives them.
-    pub named_populations: Vec<(String, crate::model::clause_observation::Observation)>,
+    pub named_populations: Vec<(String, filament_checked::model::observation::Observation)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -3465,8 +3466,8 @@ struct NamedReads {
 }
 
 impl NamedReads {
-    fn of(named: &[(String, crate::model::clause_observation::Observation)]) -> Self {
-        use crate::model::clause_observation::Observation as Read;
+    fn of(named: &[(String, filament_checked::model::observation::Observation)]) -> Self {
+        use filament_checked::model::observation::Observation as Read;
         let mut reads = Self::default();
         for (population, observation) in named {
             match observation {

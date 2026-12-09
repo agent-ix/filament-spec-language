@@ -1896,7 +1896,7 @@ fn resolve_operation(
         let Some(operation_name) = parts.get(2) else {
             continue;
         };
-        let crate::model::operation::OperationLookup::Declared {
+        let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
         } = graph.scope.operations().resolve(

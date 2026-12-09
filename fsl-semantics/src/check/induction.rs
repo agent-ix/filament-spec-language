@@ -267,7 +267,7 @@ impl FslCheckedGraph {
             span: name.span,
         };
         let (signature, function) = self.function(&name.name).ok_or_else(missing)?;
-        Ok((signature, function.identity.clone()))
+        Ok((signature, function.identity().clone()))
     }
 
     /// As [`Self::induction_target`], for a role that must be a `predicate`.

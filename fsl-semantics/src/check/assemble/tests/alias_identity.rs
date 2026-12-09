@@ -11,7 +11,8 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::trace;
 
 use super::assemble_model_units_with;
-use crate::check::{FslCheckedGraph, TerminalDeclaration};
+use crate::check::FslCheckedGraph;
+use filament_checked::model::terminal::TerminalDeclaration;
 
 const ORIGINAL: &str = "example/config-version";
 const ALTERNATE: &str = "example/alternate-config-version";

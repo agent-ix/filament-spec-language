@@ -206,7 +206,12 @@ pub(crate) fn operation(
     value
 }
 
-pub(crate) fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Vec<Value>) -> Value {
+pub(crate) fn object_type(
+    package: &str,
+    name: &str,
+    fields: Vec<Value>,
+    operations: Vec<Value>,
+) -> Value {
     declaration(
         package,
         name,

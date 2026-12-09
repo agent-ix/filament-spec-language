@@ -15,6 +15,7 @@ use crate::model::normalize::ModelRefusal;
 use crate::model::origin::JsonValue;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{Presence, RationalDomain, TextType, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
@@ -606,53 +607,6 @@ pub struct OperationResult {
     pub value_type: ValueTypeRef,
     /// The declared result multiplicity.
     pub multiplicity: Multiplicity,
-}
-
-/// An operation's producer-supplied effect frame: `{modifies, creates,
-/// deletes}` (FR-151's `filament.model.conformance.effect/v1`).
-///
-/// `modifies` holds the every-object entries (`modifies f`) and `deletes`
-/// the type-wide entries (`deletes T`). The receiver-scoped `modifies
-/// self.f` entries, the receiver-scoped `deletes self` entry and the
-/// argument-scoped `deletes p` entries are kept apart in the fields below
-/// (FR-154), so a frame without them reads exactly as before.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct OperationEffect {
-    /// Field members this operation writes on every object of the
-    /// invocation's populations that has them (an every-object entry).
-    pub modifies: Vec<DeclarationKey>,
-    /// Object types this operation creates.
-    pub creates: Vec<DeclarationKey>,
-    /// Object types this operation deletes (a type-wide entry).
-    pub deletes: Vec<DeclarationKey>,
-    /// Field members this operation writes on the invocation's receiver
-    /// only (a receiver-scoped entry, `modifies self.f`).
-    pub receiver_modifies: Vec<DeclarationKey>,
-    /// Whether the operation deletes its receiver (`deletes self`).
-    pub deletes_receiver: bool,
-    /// The names of the reference parameters whose bound argument the
-    /// operation deletes (an argument-scoped entry, `deletes p`).
-    pub deletes_arguments: Vec<String>,
-}
-
-impl OperationEffect {
-    /// Every field this operation writes on some object, under either
-    /// scope: the every-object and the receiver-scoped entries.
-    pub fn written_fields(&self) -> impl Iterator<Item = &DeclarationKey> {
-        self.modifies.iter().chain(&self.receiver_modifies)
-    }
-
-    /// Whether the frame grants nothing: no write, creation or deletion
-    /// under any scope.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.modifies.is_empty()
-            && self.receiver_modifies.is_empty()
-            && self.creates.is_empty()
-            && self.deletes.is_empty()
-            && !self.deletes_receiver
-            && self.deletes_arguments.is_empty()
-    }
 }
 
 /// One `requires` or `ensures` clause of a domain-package operation, kept

@@ -20,6 +20,7 @@
 
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
 use filament_checked::node::NodeKind;
@@ -50,14 +51,14 @@ use super::check::{
 };
 use super::facts::Definedness;
 use super::lowering::{protocol_location, ProtocolSite};
-use super::observation::Observations;
+use super::observation::observations_of;
 use super::protocol_clause::CheckedProtocol;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::state_clause::{population_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
+use super::state_clause::{population_of, ClauseDeclarations, PopulationDomain};
 use super::type_form::resolve_form;
 use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
-use crate::model::operation::OperationLookup;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::CheckedBody;
 
@@ -1162,10 +1163,10 @@ impl Checker<'_, '_> {
             OperationLookup::Declared {
                 declaring,
                 operation,
-            } => Some(ClauseOperation {
+            } => Some(filament_checked::construct::clause_operation(
                 declaring,
-                declaration: operation.clone(),
-            }),
+                operation.clone(),
+            )),
             OperationLookup::Missing => {
                 self.refuse(ObligationCause::MissingOperation {
                     compensation: name.to_owned(),
@@ -1197,7 +1198,7 @@ impl Checker<'_, '_> {
     ) -> Option<Option<PopulationDomain>> {
         match population_of(
             self.input.models,
-            operation.declaring.clone(),
+            operation.declaring().clone(),
             self.scope().types(),
         ) {
             Ok(domain) => Some(domain),
@@ -1316,7 +1317,7 @@ impl Checker<'_, '_> {
                 return None;
             }
         }
-        let observations = Observations::of(body.root(), Observation::Current, site.bound.len());
+        let observations = observations_of(body.root(), Observation::Current, site.bound.len());
         let defined = Definedness::new(
             site.bound.len(),
             self.input.dispatch_tables,

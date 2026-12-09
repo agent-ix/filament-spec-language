@@ -793,7 +793,10 @@ impl FslCheckedGraph {
                 function_sources: &self.function_sources,
             },
             |index| self.form_spans.get(index)?.as_ref(),
-            |index| Some(&self.state_clauses.get(index)?.spans),
+            |index| {
+                let clause = self.state_clauses.get(index)?;
+                self.state_clause_facts_of(clause).map(|facts| &facts.spans)
+            },
             DeclaredSpans {
                 types: &self.type_spans,
                 sites: &self.site_spans,

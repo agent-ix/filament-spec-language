@@ -168,7 +168,10 @@ fn an_empty_contracts_list_binds_with_no_refusal() {
         attempt_flow("Flow", "Done")
     ));
     let attempt = &named.protocols()[0].attempts[0];
-    assert_eq!(attempt.contracts, [named.state_clauses()[0].identity()]);
+    assert_eq!(
+        attempt.contracts,
+        [named.state_clauses()[0].identity().clone()]
+    );
 }
 
 /// FR-114-AC-3 (TC-513, SR-771 FND-003): an attempt `on

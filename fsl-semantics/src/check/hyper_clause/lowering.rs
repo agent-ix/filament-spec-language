@@ -16,9 +16,20 @@
 //! literals.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
+use crate::check::facts::Definedness;
+use crate::check::observation::observations_of;
+use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::check::{AdmittedModel, Signatures};
+use crate::family::CheckContext;
+use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::observation::Observation;
+use filament_checked::CheckedBody;
+use filament_checked::CheckedNode;
 use filament_exact::{Cancel, EffectiveId, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
@@ -28,18 +39,6 @@ use filament_semantic_value::quantity::UnitTable;
 use fsl_forms::{ExprId, ExprNode, Expression, ExpressionSpans, StepLabelForm};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
-
-use crate::check::abstraction::OperationKey;
-use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
-use crate::check::facts::Definedness;
-use crate::check::observation::Observations;
-use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
-use crate::check::{AdmittedModel, Signatures};
-use crate::family::CheckContext;
-use crate::model::clause_observation::Observation;
-use filament_checked::model::dispatch::DispatchTable;
-use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
 
 use super::StepRead;
 
@@ -477,7 +476,7 @@ pub(crate) fn lower_atom<'a>(
     let slot_count = typer.slots();
     let slot_names = typer.slot_names().to_vec();
     let formed_units = typer.into_formed_units();
-    let observations = Observations::of(body.root(), Observation::Current, bound.len());
+    let observations = observations_of(body.root(), Observation::Current, bound.len());
     let mut components = BTreeMap::new();
     let mut read_spans = BTreeMap::new();
     for (read, _) in observations.iter() {

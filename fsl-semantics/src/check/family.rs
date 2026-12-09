@@ -2673,7 +2673,7 @@ pub(super) mod fixtures {
     ) -> Scope {
         Scope::new(
             types,
-            crate::model::operation::OperationTable::default(),
+            filament_checked::model::operation::OperationTable::default(),
             Vec::new(),
             aliases,
             Vec::new(),

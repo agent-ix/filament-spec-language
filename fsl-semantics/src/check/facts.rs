@@ -30,13 +30,13 @@ mod proofs;
 
 use self::persistent::PersistentMap;
 use super::check::{holds_float, DispatchOperation};
-use super::observation::Observations;
 use super::refusal::{
     CheckCause, InvalidDispatchDeclaration, Obligation, OperandText, ProvedInterval,
     SemanticCheckRefusal,
 };
-use crate::model::clause_observation::Observation;
 use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::observation::Observation;
+use filament_checked::model::observation::Observations;
 use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;

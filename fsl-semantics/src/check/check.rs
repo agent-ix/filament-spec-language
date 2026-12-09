@@ -75,12 +75,12 @@ use super::refusal::{
     KeyFault, Obligation, ReservedSlotName, SemanticCheckRefusal, SlotTag, StageLimitCause,
 };
 use super::source_facts::{BodyBuilder, NodeDraft};
-use crate::model::operation::OperationTable;
 use crate::model::state::{CompositeBounds, MemberBound};
 use crate::value::definition::{admit_ieee_profile, AdmittedIeeeProfile, DefinitionRole};
 use crate::value::enumeration::{mint_variant_id, AdmittedEnumDeclaration};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::operation::OperationTable;
 use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_exact::Cancel;
@@ -1328,48 +1328,6 @@ struct ScopeIndex {
     units: BTreeMap<String, filament_exact::UnitId>,
 }
 
-/// Compound units a checked stage formed, each identified once when the
-/// stage was checked. Evaluation and later clause checking seed their unit
-/// scope from it without re-identifying or copying a table (FR-142).
-#[derive(Clone, Debug, Default)]
-pub struct FormedUnits(Vec<IdentifiedUnit>);
-
-impl FormedUnits {
-    /// Identify every unit of `table` once.
-    ///
-    /// # Errors
-    ///
-    /// As [`IdentifiedUnit::new`].
-    pub fn identify(
-        table: &UnitTable,
-    ) -> Result<Self, filament_semantic_value::semantic_node::IdentityRefusal> {
-        table
-            .ids()
-            .filter_map(|id| table.get(id))
-            .map(|unit| IdentifiedUnit::new(unit.clone()))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Self)
-    }
-
-    /// Record every unit in `scope`, which keeps the ones its package does
-    /// not already hold.
-    pub fn seed(&self, scope: &mut UnitScope<'_>) {
-        for unit in &self.0 {
-            scope.form(unit.clone());
-        }
-    }
-
-    /// Copy the identified units into the source-free form used by evaluators.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::function::FormedUnits {
-        filament_checked::construct::formed_units(self.0.clone())
-    }
-
-    pub(crate) fn as_slice(&self) -> &[IdentifiedUnit] {
-        &self.0
-    }
-}
-
 /// The units `graph` declares by their declared name, read from `declared`,
 /// the table built over the same graph, leaving out the units of a selected
 /// package (`packages`), which a bare name reaches only when exactly one
@@ -1593,7 +1551,7 @@ impl Scope {
         &self,
         declaring: filament_exact::EffectiveId,
         name: &str,
-    ) -> Option<&crate::model::operation::OperationDeclaration> {
+    ) -> Option<&filament_checked::model::operation::OperationDeclaration> {
         self.operations
             .declared_by(declaring)
             .iter()
@@ -2634,7 +2592,7 @@ impl Scope {
             self.types.clone(),
             variant_types,
             enums,
-            self.operations.evaluator_view(),
+            self.operations.clone(),
             record_slots,
             self.ieee_profile.is_some(),
             self.enum_member_index().clone(),
@@ -3964,7 +3922,10 @@ impl<'a> Typer<'a> {
 
     /// Seed this typing pass with the checked graph's retained compound
     /// units so an externally supplied frame can name one as a value type.
-    pub(crate) fn include_formed_units(&mut self, formed: &FormedUnits) {
+    pub(crate) fn include_formed_units(
+        &mut self,
+        formed: &filament_checked::model::function::FormedUnits,
+    ) {
         formed.seed(&mut self.units);
     }
 

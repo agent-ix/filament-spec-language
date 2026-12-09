@@ -13,6 +13,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::ValueType;
 use fsl_forms::Expression;
 use fsl_foundation::diagnostic::Code;
@@ -26,8 +27,8 @@ use fsl_semantics::model::dispatch::{
     link_dispatch, DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, OperationEffect,
-    OperationMemberRecord, OperationResult, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, OperationMemberRecord,
+    OperationResult, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};

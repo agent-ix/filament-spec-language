@@ -1063,7 +1063,7 @@ fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
     .expect("a Duration checks over the unit's seconds");
     let declared = |name: &str| {
         let callable = graph.callable(name).expect("a callable");
-        callable.parameters[0].1.clone()
+        callable.parameters()[0].1.clone()
     };
     assert_eq!(
         declared("d"),

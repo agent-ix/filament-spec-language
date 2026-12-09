@@ -46,17 +46,18 @@ use crate::model::domain_package::{
     AliasTypeRecord, AllocationRecord, ClauseRecord, ComponentRecord, DeclaredSlot, DomainPackage,
     DomainPackageRecord, EndpointRecord, EnumRecord, Extent, FieldMemberRecord, MapTypeRecord,
     Multiplicity, NamespaceRecord, NamespaceTerm, NativeValueType, ObjectTypeRecord,
-    OperationContractClause, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    OperationResult, OptionTypeRecord, OriginalDeclaration, PackageDimensionRecord,
-    PackageUnitRecord, PersistenceInterfaceRecord, PopulationRecord, PortDirection,
-    RecordValueTypeRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord,
-    ScalarTypeRecord, ScalarValueDomain, SequenceTypeRecord, TuplePositionRecord,
-    TupleValueTypeRecord, ValueBoundRecord, ValueTypeRef, VariantRecord,
+    OperationContractClause, OperationMemberRecord, OperationParameterRecord, OperationResult,
+    OptionTypeRecord, OriginalDeclaration, PackageDimensionRecord, PackageUnitRecord,
+    PersistenceInterfaceRecord, PopulationRecord, PortDirection, RecordValueTypeRecord,
+    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    ScalarValueDomain, SequenceTypeRecord, TuplePositionRecord, TupleValueTypeRecord,
+    ValueBoundRecord, ValueTypeRef, VariantRecord,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
 use crate::model::refusal::{IntakeLimit, MemberPath, MemberRoot};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,

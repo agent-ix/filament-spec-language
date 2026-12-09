@@ -782,7 +782,7 @@ impl PackageDeclarations {
             let Some(body) = self.operation_body(&clause.declaration) else {
                 continue;
             };
-            if body.parameters.len() != body.operation.declaration.parameters().len() {
+            if body.parameters.len() != body.operation.declaration().parameters().len() {
                 refusals.push(SemanticCheckRefusal::ill_typed(
                     &Location::root(Origin::Body {
                         function: function.name.clone(),

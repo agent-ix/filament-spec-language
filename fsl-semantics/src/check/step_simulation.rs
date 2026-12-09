@@ -33,6 +33,7 @@
 //! population a `reaches` in the state mapping walks. Every record reads
 //! its hypotheses, so the populations they range over enter every record.
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
@@ -49,7 +50,7 @@ use super::refinement::RowRoots;
 use super::refusal::internal::semantic_key as build_fault;
 use super::refusal::{KeyFault, SemanticCheckRefusal};
 use super::state_clause::{classify_refusal, record, PopulationDomain};
-use super::{CheckedRefinement, CheckedStateClause};
+use super::CheckedRefinement;
 
 /// One per-step simulation record with its ADR-013 O-07 occurrence key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -120,7 +121,7 @@ pub(crate) fn simulation_records(
                     .concrete_object_types()
                     .contains(&clause.context())
         })
-        .map(CheckedStateClause::identity)
+        .map(|clause| clause.identity().clone())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

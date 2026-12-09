@@ -66,7 +66,9 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_exact::{Integer, Rational, ValueType};
-use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper, TimedInterval};
+#[cfg(test)]
+use filament_semantic_value::bound::TimedInterval;
+use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
@@ -96,8 +98,8 @@ use super::Scope;
 use crate::family::requirements::{classify_domains, ClassifyFailure};
 use crate::family::requirements::{ClaimExtent, Requirements, UnsupportedItem};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
-use crate::model::operation::OperationLookup;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::TemporalProfile;
 
 pub(crate) mod condition;

@@ -15,8 +15,11 @@ use filament_semantic_value::location::{
 use super::{Binder, Binders, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{BindingValue, BodyTerm, GroupTerm, LeafTerm, MemberTerm, NodeTag};
+use crate::check::node_walk::NodeWalk;
 use crate::check::refusal::SemanticCheckRefusal;
-use crate::check::{CheckedTerminalPredicate, TerminalDeclaration, TerminalMode};
+use crate::check::TerminalMode;
+use filament_checked::model::terminal::{CheckedTerminalPredicate, TerminalDeclaration};
+use filament_checked::NodeKind;
 
 /// One place in a `terminal` declaration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +58,8 @@ pub(crate) struct TerminalInput<'a> {
     pub(crate) package: &'a str,
     /// The checked declaration: never [`TerminalDeclaration::None`].
     pub(crate) declaration: &'a TerminalDeclaration,
+    /// The slot names of the declaration's predicate.
+    pub(crate) slot_names: &'a [String],
 }
 
 impl Lowering<'_> {
@@ -91,7 +96,7 @@ impl Lowering<'_> {
         let (mode, parameters, condition) = match input.declaration {
             TerminalDeclaration::When(predicate) => {
                 let (parameters, condition) =
-                    self.terminal_predicate(input.index, object, predicate)?;
+                    self.terminal_predicate(input.index, object, predicate, input.slot_names)?;
                 (
                     TerminalMode::When.wire(),
                     parameters,
@@ -155,10 +160,17 @@ impl Lowering<'_> {
         index: usize,
         object: EffectiveId,
         predicate: &CheckedTerminalPredicate,
+        slot_names: &[String],
     ) -> Result<(BindingValue, NodeKey), SemanticCheckRefusal> {
         let claim_at = terminal_location(index, TerminalSite::Claim);
         let mut scope = Vec::new();
-        if !predicate.parameters.is_empty() && predicate.body.reads_local(0) {
+        if !predicate.parameters().is_empty()
+            && predicate
+                .body()
+                .descendants()
+                .iter()
+                .any(|node| matches!(node.kind(), NodeKind::Local(0)))
+        {
             let self_type = self.type_node(&ValueType::Reference(object), &claim_at)?;
             let parameter = self.parameter("self", 0, self_type.clone(), &claim_at)?;
             self.record(self_type.clone(), OccurrenceRole::Type, claim_at.clone());
@@ -171,8 +183,8 @@ impl Lowering<'_> {
         let parameters = BindingValue::Group(GroupTerm::references_nodes(
             scope.iter().map(|binder| binder.parameter.clone()),
         ));
-        let mut binders = Binders::new(&predicate.slot_names, &scope);
-        let term = self.expression(predicate.body.root(), &mut binders)?;
+        let mut binders = Binders::new(slot_names, &scope);
+        let term = self.expression(predicate.body(), &mut binders)?;
         let key = term.key().ok_or_else(|| {
             super::fault(
                 &claim_at,

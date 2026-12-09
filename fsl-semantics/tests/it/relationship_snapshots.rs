@@ -14,20 +14,20 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::ObjectReference;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmissionRecord, AdmittedObservations, AnchorKind,
     ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
     ObservationRole, Provisions, SelectedAnchor, SelectedObject,
 };
-use fsl_semantics::model::operation::OperationDeclaration;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1266,7 +1266,12 @@ impl Admission {
                 declaring: operation.declaring.clone(),
                 // The test supplies the frame the operation is checked
                 // with, to vary it without a package per row.
-                declaration: OperationDeclaration::new("rehome", Vec::new(), None, effect.clone()),
+                declaration: filament_checked::construct::operation_declaration(
+                    "rehome",
+                    Vec::new(),
+                    None,
+                    effect.clone(),
+                ),
             }),
             operations: Default::default(),
             named_populations: checked_clause.named_reads(),
@@ -1295,7 +1300,7 @@ impl Admission {
     fn check_frame(
         &self,
         documents: &Documents,
-        effect: &fsl_semantics::model::domain_package::OperationEffect,
+        effect: &filament_checked::model::domain_package::OperationEffect,
     ) -> Result<fsl_semantics::model::observation::FrameVerdict, AdmissionFailure> {
         self.run_frame(documents, Some(effect))
     }
@@ -1313,7 +1318,7 @@ impl Admission {
     fn run_frame(
         &self,
         documents: &Documents,
-        supplied: Option<&fsl_semantics::model::domain_package::OperationEffect>,
+        supplied: Option<&filament_checked::model::domain_package::OperationEffect>,
     ) -> Result<fsl_semantics::model::observation::FrameVerdict, AdmissionFailure> {
         use fsl_semantics::model::observation::{
             admit_frame_invocation, FrameFacts, OperationFacts,
@@ -1382,8 +1387,8 @@ fn effect(
     modifies: &[DeclarationKey],
     creates: &[&str],
     deletes: &[&str],
-) -> fsl_semantics::model::domain_package::OperationEffect {
-    fsl_semantics::model::domain_package::OperationEffect {
+) -> filament_checked::model::domain_package::OperationEffect {
+    filament_checked::model::domain_package::OperationEffect {
         modifies: modifies.to_vec(),
         creates: creates.iter().map(|name| key(name)).collect(),
         deletes: deletes.iter().map(|name| key(name)).collect(),

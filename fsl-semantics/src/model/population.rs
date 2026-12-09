@@ -138,9 +138,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::model::dispatch::GeneralizationClosure;
-use crate::model::domain_package::{
-    DomainPackageRecord, Extent, FieldMemberRecord, OperationEffect,
-};
+use crate::model::domain_package::{DomainPackageRecord, Extent, FieldMemberRecord};
 use crate::model::index::ModelIndex;
 use crate::model::key::EffectiveId;
 use crate::model::normalize::{
@@ -148,6 +146,7 @@ use crate::model::normalize::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
 

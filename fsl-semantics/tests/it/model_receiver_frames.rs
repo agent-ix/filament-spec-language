@@ -208,7 +208,7 @@ fn sole_refusal(document: &[u8]) -> fsl_semantics::model::normalize::ModelRefusa
 fn t_effect(
     on_sub: bool,
     frame_value: &Value,
-) -> fsl_semantics::model::domain_package::OperationEffect {
+) -> filament_checked::model::domain_package::OperationEffect {
     let document = document(frame_value, on_sub, None);
     let declarations = admit_and_assemble(&document).expect("the frame admits and assembles");
     let (unit, packages) = config_unit(&document);

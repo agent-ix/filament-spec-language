@@ -331,7 +331,7 @@ pub(super) fn add_model_operations(
     classes: &mut BTreeMap<CatalogKey, RefinementCatalogClass>,
     alias: &str,
     model: &super::super::lowering::AdmittedModel,
-    operations: &crate::model::operation::OperationTable,
+    operations: &filament_checked::model::operation::OperationTable,
     types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Result<(), filament_semantic_value::catalog::InternalFault> {
     let fault = |invariant: &'static str| {

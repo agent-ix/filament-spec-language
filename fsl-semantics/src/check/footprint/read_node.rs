@@ -17,8 +17,8 @@ use super::{
     FootprintRefusal, Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
 use crate::check::FslCheckedGraph;
-use crate::model::clause_observation::Observation;
 use crate::model::state::StateModel;
+use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 
@@ -113,7 +113,7 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
     }
 
     fn callee(self, graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self> {
-        graph?.function_state(function).map(|state| state.body)
+        graph?.function_state(function).map(|state| state.body())
     }
 
     fn dispatch_functions(self, graph: Option<&'a FslCheckedGraph>) -> Option<Vec<usize>> {
@@ -326,7 +326,7 @@ pub struct PackageOperation<'a> {
     /// The declaring type.
     pub declaring: EffectiveId,
     /// The operation's declaration.
-    pub operation: &'a crate::model::operation::OperationDeclaration,
+    pub operation: &'a filament_checked::model::operation::OperationDeclaration,
     /// The object type of each bound reference argument.
     pub arguments: &'a [(String, EffectiveId)],
 }

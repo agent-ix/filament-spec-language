@@ -26,13 +26,14 @@ use crate::check::{
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    PopulationRecord, RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    ObjectTypeRecord, OperationMemberRecord, OperationParameterRecord, PopulationRecord,
+    RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::{normalize, NormalizeOutcome};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 
 #[allow(dead_code)]
 mod fixture {

@@ -25,7 +25,7 @@ pub mod check;
 mod fault;
 pub use check::evaluator;
 pub use check::{clock_reference_target, PackageDeclarations};
-pub use check::{CheckedExpression, FormedUnits, FslCheckedGraph as CheckedGraph};
+pub use check::{ExpressionRecord, FslCheckedGraph as CheckedGraph};
 pub use check::{RewardEvaluationFailure, RewardEvaluator};
 pub mod family;
 pub mod library;

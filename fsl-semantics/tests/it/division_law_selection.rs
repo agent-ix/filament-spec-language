@@ -30,7 +30,7 @@ fn an_unnarrowed_division_retains_its_otherwise_unreferenced_interval_type_node(
     let (_, record) = graph.requirements().iter().next().expect("mod record");
     let expected = ValueType::Int(IntegerInterval::new(0_i64.into(), 11_i64.into()).unwrap());
     assert_eq!(record.result_bound().value_type(), &expected);
-    let body = graph.function_state(0).expect("lone function").body;
+    let body = graph.function_state(0).expect("lone function").body();
     assert_eq!(body.value_type(), &expected);
     let application = graph
         .semantic_graph()
@@ -337,7 +337,7 @@ fn a_mod_node_is_typed_by_its_divisor_interval() {
         let body = graph
             .function_state(0)
             .expect("the function is checked")
-            .body;
+            .body();
         let body_type = body.value_type();
         let children = body.children();
         let [modulo] = children.as_slice() else {
@@ -474,7 +474,7 @@ fn modulo_uses_literal_and_derived_operand_ranges() {
     let literal_body = literal_graph
         .function_state(0)
         .expect("the function is checked")
-        .body;
+        .body();
     let children = literal_body.children();
     let [literal_mod] = children.as_slice() else {
         panic!("the bounded consumer wraps its checked literal mod node");

@@ -29,12 +29,12 @@ use crate::check::node_key::{
     LeafTerm, MemberTerm, NodeRef, NodeTag, Operation, Operator,
 };
 use crate::check::refusal::{CheckCause, ExecutionPointRefusal, KeyFault, SemanticCheckRefusal};
-use crate::check::state_clause::{ClauseOperation, PopulationDomain};
+use crate::check::state_clause::PopulationDomain;
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
-use crate::model::operation::OperationDeclaration;
 use crate::value::member::{AcceptedPoint, Member};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::CheckedNode;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,
@@ -514,10 +514,10 @@ impl Lowering<'_> {
                 BindingValue::ExecutionPoint(point.clone()),
             ));
         }
-        let selected_operation = ClauseOperation {
-            declaring: anchor.declaring.clone(),
-            declaration: anchor.operation.clone(),
-        };
+        let selected_operation = filament_checked::construct::clause_operation(
+            anchor.declaring.clone(),
+            anchor.operation.clone(),
+        );
         let anchor = self.insert(
             location,
             NodeTag::State,
