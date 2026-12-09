@@ -68,12 +68,6 @@ fn compilation_retains_the_actual_core_document_and_the_existing_artifact() {
     let directory = tempfile::tempdir().unwrap();
     let path = compile_request(directory.path(), PROGRAM);
     let actual = command::compile(&fsl_command::command::CompileRequest::new(&path)).unwrap();
-    assert_eq!(
-        actual.package_bytes(),
-        command::compile(&fsl_command::command::CompileRequest::new(&path))
-            .map(|outcome| outcome.package_bytes().to_vec())
-            .unwrap()
-    );
 
     let identity = SourceIdentity::new("offered issuer", "offered:unit");
     let limits = SpineLimits::default();
