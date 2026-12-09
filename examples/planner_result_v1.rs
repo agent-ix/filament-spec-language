@@ -9,7 +9,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::node_wire::node_key_to_json;
 use fsl_package::{
-    emit_checked, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, Import,
+    emit, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, EmitRequest, Import,
     V2ReadLimits,
 };
 use fsl_replay::planner::{
@@ -91,7 +91,8 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
             )
             .expect("the component checks"),
     ));
-    let emission = emit_checked(&package, EmitLimits::fixture()).expect("the component emits");
+    let emission =
+        emit(&package, &EmitRequest::new(EmitLimits::fixture())).expect("the component emits");
     let identity = LibraryName::new(identity).expect("the component identity is valid");
     let view = read_import_view(
         &package,

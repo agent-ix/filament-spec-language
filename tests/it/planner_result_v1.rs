@@ -31,7 +31,7 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
     assert_eq!(document["format"], PAIR_FORMAT);
     assert_eq!(pair.request()["format"], "filament.planner-settlement/v1");
     assert_eq!(pair.result()["format"], "filament.planner-result/v1");
-    assert_eq!(pair.result()["request"], pair.request());
+    assert_eq!(pair.result()["request"], *pair.request());
     assert_eq!(pair.result()["value"], "proved");
     assert_eq!(
         pair.request()["guarantees"].as_array().map(Vec::len),

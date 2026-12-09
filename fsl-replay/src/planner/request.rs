@@ -229,7 +229,6 @@ pub struct ItemRef {
 /// One admitted `filament.planner-settlement/v1` request. Built only by
 /// [`read_settlement_request`]; its slots equal the derived slots in count,
 /// order, role and key.
-#[implements("FSpec-FR-492-AC-20")]
 #[derive(Debug)]
 pub struct SettlementRequest {
     pub(super) context: Option<super::accounting::Context>,
@@ -239,8 +238,7 @@ pub struct SettlementRequest {
     held_scope: Option<(ComponentPackages, Vec<CompositionSlot>, Vec<Vec<usize>>)>,
     /// The checked package's identity.
     pub(crate) package: String,
-    /// The complete request document as supplied to admission, before any
-    /// held component identity normalization.
+    /// The complete request document as supplied, before held-identity rewrite.
     pub(crate) original_request: Value,
     /// The item settled.
     pub(crate) item: ItemRef,
@@ -306,8 +304,7 @@ impl SettlementRequest {
     ///
     /// # Errors
     /// Foreign ownership, unresolved held identities or the FR-492 refusal.
-    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
-    #[implements("FSpec-FR-492-AC-20")]
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18", "FSpec-FR-492-AC-20")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn read_bound_admitted(
         owner: &fsl_package::BarePackage<'_>,
@@ -342,21 +339,14 @@ impl SettlementRequest {
                 return Err(Fault::invalid(format!("/slots/{index}")).into());
             };
             let pointer = format!("/slots/{index}");
-            let identity = slot
-                .get_mut("identity")
-                .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-            let package = key
-                .component_package
-                .as_deref()
-                .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-            let assumptions =
-                source_assumptions(key).map_err(|_| Fault::invalid(pointer.clone()))?;
+            let invalid = || Fault::invalid(pointer.clone());
+            let identity = slot.get_mut("identity").ok_or_else(invalid)?;
+            let package = key.component_package.as_deref().ok_or_else(invalid)?;
+            let assumptions = source_assumptions(key).map_err(|_| invalid())?;
             fsl_semantics::check::wire_id::check_component_key_package(Some(package), identity)
-                .map_err(|_| Fault::invalid(pointer.clone()))?;
+                .map_err(|_| invalid())?;
             if fsl_semantics::check::wire_id::key_holds_index_segment(identity) {
-                let graph = dependencies
-                    .get(package)
-                    .ok_or_else(|| Fault::invalid(pointer.clone()))?;
+                let graph = dependencies.get(package).ok_or_else(invalid)?;
                 *identity = context.component_key(
                     graph,
                     Some(package),
@@ -367,16 +357,15 @@ impl SettlementRequest {
             }
         }
         top.insert("slots".to_owned(), Value::Array(resolved));
-        let mut admitted = admit_parsed(
+        Ok(admit_parsed(
             declaration,
             &top,
             None,
             Some(dependencies),
             budget,
             Some(&context),
-        )?;
-        admitted.original_request = document;
-        Ok(admitted)
+        )?
+        .with_original(document))
     }
 
     /// Settle using the exact declaration retained during admission.
@@ -1043,8 +1032,7 @@ fn declare(
 
 #[implements("FSpec-FR-491-AC-9")]
 #[implements("FSpec-FR-492-AC-2")]
-#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
-#[implements("FSpec-FR-492-AC-20")]
+#[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18", "FSpec-FR-492-AC-20")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_parsed(
     owned_declaration: PlannerDeclaration,

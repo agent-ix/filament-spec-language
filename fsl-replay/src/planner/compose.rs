@@ -292,6 +292,32 @@ pub(super) fn selected_guarantee(
     Ok(None)
 }
 
+/// The `incomplete` result of a settlement that exhausted its work limit.
+fn work_limited(
+    declaration: &PlannerDeclaration,
+    request: &SettlementRequest,
+    item: (super::declaration::ItemRole, filament_exact::NodeKey),
+    max_work: u64,
+    slots: Vec<SlotOutcome>,
+    entries: Vec<DischargeEntry>,
+) -> PlannerResult {
+    PlannerResult {
+        item,
+        request: request.original_request.clone(),
+        value: PlannerValue::Incomplete,
+        cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
+        certification: None,
+        slots,
+        conclusion: None,
+        discharge: Some(DischargeRecord {
+            entries,
+            composition_profile: declaration.composition_profile.clone(),
+            iterations: Vec::new(),
+        }),
+        mismatch: None,
+    }
+}
+
 /// Settle an `assume-guarantee` composition from its admitted request.
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
 #[implements("FSpec-FR-492-AC-20")]
@@ -419,21 +445,14 @@ fn settle_fixed_point(
     };
     let item = (declaration.role, declaration.node.clone());
     if meter.exhausted_n(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
-        return Ok(PlannerResult {
+        return Ok(work_limited(
+            declaration,
+            request,
             item,
-            request: request.original_request.clone(),
-            value: PlannerValue::Incomplete,
-            cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
-            certification: None,
-            slots: Vec::new(),
-            conclusion: None,
-            discharge: Some(DischargeRecord {
-                entries: Vec::new(),
-                composition_profile: declaration.composition_profile.clone(),
-                iterations: Vec::new(),
-            }),
-            mismatch: None,
-        });
+            max_work,
+            Vec::new(),
+            Vec::new(),
+        ));
     }
     let mut slots = Vec::with_capacity(declaration.slots.len());
     let mut entries = Vec::new();
@@ -445,21 +464,14 @@ fn settle_fixed_point(
             }
             Err(Exhausted::Original(error)) => return Err(error.into()),
             Err(Exhausted::Planner) => {
-                return Ok(PlannerResult {
+                return Ok(work_limited(
+                    declaration,
+                    request,
                     item,
-                    request: request.original_request.clone(),
-                    value: PlannerValue::Incomplete,
-                    cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
-                    certification: None,
+                    max_work,
                     slots,
-                    conclusion: None,
-                    discharge: Some(DischargeRecord {
-                        entries,
-                        composition_profile: declaration.composition_profile.clone(),
-                        iterations: Vec::new(),
-                    }),
-                    mismatch: None,
-                });
+                    entries,
+                ));
             }
         }
     }

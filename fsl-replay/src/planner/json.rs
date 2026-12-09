@@ -409,6 +409,14 @@ fn write_canonical(value: &Value, out: &mut String) {
     }
 }
 
+/// Whether a result cause's `basis` is an FR-331 plugin basis other than a
+/// reduced one; `None` when it is not a plugin basis at all.
+pub(super) fn plugin_basis_admits(basis: &Value) -> Option<bool> {
+    crate::proof_result::read_plugin_basis(basis)
+        .ok()
+        .map(|read| !matches!(read, crate::proof_result::ProofBasis::Reduced { .. }))
+}
+
 #[cfg(test)]
 mod deep_tests {
     use super::*;

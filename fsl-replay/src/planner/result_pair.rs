@@ -58,6 +58,14 @@ pub enum PairFreshness {
     Unavailable,
 }
 
+impl SettlementRequest {
+    /// Retain the complete request document as supplied to admission.
+    pub(super) fn with_original(mut self, document: Value) -> Self {
+        self.original_request = document;
+        self
+    }
+}
+
 impl PlannerResultPair {
     /// Emit the request and result produced by the public planner path.
     ///
@@ -515,10 +523,8 @@ fn valid_effective_type(identity: &Value) -> bool {
 
 #[implements("FR-530-AC-18")]
 fn valid_proof_basis(basis: &Value) -> bool {
-    match crate::read_plugin_basis(basis) {
-        Ok(crate::proof_result::ProofBasis::Reduced { .. }) => return false,
-        Ok(_) => return true,
-        Err(_) => {}
+    if let Some(admitted) = super::json::plugin_basis_admits(basis) {
+        return admitted;
     }
     let Some(basis) = basis.as_object() else {
         return false;
