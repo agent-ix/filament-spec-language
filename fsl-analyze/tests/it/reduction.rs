@@ -25,8 +25,8 @@ use fsl_analyze::model_check::{
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{explore_model, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, Limits, OfferedReductions, Outcome, Permutation,
-    SymmetryClass, SymmetryGroup, TransitionSystem,
+    ConstraintValue, Expansion, ExpansionStop, ExplorationLimits, OfferedReductions, Outcome,
+    Permutation, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::ReductionKind;
@@ -1573,8 +1573,8 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
     for symmetric in [true, false] {
         let world = cycle(symmetric, &[[0, 0, 0]], &[]);
         let system = world.system();
-        let exploration =
-            explore_model(&system, 1 << 20, Limits::default(), || false).expect("explored");
+        let exploration = explore_model(&system, 1 << 20, ExplorationLimits::default(), || false)
+            .expect("explored");
         let Outcome::Exhaustive(stats) = exploration.outcome else {
             panic!(
                 "expected an exhaustive exploration: {:?}",
@@ -1592,9 +1592,9 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
 fn boundary_states_count_toward_max_states() {
     let world = count(&[infinite("always holds(x.v <= 2)")]);
     let limits = ModelCheckLimits {
-        limits: Limits {
+        limits: ExplorationLimits {
             max_states: 5,
-            ..Limits::default()
+            ..ExplorationLimits::default()
         },
         ..ModelCheckLimits::default()
     };

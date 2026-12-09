@@ -27,8 +27,9 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -549,7 +550,9 @@ fn h1_an_undeclared_name_is_refused_by_the_spelling_given() {
         .unwrap();
         assert_eq!(
             refused_call(&package, &function),
-            CallFailure::Input(InputRefusal::UnknownFunction(function.to_string())),
+            CallFailure::Input(InputRefusal::UnknownFunction(
+                function.render_double_colon()
+            )),
             "{segments:?}"
         );
     }

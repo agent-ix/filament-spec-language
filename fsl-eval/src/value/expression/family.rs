@@ -2,8 +2,7 @@
 //! QSL#214 (FR-065): the S6a/evaluation half of `Value`'s
 //! function-declaration and function-application checked-family glue.
 //!
-//! This module holds `QualifiedName` (the layer-6 `replay`/[`super::
-//! CheckedPackage::call`] lookup key) and [`ValueFunctionFamily`]'s
+//! This module holds [`ValueFunctionFamily`]'s
 //! [`super::s6a::ReferenceEvaluation`] half. The checked-package producer
 //! FR-065-AC-2 verifies against is `fsl_package::emit_checked` plus its I2
 //! reader (`fsl-package/src/emit/tests.rs`); S4 linking is
@@ -21,72 +20,10 @@
 //! permitted direction (ADR-011 §6.1).
 
 use filament_eval::{LiveContext, SessionLimits};
-use filament_exact::{is_identifier, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
 use fsl_semantics::check::ValueFunctionFamily;
-
-/// ADR-013 O-11: a non-empty sequence of identifiers, `::`-separated on
-/// display -- the layer-6 `replay` facade's (and, for this ticket,
-/// [`super::CheckedPackageEvaluation::call`]'s) only function-selection key. Never a
-/// bare `&str`; the one allowed name lookup (R-06) resolves this against a
-/// checked package's declarations, and nothing compares it as a display
-/// string (FR-065-AC-6).
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct QualifiedName(Box<[String]>);
-
-/// A `QualifiedName` must be one or more identifiers; this segment sequence
-/// is not.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
-#[error("a qualified name is a non-empty sequence of identifiers")]
-pub struct InvalidQualifiedName;
-
-impl QualifiedName {
-    /// A qualified name from its segments, refusing anything that is not a
-    /// non-empty sequence of identifiers.
-    pub fn new(segments: Vec<String>) -> Result<Self, InvalidQualifiedName> {
-        if !segments.is_empty() && segments.iter().all(|segment| is_identifier(segment)) {
-            Ok(Self(segments.into_boxed_slice()))
-        } else {
-            Err(InvalidQualifiedName)
-        }
-    }
-
-    /// A single-segment qualified name: an ordinary unqualified function
-    /// name, the only shape `Value`'s Complete-V1 function family has.
-    pub fn unqualified(name: impl Into<String>) -> Result<Self, InvalidQualifiedName> {
-        Self::new(vec![name.into()])
-    }
-
-    pub(crate) fn segments(&self) -> &[String] {
-        &self.0
-    }
-
-    /// This name's segments as a plain unqualified name, when it has
-    /// exactly one segment. Complete-V1 declares no qualified names, so a
-    /// multi-segment `QualifiedName` resolves against no declaration here.
-    pub(crate) fn as_unqualified(&self) -> Option<&str> {
-        match &self.0[..] {
-            [name] => Some(name.as_str()),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for QualifiedName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.segments().join("::"))
-    }
-}
-
-impl std::str::FromStr for QualifiedName {
-    type Err = InvalidQualifiedName;
-
-    /// Parse `Display`'s own `::`-joined spelling back into segments.
-    fn from_str(spelling: &str) -> Result<Self, Self::Err> {
-        Self::new(spelling.split("::").map(str::to_owned).collect())
-    }
-}
 
 /// Seals [`super::CheckedPackageEvaluation`]: [`super::CheckedPackage`] and
 /// the bytes-only `BarePackage` (FR-531) are its implementors, and an implementation for any other type would have

@@ -3979,7 +3979,8 @@ pub(crate) fn check_clause_admitted(
     clause: &CheckedStateClause,
     selection: &ClauseSelection,
 ) -> ClauseCheck {
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
 
     let graph = run.package.graph();
     let observations = match admit_clause_observations(

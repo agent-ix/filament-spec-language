@@ -193,9 +193,7 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
                     None => DiagnosticStreamReservation::new(owner),
                 },
             );
-            let output = output
-                .map(Ok)
-                .or_else(|| observation_reservation.take());
+            let output = output.map(Ok).or_else(|| observation_reservation.take());
             (Some(stream), output)
         } else {
             drop(system);
@@ -237,9 +235,7 @@ pub(in crate::analyze) fn consume_protocol_preparation(
                     None => DiagnosticStreamReservation::new(owner),
                 },
             );
-            let output = output
-                .map(Ok)
-                .or_else(|| observation_reservation.take());
+            let output = output.map(Ok).or_else(|| observation_reservation.take());
             (Some(stream), output)
         } else {
             drop(preparation);
@@ -261,12 +257,9 @@ pub(in crate::analyze) fn consume_model_prepared_protocol(
 ) -> NativeProtocolRecord {
     let session = model.native_protocol_session_policy();
     let outcome = record.outcome_item_using(model.source_package(), output_owner);
-    let observation_reservation =
-        (record.recording_identity.is_some() && applicable).then(|| {
-            DiagnosticStreamReservation::new_for_recording_observation(
-                diagnostics.diagnostic_budget(),
-            )
-        });
+    let observation_reservation = (record.recording_identity.is_some() && applicable).then(|| {
+        DiagnosticStreamReservation::new_for_recording_observation(diagnostics.diagnostic_budget())
+    });
     consume_prepared_record(record, outcome, || {
         if applicable {
             let stream = diagnostics.produce_unprepared_model_context(model, identity, session);
@@ -290,12 +283,9 @@ pub(in crate::analyze) fn consume_unprepared_protocol(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let outcome = record.outcome_item_using(None, output_owner);
-    let observation_reservation =
-        (record.recording_identity.is_some() && applicable).then(|| {
-            DiagnosticStreamReservation::new_for_recording_observation(
-                diagnostics.diagnostic_budget(),
-            )
-        });
+    let observation_reservation = (record.recording_identity.is_some() && applicable).then(|| {
+        DiagnosticStreamReservation::new_for_recording_observation(diagnostics.diagnostic_budget())
+    });
     consume_prepared_record(record, outcome, || {
         let stream = applicable.then(|| diagnostics.produce_unavailable_context(identity, session));
         (stream, observation_reservation)

@@ -247,7 +247,9 @@ fn settle_existential_read(
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
         )
     {
-        return Ok(settle_closed(request, &system, over, instance, method, cancel)?);
+        return Ok(settle_closed(
+            request, &system, over, instance, method, cancel,
+        )?);
     }
     let mut evidence = None;
     let mut undefined = None;
@@ -301,9 +303,7 @@ fn settle_existential_read(
                 .as_ref()
                 .ok_or(ProductClosureRefusal::Input("HP-5-certificate"))?;
             if proof.instance != binding {
-                return Err(
-                    ProductClosureRefusal::Input("HP-5-certificate-instance").into(),
-                );
+                return Err(ProductClosureRefusal::Input("HP-5-certificate-instance").into());
             }
             let row = match request.check_certificate(proof, &method.limits, cancel)? {
                 ProductClosureCheck::Accepted => replay(

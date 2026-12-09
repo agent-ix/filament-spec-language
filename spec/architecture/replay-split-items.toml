@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # QSL-4182: the class of every item that crosses a planned-crate boundary
-# upward or sideways in `replay-split.toml`, read by `arch-lint replay-split`.
+# upward or sideways in `replay-split.toml`, read by `arch-lint crate-split`.
 # An unclassified crossing item fails the run; an entry that no longer crosses
 # is reported as resolved and may be deleted.
 #
@@ -62,18 +62,6 @@ note = "envelopes -> certificate; function or constant, body not checked"
 [[item]]
 item = "certificate::scc::ProofCertificate"
 class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::smt::Halt"
-class = "invert"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "certificate::smt::SmtProofCheck"
-class = "invert"
 held_by = []
 note = "envelopes -> certificate"
 
@@ -262,6 +250,12 @@ item = "execute::ReplayRefusal"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "certificate -> engine, envelopes -> engine, spine -> engine"
+
+[[item]]
+item = "execute::refusal::ReplayRefusal"
+class = "invert"
+held_by = ["#4555", "#4939"]
+note = "certificate -> engine, envelopes -> engine"
 
 [[item]]
 item = "execute::request_limits"
@@ -525,30 +519,6 @@ note = "envelopes -> certificate"
 item = "probability_certificate::ProbabilityBoundSide"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityCertificateLocus"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityCertificateRejection"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityCertificateRule"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilityDocumentError"
-class = "invert"
-held_by = ["#4555"]
 note = "envelopes -> certificate"
 
 [[item]]
@@ -1140,7 +1110,7 @@ held_by = ["#4555"]
 note = "spine -> clause"
 
 [[item]]
-item = "spine::clause::clause_state::ClauseRefusal"
+item = "spine::clause::clause_state::refusal::ClauseRefusal"
 class = "move-down"
 held_by = ["#4555"]
 note = "envelopes -> clause, spine -> clause"
@@ -1204,12 +1174,6 @@ item = "spine::clause::ClauseDisposition"
 class = "invert"
 held_by = ["#4555"]
 note = "envelopes -> clause, spine -> clause"
-
-[[item]]
-item = "spine::clause::ClauseRefusal"
-class = "move-down"
-held_by = []
-note = "envelopes -> clause"
 
 [[item]]
 item = "spine::clause::ClauseRunBatchOutcome"
@@ -1402,12 +1366,6 @@ item = "spine::clause::ledger_wire::write_ledger"
 class = "move-down"
 held_by = ["#4555"]
 note = "spine -> clause; function or constant, body not checked"
-
-[[item]]
-item = "spine::clause::model_trace::ModelRun"
-class = "invert"
-held_by = ["#4555"]
-note = "envelopes -> clause"
 
 [[item]]
 item = "spine::clause::model_trace::PackageBehaviours"

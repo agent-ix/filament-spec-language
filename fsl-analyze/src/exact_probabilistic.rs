@@ -29,6 +29,7 @@ mod build;
 mod class_rows;
 pub(crate) use class_rows::target as race_class_target;
 mod digital;
+pub(crate) mod digital_grid;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(
@@ -51,6 +52,7 @@ mod reward_interval;
 mod route;
 mod rows;
 mod settle;
+pub(crate) mod store;
 mod tail;
 mod unbounded;
 mod window;
@@ -1034,4 +1036,12 @@ pub struct ProductRequest<'a> {
     pub claim: &'a CheckedProbabilisticClaim,
     /// EN-5's product and arithmetic limits (FR-203).
     pub limits: ExactProbLimits,
+}
+
+/// Builds a product fault for the exact-probabilistic analyzer.
+pub(crate) fn product_fault(invariant: &'static str) -> ProductRefusal {
+    ProductRefusal::Internal(filament_semantic_value::catalog::InternalFault::new(
+        "exact-probabilistic",
+        invariant,
+    ))
 }

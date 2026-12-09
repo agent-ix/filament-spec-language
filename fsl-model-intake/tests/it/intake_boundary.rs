@@ -160,3 +160,45 @@ fn byte_validation_refusal_retains_all_fcd_diagnostics_and_fr154_cause() {
         refusal.detail
     );
 }
+
+/// The shared validator's vocabulary has no exact Rational value type; intake
+/// sets aside only the members FSL adds, and still refuses any other keyword.
+#[trace("FR-505-AC-1")]
+#[test]
+fn rational_value_types_pass_the_adapter_and_other_keywords_do_not() {
+    let bytes = include_bytes!("../../../examples/checked-handoff/model.semantic-ir.json");
+    package_input([bytes.as_slice()]).expect("the Rational value types are admitted");
+
+    let text = std::str::from_utf8(bytes).expect("the fixture is UTF-8");
+    let foreign = text.replace(
+        "\"keyword\": \"maxDenominator\"",
+        "\"keyword\": \"maxQuotient\"",
+    );
+    assert_ne!(foreign, text, "the fixture holds the edited keyword");
+    let refusal = package_input([foreign.as_bytes()]).expect_err("an unknown keyword");
+    assert_eq!(refusal.code, Code::InvalidModelBinding);
+    assert!(refusal.detail.contains("maxQuotient"), "{}", refusal.detail);
+}
+
+/// Setting aside the Rational members leaves every other finding in place: the
+/// shared validator still checks a bound constraint's own members.
+#[trace("FR-505-AC-1")]
+#[test]
+fn a_rational_value_type_keeps_every_other_refusal() {
+    let text = include_str!("../../../examples/checked-handoff/model.semantic-ir.json");
+    let refused = |from: &str, to: &str| {
+        let edited = text.replacen(from, to, 1);
+        assert_ne!(edited, text, "the fixture holds {from}");
+        package_input([edited.as_bytes()]).expect_err(to)
+    };
+
+    let code = "\"diagnosticCode\": \"bound.maxDenominator\"";
+    for to in [
+        "\"diagnosticCode\": \"\"".to_owned(),
+        format!("{code}, \"surplus\": 1"),
+        "\"surplus\": 1".to_owned(),
+    ] {
+        let refusal = refused(code, &to);
+        assert_eq!(refusal.code, Code::InvalidModelBinding, "{to}");
+    }
+}

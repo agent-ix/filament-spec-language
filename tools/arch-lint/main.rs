@@ -16,10 +16,12 @@ mod fault_helpers;
 use arch_lint::error;
 mod metadata;
 use arch_lint::layering;
+mod crate_split;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
-mod replay_split;
+#[cfg(test)]
+mod too_many_arguments;
 mod trusted_base;
 
 use arch_lint::graph;
@@ -27,8 +29,9 @@ use arch_lint::graph;
 use std::{
     ffi::OsString,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
 };
 
 use error::{Code, Error, Result};
@@ -44,7 +47,18 @@ fn usage() -> Error {
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>\n\
-         arch-lint replay-split --fsl <path> [--print-surface]",
+         arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
+         arch-lint size-ratchet --fsl <path>\n\
+         arch-lint trace-ids --fsl <path>\n\
+         arch-lint route-lint --fsl <path>\n\
+         arch-lint limit-literals --fsl <path>\n\
+         arch-lint string-edge --fsl <path>\n\
+         arch-lint import-graph --fsl <path>\n\
+         arch-lint evaluator-imports --fsl <path>\n\
+         arch-lint checked-input --fsl <path>\n\
+         arch-lint canonical-types --fsl <path>\n\
+         arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
+         arch-lint guards-slow --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]",
     )
 }
 
@@ -300,7 +314,7 @@ fn run_trusted_base(mut args: Vec<String>) -> Result<(String, bool)> {
     Ok((outcome.report(), outcome.passed()))
 }
 
-#[implements("FR-059-AC-12")]
+#[implements("FR-059-AC-12", "FR-059-AC-17")]
 fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     let mut args: Vec<String> = arguments
         .iter()
@@ -312,6 +326,117 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
     }
     let mode = args.remove(0);
     match mode.as_str() {
+        "guards" => run_guards(args, false),
+        "guards-slow" => run_guards(args, true),
+        "trace-ids" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::trace_ids::check(&root).map_err(|error| match error {
+                arch_lint::trace_ids::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::trace_ids::ScanError::Model(message) => {
+                    Error::new(Code::InvalidMetadata, message)
+                }
+                arch_lint::trace_ids::ScanError::Source(message) => {
+                    Error::new(Code::SourceParse, message)
+                }
+                arch_lint::trace_ids::ScanError::Dangling { .. } => {
+                    unreachable!("check reports findings in its pass flag, not as an error")
+                }
+            })
+        }
+        "route-lint" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::route_lint::check(&root).map_err(|error| match error {
+                arch_lint::route_lint::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::route_lint::ScanError::Parse { path, source } => {
+                    Error::source_parse(&path, source)
+                }
+                arch_lint::route_lint::ScanError::Findings { .. } => {
+                    unreachable!("check reports findings in its pass flag, not as an error")
+                }
+            })
+        }
+        "limit-literals" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::limit_literals::check(&root).map_err(|error| match error {
+                arch_lint::limit_literals::ScanError::Io { path, source } => {
+                    Error::io(&path, source)
+                }
+                arch_lint::limit_literals::ScanError::Parse { path, source } => {
+                    Error::source_parse(&path, source)
+                }
+                arch_lint::limit_literals::ScanError::Findings { .. } => {
+                    unreachable!("check reports findings in its pass flag, not as an error")
+                }
+            })
+        }
+        "string-edge" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            match arch_lint::string_edge::run(&root) {
+                Ok(summary) => Ok((summary, true)),
+                Err(arch_lint::string_edge::ScanError::Findings(summary)) => Ok((summary, false)),
+                Err(arch_lint::string_edge::ScanError::Scanner(error)) => {
+                    Err(Error::new(Code::Io, error.to_string()))
+                }
+            }
+        }
+        "import-graph" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::import_graph::run(&root).map_err(|error| match error {
+                arch_lint::import_graph::ScanError::Io { path, source } => Error::io(&path, source),
+                arch_lint::import_graph::ScanError::Parse { path, source } => {
+                    Error::source_parse(&path, source)
+                }
+            })
+        }
+        "evaluator-imports" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::evaluator_imports::run(&root)
+        }
+        "checked-input" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            match arch_lint::checked_input::run(&root) {
+                Ok(report) => Ok((report, true)),
+                Err(error) => Err(error),
+            }
+        }
+        "canonical-types" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::canonical_types::run(&root)
+                .map(|report| (report, true))
+                .map_err(|error| Error::new(error.code(), error.to_string()))
+        }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
         "layering" => {
@@ -320,7 +445,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             if !args.is_empty() {
                 return Err(usage());
             }
-            layering::run(&root)
+            run_layering(&root)
         }
         "qualified-core" => run_qualified_core(args),
         "trusted-base" => run_trusted_base(args),
@@ -333,14 +458,16 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             fault_helpers::run(&root, &base)
         }
-        "replay-split" => {
+        "crate-split" => {
             let mut args = args;
+            let plan = args.first().map(PathBuf::from).ok_or_else(usage)?;
+            args.remove(0);
             let root = require(&mut args, "--fsl")?;
             let print = take_bool(&mut args, "--print-surface");
             if !args.is_empty() {
                 return Err(usage());
             }
-            replay_split::run(&root, print)
+            crate_split::run(&root, &plan, print)
         }
         "recursion-scan" => {
             let mut args = args;
@@ -350,7 +477,202 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             recursion_scan::run(&root).map(|report| (report, true))
         }
+        "size-ratchet" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::size_ratchet::run(&root)
+                .map(|report| (report, true))
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         _ => Err(usage()),
+    }
+}
+
+#[implements("FR-059-AC-20")]
+fn run_layering(root: &Path) -> Result<(String, bool)> {
+    let policy = layering::Policy::load(root)?;
+    let (mut report, mut passed) = layering::run(root)?;
+    for rule in policy.module_rules() {
+        let counts = crate_split::direction_counts(root, Path::new(&rule.plan))?;
+        report.push_str(&format!(
+            "module direction {}: upward {}; sideways {}\n",
+            rule.name, counts.upward, counts.sideways
+        ));
+        for (label, found, ratchet) in [
+            ("upward", counts.upward, rule.upward),
+            ("sideways", counts.sideways, rule.sideways),
+        ] {
+            if found > ratchet {
+                passed = false;
+                report.push_str(&format!(
+                    "  FAIL {} {label}: {found} above ratchet {ratchet}\n",
+                    rule.name
+                ));
+            } else if found < ratchet {
+                report.push_str(&format!(
+                    "  {} {label}: {found} is below ratchet {ratchet}; lower the module rule in spec/architecture/layering.toml\n",
+                    rule.name
+                ));
+            }
+        }
+    }
+    Ok((report, passed))
+}
+
+#[implements("FR-064-AC-6")]
+fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
+    let fsl = require(&mut args, "--fsl")?;
+    let ir = take_flag(&mut args, "--ir")?;
+    let rt = take_flag(&mut args, "--rt")?;
+    let cg = take_flag(&mut args, "--cg")?;
+    let base = take_flag(&mut args, "--base")?;
+    if ir.is_some() != rt.is_some() || ir.is_some() != cg.is_some() {
+        return Err(usage());
+    }
+    if !args.is_empty() {
+        return Err(usage());
+    }
+    let fsl = fsl.display().to_string();
+    let shared_index = arch_lint::workspace::build_index(PathBuf::from(&fsl).as_path())?;
+    let mut commands: Vec<Vec<String>> = Vec::new();
+    if let (Some(ir), Some(rt), Some(cg)) = (ir, rt, cg) {
+        let ir = PathBuf::from(ir).display().to_string();
+        let rt = PathBuf::from(rt).display().to_string();
+        let cg = PathBuf::from(cg).display().to_string();
+        commands.push(
+            vec![
+                "direction",
+                "--fsl",
+                &fsl,
+                "--ir",
+                &ir,
+                "--rt",
+                &rt,
+                "--cg",
+                &cg,
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        );
+    }
+    commands.extend([
+        vec!["api-surface", "--fsl", &fsl, "--fsl-only"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["layering", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["qualified-core", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["trusted-base", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec![
+            "crate-split",
+            "spec/architecture/replay-split.toml",
+            "--fsl",
+            &fsl,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        vec!["size-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["trace-ids", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["route-lint", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["limit-literals", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["string-edge", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["import-graph", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["evaluator-imports", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    ]);
+    if let Some(base) = base {
+        commands.push(
+            vec!["fault-helpers", "--fsl", &fsl, "--base", &base]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
+
+    const SLOW_GUARDS: [&str; 3] = ["api-surface", "trusted-base", "size-ratchet"];
+    commands.retain(|command| {
+        let is_slow = command
+            .first()
+            .is_some_and(|name| SLOW_GUARDS.contains(&name.as_str()));
+        is_slow == slow
+    });
+
+    let outcomes = commands
+        .into_iter()
+        .map(|command| {
+            let name = command.first().cloned().unwrap_or_default();
+            let started = std::time::Instant::now();
+            let arguments = command.into_iter().map(OsString::from).collect::<Vec<_>>();
+            let result =
+                arch_lint::workspace::with_index(Arc::clone(&shared_index), || run(&arguments));
+            (name, started.elapsed(), result)
+        })
+        .collect::<Vec<_>>();
+    let mut report = String::new();
+    let mut passed = true;
+    let mut failure_code: Option<(Code, u8)> = None;
+    for (name, elapsed, outcome) in outcomes {
+        report.push_str(&format!(
+            "GUARD-TIME {name} {:.3}s\n",
+            elapsed.as_secs_f64()
+        ));
+        match outcome {
+            Ok((summary, check_passed)) => {
+                report.push_str(&summary);
+                if !summary.ends_with('\n') {
+                    report.push('\n');
+                }
+                passed &= check_passed;
+            }
+            Err(error) => {
+                report.push_str(&error.to_string());
+                report.push('\n');
+                passed = false;
+                let exit_code = error.exit_code();
+                if failure_code.is_none_or(|(_, current)| exit_code > current) {
+                    failure_code = Some((error.code, exit_code));
+                }
+            }
+        }
+    }
+    if let Some((code, _)) = failure_code {
+        Err(Error::new(code, report))
+    } else {
+        Ok((report, passed))
     }
 }
 

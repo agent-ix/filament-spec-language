@@ -2545,8 +2545,7 @@ fn trace_indices_and_seeds_name_each_walk() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1)]);
-    let request = |seed,
-                   output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+    let request = |seed, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
         let mut request = world.request(
             AB,
             vec![world.item("ReachesTwo")],

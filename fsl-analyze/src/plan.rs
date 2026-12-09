@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
 use filament_exact::Cancel;
-use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::RequestIndex;
@@ -307,7 +307,7 @@ pub fn execute_plan(
     for descriptor in engines.registrations() {
         registry
             .register(descriptor.clone())
-            .map_err(|_| crate::fault::plan("engine-registration"))?;
+            .map_err(|_| plan_fault("engine-registration"))?;
     }
     let execution = Execution {
         package,
@@ -350,7 +350,7 @@ fn settle_in_order(
         let node = plan
             .nodes
             .get(index)
-            .ok_or_else(|| crate::fault::plan("plan-order"))?;
+            .ok_or_else(|| plan_fault("plan-order"))?;
         let blocked = plan.nodes.iter().enumerate().find(|(at, prerequisite)| {
             plan.edges
                 .iter()
@@ -378,7 +378,7 @@ fn settle_in_order(
             let node = plan
                 .nodes
                 .get(index)
-                .ok_or_else(|| crate::fault::plan("plan-order"))?;
+                .ok_or_else(|| plan_fault("plan-order"))?;
             Ok((node.name.clone(), disposition))
         })
         .collect()
@@ -636,8 +636,8 @@ fn model_based_test(
     };
     let max_cases = bound
         .parse::<u64>()
-        .map_err(|_| crate::fault::plan("invalid-method-bound"))?;
-    let key = claim(package, node).ok_or_else(|| crate::fault::plan("unknown-plan-claim"))?;
+        .map_err(|_| plan_fault("invalid-method-bound"))?;
+    let key = claim(package, node).ok_or_else(|| plan_fault("unknown-plan-claim"))?;
     let graph = package.graph();
     // A Boolean value clause is named by its function's body; the FR-752
     // entry takes the function's identity.
@@ -652,7 +652,7 @@ fn model_based_test(
         let binding = inputs
             .bindings
             .get(&node.name)
-            .ok_or_else(|| crate::fault::plan("missing-step-binding"))?;
+            .ok_or_else(|| plan_fault("missing-step-binding"))?;
         Some(ModelBasedTestSubject {
             packages: binding.packages,
             snapshots: binding.snapshots,
@@ -666,7 +666,7 @@ fn model_based_test(
         "agent-ix",
         "filament.simulation.sampler/v1",
     )
-    .map_err(|_| crate::fault::plan("sampler-identity"))?;
+    .map_err(|_| plan_fault("sampler-identity"))?;
     let request = ModelBasedTestRequest {
         clause: Some(clause),
         profile,
@@ -685,7 +685,7 @@ fn model_based_test(
         normalization: limits.normalization,
         observation: limits.observation,
         emit: limits.emit,
-        exploration: fsl_eval::simulation::Limits {
+        exploration: fsl_eval::simulation::ExplorationLimits {
             max_states: usize::try_from(limits.simulation.max_states).unwrap_or(usize::MAX),
             max_transitions: usize::try_from(limits.simulation.max_transitions)
                 .unwrap_or(usize::MAX),
@@ -765,13 +765,13 @@ impl Execution<'_> {
         let binding = inputs
             .bindings
             .get(&node.name)
-            .ok_or_else(|| crate::fault::plan("missing-step-binding"))?;
+            .ok_or_else(|| plan_fault("missing-step-binding"))?;
         let bound = node
             .bound
             .as_deref()
             .map(str::parse::<u64>)
             .transpose()
-            .map_err(|_| crate::fault::plan("invalid-method-bound"))?;
+            .map_err(|_| plan_fault("invalid-method-bound"))?;
         if node.method.name == "simulate" {
             return simulate(
                 package,
@@ -803,7 +803,7 @@ impl Execution<'_> {
                     max_depth: bound
                         .map(usize::try_from)
                         .transpose()
-                        .map_err(|_| crate::fault::plan("method-bound-overflow"))?,
+                        .map_err(|_| plan_fault("method-bound-overflow"))?,
                     ..TemporalItem::default()
                 })),
                 None,
@@ -827,9 +827,9 @@ impl Execution<'_> {
             ),
             "schedulability" => (Capability::Schedulability, None, None),
             "replay" => (Capability::FiniteReplay, None, None),
-            _ => return Err(crate::fault::plan("unknown-plan-method")),
+            _ => return Err(plan_fault("unknown-plan-method")),
         };
-        let key = claim(package, node).ok_or_else(|| crate::fault::plan("unknown-plan-claim"))?;
+        let key = claim(package, node).ok_or_else(|| plan_fault("unknown-plan-claim"))?;
         if let Some(ItemForm::Probabilistic(probability)) = &mut form {
             if probability.evidence == EvidenceKind::Statistical
                 && package
@@ -960,13 +960,13 @@ impl Execution<'_> {
                     result: Some(PlanResult::AnalyzeRefused(refusal)),
                 });
             }
-            Err(_) => return Err(crate::fault::plan("analyze-adapter")),
+            Err(_) => return Err(plan_fault("analyze-adapter")),
         };
         let mut record = outcome
             .records
             .into_iter()
             .next()
-            .ok_or_else(|| crate::fault::plan("missing-step-record"))?;
+            .ok_or_else(|| plan_fault("missing-step-record"))?;
         if record.diagnostic()
             == Some(fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code())
         {
@@ -1044,7 +1044,7 @@ fn probabilistic(
                     "agent-ix",
                     "filament.simulation.sampler/v1",
                 )
-                .map_err(|_| crate::fault::plan("sampler-identity"))?,
+                .map_err(|_| plan_fault("sampler-identity"))?,
             )
         } else {
             None
@@ -1162,7 +1162,7 @@ fn simulate(
             | SimulationFault::CauseCodec(_)
             | SimulationFault::Fault,
         ) => {
-            return Err(crate::fault::plan("simulation-adapter"));
+            return Err(plan_fault("simulation-adapter"));
         }
     };
     // FR-634 simulation enumerates or samples states and never evaluates the
@@ -1204,7 +1204,7 @@ fn value_clause_consumes_bits(
     node: &VerificationPlanNode,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
     let Some(claim) = claim(package, node) else {
-        return Err(crate::fault::plan("unknown-plan-claim"));
+        return Err(plan_fault("unknown-plan-claim"));
     };
     let graph = package.graph();
     for declared in graph
@@ -1217,7 +1217,7 @@ fn value_clause_consumes_bits(
         if fsl_replay::value_check::ValueTarget::select(package, name, &claim).is_ok() {
             let callable = graph
                 .callable(name)
-                .ok_or_else(|| crate::fault::plan("value-clause-callable"))?;
+                .ok_or_else(|| plan_fault("value-clause-callable"))?;
             return types_consume_value_bits(
                 callable
                     .parameters
@@ -1266,7 +1266,7 @@ fn types_consume_value_bits(
                 path.push(key.clone());
                 let declaration = types
                     .composite(key.clone())
-                    .ok_or_else(|| crate::fault::plan("generation-composite-missing"))?;
+                    .ok_or_else(|| plan_fault("generation-composite-missing"))?;
                 let members: Vec<_> = match declaration.shape() {
                     CompositeShape::Record(fields) => fields
                         .iter()
@@ -1351,6 +1351,11 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::SourceObservationInvalid
         | crate::analyze::AnalyzeRefusal::SourceObservationRequired => "invalid-value",
     })
+}
+
+/// Builds the stable internal refusal used by the verification-plan adapter.
+fn plan_fault(site: &'static str) -> StageFailure<PlanRefusal> {
+    StageFailure::Fault(InternalFault::new("verification-plan", site))
 }
 
 #[cfg(test)]

@@ -82,7 +82,10 @@ impl<'a> ObservedWindowSource<'a> {
             .ok()
             .and_then(|slot| self.environments.get(slot))
             .ok_or_else(|| {
-                crate::fault::letter_stop("temporal.observed-window", "position-has-an-environment")
+                crate::temporal::letters::letter_stop(
+                    "temporal.observed-window",
+                    "position-has-an-environment",
+                )
             })?;
         // Each position's environment is the one FR-106 admitted for its
         // snapshot under this package's declarations, so the read does not
@@ -98,7 +101,7 @@ impl<'a> ObservedWindowSource<'a> {
             Ok(evaluation) => evaluation,
             Err(failure) => {
                 self.stopped = Some(HoldsStop::Failed(failure));
-                return Err(crate::fault::letter_stop(
+                return Err(crate::temporal::letters::letter_stop(
                     "temporal.observed-window",
                     "window-expression-call-failed",
                 ));
@@ -133,7 +136,7 @@ impl<'a> ObservedWindowSource<'a> {
                     at: position,
                     evaluation,
                 });
-                Err(crate::fault::letter_stop(
+                Err(crate::temporal::letters::letter_stop(
                     "temporal.observed-window",
                     "window-expression-refused",
                 ))
@@ -151,7 +154,7 @@ impl<'a> ObservedWindowSource<'a> {
     ) -> Result<WindowRead<bool>, LetterStop> {
         match self.read(expression, position, meter)? {
             WindowRead::Defined(Value::Boolean(held)) => Ok(WindowRead::Defined(held)),
-            WindowRead::Defined(_) => Err(crate::fault::letter_stop(
+            WindowRead::Defined(_) => Err(crate::temporal::letters::letter_stop(
                 "temporal.observed-window",
                 "window-condition-boolean",
             )),
@@ -179,7 +182,7 @@ impl WindowSource for ObservedWindowSource<'_> {
         meter: &mut Meter,
     ) -> Result<WindowRead<Rational>, LetterStop> {
         let expression = self.expressions.value.ok_or_else(|| {
-            crate::fault::letter_stop(
+            crate::temporal::letters::letter_stop(
                 "temporal.observed-window",
                 "aggregate-has-a-value-expression",
             )
@@ -189,7 +192,7 @@ impl WindowSource for ObservedWindowSource<'_> {
             WindowRead::Defined(Value::Integer(value)) => {
                 Ok(WindowRead::Defined(Rational::from_integer(value)))
             }
-            WindowRead::Defined(_) => Err(crate::fault::letter_stop(
+            WindowRead::Defined(_) => Err(crate::temporal::letters::letter_stop(
                 "temporal.observed-window",
                 "window-value-is-a-number",
             )),
@@ -204,7 +207,7 @@ impl WindowSource for ObservedWindowSource<'_> {
         meter: &mut Meter,
     ) -> Result<WindowRead<bool>, LetterStop> {
         let expression = self.expressions.predicate.ok_or_else(|| {
-            crate::fault::letter_stop(
+            crate::temporal::letters::letter_stop(
                 "temporal.observed-window",
                 "aggregate-has-a-predicate-expression",
             )

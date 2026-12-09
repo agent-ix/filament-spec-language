@@ -28,13 +28,13 @@ use super::{
     ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use crate::bounds::ReplayLimits;
-use crate::identity::QualifiedName;
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
     evaluated, Evaluated, ScalarAgreement, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
 };
 use crate::target::ReplayEntry;
+use fsl_foundation::QualifiedName;
 
 /// FR-357: what a value-parity replay found. None of these is a `Refuted`
 /// result.

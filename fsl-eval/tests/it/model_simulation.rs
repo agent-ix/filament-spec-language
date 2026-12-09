@@ -17,8 +17,8 @@ use fsl_eval::simulation::model::{
     UndecidedSuccessor, Unsteppable,
 };
 use fsl_eval::simulation::{
-    replay_with, sample_probabilistic, Exploration, Limits, NotSimulated, Outcome, ReplayError,
-    ReplayWithError, SampleStop, StopReason, TransitionSystem,
+    replay_with, sample_probabilistic, Exploration, ExplorationLimits, NotSimulated, Outcome,
+    ReplayError, ReplayWithError, SampleStop, StopReason, TransitionSystem,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
@@ -541,7 +541,8 @@ impl ModelStateView {
 }
 
 fn explore(system: &ModelSystem<'_>) -> Exploration<ModelFinding> {
-    explore_model(system, 10_000, Limits::default(), || false).expect("the request is bounded")
+    explore_model(system, 10_000, ExplorationLimits::default(), || false)
+        .expect("the request is bounded")
 }
 
 fn stats(exploration: &Exploration<ModelFinding>) -> (usize, usize, usize) {
@@ -1283,7 +1284,7 @@ fn an_unbounded_population_requires_a_bound() {
     ))
     .expect("a system with no universe admits");
     let Err(NotSimulated::RequiresBound(bound)) =
-        explore_model(&unbounded, 10_000, Limits::default(), || false)
+        explore_model(&unbounded, 10_000, ExplorationLimits::default(), || false)
     else {
         panic!("a population with no universe is unbounded")
     };
@@ -1417,7 +1418,8 @@ fn a_huge_candidate_product_stops_at_the_candidate_bound() {
     }];
     all[0].keys.extend(keys);
     let system = ModelSystem::new(request(&world, vec![s0], all, UNLIMITED, 10)).expect("admits");
-    let exploration = explore_model(&system, 10_000, Limits::default(), || false).expect("bounded");
+    let exploration =
+        explore_model(&system, 10_000, ExplorationLimits::default(), || false).expect("bounded");
     assert!(
         matches!(&exploration.outcome, Outcome::Stopped { cause, .. } if *cause == exhausted()),
         "{:?}",

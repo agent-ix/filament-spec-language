@@ -13,8 +13,9 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::category_of;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::family::FamilyKind;
@@ -681,7 +682,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         together
             .results
             .iter()
-            .map(|entry| entry.name.to_string())
+            .map(|entry| entry.name.render_double_colon())
             .collect::<Vec<_>>(),
         ["F"]
     );
@@ -919,7 +920,7 @@ fn clause_set_combines_kernel_undefined_refused_and_incomplete_verdicts() {
             combination
                 .results
                 .last()
-                .map(|entry| entry.name.to_string()),
+                .map(|entry| entry.name.render_double_colon()),
             Some("ZIncomplete".to_owned())
         );
         assert!(matches!(

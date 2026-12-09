@@ -481,10 +481,7 @@ struct Adapter<'s, 'r, F: Fold> {
 impl<F: Fold> Adapter<'_, '_, F> {
     /// A node finished with its value on top of the result stack: tell its
     /// parent.
-    fn finished(
-        &mut self,
-        parent: Option<usize>,
-    ) -> ControlFlow<Stop<F::Err>> {
+    fn finished(&mut self, parent: Option<usize>) -> ControlFlow<Stop<F::Err>> {
         let Some(parent) = parent else {
             return ControlFlow::Continue(());
         };
@@ -528,9 +525,7 @@ impl<F: Fold> Walk for Adapter<'_, '_, F> {
         };
         let entered = self.site.enter(slot.node, &mut kids);
         if (self.stopped)() {
-            return ControlFlow::Break(Stop::Funding(ValueFundingError::Policy(
-                ReservationDenied,
-            )));
+            return ControlFlow::Break(Stop::Funding(ValueFundingError::Policy(ReservationDenied)));
         }
         match entered {
             Err(err) => ControlFlow::Break(Stop::Callback(err)),
@@ -545,12 +540,9 @@ impl<F: Fold> Walk for Adapter<'_, '_, F> {
                         return ControlFlow::Break(Stop::Reservation(error));
                     }
                     self.frames.push(open);
-                } else if let Err(error) = push_ready(
-                    &mut self.frames,
-                    open,
-                    self.before,
-                    self.overflow,
-                ) {
+                } else if let Err(error) =
+                    push_ready(&mut self.frames, open, self.before, self.overflow)
+                {
                     return ControlFlow::Break(Stop::Funding(error));
                 }
                 ControlFlow::Continue(Marker {
@@ -568,7 +560,9 @@ impl<F: Fold> Walk for Adapter<'_, '_, F> {
                         return ControlFlow::Break(Stop::Reservation(error));
                     }
                     self.results.push(out);
-                } else if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
+                } else if let Err(error) =
+                    push_ready(&mut self.results, out, self.before, self.overflow)
+                {
                     return ControlFlow::Break(Stop::Funding(error));
                 }
                 ControlFlow::Continue(Marker {
@@ -598,7 +592,9 @@ impl<F: Fold> Walk for Adapter<'_, '_, F> {
                         return ControlFlow::Break(Stop::Reservation(error));
                     }
                     self.results.push(out);
-                } else if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
+                } else if let Err(error) =
+                    push_ready(&mut self.results, out, self.before, self.overflow)
+                {
                     return ControlFlow::Break(Stop::Funding(error));
                 }
                 self.finished(marker.parent)

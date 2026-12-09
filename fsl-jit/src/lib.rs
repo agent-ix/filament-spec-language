@@ -23,7 +23,6 @@
 mod coverage;
 #[allow(unsafe_code)]
 mod exec;
-mod fault;
 mod kernel;
 mod prepared;
 mod translate;

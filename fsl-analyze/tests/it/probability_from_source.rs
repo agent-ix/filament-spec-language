@@ -4019,7 +4019,7 @@ fn on_each_statistical_evidence_builds_no_product() {
     assert!(
         matches!(
             records[0].settlement,
-            fsl_analyze::analyze::Settlement::Disposed(_)
+            fsl_analyze::analyze::AnalysisSettlement::Disposed(_)
         ),
         "unsupported at the profile boundary: {:?}",
         records[0].settlement

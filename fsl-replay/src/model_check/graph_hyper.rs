@@ -912,45 +912,46 @@ fn product_halt_result(
     max_candidates: u64,
     accounting: ScalarLimits,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    use fsl_eval::hyper::Halt;
+    use fsl_eval::hyper::HyperProductHalt;
     let halt = product
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
     let reached = match halt {
-        Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+        HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(
             outcome @ fsl_eval::simulation::model::ClauseOutcome::Allocation { .. },
         )) => {
             return Err(ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
             ))
         }
-        Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+        HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
             return Err(crate::model_check::replay::native_construction(stop))
         }
-        Halt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
-        Halt::Expansion { stop, .. } => stop.limit.map(|limit| match limit {
+        HyperProductHalt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
+        HyperProductHalt::Expansion { stop, .. } => stop.limit.map(|limit| match limit {
             ExpansionLimit::MaxCandidates => (ModelCheckLimit::MaxCandidates, max_candidates),
             ExpansionLimit::EvaluationMeter(counter) => (
                 ModelCheckLimit::EvaluationMeter { counter },
                 accounting_value(accounting, counter),
             ),
         }),
-        Halt::Meter(counter) => Some((
+        HyperProductHalt::Meter(counter) => Some((
             ModelCheckLimit::EvaluationMeter { counter },
             accounting_value(accounting, counter),
         )),
-        Halt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
-        Halt::Atom(AtomStop::FamilyIncomplete(cause)) | Halt::ConstraintFamilyIncomplete(cause) => {
+        HyperProductHalt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
+        HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause))
+        | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
             return Err(ReplayRefusal::FamilyIncomplete(cause));
         }
-        Halt::AutomatonKey(error) => {
+        HyperProductHalt::AutomatonKey(error) => {
             return Err(refused(ModelTraceRefusal::Automaton(error)));
         }
-        Halt::Encoding(_)
-        | Halt::Fault(_)
-        | Halt::Atom(_)
-        | Halt::WitnessSet(_)
-        | Halt::ConstraintUndefined(_) => {
+        HyperProductHalt::Encoding(_)
+        | HyperProductHalt::Fault(_)
+        | HyperProductHalt::Atom(_)
+        | HyperProductHalt::WitnessSet(_)
+        | HyperProductHalt::ConstraintUndefined(_) => {
             return Err(fault("the-HP-5-product-stop-is-recoverable"));
         }
     };

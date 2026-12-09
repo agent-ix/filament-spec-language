@@ -6,8 +6,9 @@ use filament_exact::{AdmittedCharge, Cancel, Integer, Meter, ScalarLimits, Value
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{EntrySelection, ExecutionBackend, PrepareLimits, PreparedEntries};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_foundation::QualifiedName;
 use fsl_jit::{Jit, PreparedJit};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
@@ -157,9 +158,10 @@ pub fn unsupported_names(prepared: &impl PreparedEntries) -> Vec<String> {
         .unsupported()
         .iter()
         .map(|(selection, _)| {
-            selection
-                .name()
-                .map_or_else(|| "<expression>".to_owned(), ToString::to_string)
+            selection.name().map_or_else(
+                || "<expression>".to_owned(),
+                |name| name.render_double_colon(),
+            )
         })
         .collect()
 }

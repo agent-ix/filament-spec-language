@@ -11,7 +11,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     explore_protocol, ProtocolSystem, ResolvedMemory, Sc, SendOutcome, StepKind,
 };
-use fsl_eval::simulation::{Expansion, Limits, Outcome, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{
+    Expansion, ExplorationLimits, Outcome, SubjectSystem, TransitionSystem,
+};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

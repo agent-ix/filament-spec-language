@@ -35,12 +35,12 @@ pub use preflight::PreflightFailure;
 pub use quire_rs::semantic::embedded::CONTRACT_VERSION;
 
 /// Default original-document byte ceiling before extraction; a caller's
-/// [`Limits::source_bytes`] is used as given (NFR-001).
+/// [`SourceReadLimits::source_bytes`] is used as given (NFR-001).
 pub const MAX_SOURCE_BYTES: usize = 1_048_576;
 /// FR-286: no refusal pairs are produced by this adapter crate.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[];
 /// Default original-document line ceiling, including the trailing empty
-/// line; a caller's [`Limits::lines`] is used as given (NFR-001).
+/// line; a caller's [`SourceReadLimits::lines`] is used as given (NFR-001).
 pub const MAX_LINES: usize = 4096;
 
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
@@ -53,7 +53,7 @@ use ix_trace_rs::implements;
 /// `ClauseBinding` (name, requirement, execution point) for its own native join and
 /// hands this adapter only the two fields it verifies against Quire's extraction.
 #[derive(Clone, Debug)]
-pub struct Selection {
+pub struct SourceSelection {
     /// Authored clause ID selects the Quire heading.
     pub clause_id: String,
     /// Authored requirement's owning package, checked against the Quire context.
@@ -63,9 +63,9 @@ pub struct Selection {
 }
 
 /// Pre-extraction input bounds. Each field is enforced exactly as the
-/// caller supplies it, above or below [`Limits::default`].
+/// caller supplies it, above or below [`SourceReadLimits::default`].
 #[derive(Clone, Copy, Debug)]
-pub struct Limits {
+pub struct SourceReadLimits {
     /// Original document bytes; defaults to [`MAX_SOURCE_BYTES`].
     pub source_bytes: usize,
     /// Original lines, including trailing empty line; defaults to
@@ -73,7 +73,7 @@ pub struct Limits {
     pub lines: usize,
 }
 
-impl Default for Limits {
+impl Default for SourceReadLimits {
     fn default() -> Self {
         Self {
             source_bytes: MAX_SOURCE_BYTES,
@@ -101,7 +101,7 @@ pub enum Cause {
 #[error("{cause}")]
 pub struct Error {
     original: Source,
-    selection: Selection,
+    selection: SourceSelection,
     extraction: Option<ClausesOutcome>,
     /// Actual failure with no partial extraction.
     #[source]
@@ -115,7 +115,7 @@ impl Error {
     }
 
     /// The caller's authored/native/formal selection, including on preflight refusal.
-    pub fn selection(&self) -> &Selection {
+    pub fn selection(&self) -> &SourceSelection {
         &self.selection
     }
 
@@ -133,7 +133,7 @@ impl Error {
     }
 
     /// Moves out the original document, selection, any completed extraction and cause.
-    pub fn into_parts(self) -> (Source, Selection, Option<ClausesOutcome>, Cause) {
+    pub fn into_parts(self) -> (Source, SourceSelection, Option<ClausesOutcome>, Cause) {
         (self.original, self.selection, self.extraction, self.cause)
     }
 }
@@ -203,7 +203,7 @@ fn failure(source: &Source, code: Code, message: &str) -> Box<Diagnostic> {
 fn selected_clause<'a>(
     original: &Source,
     extraction: &'a ClausesOutcome,
-    selection: &Selection,
+    selection: &SourceSelection,
 ) -> Result<&'a ClauseRef, Box<Diagnostic>> {
     if extraction.availability.state != AvailabilityState::Available {
         return Err(failure(
@@ -307,7 +307,7 @@ fn verify_body_bytes<'a>(
 fn build_map(
     original: &Source,
     clause: &ClauseRef,
-    selection: &Selection,
+    selection: &SourceSelection,
     region: Span,
     text: &str,
 ) -> Result<SourceMap, Box<Diagnostic>> {
@@ -351,7 +351,7 @@ fn build_map(
 fn body_map<'a>(
     original: &Source,
     extraction: &'a ClausesOutcome,
-    selection: &Selection,
+    selection: &SourceSelection,
 ) -> Result<(SourceMap, &'a str), Box<Diagnostic>> {
     let invalid = |message| failure(original, Code::InvalidSourceMap, message);
     let clause = selected_clause(original, extraction, selection)?;
@@ -380,8 +380,8 @@ fn body_map<'a>(
 pub fn extract(
     original: Source,
     context: &SemanticContext,
-    selection: Selection,
-    limits: Limits,
+    selection: SourceSelection,
+    limits: SourceReadLimits,
 ) -> Result<ExtractedSource, Box<Error>> {
     if let Err(cause) = preflight::check(&original, context, &selection, limits) {
         return Err(Box::new(Error {
@@ -448,9 +448,9 @@ pub fn extract_filament_fences(
     original: &Source,
     context: &SemanticContext,
     package: &str,
-    limits: Limits,
+    limits: SourceReadLimits,
 ) -> Result<Vec<FilamentFence>, Box<Error>> {
-    let selection = Selection {
+    let selection = SourceSelection {
         clause_id: String::new(),
         package: package.to_owned(),
         body: SourceIdentity::new(
@@ -488,7 +488,7 @@ pub fn extract_filament_fences(
         let Some(source_span) = &clause.source_span else {
             return Err(Box::new(Error {
                 original: original.clone(),
-                selection: Selection {
+                selection: SourceSelection {
                     clause_id: clause.clause_id.clone(),
                     ..selection
                 },
@@ -500,7 +500,7 @@ pub fn extract_filament_fences(
                 )),
             }));
         };
-        let body_selection = Selection {
+        let body_selection = SourceSelection {
             clause_id: clause.clause_id.clone(),
             package: package.to_owned(),
             body: SourceIdentity::new(
@@ -533,7 +533,7 @@ pub fn extract_filament_fences(
 #[ix_trace_rs::string_edge]
 pub fn extract_native_fences(
     original: &Source,
-    limits: Limits,
+    limits: SourceReadLimits,
 ) -> Result<Vec<NativeFence>, Box<Diagnostic>> {
     if original.text().len() > limits.source_bytes {
         return Err(failure(
@@ -598,7 +598,7 @@ pub fn extract_native_fences(
             clause_id: id.clone(),
             source_span: Some(locus),
         };
-        let selection = Selection {
+        let selection = SourceSelection {
             clause_id: id.clone(),
             package: "native-fences".to_owned(),
             body: SourceIdentity::new(

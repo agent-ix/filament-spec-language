@@ -14,7 +14,7 @@ use std::num::NonZeroU64;
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{
-    analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines, Settlement,
+    analyze_items, contract_item, AnalysisSettlement, AnalyzeItem, AnalyzeRecord, Engines,
 };
 use fsl_analyze::contract_check::{manifest, select_contract, ContractRequest, ContractTarget};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
@@ -233,7 +233,8 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
         &mut output_admission,
     );
     assert_eq!(records[1].request_index, RequestIndex::new(1));
-    let Settlement::Disposed(disposed) = &records[1].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[1].settlement
+    else {
         panic!("finite-replay on a state claim is inapplicable");
     };
     assert_eq!(
@@ -1587,7 +1588,10 @@ fn a_bound_clause_is_unsupported_with_no_implementation_engine() {
     assert_eq!(reason.as_str(), "no-implementation-engine");
     // FR-483-AC-1: an arm outcome `unsupported` is a result on a `supported`
     // disposition, not a disposition.
-    assert!(matches!(record.settlement, Settlement::Terminal(_)));
+    assert!(matches!(
+        record.settlement,
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(_)
+    ));
     assert!(record.contract_check.is_none());
 }
 
@@ -1619,7 +1623,10 @@ fn an_invariant_over_a_bound_operation_is_unsupported_and_runs_no_check() {
     };
     assert_eq!(form.as_str(), "invariant");
     assert_eq!(reason.as_str(), "no-implementation-engine");
-    assert!(matches!(record.settlement, Settlement::Terminal(_)));
+    assert!(matches!(
+        record.settlement,
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(_)
+    ));
     assert!(record.contract_check.is_none(), "no counterexample");
 }
 

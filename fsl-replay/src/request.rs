@@ -1617,10 +1617,10 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
 mod tests {
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
-    use crate::identity::QualifiedName;
     use crate::target::ReplayTargetMembers;
     use filament_exact::Identifier;
     use filament_semantic_value::provenance::OccurrenceKey as OccurrenceKeyForTest;
+    use fsl_foundation::QualifiedName;
     use ix_trace_rs::trace;
 
     fn scalar_limits(seed: u64) -> ScalarLimits {

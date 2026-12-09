@@ -6,14 +6,44 @@ use super::*;
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
-pub(super) enum SourceMap<K, V> {
+pub(in crate::exact_probabilistic) enum SourceMap<K, V> {
     Legacy(BTreeMap<K, V>),
     Admitted(Vec<(K, V)>),
 }
-pub(super) type SourceSet<K> = SourceMap<K, ()>;
+pub(in crate::exact_probabilistic) type SourceSet<K> = SourceMap<K, ()>;
+
+/// The common distinct-key admission result used by both EN-5 builders.
+pub(in crate::exact_probabilistic) enum StateAdmission {
+    Existing,
+    Pending,
+    New,
+    AtLimit,
+}
+
+/// Decide whether a product key is already known, reserved, new, or over the
+/// distinct-state limit. Callers retain their own key comparison and storage
+/// accounting policies.
+#[implements("FR-877-AC-10", "FR-1042-AC-11")]
+pub(in crate::exact_probabilistic) fn state_admission(
+    known: bool,
+    pending: bool,
+    states: usize,
+    pending_count: usize,
+    max_states: usize,
+) -> StateAdmission {
+    if known {
+        StateAdmission::Existing
+    } else if pending {
+        StateAdmission::Pending
+    } else if states.saturating_add(pending_count) >= max_states {
+        StateAdmission::AtLimit
+    } else {
+        StateAdmission::New
+    }
+}
 
 impl<K: Ord, V> SourceMap<K, V> {
-    pub(super) fn new(admitted: bool) -> Self {
+    pub(in crate::exact_probabilistic) fn new(admitted: bool) -> Self {
         if admitted {
             Self::Admitted(Vec::new())
         } else {
@@ -21,7 +51,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         }
     }
 
-    pub(super) fn len(&self) -> usize {
+    pub(in crate::exact_probabilistic) fn len(&self) -> usize {
         match self {
             Self::Legacy(values) => values.len(),
             Self::Admitted(values) => values.len(),
@@ -216,7 +246,7 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     /// Legacy queries outside the caller-admitted constructor path.
-    pub(super) fn get(&self, key: &K) -> Option<&V> {
+    pub(in crate::exact_probabilistic) fn get(&self, key: &K) -> Option<&V> {
         match self {
             Self::Legacy(values) => values.get(key),
             Self::Admitted(values) => values
@@ -225,8 +255,42 @@ impl<K: Ord, V> SourceMap<K, V> {
                 .map(|at| &values[at].1),
         }
     }
-    pub(super) fn contains(&self, key: &K) -> bool {
+    pub(in crate::exact_probabilistic) fn contains(&self, key: &K) -> bool {
         self.get(key).is_some()
+    }
+
+    /// Insert with the type's ordinary ordering and no caller admission.
+    /// Used by the unbudgeted probability builder; admitted source paths use
+    /// `insert_by` so their comparator and storage work remain charged.
+    pub(in crate::exact_probabilistic) fn insert_plain(&mut self, key: K, value: V) -> Option<V> {
+        match self {
+            Self::Legacy(values) => values.insert(key, value),
+            Self::Admitted(values) => match values.binary_search_by(|(held, _)| held.cmp(&key)) {
+                Ok(at) => Some(std::mem::replace(&mut values[at].1, value)),
+                Err(at) => {
+                    values.insert(at, (key, value));
+                    None
+                }
+            },
+        }
+    }
+
+    /// Remove with the type's ordinary ordering and no caller admission.
+    pub(in crate::exact_probabilistic) fn remove_plain(&mut self, key: &K) -> Option<V> {
+        match self {
+            Self::Legacy(values) => values.remove(key),
+            Self::Admitted(values) => values
+                .binary_search_by(|(held, _)| held.cmp(key))
+                .ok()
+                .map(|at| values.remove(at).1),
+        }
+    }
+
+    pub(in crate::exact_probabilistic) fn clear_plain(&mut self) {
+        match self {
+            Self::Legacy(values) => values.clear(),
+            Self::Admitted(values) => values.clear(),
+        }
     }
 }
 
@@ -594,11 +658,10 @@ mod tests {
                             value: 23,
                         })),
                     ) => (),
-                    (
-                        1,
-                        Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
-                    ) => {
-                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) = *outcome else {
+                    (1, Halt::Refusal(ProductRefusal::PredicateRefused(outcome))) => {
+                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) =
+                            *outcome
+                        else {
                             panic!("the original work limit outcome is retained")
                         };
                         assert_eq!(record.limit_kind, LimitKind::WorkUnits)

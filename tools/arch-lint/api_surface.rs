@@ -767,7 +767,12 @@ fn scan_file(
     module: &str,
     rule: &Rule,
 ) -> Result<Vec<(CallSite, bool)>> {
-    let text = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
+    let text = match arch_lint::workspace::shared_text_path(path) {
+        Some(text) => text?,
+        None => {
+            std::sync::Arc::from(fs::read_to_string(path).map_err(|error| Error::io(path, error))?)
+        }
+    };
     let contains_any = |line: &str, patterns: &[&str]| patterns.iter().any(|p| line.contains(p));
     let caller_allowed = module_allowed(crate_src, module, rule.allowed_callers);
     let module_lines = if rule.forbidden_modules.is_empty() {
@@ -805,7 +810,12 @@ fn forbidden_module_lines(
     text: &str,
     forbidden: &[ForbiddenModule],
 ) -> Result<BTreeSet<usize>> {
-    let parsed = syn::parse_file(text).map_err(|source| Error::source_parse(path, source))?;
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(text).map_err(|source| Error::source_parse(path, source))?,
+        ),
+    };
     let stream: proc_macro2::TokenStream = text
         .parse()
         .map_err(|source| Error::source_parse(path, source))?;
@@ -942,8 +952,18 @@ fn scan_shipped_file(
     module: &str,
     rule: &Rule,
 ) -> Result<Vec<(CallSite, bool)>> {
-    let text = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
-    let parsed = syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?;
+    let text = match arch_lint::workspace::shared_text_path(path) {
+        Some(text) => text?,
+        None => {
+            std::sync::Arc::from(fs::read_to_string(path).map_err(|error| Error::io(path, error))?)
+        }
+    };
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?,
+        ),
+    };
     let stream: proc_macro2::TokenStream = text
         .parse()
         .map_err(|source| Error::source_parse(path, source))?;
@@ -1200,8 +1220,15 @@ pub(crate) fn cfg_test_module_declarations(
     }
     let mut declared = BTreeSet::new();
     for (file, module) in modules {
-        let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-        let parsed = syn::parse_file(&text).map_err(|source| Error::source_parse(file, source))?;
+        let parsed = match arch_lint::workspace::shared_syntax_path(file) {
+            Some(parsed) => parsed?,
+            None => {
+                let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
+                std::sync::Arc::new(
+                    syn::parse_file(&text).map_err(|source| Error::source_parse(file, source))?,
+                )
+            }
+        };
         collect(&parsed.items, module, false, &mut declared);
     }
     Ok(declared)
@@ -1211,6 +1238,10 @@ pub(crate) fn cfg_test_module_declarations(
 /// `Path` order; a symbolic link to a directory is not followed.
 #[implements("FR-356-AC-10")]
 pub(crate) fn walk_rs_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    if let Some(files) = arch_lint::workspace::shared_paths_under(root) {
+        out.extend(files);
+        return Ok(());
+    }
     let files = walk::rs_files(root, |path, kind| kind == Kind::Dir || walk::is_rs(path))
         .map_err(|error| Error::io(&error.path, error.source))?;
     out.extend(files);
@@ -1357,6 +1388,10 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
 /// order; a symbolic link, even to a `.rs` file, is not a spine file.
 #[implements("FR-356-AC-10")]
 fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    if let Some(found) = arch_lint::workspace::shared_paths_under(directory) {
+        files.extend(found);
+        return Ok(());
+    }
     let found = walk::rs_files(directory, |path, kind| match kind {
         Kind::Dir => true,
         Kind::File => walk::is_rs(path),
@@ -1482,9 +1517,15 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     let parsed_files = files
         .iter()
         .map(|file| {
-            let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-            let parsed = syn::parse_file(&text)
-                .map_err(|error| Error::new(Code::Usage, format!("{}: {error}", file.display())))?;
+            let parsed = match arch_lint::workspace::shared_syntax_path(file) {
+                Some(parsed) => parsed?,
+                None => {
+                    let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
+                    std::sync::Arc::new(syn::parse_file(&text).map_err(|error| {
+                        Error::new(Code::Usage, format!("{}: {error}", file.display()))
+                    })?)
+                }
+            };
             Ok((file, parsed))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -1618,9 +1659,16 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     // `spine` -- the module's own re-export, not merely an item defined
     // inside `spine.rs`/`spine/*.rs` (already covered by the loop above).
     let lib = fsl_replay_src.join("lib.rs");
-    let text = fs::read_to_string(&lib).map_err(|error| Error::io(&lib, error))?;
-    let parsed = syn::parse_file(&text)
-        .map_err(|error| Error::new(Code::Usage, format!("{}: {error}", lib.display())))?;
+    let parsed =
+        match arch_lint::workspace::shared_syntax_path(&lib) {
+            Some(parsed) => parsed?,
+            None => {
+                let text = fs::read_to_string(&lib).map_err(|error| Error::io(&lib, error))?;
+                std::sync::Arc::new(syn::parse_file(&text).map_err(|error| {
+                    Error::new(Code::Usage, format!("{}: {error}", lib.display()))
+                })?)
+            }
+        };
     let mut lib_aliases = type_aliases;
     lib_aliases.extend(use_aliases(&parsed));
     for item in &parsed.items {
@@ -2394,8 +2442,16 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                ("fsl-eval/src/any_test.rs".to_owned(), 2, "any_test".to_owned()),
-                ("fsl-eval/src/not_test.rs".to_owned(), 2, "not_test".to_owned()),
+                (
+                    "fsl-eval/src/any_test.rs".to_owned(),
+                    2,
+                    "any_test".to_owned()
+                ),
+                (
+                    "fsl-eval/src/not_test.rs".to_owned(),
+                    2,
+                    "not_test".to_owned()
+                ),
             ],
             "only the `cfg(any(test, ..))` and `cfg(not(test))` items are reported"
         );

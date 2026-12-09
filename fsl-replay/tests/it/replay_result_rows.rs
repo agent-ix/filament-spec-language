@@ -18,7 +18,7 @@ use fsl_replay::protocol_analysis::{
 };
 use fsl_replay::{
     EvaluatedValue, GraphReplayResult, GraphReplaySettlement, InputArmResult, ModelCheckLimit,
-    ObservedTemporalKind, ObservedTemporalResult, ReachedLimit, ReplayResult, Verdict,
+    ObservedTemporalKind, ObservedTemporalResult, ReachedLimit, ReplayResult, ReplayResultVerdict,
     WitnessArmResult, WitnessCheck,
 };
 use ix_trace_rs::trace;
@@ -425,8 +425,8 @@ fn a_state_graph_replay_writes_its_row() {
 
     let disagrees = ReplayResult::ModelGraph(GraphReplayResult {
         settlement: GraphReplaySettlement::Inconclusive(fsl_replay::DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Success),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Success),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
         }),
         evaluated_predicates: vec![],
         closure_nodes: None,
@@ -522,7 +522,7 @@ fn a_protocol_analysis_replay_writes_its_row() {
 #[trace("FSpec-TC-2010", "FSpec-FR-323-AC-39")]
 #[test]
 fn function_replay_rows_are_closed_per_arm() {
-    let success = Verdict::from_category(Category::Success);
+    let success = ReplayResultVerdict::from_category(Category::Success);
     let input = ReplayResult::Input(InputArmResult::settle(
         success,
         success,

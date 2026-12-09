@@ -413,7 +413,6 @@ baseline	file	fsl-replay/src/refinement/step.rs	-	3161
 baseline	file	fsl-replay/src/spine.rs	-	4981
 baseline	file	fsl-replay/src/spine/call/tests.rs	-	3738
 baseline	file	fsl-replay/src/spine/clause.rs	-	4899
-baseline	file	fsl-replay/src/spine/clause/clause_state.rs	-	3005
 baseline	file	fsl-replay/src/spine/clause/temporal.rs	-	5167
 baseline	file	fsl-replay/src/spine/clause/tests.rs	-	5405
 baseline	file	fsl-replay/src/spine/clause/tests/temporal.rs	-	6558
@@ -509,7 +508,6 @@ baseline	function	fsl-command/src/command/plan.rs	run_bytes#1	344
 baseline	function	fsl-command/src/command/plan_synthesis.rs	run#1	337
 baseline	function	fsl-command/src/command/synthesis.rs	run_bytes#1	358
 baseline	function	fsl-command/src/replay_request.rs	decode#1	326
-baseline	function	fsl-conformance/src/parity.rs	compare_unit#1	404
 baseline	function	fsl-cst/src/grammar.rs	expressions#1	508
 baseline	function	fsl-cst/src/grammar.rs	protocol#1	661
 baseline	function	fsl-cst/src/grammar.rs	source_and_types#1	889
@@ -664,4 +662,3 @@ baseline	function	fsl-semantics/src/model/observation/document.rs	admit_value#1	
 baseline	function	fsl-semantics/src/model/observation/tree.rs	read_raw_value#1	436
 baseline	function	fsl-semantics/src/model/population.rs	admit_binding_as#1	333
 baseline	function	fsl-semantics/src/model/refusal.rs	exhaustive_samples#1	343
-baseline	function	xtask/src/qualification/adapters/runtime_query_components_input.rs	build#1	345
