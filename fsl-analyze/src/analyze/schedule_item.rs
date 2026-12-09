@@ -46,6 +46,19 @@ enum Lowering {
     Refused(TaskSetRefusal),
 }
 
+#[derive(Debug)]
+pub(super) enum ClosedFormRetentionError {
+    /// The request owner's output limit rejected source retention.
+    OutputAdmission {
+        /// The original stopped outcome.
+        original: fsl_replay::ClosedFormOutcome,
+        /// The owner's typed refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// Retention returned a terminal value outside the incomplete forms.
+    UnexpectedTerminal(fsl_replay::TerminalValue),
+}
+
 /// The EN-7 item of the checked claim at `claim`, or `None` when the package
 /// holds no schedulability claim there.
 pub(super) fn schedule_item<'a>(
@@ -114,13 +127,21 @@ pub(super) fn subject_item<'a>(
             let miss = miss_wire(&name, &unit, &subject, &outcome);
             let (value, outcome) = match settle_analyzed(&subject, outcome, output_owner, cancel) {
                 Ok(pair) => pair,
-                Err((original, failure)) => {
+                Err(ClosedFormRetentionError::OutputAdmission { original, failure }) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
                         subject,
                         original: Box::new(original),
                         miss,
                         accounting: Box::new(accounting),
                         failure,
+                    })
+                }
+                Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)) => {
+                    return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
+                        subject,
+                        terminal,
+                        miss,
+                        accounting: Box::new(accounting),
                     })
                 }
             };
@@ -146,21 +167,23 @@ pub(super) fn settle_analyzed(
     outcome: fsl_replay::ClosedFormOutcome,
     owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
-) -> Result<
-    (TerminalValue, fsl_replay::ClosedFormOutcome),
-    (
-        fsl_replay::ClosedFormOutcome,
-        fsl_foundation::budget::OutputAdmissionFailure,
-    ),
-> {
+) -> Result<(TerminalValue, fsl_replay::ClosedFormOutcome), ClosedFormRetentionError> {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{Certification, InconclusiveCause, ProofBasis};
 
     match outcome {
         fsl_replay::ClosedFormOutcome::Stopped(cause) => {
             match TerminalValue::Incomplete(cause).try_split_for_retention(owner) {
-                Ok((terminal, original)) => Ok((terminal, stopped_outcome(original))),
-                Err((original, failure)) => Err((stopped_outcome(original), failure)),
+                Ok((terminal, original)) => match stopped_outcome(original) {
+                    Ok(outcome) => Ok((terminal, outcome)),
+                    Err(terminal) => Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)),
+                },
+                Err((original, failure)) => match stopped_outcome(original) {
+                    Ok(original) => {
+                        Err(ClosedFormRetentionError::OutputAdmission { original, failure })
+                    }
+                    Err(terminal) => Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)),
+                },
             }
         }
         fsl_replay::ClosedFormOutcome::StoppedShared(cause) => Ok((
@@ -207,13 +230,13 @@ pub(super) fn settle_analyzed(
 
 /// The stop outcome of an incomplete terminal the retention split returned.
 #[implements("FSpec-FR-331-AC-87")]
-fn stopped_outcome(value: TerminalValue) -> fsl_replay::ClosedFormOutcome {
+fn stopped_outcome(value: TerminalValue) -> Result<fsl_replay::ClosedFormOutcome, TerminalValue> {
     match value {
-        TerminalValue::Incomplete(cause) => fsl_replay::ClosedFormOutcome::Stopped(cause),
+        TerminalValue::Incomplete(cause) => Ok(fsl_replay::ClosedFormOutcome::Stopped(cause)),
         TerminalValue::IncompleteShared(cause) => {
-            fsl_replay::ClosedFormOutcome::StoppedShared(cause)
+            Ok(fsl_replay::ClosedFormOutcome::StoppedShared(cause))
         }
-        _ => unreachable!("the canonical splitter preserves an incomplete source's storage forms"),
+        terminal => Err(terminal),
     }
 }
 
