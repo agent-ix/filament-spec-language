@@ -371,19 +371,11 @@ impl TimedSystem<'_, '_> {
                 };
                 match data {
                     PredicateReading::True => {
-                        // 4f: `ClaimClockPart::clocks()` yields (constraint, site) pairs once the
-                        // probabilistic records move; `placed` takes constraints only.
-                        placed.push(
-                            self.placed(
-                                state.discrete(),
-                                object,
-                                &part
-                                    .clocks()
-                                    .iter()
-                                    .map(|(c, _)| c.clone())
-                                    .collect::<Vec<_>>(),
-                            )?,
-                        );
+                        placed.push(self.placed(
+                            state.discrete(),
+                            object,
+                            part.clocks(),
+                        )?);
                     }
                     PredicateReading::False => {}
                     other => {
