@@ -245,6 +245,27 @@ pub(crate) type CandidateRow<'a> = (
     &'a [u8],
 );
 
+/// A candidate step whose source or target no candidate block retains.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.invariant())]
+pub(crate) enum CandidateInvariant {
+    /// Candidate-step-target-is-retained.
+    TargetNotRetained,
+    /// Candidate-step-source-is-retained.
+    SourceNotRetained,
+}
+
+impl CandidateInvariant {
+    /// The failure's message.
+    #[must_use]
+    pub(crate) const fn invariant(self) -> &'static str {
+        match self {
+            Self::TargetNotRetained => "candidate-step-target-is-retained",
+            Self::SourceNotRetained => "candidate-step-source-is-retained",
+        }
+    }
+}
+
 /// The relation one edge's candidate step rows induce between its source
 /// and target candidates, each pair with the fair label of its row. The
 /// error names the invariant a row broke.
@@ -253,18 +274,18 @@ pub(crate) fn candidate_steps_relation<'a>(
     source: &[CandidateEnables<'_>],
     target: &[CandidateEnables<'_>],
     classes: &[AbstractClass],
-) -> Result<CandidateRelation, &'static str> {
+) -> Result<CandidateRelation, CandidateInvariant> {
     let mut relation = CandidateRelation::new();
     for (pre_ordinal, pre, transition, post_ordinal, post) in rows {
         let (_, _, enabled) = source
             .iter()
             .find(|(ordinal, key, _)| *ordinal == pre_ordinal && *key == pre)
-            .ok_or("candidate-step-source-is-retained")?;
+            .ok_or(CandidateInvariant::SourceNotRetained)?;
         if !target
             .iter()
             .any(|(ordinal, key, _)| *ordinal == post_ordinal && *key == post)
         {
-            return Err("candidate-step-target-is-retained");
+            return Err(CandidateInvariant::TargetNotRetained);
         }
         let label = candidate_label(enabled, classes, |class| {
             transition.is_some_and(|transition| class.covers(transition))

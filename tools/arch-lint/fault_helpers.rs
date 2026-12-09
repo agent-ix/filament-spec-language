@@ -16,7 +16,7 @@ use arch_lint::error::{Code, Error, Result};
 use arch_lint::walk::{self, TokenLevels, UseLeafKind};
 use ix_trace_rs::implements;
 use proc_macro2::TokenTree;
-use syn::{punctuated::Punctuated, Attribute, Item, ItemFn, ItemMod, Meta, Token};
+use syn::{Attribute, Item, ItemFn, ItemMod, Meta};
 
 /// The primitive fault types of FR-059.
 const PRIMITIVES: [&str; 2] = ["InternalFault", "FaultEnvelope"];
@@ -35,28 +35,13 @@ fn designated_module(module: &[String]) -> bool {
     module.last().is_some_and(|part| part == "fault")
 }
 
-fn cfg_implies_test(predicate: &Meta) -> bool {
-    match predicate {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) if list.path.is_ident("all") => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|predicates| predicates.iter().any(cfg_implies_test)),
-        Meta::List(list) if list.path.is_ident("any") => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|predicates| {
-                !predicates.is_empty() && predicates.iter().all(cfg_implies_test)
-            }),
-        _ => false,
-    }
-}
-
 fn is_test_only(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("test")
             || (attribute.path().is_ident("cfg")
                 && attribute
                     .parse_args::<Meta>()
-                    .is_ok_and(|predicate| cfg_implies_test(&predicate)))
+                    .is_ok_and(|predicate| walk::cfg_implies(&predicate, walk::is_test_atom)))
     })
 }
 

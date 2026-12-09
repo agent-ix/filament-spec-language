@@ -2128,9 +2128,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     pub fn restore_reconstruction(
         &self,
         reconstruction: &ProtocolStateReconstruction<M::Component>,
-    ) -> Result<ProtocolState<M>, String> {
+    ) -> Result<ProtocolState<M>, crate::simulation::model::ModelRestoreError> {
         self.restore_reconstruction_with_identity(reconstruction, identity_limits())
-            .map_err(|error| error.to_string())
     }
 
     /// Retain the operation canonical identity allowance during reconstruction.

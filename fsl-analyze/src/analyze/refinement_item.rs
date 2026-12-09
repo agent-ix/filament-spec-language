@@ -323,12 +323,42 @@ pub(super) struct PackageRefinementSubject<'a> {
     form: TemporalItem,
 }
 
+/// The request member by which an abstract protocol selection is misstated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.path())]
+pub(super) enum AbstractMember {
+    /// Temporal.abstract_subject.identity.
+    Identity,
+    /// Temporal.abstract_subject.protocol.
+    Protocol,
+    /// Temporal.abstract_subject.protocol.roles.
+    ProtocolRoles,
+    /// Temporal.abstract_subject.protocol.over.
+    ProtocolOver,
+    /// Temporal.abstract_subject.protocol.capacities.
+    ProtocolCapacities,
+}
+
+impl AbstractMember {
+    /// The member's dotted path.
+    #[must_use]
+    pub(super) const fn path(self) -> &'static str {
+        match self {
+            Self::Identity => "temporal.abstract_subject.identity",
+            Self::Protocol => "temporal.abstract_subject.protocol",
+            Self::ProtocolRoles => "temporal.abstract_subject.protocol.roles",
+            Self::ProtocolOver => "temporal.abstract_subject.protocol.over",
+            Self::ProtocolCapacities => "temporal.abstract_subject.protocol.capacities",
+        }
+    }
+}
+
 impl<'a> PackageRefinementSubject<'a> {
     #[implements("FR-630-AC-12", "FR-630-AC-14")]
     pub(super) fn bind_abstract_protocol(
         &self,
         form: &mut TemporalItem,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), AbstractMember> {
         use fsl_package::protocol_view::ProtocolRoleModel;
         use fsl_replay::RefinementRead;
         let model = self
@@ -340,33 +370,29 @@ impl<'a> PackageRefinementSubject<'a> {
             .as_ref()
             .is_some_and(|subject| Some(subject.library.as_str()) != model)
         {
-            return Err("temporal.abstract_subject.identity");
+            return Err(AbstractMember::Identity);
         }
         let Some(selection) = form.abstract_protocol_selection.as_ref() else {
             return if matches!(self.refinement.abstract_side(), AbstractSide::Model) {
                 Ok(())
             } else {
-                Err("temporal.abstract_subject.protocol")
+                Err(AbstractMember::Protocol)
             };
         };
         let root = self.input.package();
-        let (owner, node) = match self
-            .refinement
-            .protocol
-            .ok_or("temporal.abstract_subject.protocol")?
-        {
+        let (owner, node) = match self.refinement.protocol.ok_or(AbstractMember::Protocol)? {
             filament_contract_model::RefinementKey::Local(node) => (root, node),
             filament_contract_model::RefinementKey::External(key) => {
                 let owner = root
                     .dependency_views()
                     .iter()
                     .find(|owner| owner.package().name() == key.package.as_ref())
-                    .ok_or("temporal.abstract_subject.identity")?;
+                    .ok_or(AbstractMember::Identity)?;
                 (owner, &key.node)
             }
         };
         let protocol = fsl_package::protocol_view::protocol_execution_view(owner.package(), node)
-            .map_err(|_| "temporal.abstract_subject.protocol")?;
+            .map_err(|_| AbstractMember::Protocol)?;
         if protocol.name != selection.protocol
             || protocol.roles.len() != selection.roles.len()
             || protocol.roles.iter().any(|role| {
@@ -388,18 +414,18 @@ impl<'a> PackageRefinementSubject<'a> {
                 })
             })
         {
-            return Err("temporal.abstract_subject.protocol.roles");
+            return Err(AbstractMember::ProtocolRoles);
         }
         selection
             .validate_quire_assignments()
-            .map_err(|_| "temporal.abstract_subject.protocol.roles")?;
+            .map_err(|_| AbstractMember::ProtocolRoles)?;
         let over = selection
             .over
             .as_ref()
-            .ok_or("temporal.abstract_subject.protocol.over")?;
+            .ok_or(AbstractMember::ProtocolOver)?;
         let capacities = selection
             .capacity_bindings()
-            .map_err(|_| "temporal.abstract_subject.protocol.capacities")?;
+            .map_err(|_| AbstractMember::ProtocolCapacities)?;
         form.abstract_protocol_binding = Some(fsl_replay::AbstractProtocolBinding {
             over: super::protocol_item::over_instance(
                 &self.binding,

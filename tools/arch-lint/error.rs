@@ -29,6 +29,8 @@ pub enum Code {
     CheckedInput,
     /// Canonical type ownership has one or more source violations.
     CanonicalTypes,
+    /// The string-error scan could not be completed.
+    StringErrors,
 }
 
 impl Code {
@@ -46,6 +48,7 @@ impl Code {
             Self::PanicRatchet => "panic-ratchet",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
+            Self::StringErrors => "string-errors",
         }
     }
 }
@@ -94,7 +97,7 @@ impl Error {
             | Code::PanicRatchet
             | Code::CheckedInput
             | Code::CanonicalTypes => 1,
-            Code::Usage | Code::LayeringPolicy => 2,
+            Code::Usage | Code::LayeringPolicy | Code::StringErrors => 2,
             Code::Io | Code::CargoMetadata | Code::InvalidMetadata | Code::SourceParse => 3,
         }
     }

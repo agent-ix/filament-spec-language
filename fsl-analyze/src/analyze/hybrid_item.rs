@@ -98,7 +98,7 @@ pub(super) fn hybrid_item<'a>(
                             "established-invariant-broken",
                         ))));
                     };
-                    let Ok(wire) = WireGraph::of_package_bytes(&emitted) else {
+                    let Ok(wire) = WireGraph::read_package_bytes(&emitted) else {
                         return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",

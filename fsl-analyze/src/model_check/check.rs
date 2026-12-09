@@ -4919,11 +4919,10 @@ where
         instances: &[Instance],
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
         self.capture_search_entry();
-        if self
+        if let Some(ceiling) = self
             .spill_memory_ceiling_bytes
-            .is_some_and(|ceiling| ceiling < 64)
+            .filter(|ceiling| *ceiling < 64)
         {
-            let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
             return Ok(ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: Some(ReachedLimit {
@@ -6033,15 +6032,14 @@ where
             }
         }
         if spill_exact_key {
-            if self.scratch.is_none() {
-                self.scratch =
-                    Some(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?);
-            }
+            let scratch = match &mut self.scratch {
+                Some(scratch) => scratch,
+                empty => empty
+                    .insert(Scratch::create("seen-set").map_err(ModelCheckRefusal::SpillStorage)?),
+            };
             if self.state_keys.is_none() {
                 self.state_keys = Some(
-                    self.scratch
-                        .as_ref()
-                        .expect("scratch is created above")
+                    scratch
                         .create_state_key_store()
                         .map_err(ModelCheckRefusal::SpillStorage)?,
                 );

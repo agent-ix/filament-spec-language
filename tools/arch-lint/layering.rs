@@ -158,6 +158,14 @@ impl Policy {
         Self::parse(&text)
     }
 
+    /// The layer the policy gives `package`, if it has a row.
+    pub fn layer(&self, package: &str) -> Option<&str> {
+        self.packages
+            .iter()
+            .find(|rule| rule.name == package)
+            .map(|rule| rule.layer.as_str())
+    }
+
     /// Qualified-core package names, shared by direction and ambient checks.
     #[implements("FR-059-AC-12")]
     pub fn core_crates(&self) -> impl Iterator<Item = &str> {

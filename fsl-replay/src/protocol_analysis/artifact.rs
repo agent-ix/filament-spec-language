@@ -263,6 +263,45 @@ impl ProjectionCounterexample {
     }
 }
 
+/// The malformed member of an `assessed_root`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.path())]
+pub enum AssessedRootMember {
+    /// Assessed_root.
+    Root,
+    /// Assessed_root.observation.
+    Observation,
+    /// Assessed_root.subject.
+    Subject,
+    /// Assessed_root.observation.authority.
+    ObservationAuthority,
+    /// Assessed_root.observation.identity.
+    ObservationIdentity,
+    /// Assessed_root.subject.universe.
+    SubjectUniverse,
+    /// Assessed_root.subject.type.
+    SubjectType,
+    /// Assessed_root.subject.object_identity.
+    SubjectObjectIdentity,
+}
+
+impl AssessedRootMember {
+    /// The member's dotted path.
+    #[must_use]
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::Root => "assessed_root",
+            Self::Observation => "assessed_root.observation",
+            Self::Subject => "assessed_root.subject",
+            Self::ObservationAuthority => "assessed_root.observation.authority",
+            Self::ObservationIdentity => "assessed_root.observation.identity",
+            Self::SubjectUniverse => "assessed_root.subject.universe",
+            Self::SubjectType => "assessed_root.subject.type",
+            Self::SubjectObjectIdentity => "assessed_root.subject.object_identity",
+        }
+    }
+}
+
 /// The claim's assessed-subject root, the one input of the FR-351 record the
 /// engine does not derive (FR-574). It is not a key member.
 #[derive(Clone, Debug, Default)]
@@ -368,54 +407,54 @@ impl AssessedRootDraft {
     ///
     /// # Errors
     ///
-    /// Returns a stable field label when the observation or structural object
+    /// Returns the malformed member when the observation or structural object
     /// identity is malformed.
-    pub fn read_wire(value: &serde_json::Value) -> Result<Self, &'static str> {
-        let root = value.as_object().ok_or("assessed_root")?;
+    pub fn read_wire(value: &serde_json::Value) -> Result<Self, AssessedRootMember> {
+        let root = value.as_object().ok_or(AssessedRootMember::Root)?;
         if root.len() != 2 {
-            return Err("assessed_root");
+            return Err(AssessedRootMember::Root);
         }
         let observation = root
             .get("observation")
             .and_then(serde_json::Value::as_object)
-            .ok_or("assessed_root.observation")?;
+            .ok_or(AssessedRootMember::Observation)?;
         if observation.len() != 2 {
-            return Err("assessed_root.observation");
+            return Err(AssessedRootMember::Observation);
         }
         let authority = observation
             .get("authority")
             .and_then(serde_json::Value::as_str)
             .filter(|value| !value.is_empty())
-            .ok_or("assessed_root.observation.authority")?;
+            .ok_or(AssessedRootMember::ObservationAuthority)?;
         let identity = observation
             .get("identity")
             .and_then(serde_json::Value::as_str)
             .filter(|value| !value.is_empty())
-            .ok_or("assessed_root.observation.identity")?;
+            .ok_or(AssessedRootMember::ObservationIdentity)?;
         let subject = root
             .get("subject")
             .and_then(serde_json::Value::as_object)
-            .ok_or("assessed_root.subject")?;
+            .ok_or(AssessedRootMember::Subject)?;
         if subject.len() != 4
             || subject.get("tag").and_then(serde_json::Value::as_str) != Some("object")
         {
-            return Err("assessed_root.subject");
+            return Err(AssessedRootMember::Subject);
         }
         let universe = subject
             .get("universe")
             .and_then(serde_json::Value::as_str)
             .and_then(crate::id_text::universe_from_text)
-            .ok_or("assessed_root.subject.universe")?;
+            .ok_or(AssessedRootMember::SubjectUniverse)?;
         let object_type = subject
             .get("type")
             .and_then(serde_json::Value::as_str)
             .and_then(crate::id_text::effective_from_text)
-            .ok_or("assessed_root.subject.type")?;
+            .ok_or(AssessedRootMember::SubjectType)?;
         let object_identity = subject
             .get("object_identity")
             .and_then(serde_json::Value::as_str)
             .and_then(|value| filament_exact::ObjectId::new(value.to_owned()).ok())
-            .ok_or("assessed_root.subject.object_identity")?;
+            .ok_or(AssessedRootMember::SubjectObjectIdentity)?;
         Ok(Self {
             observation: Some(crate::ObservationIdentity {
                 authority: authority.to_owned(),

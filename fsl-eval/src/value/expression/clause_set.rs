@@ -334,17 +334,12 @@ fn run_group<H: ClauseSetPolicy + ?Sized>(
         // These actual native outcomes dominate an earlier undecided clause
         // under the ORIGINAL conjunction policy. Other rows retain the first
         // undecided owner during later ready-slot admission as well.
-        if verdict == ClauseSetOutcome::False
-            || verdict == ClauseSetOutcome::Incomplete
-            || prior.is_none()
-        {
-            store(results)?;
+        let dominates =
+            verdict == ClauseSetOutcome::False || verdict == ClauseSetOutcome::Incomplete;
+        if let Some(prior) = prior.filter(|_| !dominates) {
+            package.with_prior_results(results, prior, &mut store)?;
         } else {
-            package.with_prior_results(
-                results,
-                prior.expect("actual earlier undecided row"),
-                &mut store,
-            )?;
+            store(results)?;
         }
         match verdict {
             ClauseSetOutcome::False => {

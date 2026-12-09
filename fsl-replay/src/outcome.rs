@@ -29,11 +29,15 @@ use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
+mod schema;
+mod unspelled;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 pub use recording::{
     read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
     RecordingResultCause,
 };
+use schema::outcome_schema;
+pub use unspelled::UnspelledMember;
 mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
@@ -5394,15 +5398,6 @@ fn statistical_interval_wire(
     })
 }
 
-/// The first member of a sampled witness that has no FSpec FR-410 spelling,
-/// so the witness is not in its verdict's `witnesses`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnspelledMember {
-    /// The RFC 6901 pointer to the member, rooted at the witness object;
-    /// empty for a witness nothing spelled.
-    pub at: String,
-}
-
 /// One witness a verdict leaves out, and the member that keeps it out: the
 /// `details` of FR-621's `witness-omitted` note.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -7263,7 +7258,8 @@ fn read_outcome_document_owned_in_context(
             accounting_omissions.push(recording::accounting_may_be_absent(item, &wire)?);
         }
     }
-    let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
+    let schema =
+        outcome_schema().map_err(|error| OutcomeReadError::SchemaDefinition(error.to_string()))?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
             .into_iter()
@@ -7407,17 +7403,6 @@ fn read_outcome_document_owned_in_context(
         })
         .collect::<Result<_, OutcomeReadError>>()?;
     Ok(document)
-}
-
-/// The published outcome schema, compiled for one read: the reader keeps no
-/// process-wide cache (FR-284-AC-4).
-fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
-    let schema: serde_json::Value =
-        serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
-    jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft202012)
-        .compile(&schema)
-        .map_err(|error| error.to_string())
 }
 
 /// The settled requirement items of an `execute` call (FR-963): one FR-621

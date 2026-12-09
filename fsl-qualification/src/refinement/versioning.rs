@@ -29,9 +29,9 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, Source, SourceIdentity};
 use fsl_replay::spine::{
     classify_clause_run, read_clause_run_request, AnchorWire, Classification, ClauseRequestParts,
-    ClauseRunRefusal, ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage,
-    DependencyInput, ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary,
-    SuppliedObservation,
+    ClauseRequestReadError, ClauseRunRefusal, ClauseRunRequest, ClauseRunSelectionWire,
+    ClauseRunSource, ClauseRunStage, DependencyInput, ObservationLimitsWire, RefinementClass,
+    SpineLimits, SuppliedLibrary, SuppliedObservation,
 };
 use fsl_replay::AccountingLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -148,7 +148,16 @@ impl Revision {
 /// formed.
 struct Case {
     selection: SelectionName,
-    requests: Result<(ClauseRunRequest, ClauseRunRequest), String>,
+    requests: Result<(ClauseRunRequest, ClauseRunRequest), CaseDefect>,
+}
+
+/// The case member a request cannot be formed from.
+#[derive(Debug, thiserror::Error)]
+#[error("cases[{index}].{member}: {reason}")]
+struct CaseDefect {
+    index: usize,
+    member: String,
+    reason: String,
 }
 
 /// The two directories a path is resolved against.
@@ -245,7 +254,7 @@ fn run_pair(pair: Pair) -> Vec<CaseEntry> {
                         prior: None,
                         superseding: None,
                         limits: Vec::new(),
-                        defect: Some(defect),
+                        defect: Some(defect.to_string()),
                         result: CaseResult::ToolFailure,
                     };
                 }
@@ -368,11 +377,15 @@ fn case_requests(
     dependencies: &DependencyInput,
     documents: &mut Documents<'_>,
     revisions: [&Revision; 2],
-) -> Result<Result<(ClauseRunRequest, ClauseRunRequest), String>, PairDefect> {
-    let at = |member: &str, reason: String| format!("cases[{index}].{member}: {reason}");
+) -> Result<Result<(ClauseRunRequest, ClauseRunRequest), CaseDefect>, PairDefect> {
+    let at = |member: &str, reason: String| CaseDefect {
+        index,
+        member: member.to_owned(),
+        reason,
+    };
     let limits = match Limits::of(case) {
         Ok(limits) => limits,
-        Err((member, reason)) => return Ok(Err(at(member, reason))),
+        Err(error) => return Ok(Err(at(&error.member, error.reason))),
     };
     let mut observations = BTreeMap::new();
     for (key, path) in &case.observations {
@@ -498,31 +511,38 @@ struct Limits {
 impl Limits {
     /// Resolve the four limit sets of `case`; a set the case does not state
     /// keeps its published default. Refuses with the member at fault.
-    fn of(case: &CaseFile) -> Result<Self, (&'static str, String)> {
+    fn of(case: &CaseFile) -> Result<Self, ClauseRequestReadError> {
+        let refused = |member: &str, reason: String| ClauseRequestReadError {
+            member: member.to_owned(),
+            reason,
+        };
         let mut spine = SpineLimits::default();
         for (name, bound) in &case.limits {
             let setting = Setting::from_name(name)
-                .ok_or_else(|| ("limits", format!("{name} is not a setting")))?;
+                .ok_or_else(|| refused("limits", format!("{name} is not a setting")))?;
             if !spine.set_bound(setting, *bound) {
-                return Err(("limits", format!("{name} is not a spine limit")));
+                return Err(refused("limits", format!("{name} is not a spine limit")));
             }
         }
         for (name, bound) in &case.model_limits {
             let setting = Setting::from_name(name)
-                .ok_or_else(|| ("model_limits", format!("{name} is not a setting")))?;
+                .ok_or_else(|| refused("model_limits", format!("{name} is not a setting")))?;
             if !spine.model.set_bound(setting, *bound) {
-                return Err(("model_limits", format!("{name} is not a model limit")));
+                return Err(refused(
+                    "model_limits",
+                    format!("{name} is not a model limit"),
+                ));
             }
         }
         let observation = ObservationLimitsWire::resolve(case.observation_limits.as_ref())
-            .map_err(|error| ("observation_limits", error.reason))?;
+            .map_err(|error| refused("observation_limits", error.reason))?;
         let accounting = case
             .accounting
             .iter()
             .map(
                 |(name, bound)| match AccountingSetting::from_counter(name) {
                     Some(setting) => Ok((setting, *bound)),
-                    None => Err(("accounting", format!("{name} is not a counter"))),
+                    None => Err(refused("accounting", format!("{name} is not a counter"))),
                 },
             )
             .collect::<Result<Vec<_>, _>>()?;

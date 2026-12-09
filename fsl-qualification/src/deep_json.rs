@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Deep-safe JSON intake for parity corpus documents.
 
+use fsl_command::unique_json::UniqueJsonError;
 use serde_json::Value;
 
 /// A JSON tree whose final drop is iterative, even for deeply nested data.
 pub(crate) struct DeepJson(Value);
 
 impl DeepJson {
-    pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, UniqueJsonError> {
         use filament_canonical::{Node, NodeRef};
 
-        let byte_bound = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
+        let byte_bound = u64::try_from(bytes.len())?;
         let document =
-            filament_canonical::read(bytes, byte_bound).map_err(|error| error.to_string())?;
+            filament_canonical::read(bytes, byte_bound).map_err(UniqueJsonError::Reader)?;
         enum Task<'a> {
             Read(NodeRef<'a>),
             Array(usize),
@@ -25,9 +26,7 @@ impl DeepJson {
                 Task::Read(node) => match node.node() {
                     Node::Null => Value::Null,
                     Node::Bool(value) => Value::Bool(value),
-                    Node::Number(number) => {
-                        serde_json::from_str(number.text()).map_err(|error| error.to_string())?
-                    }
+                    Node::Number(number) => serde_json::from_str(number.text())?,
                     Node::String(value) => Value::String(value.to_owned()),
                     Node::Array(items) => {
                         let items = items.collect::<Vec<_>>();
@@ -53,7 +52,7 @@ impl DeepJson {
                     let start = values
                         .len()
                         .checked_sub(length)
-                        .ok_or_else(|| "JSON array children".to_owned())?;
+                        .ok_or(UniqueJsonError::ArrayChildren)?;
                     Value::Array(
                         values
                             .split_off(start)
@@ -66,7 +65,7 @@ impl DeepJson {
                     let start = values
                         .len()
                         .checked_sub(names.len())
-                        .ok_or_else(|| "JSON object children".to_owned())?;
+                        .ok_or(UniqueJsonError::ObjectChildren)?;
                     Value::Object(
                         names
                             .into_iter()
@@ -82,7 +81,7 @@ impl DeepJson {
             .pop()
             .map(Self::into_inner)
             .map(Self)
-            .ok_or_else(|| "missing JSON value".to_owned())
+            .ok_or(UniqueJsonError::NoValue)
     }
 
     fn into_inner(mut self) -> Value {

@@ -56,6 +56,7 @@ fn usage() -> Error {
          arch-lint route-lint --fsl <path>\n\
          arch-lint limit-literals --fsl <path>\n\
          arch-lint string-edge --fsl <path>\n\
+         arch-lint string-errors --fsl <path>\n\
          arch-lint import-graph --fsl <path>\n\
          arch-lint evaluator-imports --fsl <path>\n\
          arch-lint checked-input --fsl <path>\n\
@@ -399,6 +400,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 }
             }
         }
+        "string-errors" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::string_errors::run(&root)
+        }
         "import-graph" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -654,6 +663,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["string-edge", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["string-errors", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
