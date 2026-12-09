@@ -17,8 +17,8 @@ description = "ADR-011 §6.1 layer A: in-process analysis engines, including ret
 # and its arithmetic is its own, so the checker recomputes it independently.
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
+fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-cst = { path = "../fsl-cst" }
-fsl-forms = { path = "../fsl-forms" }
 # ADR-011 §6.1 layer H: the reference hybrid provider (FR-1019) this crate
 # registers as `Engine::hybrid_reference`.
 fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
@@ -69,7 +69,7 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
-fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-forms = { path = "../fsl-forms" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }

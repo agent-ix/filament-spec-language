@@ -20,6 +20,7 @@ use ix_trace_rs::implements;
 
 /// Lower Quire flow reports into generated native model inputs.
 pub mod flow_report;
+pub mod hybrid;
 mod inventory;
 mod model_unit;
 pub use inventory::{

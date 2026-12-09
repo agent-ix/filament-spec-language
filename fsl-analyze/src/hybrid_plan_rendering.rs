@@ -2,7 +2,7 @@
 //! Source-preserving hybrid plan candidate construction and rendering.
 
 use filament_exact::{Integer, Rational};
-use fsl_forms::{HybridForm, SynthesisForm};
+use fsl_model_intake::hybrid::{HybridForm, SynthesisForm};
 use fsl_semantics::check::HybridPlanGoal;
 use ix_trace_rs::implements;
 

@@ -95,6 +95,8 @@ name = "fsl-analyze"
 rank = 3
 paths = [
     "analyze", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
+    "hybrid_plan_adapter", "hybrid_plan_rendering", "plan_adapter",
+    "tl_adapter", "tl_lowering_result", "transfer_adapter",
     "protocol_analysis::item", "protocol_analysis::conformance",
     "protocol_analysis::recording_workflow_bindings",
     "shared_world", "test_support", "native_allocation_location_fixture",

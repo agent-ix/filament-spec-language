@@ -3427,13 +3427,17 @@ fn version_argv(bytes: &[u8], overrides: &RequestOverrides<'_>) -> Result<Option
     let mut kind = None;
     let mut index = 1;
     while index < arguments.len() {
-        match arguments[index] {
-            "--format" if format.is_none() && index + 1 < arguments.len() => {
-                format = Some(arguments[index + 1]);
+        let Some(member) = arguments.get(index).copied() else {
+            break;
+        };
+        let next = arguments.get(index + 1).copied();
+        match member {
+            "--format" if format.is_none() && next.is_some() => {
+                format = next;
                 index += 2;
             }
-            "--kind" if kind.is_none() && index + 1 < arguments.len() => {
-                kind = Some(arguments[index + 1]);
+            "--kind" if kind.is_none() && next.is_some() => {
+                kind = next;
                 index += 2;
             }
             member => {

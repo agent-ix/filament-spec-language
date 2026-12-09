@@ -291,6 +291,7 @@ const CLASSES: Classes = Classes {
         "fsl-analyze",
         "fsl-hybrid-reference",
         "fsl-command",
+        "fsl-export",
         "fsl-inspect",
         "fsl-conformance",
         "fsl-jit",

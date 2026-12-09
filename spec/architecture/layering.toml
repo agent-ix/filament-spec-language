@@ -512,8 +512,8 @@ name = "fsl-analyze"
 layer = "A"
 core = false
 # ADR-011 layer A row (QSL-4180): `filament-contract-model` for the v2 wire read
-# result, `fsl-cst` for the caller-owned `ParserContext`, and checked
-# expression/model forms used by the hybrid-plan adapter.
+# result, `fsl-cst` for the caller-owned `ParserContext`, and TL lowering
+# adapters using the ruled syntax and trace evaluator (QSL-4443).
 normal = [
     "filament-checked",
     "fsl-model-intake",
@@ -525,7 +525,6 @@ normal = [
     "filament-walk",
     "fsl-cst",
     "fsl-eval",
-    "fsl-forms",
     "fsl-foundation",
     "fsl-hybrid-reference",
     "fsl-package",
@@ -533,6 +532,8 @@ normal = [
     "fsl-route",
     "fsl-semantics",
     "filament-canonical",
+    "tl-mltl",
+    "tl-syntax",
 ]
 dev = [
     "filament-specification-qualification",

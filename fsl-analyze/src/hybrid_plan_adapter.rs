@@ -2,7 +2,7 @@
 //! Checked hybrid-plan derivation and source-preserving rendering adapters.
 
 use filament_exact::{Integer, Rational};
-use fsl_forms::{BinaryOperator, ExprNode, ExpressionForm, HybridForm};
+use fsl_model_intake::hybrid::{self as form, ExpressionForm, HybridForm};
 use fsl_semantics::check::{CheckedHybridModel, CheckedHybridSynthesis, HybridPlanGoal};
 use ix_trace_rs::implements;
 
@@ -542,13 +542,13 @@ pub fn path_dwell_horizon(
     for equation in &mode.equations {
         let variable = equation.variable.name.as_str();
         let initial = model.initial.as_ref()?.entries.first()?;
-        let start = equality_value(&initial.condition, variable)?;
-        let rate = exact_literal(&equation.rate)?;
+        let start = form::equality_value(&initial.condition, variable)?;
+        let rate = form::exact_literal(&equation.rate)?;
         let zero = Rational::from_integer(Integer::zero());
         if rate == zero {
             continue;
         }
-        let bound = invariant_bound(&mode.invariant, variable, rate > zero)?;
+        let bound = form::invariant_bound(&mode.invariant, variable, rate > zero)?;
         let duration = if rate > zero {
             bound.sub(&start).div(&rate)?
         } else {
@@ -587,92 +587,6 @@ pub fn initial_entries<'a>(
 #[implements("FSpec-FR-819-AC-1")]
 pub fn mode_index(model: &HybridForm, name: &str) -> Option<usize> {
     model.modes.iter().position(|mode| mode.name.name == name)
-}
-
-fn equality_value(expression: &ExpressionForm, variable: &str) -> Option<Rational> {
-    fn find(root: fsl_forms::ExprRef<'_>, variable: &str) -> Option<Rational> {
-        let ExprNode::Binary {
-            operator,
-            left,
-            right,
-        } = root.node()
-        else {
-            return None;
-        };
-        if *operator == BinaryOperator::And {
-            return find(root.at(*left), variable).or_else(|| find(root.at(*right), variable));
-        }
-        if *operator != BinaryOperator::Equal {
-            return None;
-        }
-        if expression_name(root.at(*left)) == Some(variable) {
-            return exact_literal_ref(root.at(*right));
-        }
-        if expression_name(root.at(*right)) == Some(variable) {
-            return exact_literal_ref(root.at(*left));
-        }
-        None
-    }
-    find(expression.expression.root(), variable)
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn invariant_bound(expression: &ExpressionForm, variable: &str, upper: bool) -> Option<Rational> {
-    fn find(root: fsl_forms::ExprRef<'_>, variable: &str, upper: bool) -> Option<Rational> {
-        let ExprNode::Binary {
-            operator,
-            left,
-            right,
-        } = root.node()
-        else {
-            return None;
-        };
-        if *operator == BinaryOperator::And {
-            return find(root.at(*left), variable, upper)
-                .or_else(|| find(root.at(*right), variable, upper));
-        }
-        let accepted = if upper {
-            matches!(operator, BinaryOperator::Less | BinaryOperator::LessOrEqual)
-        } else {
-            matches!(
-                operator,
-                BinaryOperator::Greater | BinaryOperator::GreaterOrEqual
-            )
-        };
-        if !accepted {
-            return None;
-        }
-        if expression_name(root.at(*left)) == Some(variable) {
-            return exact_literal_ref(root.at(*right));
-        }
-        None
-    }
-    find(expression.expression.root(), variable, upper)
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn exact_literal(expression: &ExpressionForm) -> Option<Rational> {
-    exact_literal_ref(expression.expression.root())
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn exact_literal_ref(expression: fsl_forms::ExprRef<'_>) -> Option<Rational> {
-    match expression.node() {
-        ExprNode::Integer(value) => Some(Rational::from_integer(value.clone())),
-        ExprNode::Rational(numerator, denominator) => {
-            Rational::new(numerator.clone(), denominator.clone()).ok()
-        }
-        ExprNode::Negate(inner) => Some(exact_literal_ref(expression.at(*inner))?.neg()),
-        _ => None,
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn expression_name(expression: fsl_forms::ExprRef<'_>) -> Option<&str> {
-    match expression.node() {
-        ExprNode::Name(name) => Some(name.name.as_str()),
-        _ => None,
-    }
 }
 
 /// Produce a collision-free sequence of generated hybrid identifiers.
