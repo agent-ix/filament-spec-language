@@ -55,10 +55,9 @@ mod retention;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
-mod warning_retention;
-pub use warning_retention::{
-    RecordWarning, RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource,
-};
+pub(crate) mod warning_retention;
+pub(crate) use warning_retention::RecordWarning;
+pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,

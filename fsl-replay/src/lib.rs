@@ -167,10 +167,11 @@ mod request;
 mod result;
 mod scalar;
 pub mod shared_wire;
+pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{
-    output_admission_catalog, DiagnosticItemContext, DiagnosticProjectionError,
-    DiagnosticReadContext, DiagnosticReadError, DiagnosticStreamReservation, DiagnosticWhere,
-    RecordedDiagnosticCause, RecordedDiagnosticStream,
+    DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+    DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
+    RecordedDiagnosticStream,
 };
 pub mod source_inventory;
 pub mod spine;
@@ -679,6 +680,7 @@ pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
+pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_assignment_counterexample, read_backend_provider_envelope,
     read_backend_provider_envelope_with_diagnostics, read_first_party_solver_basis,
@@ -691,10 +693,10 @@ pub use proof_result::{
     Extremum, FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause,
     InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
     PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarning,
-    RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
-    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
-    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
+    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
+    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
     UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,

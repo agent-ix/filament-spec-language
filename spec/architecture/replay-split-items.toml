@@ -429,7 +429,7 @@ note = "certificate -> engine"
 item = "model_check::replay::native_wire::clone_recording_read_json"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::replay::native_wire::NativeProtocolPrefixRefusal"
@@ -441,13 +441,13 @@ note = "envelopes -> engine"
 item = "model_check::replay::native_wire::project_native_protocol_output"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::replay::native_wire::project_native_protocol_recording_witness"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "model_check::replay::NativeProtocolPrefixRefusal"
@@ -765,13 +765,13 @@ note = "envelopes -> settle; function or constant, body not checked"
 item = "protocol_analysis::admit_native_protocol_charge"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "protocol_analysis::admit_recording_read_charge"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
+note = "envelopes -> engine; function or constant, body not checked"
 
 [[item]]
 item = "protocol_analysis::InconclusiveCause"

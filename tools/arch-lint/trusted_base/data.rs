@@ -171,6 +171,8 @@ const CLASSES: Classes = Classes {
         "result/wire/replay/arms.rs",
         "result/wire/replay.rs",
         "result/wire.rs",
+        "result/cause_codec.rs",
+        "result/cause_codec/diagnostic.rs",
         "result/wire/value.rs",
         "scalar.rs",
         "scalar_smt.rs",

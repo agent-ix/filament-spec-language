@@ -11,7 +11,7 @@
 
 pub(crate) mod bound;
 mod dbm;
-mod diagnostic;
+pub(crate) mod diagnostic;
 mod diagnostic_measure;
 pub mod graph_evidence;
 mod rational;
@@ -24,7 +24,6 @@ use serde_json::{Map, Value};
 
 pub use bound::{BoundForm, ProbabilisticBound};
 pub use dbm::DbmBound;
-pub use diagnostic::output_admission_catalog;
 pub(crate) use diagnostic::{
     kernel_diagnostic_fields, kernel_diagnostic_pair, validate_diagnostic_context,
 };
