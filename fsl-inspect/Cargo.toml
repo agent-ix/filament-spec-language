@@ -34,3 +34,4 @@ fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "deny"

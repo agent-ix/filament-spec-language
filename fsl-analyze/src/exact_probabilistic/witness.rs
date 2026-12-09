@@ -1094,7 +1094,7 @@ fn produce_with_goal(
 /// A randomized witness: the entry at each state the randomized policy's
 /// chain reaches before accepting, and the path set it induces.
 #[derive(Clone, Debug)]
-pub struct ProducedRandomizedWitness {
+pub(crate) struct ProducedRandomizedWitness {
     /// Entries in state order; a state with one certain action carries
     /// [`EntryChoice::Action`].
     pub entries: Vec<(ProbStateId, EntryChoice)>,

@@ -38,6 +38,7 @@ path = "tests/it/main.rs"
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "deny"
 # `cargo xtask seam-probe` alone sets these (FR-063).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_route_downstream)"] }
 

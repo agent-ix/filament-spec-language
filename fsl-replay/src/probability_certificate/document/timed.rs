@@ -35,7 +35,7 @@ pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
 #[cfg(feature = "test-support")]
-pub use admission::timed_certificate_route;
+pub(crate) use admission::timed_certificate_route;
 pub(in crate::probability_certificate) use window::activation_members;
 
 #[implements(

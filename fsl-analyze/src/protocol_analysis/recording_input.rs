@@ -71,7 +71,7 @@ pub(super) enum Repeat<'a> {
 
 impl Repeat<'_> {
     #[implements("FR-895-AC-1", "FR-990-AC-12")]
-    pub fn node(&self) -> ProtocolNodeId {
+    pub(super) fn node(&self) -> ProtocolNodeId {
         match self {
             Self::Source(repeat) => repeat.node,
             Self::Package { node, .. } => *node,
@@ -79,7 +79,7 @@ impl Repeat<'_> {
     }
 
     #[implements("FR-895-AC-1", "FR-990-AC-12")]
-    pub fn maximum(&self) -> Option<u64> {
+    pub(super) fn maximum(&self) -> Option<u64> {
         match self {
             Self::Source(repeat) => repeat.max,
             Self::Package { maximum, .. } => *maximum,
@@ -129,7 +129,7 @@ pub(super) enum Compensation<'a> {
 }
 
 impl Compensation<'_> {
-    pub fn name<'view>(
+    pub(super) fn name<'view>(
         &'view self,
         obligations: &'view Obligations<'_>,
     ) -> Result<&'view str, RecordingRefusal> {
@@ -143,31 +143,31 @@ impl Compensation<'_> {
         }
     }
 
-    pub fn effect(&self) -> ProtocolNodeId {
+    pub(super) fn effect(&self) -> ProtocolNodeId {
         match self {
             Self::Source(value) => value.effect,
             Self::Package { effect, .. } => *effect,
         }
     }
-    pub fn clock(&self) -> &str {
+    pub(super) fn clock(&self) -> &str {
         match self {
             Self::Source(value) => &value.clock,
             Self::Package { clock, .. } => clock,
         }
     }
-    pub fn within(&self) -> check::CheckedDeadline {
+    pub(super) fn within(&self) -> check::CheckedDeadline {
         match self {
             Self::Source(value) => value.within,
             Self::Package { within, .. } => *within,
         }
     }
-    pub fn commit(&self) -> check::CheckedCommit {
+    pub(super) fn commit(&self) -> check::CheckedCommit {
         match self {
             Self::Source(value) => value.commit.clone(),
             Self::Package { commit, .. } => commit.clone(),
         }
     }
-    pub fn maximum_attempts(&self, obligations: &Obligations<'_>) -> Option<u64> {
+    pub(super) fn maximum_attempts(&self, obligations: &Obligations<'_>) -> Option<u64> {
         match self {
             Self::Source(value) => Some(value.maximum_attempts),
             Self::Package { index, .. } => obligations
@@ -188,19 +188,19 @@ pub(super) enum Await<'a> {
 }
 
 impl Await<'_> {
-    pub fn node(&self) -> ProtocolNodeId {
+    pub(super) fn node(&self) -> ProtocolNodeId {
         match self {
             Self::Source(value) => value.node,
             Self::Package { node, .. } => *node,
         }
     }
-    pub fn clock(&self) -> &str {
+    pub(super) fn clock(&self) -> &str {
         match self {
             Self::Source(value) => &value.clock,
             Self::Package { clock, .. } => clock,
         }
     }
-    pub fn within(&self) -> check::CheckedDeadline {
+    pub(super) fn within(&self) -> check::CheckedDeadline {
         match self {
             Self::Source(value) => value.within,
             Self::Package { within, .. } => *within,
@@ -232,34 +232,34 @@ struct DeclaringCase {
 
 impl ProtocolOrderKeys {
     #[implements("FSpec-FR-737-AC-13", "FR-895-AC-62")]
-    pub fn compensation_subjects(&self) -> &BTreeMap<usize, NodeKey> {
+    pub(super) fn compensation_subjects(&self) -> &BTreeMap<usize, NodeKey> {
         &self.compensations
     }
 
-    pub fn control_subjects(&self) -> &BTreeMap<ProtocolNodeId, NodeSubject> {
+    pub(super) fn control_subjects(&self) -> &BTreeMap<ProtocolNodeId, NodeSubject> {
         &self.controls
     }
 
-    pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
+    pub(super) fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
         self.controls.get(&node).cloned().ok_or_else(missing_key)
     }
 
-    pub fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.channels.get(&index).cloned().ok_or_else(missing_key)
     }
 
-    pub fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.roles.get(&index).cloned().ok_or_else(missing_key)
     }
 
-    pub fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.compensations
             .get(&index)
             .cloned()
             .ok_or_else(missing_key)
     }
 
-    pub fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+    pub(super) fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
         self.requirements
             .get(&index)
             .cloned()
@@ -426,7 +426,7 @@ pub(super) struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
-    pub fn source(
+    pub(super) fn source(
         source: &'a check::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
     ) -> Result<Self, RecordingRefusal> {
@@ -517,7 +517,7 @@ impl<'a> Protocol<'a> {
     /// The finite recording slice over original admitted package controls,
     /// expression slots, compensation templates and causal edges.
     #[implements("FR-990-AC-12", "FR-990-AC-14")]
-    pub fn package(
+    pub(super) fn package(
         input: &ModelCheckInput<'a>,
         name: &str,
     ) -> Result<Option<Self>, RecordingRefusal> {
@@ -1188,7 +1188,7 @@ pub(super) enum Input<'a, 'input> {
 }
 
 impl<'a> Input<'a, '_> {
-    pub fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
+    pub(super) fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         match self {
             Self::Source(package) => package.graph().scope().types(),
             Self::Package(input) => input.types,
@@ -1199,7 +1199,7 @@ impl<'a> Input<'a, '_> {
 
 impl<'a> Input<'a, '_> {
     /// The same original evaluator and admitted package tables, without cloning vectors.
-    pub fn package_input(&self) -> Option<&ModelCheckInput<'a>> {
+    pub(super) fn package_input(&self) -> Option<&ModelCheckInput<'a>> {
         match self {
             Self::Source(_) => None,
             Self::Package(input) => Some(input),

@@ -7,7 +7,7 @@ use crate::certificate::scc::ComponentVisit;
 /// Check original subject acyclicity before constructing native unbounded
 /// refutation paths. This grants admission only and emits no document or
 /// product keys, so certificate transport-byte limits do not apply.
-pub fn admit_acyclic_probabilistic_refutation_subject(
+pub(super) fn admit_acyclic_probabilistic_refutation_subject(
     system: &ModelSystem<'_>,
     limits: &crate::ExactProbLimits,
     cancel: &Cancel,

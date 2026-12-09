@@ -240,7 +240,7 @@ const PLAN_SEARCH_DEFAULTS: [u64; 5] =
 
 /// The default of `certificate_check.max_rank` (FR-255): the closed
 /// profile's Count representability ceiling.
-pub const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
+pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
 
 /// The FR-255 engine-table limits accepted by the settings operation.
 /// `expansion` is absent until a caller supplies its required

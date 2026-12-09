@@ -16,9 +16,10 @@ pub(crate) use wire::{
     ACTIONS,
 };
 pub use wire::{
-    same_source_transition, TaskProductReferenceError, TaskProductShapeReason,
+    TaskProductReferenceError, TaskProductShapeReason,
     TaskProductShapeRefusal, TaskProductWireError,
 };
+pub(crate) use wire::same_source_transition;
 
 /// A checked arrival rule copied into the FR-418 task-product certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

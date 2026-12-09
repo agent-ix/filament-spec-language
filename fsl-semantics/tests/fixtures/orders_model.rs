@@ -2,21 +2,25 @@
 // TC-1408 fixture D: the model twin of fixture S, the domain package
 // `test/orders`. Included by the tests that need it.
 
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef};
-use filament_checked::model::domain_package::DomainPackageRef;
-use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Presence, TextProfile, TextType};
+use fsl_semantics::model::domain_package::{
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
+    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
+    OperationResult, PopulationRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+};
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 
 // ---------------------------------------------------------------------------
 // Fixture D: the model twin of fixture S, a domain package `test/orders`.
 // ---------------------------------------------------------------------------
 
-pub fn key(node: &str) -> DeclarationKey {
+pub(super) fn key(node: &str) -> DeclarationKey {
     DeclarationKey::fixture(format!("ix://test/orders/{node}"))
 }
 
-pub fn one() -> Multiplicity {
+pub(super) fn one() -> Multiplicity {
     Multiplicity {
         lower: 1,
         upper: Some(1),
@@ -25,7 +29,7 @@ pub fn one() -> Multiplicity {
     }
 }
 
-pub fn object(name: &str, supertypes: &[&str], abstract_type: bool) -> DomainPackageRecord {
+pub(super) fn object(name: &str, supertypes: &[&str], abstract_type: bool) -> DomainPackageRecord {
     DomainPackageRecord::ObjectType(ObjectTypeRecord {
         key: key(name),
         interface_features: None,
@@ -34,7 +38,7 @@ pub fn object(name: &str, supertypes: &[&str], abstract_type: bool) -> DomainPac
     })
 }
 
-pub fn field(
+pub(super) fn field(
     owner: &str,
     name: &str,
     value_type: ValueTypeRef,
@@ -54,7 +58,7 @@ pub fn field(
 }
 
 /// `owner::name(parameter: Integer): Integer` or `(): Integer`, a query.
-pub fn query(
+pub(super) fn query(
     owner: &str,
     name: &str,
     parameter: Option<&str>,
@@ -70,7 +74,7 @@ pub fn query(
     )
 }
 
-pub fn operation(
+pub(super) fn operation(
     owner: &str,
     name: &str,
     parameter: Option<&str>,
@@ -102,7 +106,7 @@ pub fn operation(
     })
 }
 
-pub fn bump(owner: &str, redefines: Option<&str>, fields: &[&str]) -> DomainPackageRecord {
+pub(super) fn bump(owner: &str, redefines: Option<&str>, fields: &[&str]) -> DomainPackageRecord {
     operation(
         owner,
         "bump",
@@ -121,7 +125,7 @@ pub fn bump(owner: &str, redefines: Option<&str>, fields: &[&str]) -> DomainPack
 
 /// Fixture D's records; `redefine_bump` adds D-R' (`Sub` redefines `bump`,
 /// also modifying `note`).
-pub fn model_records(redefine_bump: bool) -> Vec<DomainPackageRecord> {
+pub(super) fn model_records(redefine_bump: bool) -> Vec<DomainPackageRecord> {
     let mut records = vec![
         object("Order", &[], false),
         object("Sub", &["Order"], false),
@@ -173,10 +177,9 @@ pub fn model_records(redefine_bump: bool) -> Vec<DomainPackageRecord> {
     records
 }
 
-pub fn model_package(redefine_bump: bool) -> DomainPackage {
+pub(super) fn model_package(redefine_bump: bool) -> DomainPackage {
     DomainPackage::new(
         DomainPackageRef::fixture("test/orders"),
         model_records(redefine_bump),
     )
 }
-

@@ -9,7 +9,7 @@ use crate::certificate::automaton::state::StateId;
 
 /// The result of numbering one key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Interned {
+pub(super) struct Interned {
     /// The key's number.
     pub state: StateId,
     /// Whether this call numbered the key for the first time.
@@ -20,7 +20,7 @@ pub struct Interned {
 /// key that would exceed the limit. The number is storage local to one
 /// explored graph; the key is the state's identity (ADR-018 §12).
 #[derive(Clone, Debug)]
-pub struct Numbering<K> {
+pub(super) struct Numbering<K> {
     limit: u64,
     numbers: BTreeMap<K, StateId>,
     keys: Vec<K>,
@@ -28,7 +28,7 @@ pub struct Numbering<K> {
 
 impl<K: Ord + Clone> Numbering<K> {
     /// A numbering that admits at most `limit` distinct keys.
-    pub fn new(limit: u64) -> Self {
+    pub(super) fn new(limit: u64) -> Self {
         Self {
             limit,
             numbers: BTreeMap::new(),
@@ -44,7 +44,7 @@ impl<K: Ord + Clone> Numbering<K> {
     ///
     /// [`AutomatonError::StateLimit`] when numbering `key` would exceed the
     /// limit; the numbering is unchanged.
-    pub fn intern(&mut self, key: K) -> Result<Interned, AutomatonError> {
+    pub(super) fn intern(&mut self, key: K) -> Result<Interned, AutomatonError> {
         if let Some(&state) = self.numbers.get(&key) {
             return Ok(Interned {
                 state,
@@ -67,17 +67,17 @@ impl<K: Ord + Clone> Numbering<K> {
     }
 
     /// The key numbered `state`.
-    pub fn key(&self, state: StateId) -> Option<&K> {
+    pub(super) fn key(&self, state: StateId) -> Option<&K> {
         self.keys.get(state.0)
     }
 
     /// The number of keys numbered.
-    pub fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.keys.len()
     }
 
     /// Whether no key is numbered.
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
 }

@@ -19,7 +19,7 @@ use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
 
 /// One monitor transition: from a state over a letter to a state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Move {
+pub(super) struct Move {
     /// The state read from.
     pub from: usize,
     /// The regular letter index, or the distinct end-letter index.
@@ -31,7 +31,7 @@ pub struct Move {
 /// A monitor tabulated over every letter of its formula atoms and, when the
 /// translation supplies one, its distinct finite-trace end letter.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MonitorTable {
+pub(super) struct MonitorTable {
     atoms: Vec<FormulaNodeId>,
     when: Option<usize>,
     end_letter: Option<u64>,
@@ -64,7 +64,7 @@ impl MonitorTable {
     /// build and [`Refusal::TooLarge`] when the monitor has more
     /// atoms or states than the encoding tabulates.
     #[implements("FR-315-AC-5", "FR-315-AC-45")]
-    pub fn of(
+    pub(super) fn of(
         clause: &CheckedTemporalClause,
         max_atoms: u64,
         max_states: u64,
@@ -82,7 +82,7 @@ impl MonitorTable {
     /// # Errors
     ///
     /// As [`MonitorTable::of`].
-    pub fn over(
+    pub(super) fn over(
         body: &CheckedFormula,
         profile: TemporalProfile,
         max_atoms: u64,
@@ -188,39 +188,39 @@ impl MonitorTable {
     }
 
     /// The `holds` atoms of the letter, atom `i` being bit `i`.
-    pub fn atoms(&self) -> &[FormulaNodeId] {
+    pub(super) fn atoms(&self) -> &[FormulaNodeId] {
         &self.atoms
     }
 
     /// Whether the letter has a leading activation-condition member.
-    pub const fn has_when(&self) -> bool {
+    pub(super) const fn has_when(&self) -> bool {
         self.when.is_some()
     }
 
     /// The letter index representing a finite trace's end, if the
     /// translation has a synthetic live atom.
-    pub const fn end_letter(&self) -> Option<u64> {
+    pub(super) const fn end_letter(&self) -> Option<u64> {
         self.end_letter
     }
 
     /// The initial monitor state, read before position 0.
-    pub const fn initial(&self) -> usize {
+    pub(super) const fn initial(&self) -> usize {
         self.initial
     }
 
     /// The rejecting state, when some letter sequence reaches it.
-    pub const fn rejecting(&self) -> Option<usize> {
+    pub(super) const fn rejecting(&self) -> Option<usize> {
         self.rejecting
     }
 
     /// The number of states, numbered `0..states` in the order the table
     /// reached them.
-    pub const fn states(&self) -> usize {
+    pub(super) const fn states(&self) -> usize {
         self.states
     }
 
     /// Every transition, in ascending (from, letter) order.
-    pub fn moves(&self) -> &[Move] {
+    pub(super) fn moves(&self) -> &[Move] {
         &self.moves
     }
 }

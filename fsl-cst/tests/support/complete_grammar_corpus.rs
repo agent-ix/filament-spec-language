@@ -6,7 +6,7 @@ fn source(declarations: &str) -> String {
 }
 
 /// The complete-grammar examples, including complete-V1 model units.
-pub fn corpus() -> Vec<(&'static str, String)> {
+pub(super) fn corpus() -> Vec<(&'static str, String)> {
     vec![
         (
             "model_unit",

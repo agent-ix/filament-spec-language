@@ -122,7 +122,7 @@ impl Bounded {
     /// each` under a bounded profile, or `context` is not its own;
     /// [`TranslationRefusal::Key`] when the context does not encode.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
-    pub fn clause(
+    pub(crate) fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,
     ) -> Result<Self, TranslationRefusal> {
@@ -130,7 +130,7 @@ impl Bounded {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub fn clause_with_limits(
+    pub(crate) fn clause_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
         identity: IdentityLimits,
@@ -153,28 +153,28 @@ impl Bounded {
     /// Whether the clause reads the infinite trace: a terminal state then
     /// stutters, each stutter a counted step that re-reads its letter, and
     /// the monitor closes by no false extension.
-    pub const fn stutters(&self) -> bool {
+    pub(crate) const fn stutters(&self) -> bool {
         self.stutters
     }
 
     /// The clause's `holds` atom.
-    pub const fn atom(&self) -> FormulaNodeId {
+    pub(crate) const fn atom(&self) -> FormulaNodeId {
         self.atom
     }
 
     /// The horizon: the last counted distance the clause reads.
-    pub const fn horizon(&self) -> u64 {
+    pub(crate) const fn horizon(&self) -> u64 {
         self.upper
     }
 
     /// The root operator.
-    pub const fn kind(&self) -> BoundedKind {
+    pub(crate) const fn kind(&self) -> BoundedKind {
         self.kind
     }
 
     /// The state after position 0, whose atom is `holds`.
     #[implements("FR-338-AC-6", "FR-338-AC-7")]
-    pub fn start(&self, holds: bool) -> BoundedState {
+    pub(crate) fn start(&self, holds: bool) -> BoundedState {
         self.decide(self.upper, holds)
     }
 
@@ -182,13 +182,13 @@ impl Bounded {
     /// that `counted` or not, whose atom is `holds`. A step that counts out
     /// of an exhausted window reads no letter, so `holds` is ignored there.
     #[implements("FR-338-AC-6", "FR-338-AC-7")]
-    pub fn step(&self, before: BoundedState, counted: bool, holds: bool) -> BoundedState {
+    pub(crate) fn step(&self, before: BoundedState, counted: bool, holds: bool) -> BoundedState {
         self.kind.checker_step(before, counted, holds)
     }
 
     /// Whether the clause is `on each`: its states are read with
     /// [`Self::start_each`] and [`Self::step_each`].
-    pub const fn each(&self) -> bool {
+    pub(crate) const fn each(&self) -> bool {
         self.each
     }
 
@@ -196,7 +196,7 @@ impl Bounded {
     /// `holds` and which `activates` when its `when` condition holds (always
     /// when unguarded).
     #[implements("FR-338-AC-6", "FR-338-AC-7")]
-    pub fn start_each(&self, holds: bool, activates: bool) -> BoundedState {
+    pub(crate) fn start_each(&self, holds: bool, activates: bool) -> BoundedState {
         self.read_each(None, holds, activates)
     }
 
@@ -209,7 +209,7 @@ impl Bounded {
     /// activation at this position add its own window, which includes it
     /// (FR-338 "Guarded `on each` activation").
     #[implements("FR-338-AC-6", "FR-338-AC-7")]
-    pub fn step_each(&self, before: BoundedState, step: CheckerOnEachStep) -> BoundedState {
+    pub(crate) fn step_each(&self, before: BoundedState, step: CheckerOnEachStep) -> BoundedState {
         let CheckerOnEachStep {
             counted,
             holds,
@@ -262,7 +262,7 @@ impl Bounded {
     /// false-extension position, so a surviving `always` extent discharges
     /// at its boundary into [`BoundedState::Idle`].
     #[implements("FR-338-AC-6", "FR-338-AC-7")]
-    pub fn terminal(&self, before: BoundedState) -> BoundedState {
+    pub(crate) fn terminal(&self, before: BoundedState) -> BoundedState {
         match (before, self.kind) {
             (BoundedState::Open { remaining: 0 }, BoundedKind::Always) if self.each => {
                 BoundedState::Idle
@@ -288,7 +288,7 @@ impl Bounded {
     /// [`BoundedState::Idle`] of a clause that is not `on each`.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     #[implements("FR-259-AC-7")]
-    pub fn key(&self, state: BoundedState) -> Result<AutomatonStateKey, KeyRefusal> {
+    pub(crate) fn key(&self, state: BoundedState) -> Result<AutomatonStateKey, KeyRefusal> {
         if state == BoundedState::Idle && !self.each {
             return Err(KeyRefusal::Unreachable);
         }
@@ -343,7 +343,7 @@ impl Bounded {
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
     #[implements("FR-259-AC-7")]
-    pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
+    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
         let document =
             filament_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;
         if canonical(document.root(), self.max_bytes)? != octets {

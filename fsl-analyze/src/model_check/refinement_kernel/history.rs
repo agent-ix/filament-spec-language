@@ -32,7 +32,7 @@ use super::map::{
     Outcomes, BROKEN_INVARIANT,
 };
 
-pub use fsl_replay::HistoryValues;
+pub(super) use fsl_replay::HistoryValues;
 
 pub(super) fn history_environment(
     history: &HistoryValues,
@@ -60,7 +60,7 @@ pub(super) fn history_environment(
 /// The history values `state` starts with: every object of a type with a
 /// history row holds the row's initial literal.
 #[implements("FR-138-AC-3")]
-pub fn initial_history(
+pub(crate) fn initial_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     state: &ModelState,
@@ -271,7 +271,7 @@ pub(super) fn advance(
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
 #[implements("FR-138-AC-3")]
-pub fn step_history(
+pub(super) fn step_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     history: &HistoryValues,
