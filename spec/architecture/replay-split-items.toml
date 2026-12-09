@@ -1350,12 +1350,6 @@ held_by = ["#4555"]
 note = "engine -> clause, spine -> clause"
 
 [[item]]
-item = "spine::clause::ledger_wire::LedgerReadError"
-class = "move-down"
-held_by = ["#4555"]
-note = "spine -> clause"
-
-[[item]]
 item = "spine::clause::ledger_wire::read_ledger"
 class = "move-down"
 held_by = ["#4555"]

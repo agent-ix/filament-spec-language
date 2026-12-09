@@ -3046,7 +3046,7 @@ fn reject_current_parameters_before_sources(
     let _observation_limits =
         fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
             .map_err(|error| RunCause::ClauseRequest {
-                member: error.member,
+                member: error.at,
                 reason: error.reason,
             })?;
     let file = clause
@@ -6178,7 +6178,7 @@ fn prepare_run_bytes_with_sources(
             .map(|stated| fsl_replay::spine::ObservationLimitsWire::resolve(Some(stated)))
             .transpose()
             .map_err(|error| RunCause::ClauseRequest {
-                member: error.member,
+                member: error.at,
                 reason: error.reason,
             })?;
         let effective = overrides::effective_limits(
@@ -6731,7 +6731,7 @@ fn prepare_complete_run(
         let observation =
             fsl_replay::spine::SuppliedObservation::from_document("snapshot", snapshot_bytes)
                 .map_err(|error| RunCause::ClauseRequest {
-                    member: error.member,
+                    member: error.at,
                     reason: error.reason,
                 })?;
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {

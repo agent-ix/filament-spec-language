@@ -89,7 +89,7 @@ pub enum NativeRunResultError {
     Correction(#[from] super::clause::CorrectionRefusal),
     /// The report's progress ledger has no document form.
     #[error("cannot write the progress ledger: {0}")]
-    Ledger(#[from] super::clause::LedgerReadError),
+    Ledger(#[from] crate::shared_wire::LocatedReason),
     /// An item refusal names a code the catalog does not define.
     #[error("unknown catalog code `{0}`")]
     UnknownCatalogCode(String),
