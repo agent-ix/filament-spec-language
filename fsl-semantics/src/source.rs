@@ -10,12 +10,13 @@ pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
 pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
-    claim_predicates, form_predicates, guard_constraints, invariant_bounds, part_constraints,
+    admit_universes, admitted_population_type, claim_predicates, form_predicates,
+    guard_constraints, invariant_bounds, is_step_for_step, part_constraints, refinement_rows,
     ClaimFacts, ClaimPredicateFacts, ClockFieldFacts, ClockPartFacts, GuardFacts, HyperClauseFacts,
     InvariantFacts, MatchConjunctFacts, PartFacts, PlanFacts, PredicateFacts,
-    ProbabilisticModelFacts, ProtocolFacts, RelationFacts, ResetFacts, ResetsFacts, SelectionFacts,
-    StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite,
-    UrgencyFacts,
+    ProbabilisticModelFacts, ProtocolFacts, RefinementFacts, RelationFacts, ResetFacts,
+    ResetsFacts, RowFacts, SelectionFacts, StateGraphClaimFacts, StepFacts, TaskSetFacts,
+    TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
 };
 pub use crate::check::state_clause_named_reads;
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
@@ -47,10 +48,9 @@ pub use crate::check::{
     schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, timed_by,
 };
 pub use crate::check::{
-    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedRefinement, CheckedRow,
-    ClauseStepReads, EnumBinding, ExpressionRecord, ModelTimeSource, Operator,
-    PackageStateGraphForm, PredicateRole, RefinementV2EncodingError, Scope, StepClass, StepRow,
-    StepTarget, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
+    ExpressionRecord, ModelTimeSource, Operator, PackageStateGraphForm, PredicateRole,
+    RefinementV2EncodingError, Scope, TerminalKeys, TimeUnitCause, VariantTypeDeclaration,
 };
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
 use filament_checked::CheckedNode;

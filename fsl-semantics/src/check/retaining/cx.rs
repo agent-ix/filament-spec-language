@@ -353,7 +353,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) checked_protocols: Late<Vec<protocol_clause::ProtocolDraft>>,
     pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,
     pub(in crate::check) protocol_places: Late<Vec<Option<usize>>>,
-    pub(in crate::check) refinements: Late<Vec<CheckedRefinement>>,
+    pub(in crate::check) refinements: Late<Vec<RefinementDraft>>,
     pub(in crate::check) selected_protocols: Late<Vec<Option<refinement::SelectedProtocol>>>,
     pub(in crate::check) timed_models: Late<Vec<super::super::timed_model::TimedModelDraft>>,
     pub(in crate::check) operation_clauses:

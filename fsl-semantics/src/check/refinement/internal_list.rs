@@ -21,9 +21,10 @@ use filament_exact::ValueType;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::catalog::{RefinementCatalogClass, RefinementCatalogNode};
-use super::protocol::MemoryStepKind;
+use super::protocol::MemoryStep;
 use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
 use filament_checked::model::protocol::{CheckedLifetime, CheckedProtocolNodeKeys, ProtocolNodeId};
+use filament_checked::model::refinement::CheckedMemoryStepKind;
 
 /// Which kind of abstract step a class is (ADR-027 ST-1 to ST-18).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -415,7 +416,7 @@ impl ParsedLists {
     }
 
     /// Whether a defect of the value is attributable to `refinement`, which
-    /// then has no list and no `CheckedRefinement`.
+    /// then has no list and no `RefinementDraft`.
     pub(crate) fn is_defective(&self, refinement: &str) -> bool {
         self.defects
             .iter()
@@ -616,7 +617,7 @@ impl ProtocolClasses {
             .parallels()
             .iter()
             .flat_map(|parallel| {
-                MemoryStepKind::of_model(parallel.memory())
+                CheckedMemoryStepKind::of_model(parallel.memory())
                     .iter()
                     .map(|kind| kind.label())
             })
@@ -786,7 +787,7 @@ impl ProtocolClasses {
         }
         let mut memory = Vec::new();
         for model in &self.memory_models {
-            for kind in MemoryStepKind::of_model(*model) {
+            for kind in CheckedMemoryStepKind::of_model(*model) {
                 memory.push(RefinementCatalogClass::memory(*kind, *model));
             }
         }

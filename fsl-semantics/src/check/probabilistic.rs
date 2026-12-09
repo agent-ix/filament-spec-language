@@ -33,6 +33,13 @@ mod exact;
 pub(crate) use exact::{value as exact_value, ExactFault};
 mod model;
 mod node_key;
+mod view;
+pub use view::{
+    claim_application_location, claim_bounded_measure, claim_declaration_location,
+    claim_exact_only, claim_exact_only_form, claim_interval_location, claim_over_location,
+    claim_reads_clock, formula_member_path, probabilistic_claim_requirements,
+    timed_form_member_path,
+};
 
 pub use claim::{admit_confidence, weighting_reward, weighting_reward_name};
 pub use claim::{
@@ -40,8 +47,8 @@ pub use claim::{
     PackageEachActivation, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
 };
 pub(crate) use claim::{
-    ActivationDraft, ActivationGuard, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft,
-    MeasureDraft, PackageGuard, PredicateDraft, ProbFormDraft, ReachDraft, TemporalFormulaDraft,
+    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
+    PredicateDraft, ProbFormDraft, ReachDraft, TemporalFormulaDraft,
 };
 pub(crate) use model::{
     check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
@@ -54,7 +61,9 @@ pub use model::{
     PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
     PackageSupport, PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
 };
-pub use node_key::{ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement};
+pub use node_key::{
+    reward_node_key, ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement,
+};
 
 use filament_exact::Integer;
 use filament_semantic_value::location::{
