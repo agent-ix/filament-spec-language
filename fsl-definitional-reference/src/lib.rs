@@ -270,7 +270,7 @@ pub fn validate_conjunctive_guards(graph: &CheckedGraph) -> Result<(), Reference
         if clause.kind() != StateClauseKind::Precondition || clause.operation().is_none() {
             continue;
         }
-        let mut pending = vec![clause.body()];
+        let mut pending = vec![clause.body().root()];
         while let Some(node) = pending.pop() {
             if matches!(
                 node.kind(),

@@ -3,15 +3,14 @@
 //! language, for an external tool used as a test oracle only. Every construct
 //! the text cannot state with the claim's meaning is refused by name.
 
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::fmt::Write as _;
 
 use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{
-    Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, FormulaNode,
-    ProbForm, ProbScheduler, ReachTarget, UnaryTemporal,
-};
+use fsl_semantics::check::{Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, ProbForm, ProbScheduler, ReachTarget};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

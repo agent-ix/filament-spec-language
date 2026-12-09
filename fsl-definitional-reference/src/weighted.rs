@@ -3,12 +3,13 @@
 //! from one initial state, with the actions, probabilities and rewards FSpec
 //! FR-406 gives them, read with the reference's own interpreter.
 
+use filament_checked::model::state_clause::CheckedStateClause;
 use std::collections::BTreeMap;
 
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::{CheckedStateClause, ProbScheduler};
+use fsl_semantics::check::{ProbScheduler};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -89,13 +90,13 @@ fn identity<'graph>(
         .filter(|clause| {
             clause
                 .operation()
-                .is_some_and(|item| item.declaration.name() == name)
+                .is_some_and(|item| item.declaration().name() == name)
         })
         .collect();
     let Some(declared) = clauses.first().and_then(|clause| clause.operation()) else {
         return Err(refuse("operation without checked clauses"));
     };
-    let parameters = declared.declaration.parameters().len();
+    let parameters = declared.declaration().parameters().len();
     let mut random: Vec<_> = graph
         .probabilistic_model()
         .random_parameters()
@@ -180,7 +181,7 @@ impl Identity<'_> {
             locals.extend(arguments.iter().cloned());
             let mut holds = true;
             for clause in &self.preconditions {
-                holds &= evaluate_boolean(graph, clause.body(), &locals, source, source)?;
+                holds &= evaluate_boolean(graph, clause.body().root(), &locals, source, source)?;
             }
             if guarded.replace(holds).is_some_and(|before| before != holds) {
                 return Err(refuse("precondition that reads a drawn argument"));
@@ -192,7 +193,7 @@ impl Identity<'_> {
             for (target, after) in valuations.iter().enumerate() {
                 let mut accepted = !self.postconditions.is_empty() || after.same_valuation(source);
                 for clause in &self.postconditions {
-                    accepted &= evaluate_boolean(graph, clause.body(), &locals, source, after)?;
+                    accepted &= evaluate_boolean(graph, clause.body().root(), &locals, source, after)?;
                 }
                 accepted = accepted
                     && operation_frame_allows_transition(graph, self.name, &locals, source, after)?;
