@@ -3166,33 +3166,33 @@ pub struct RunRequest<'a> {
     /// every entry.
     pub path: &'a Path,
     /// The request and dependent-file byte ceilings. Read by every entry.
-    pub(crate) limits: RunLimits,
+    pub limits: RunLimits,
     /// Request members supplied beside the request file (FR-640). Read by
     /// every entry.
-    pub(crate) overrides: RequestOverrides<'a>,
+    pub overrides: RequestOverrides<'a>,
     /// Negotiates each requirement item before a provider is called. Read by a
     /// run only; [`prepare_run`] and an export require it and never consult it.
-    pub(crate) negotiate: &'a dyn Negotiate,
+    pub negotiate: &'a dyn Negotiate,
     /// Providers registered beside the starting registry. Read by a run only.
-    pub(crate) providers: Vec<fsl_analyze::analyze::Engine>,
+    pub providers: Vec<fsl_analyze::analyze::Engine>,
     /// The starting registry and the limits every provider request carries.
     /// Read by a run only.
-    pub(crate) options: ProviderOptions,
+    pub options: ProviderOptions,
     /// Governs the settlement: once it fires no further request is sent and
     /// every unsettled item settles `incomplete`. `None` never cancels. Read by
     /// a run only: it does not stop [`prepare_run`] or an export.
-    pub(crate) cancel: Option<&'a filament_exact::Cancel>,
+    pub cancel: Option<&'a filament_exact::Cancel>,
     /// A caller-selected execution backend. The choice is written to the
     /// checked call, and only that backend is made available to the spine; an
     /// unsupported entry remains a typed refusal. Read by a run only.
-    pub(crate) execution: Option<RunExecution<'a>>,
+    pub execution: Option<RunExecution<'a>>,
     /// Require this export selection and execute the export in place of the
     /// run. Read by [`run`] only; [`prepare_run`] ignores it.
-    pub(crate) export: Option<ExportSelection>,
+    pub export: Option<ExportSelection>,
     /// A test-only fault applied to a plan search's certificate or reported
     /// plan. The request and its wire format are unchanged. Read by a run only.
     #[cfg(feature = "test-support")]
-    pub(crate) plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
+    pub plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
 
 impl<'a> RunRequest<'a> {
@@ -4506,7 +4506,7 @@ fn extraction_record(
 /// One compile job: the request file and what the caller supplies beside it.
 pub struct CompileRequest<'a> {
     /// The request file. Relative dependent paths use its parent.
-    pub(crate) path: &'a Path,
+    pub path: &'a Path,
     /// The caller's request and dependent-file byte ceilings (FR-869);
     /// `None` uses the defaults.
     pub limits: Option<RunLimits>,
