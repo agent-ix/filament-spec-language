@@ -779,7 +779,7 @@ is a refusal), UTF-8, ending in one newline, byte-identical for equal inputs. Th
 rows are the producer's witness, issued at checking time (FR-533 "Equality slots");
 the writer builds each row from the in-process unit's rows, and joins every node and
 key member to the wire node id the emitted package spells that node with
-(`WireGraph::of_package_bytes` over the emitted bytes, as the inventory file does for
+(`WireGraph::read_package_bytes` over the emitted bytes, as the inventory file does for
 its `node` member), because an in-process `CheckedNodeId` or `NodeKey` carries
 structural path segments and the wire form carries operand indices. A node the
 package does not name is the writer's `Error::Unnameable`.

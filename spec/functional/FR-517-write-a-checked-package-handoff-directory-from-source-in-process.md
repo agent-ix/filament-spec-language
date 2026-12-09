@@ -240,7 +240,7 @@ The writer builds `equality.json` from the in-process unit's `Emission` rows
 `selected_source_unit_rows`). The emitted package bytes are used for one join only:
 every node and key member is written as the wire value of that node's `CheckedNodeId`
 (the node id object of FR-531 "The identity file"), which the
-writer reads from `WireGraph::of_package_bytes` over the emitted bytes, as for the
+writer reads from `WireGraph::read_package_bytes` over the emitted bytes, as for the
 `node` member of `inventory.json`. A unit that holds no
 equality application writes the file with `applications`, `facts` and `source_units`
 empty, so the directory has the same paths for every unit.
@@ -355,7 +355,7 @@ used for one join only: a requirement row holds a structural `CheckedNodeId`
 (`fsl_semantics::check::wire_id::structural_id` of the occurrence's node key),
 and its `node` member is the wire value of that node's `CheckedNodeId` in the package (an object
 with `package`, `path` and `ordinal`, as `selection.json` and `identities.json` spell node ids), which the writer
-reads from `WireGraph::of_package_bytes` over the emitted bytes, as
+reads from `WireGraph::read_package_bytes` over the emitted bytes, as
 `Selection::derive` does for `selection.json`. A node the package does not
 name is the writer's `Error::Unnameable`, and nothing is written.
 
