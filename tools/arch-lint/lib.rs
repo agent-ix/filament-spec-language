@@ -19,6 +19,8 @@ pub mod error;
 pub mod evaluator_imports;
 /// Workspace source size ratchets.
 pub mod function_size;
+/// Per-package default-feature library compile guard.
+pub mod default_feature_lib;
 /// Resolved FSL import graph source guard.
 pub mod import_graph;
 /// Authoritative repository crate policy and its checker.
@@ -33,6 +35,8 @@ mod size_baseline;
 pub mod size_ratchet;
 /// String comparison edge source guard.
 pub mod string_edge;
+/// Read-refusal shape and exhaustive-match source guard.
+pub mod read_errors;
 /// Typed production errors source guard.
 pub mod string_errors;
 /// Integration test binary size limit and root test module reasons.

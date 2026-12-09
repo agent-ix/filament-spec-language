@@ -118,19 +118,13 @@ fn tc_1340_root_api_refuses_invalid_documents() {
     value["basis"] = json!("closed-scope");
     assert!(matches!(
         refusal(&value),
-        NativeRunReadError::Invalid {
-            member: "witness",
-            ..
-        }
+        NativeRunReadError::Invalid(located) if located.at == "witness"
     ));
     let mut value = valid.clone();
     value.as_object_mut().unwrap().remove("witness");
     assert!(matches!(
         refusal(&value),
-        NativeRunReadError::Invalid {
-            member: "witness",
-            ..
-        }
+        NativeRunReadError::Invalid(located) if located.at == "witness"
     ));
 
     // NR-07: unknown top-level and disposition members, removed required member.
@@ -173,20 +167,14 @@ fn tc_1340_root_api_refuses_invalid_documents() {
     value["disposition"]["temporal"] = json!({"kind": "holds"});
     assert!(matches!(
         refusal(&value),
-        NativeRunReadError::Invalid {
-            member: "witness",
-            ..
-        }
+        NativeRunReadError::Invalid(located) if located.at == "witness"
     ));
     let mut closed: Value =
         serde_json::from_slice(&write_clause_run_result(&report()).unwrap()).unwrap();
     closed["witness"] = valid["witness"].clone();
     assert!(matches!(
         refusal(&closed),
-        NativeRunReadError::Invalid {
-            member: "witness",
-            ..
-        }
+        NativeRunReadError::Invalid(located) if located.at == "witness"
     ));
 
     // The malformed command-error shape.
@@ -194,10 +182,7 @@ fn tc_1340_root_api_refuses_invalid_documents() {
     malformed["details"] = json!({"phase": "profile"});
     assert!(matches!(
         refusal(&malformed),
-        NativeRunReadError::Invalid {
-            member: "details",
-            ..
-        }
+        NativeRunReadError::Invalid(located) if located.at == "details"
     ));
 }
 

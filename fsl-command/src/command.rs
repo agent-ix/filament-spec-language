@@ -1689,7 +1689,26 @@ fn recording_read_native_prefix(
     match error {
         AnalyzeReadError::NativePrefix(source) => Some(source),
         AnalyzeReadError::RecordingPreparation(failure) => failure.native_prefix(),
-        _ => None,
+        AnalyzeReadError::Cancelled(_)
+        | AnalyzeReadError::Limit { .. }
+        | AnalyzeReadError::NativeJoin(_)
+        | AnalyzeReadError::ReplayLimit
+        | AnalyzeReadError::Context(_)
+        | AnalyzeReadError::Unsupported(_)
+        | AnalyzeReadError::Json(_)
+        | AnalyzeReadError::Outcome(_)
+        | AnalyzeReadError::Record(_)
+        | AnalyzeReadError::Item(_)
+        | AnalyzeReadError::Assignments(_)
+        | AnalyzeReadError::Request(_)
+        | AnalyzeReadError::Canonical(_)
+        | AnalyzeReadError::CanonicalRead(_)
+        | AnalyzeReadError::Meaning(_)
+        | AnalyzeReadError::Output(_)
+        | AnalyzeReadError::Identity(_)
+        | AnalyzeReadError::SourceTarget(_)
+        | AnalyzeReadError::PackageTarget(_)
+        | AnalyzeReadError::Evaluation(_) => None,
     }
 }
 
@@ -1722,7 +1741,7 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             fsl_replay::OutcomeReadError::Encoding(_)
             | fsl_replay::OutcomeReadError::SchemaDefinition(_) => Code::RuntimeInvariant,
             fsl_replay::OutcomeReadError::Recording { .. }
-            | fsl_replay::OutcomeReadError::Schema { .. }
+            | fsl_replay::OutcomeReadError::Schema(_)
             | fsl_replay::OutcomeReadError::Member { .. }
             | fsl_replay::OutcomeReadError::Diagnostics(_) => Code::InvalidResult,
         },
@@ -1839,7 +1858,7 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
             | fsl_replay::OutcomeReadError::SchemaDefinition(_),
         ) => Some("established-invariant-broken"),
         Read::Outcome(
-            fsl_replay::OutcomeReadError::Schema { .. }
+            fsl_replay::OutcomeReadError::Schema(_)
             | fsl_replay::OutcomeReadError::Member { .. }
             | fsl_replay::OutcomeReadError::Diagnostics(_),
         )
@@ -1882,7 +1901,9 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             details.insert("pointer".to_owned(), json!(pointer));
             details.insert("locus".to_owned(), json!(locus));
         }
-        Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) => {
+        Read::Outcome(fsl_replay::OutcomeReadError::Schema(
+            fsl_replay::shared_wire::LocatedReason { at: pointer, .. },
+        )) => {
             details.insert("pointer".to_owned(), json!(pointer));
         }
         Read::Context(pointer) => {
@@ -1950,7 +1971,18 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             details.insert("pointer".to_owned(), json!(pointer));
             details.insert("value".to_owned(), Value::String(value.clone()));
         }
-        _ => {}
+        Read::Outcome(
+            fsl_replay::OutcomeReadError::Encoding(_)
+            | fsl_replay::OutcomeReadError::SchemaDefinition(_)
+            | fsl_replay::OutcomeReadError::Diagnostics(_),
+        )
+        | Read::Item(_)
+        | Read::Canonical(_)
+        | Read::Meaning(_)
+        | Read::Output(_)
+        | Read::Identity(_)
+        | Read::SourceTarget(_)
+        | Read::PackageTarget(_) => {}
     }
     details
 }
@@ -2219,9 +2251,9 @@ fn finish_recording_acquisition_headers(
                 valid &= header.set_str("pointer", pointer);
                 valid &= header.set_str("locus", locus);
             }
-            Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) if attributed => {
-                valid &= header.set_str("pointer", pointer)
-            }
+            Read::Outcome(fsl_replay::OutcomeReadError::Schema(
+                fsl_replay::shared_wire::LocatedReason { at: pointer, .. },
+            )) if attributed => valid &= header.set_str("pointer", pointer),
             Read::Record(refusal) if attributed => {
                 valid &= header.set_str("pointer", &refusal.pointer);
                 valid &= header.set_numeric("item_index", refusal.item_index as u128);
@@ -2234,7 +2266,31 @@ fn finish_recording_acquisition_headers(
             Read::RecordingPreparation(failure) => {
                 valid &= header.set_numeric("item_index", failure.request_index().get() as u128)
             }
-            _ => {}
+            Read::NativePrefix(_)
+            | Read::Outcome(
+                fsl_replay::OutcomeReadError::Recording { .. }
+                | fsl_replay::OutcomeReadError::Schema(_)
+                | fsl_replay::OutcomeReadError::Canonical(_)
+                | fsl_replay::OutcomeReadError::Encoding(_)
+                | fsl_replay::OutcomeReadError::SchemaDefinition(_)
+                | fsl_replay::OutcomeReadError::Member { .. }
+                | fsl_replay::OutcomeReadError::Diagnostics(_),
+            )
+            | Read::Record(_)
+            | Read::Context(_)
+            | Read::Unsupported(_)
+            | Read::Json(_)
+            | Read::Item(_)
+            | Read::Assignments(_)
+            | Read::Request(_)
+            | Read::Canonical(_)
+            | Read::CanonicalRead(_)
+            | Read::Meaning(_)
+            | Read::Output(_)
+            | Read::Identity(_)
+            | Read::SourceTarget(_)
+            | Read::PackageTarget(_)
+            | Read::Evaluation(_) => {}
         }
         if let Read::RecordingPreparation(failure) = error {
             valid &= header.set_numeric("item_index", failure.request_index().get() as u128);
@@ -3046,7 +3102,7 @@ fn reject_current_parameters_before_sources(
     let _observation_limits =
         fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
             .map_err(|error| RunCause::ClauseRequest {
-                member: error.member,
+                member: error.at,
                 reason: error.reason,
             })?;
     let file = clause
@@ -6178,7 +6234,7 @@ fn prepare_run_bytes_with_sources(
             .map(|stated| fsl_replay::spine::ObservationLimitsWire::resolve(Some(stated)))
             .transpose()
             .map_err(|error| RunCause::ClauseRequest {
-                member: error.member,
+                member: error.at,
                 reason: error.reason,
             })?;
         let effective = overrides::effective_limits(
@@ -6731,7 +6787,7 @@ fn prepare_complete_run(
         let observation =
             fsl_replay::spine::SuppliedObservation::from_document("snapshot", snapshot_bytes)
                 .map_err(|error| RunCause::ClauseRequest {
-                    member: error.member,
+                    member: error.at,
                     reason: error.reason,
                 })?;
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {

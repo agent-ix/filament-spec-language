@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-991: replay evidence carried by a global-conformance result.
 
+mod cut_parity;
 mod pending_delivery;
 mod pointer_bound;
 mod recording_payload;
@@ -774,19 +775,19 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     };
     // The pointer buffers are sized by the recording's longest string token
     // and its nesting, charged before the scan runs.
-    let pointer_capacity = match pointer_bound::recording_pointer_capacity(
-        system, original, cancel, locus, recording,
-    ) {
-        Ok(Some(capacity)) => capacity,
-        Ok(None) => return internal_fault(),
-        Err(error) => {
-            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
-                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
-                    error,
-                )),
-            ));
-        }
-    };
+    let pointer_capacity =
+        match pointer_bound::recording_pointer_capacity(system, original, cancel, locus, recording)
+        {
+            Ok(Some(capacity)) => capacity,
+            Ok(None) => return internal_fault(),
+            Err(error) => {
+                return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                    Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                        error,
+                    )),
+                ));
+            }
+        };
     let terminal_storage = (|| {
         let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
             system,
@@ -1488,18 +1489,14 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
                 deciding,
                 cancel,
             )?;
-        if replayed.global.label == "refuted"
-            && replayed.trace_position == position
-            && same_deciding
-            && (position.is_some() || replayed.absence_is_eligible())
-        {
+        if cut_parity::row_is_violated(&replayed, position, same_deciding) {
+            if !cut_parity::cut_reproduces_row(assessment, &replayed, &kept) {
+                return Err(cut_parity::parity_fault());
+            }
             break (bytes, semantic, kept, position);
         }
         if position.is_none() || kept.len() >= admitted.observation_count() {
-            return Err(super::recording::RecordingRefusal::fault(
-                "recording-causal-counterexample-parity",
-                "the original causal subset must reproduce its actual checked deciding association",
-            ));
+            return Err(cut_parity::parity_fault());
         }
         at_least = kept.len() + 1;
     };

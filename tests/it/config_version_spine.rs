@@ -1594,10 +1594,7 @@ fn run_report_separates_check_evidence_from_replay_evidence() {
     assert!(
         matches!(
             read(&relabelled),
-            Err(fsl_replay::spine::NativeRunReadError::Invalid {
-                member: "disposition.refusal",
-                ..
-            })
+            Err(fsl_replay::spine::NativeRunReadError::Invalid(located)) if located.at == "disposition.refusal"
         ),
         "a compile stage cannot carry an executed result"
     );
@@ -1615,10 +1612,7 @@ fn run_report_separates_check_evidence_from_replay_evidence() {
     assert!(
         matches!(
             promoted,
-            Err(fsl_replay::spine::NativeRunReadError::Invalid {
-                member: "disposition.refusal",
-                ..
-            })
+            Err(fsl_replay::spine::NativeRunReadError::Invalid(ref located)) if located.at == "disposition.refusal"
         ),
         "a check pass cannot stand for an unexecuted replay: {promoted:?}"
     );

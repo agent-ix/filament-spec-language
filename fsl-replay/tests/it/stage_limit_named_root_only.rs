@@ -6,8 +6,8 @@
 //! it stops compiling if the capability needs one.
 
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedRefusal, AdmittedResource, DependencyInput,
-    ReplayLimits, SourceIdentity, StageLimitNameRefusal, StageLimits,
+    compile_admitted, AdmittedContext, AdmittedRefusal, AdmittedResource, DependencyInput,
+    EmittedUnit, ReplayLimits, SourceIdentity, StageLimitNameRefusal, StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -46,7 +46,7 @@ fn admit(
     text: &str,
     stages: StageLimits,
     replay: ReplayLimits,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
+) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -62,7 +62,7 @@ fn admit(
 }
 
 /// The text of the stage-limit refusal a compile returned.
-fn fired(result: Result<AdmittedCompilation, AdmittedRefusal>) -> String {
+fn fired(result: Result<EmittedUnit<AdmittedContext>, AdmittedRefusal>) -> String {
     match result {
         Err(AdmittedRefusal::Resource(AdmittedResource::StageLimit(refusal))) => {
             refusal.to_string()

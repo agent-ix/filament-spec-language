@@ -28,7 +28,7 @@ fn unit(source: &str) -> CompileUnit<'_> {
 fn selection(role: DefinitionRole) -> AdmittedIntegerDivision {
     admit_integer_division(&[role.reference()], None).expect("owner admits its own closed law")
 }
-fn compile(source: &str, law: &AdmittedIntegerDivision) -> CompiledPackage {
+fn compile(source: &str, law: &AdmittedIntegerDivision) -> EmittedUnit {
     compile_package(crate::CompileRequest {
         integer_division: Some(law),
         ..crate::CompileRequest::new(
@@ -94,11 +94,14 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
             ReplayLimits::default(),
         )
         .expect("public source-backed closure compilation");
-        assert_eq!(acquired.package().bytes(), compiled.bytes());
+        assert_eq!(
+            acquired.package().package().bytes(),
+            compiled.package().bytes()
+        );
         let mut evidence = CheckedPackageEvidence::new();
         evidence.support_feature("filament.value.complete/v1");
         let read = match CheckedPackageV2::read(
-            compiled.bytes(),
+            compiled.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
@@ -208,7 +211,7 @@ fn exact_mod_intervals_remain_readable_in_bounded_and_integer_consumers() {
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let read = match CheckedPackageV2::read(
-        compiled.bytes(),
+        compiled.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
@@ -271,7 +274,7 @@ fn independent_reader_refuses_an_emitted_law_binding_not_selected_by_the_package
         "{HEADER}function q using v(a: Int[-9,9], b: Int[1,4]): Integer pure {{ a div b }}\n"
     );
     let compiled = compile(&source, &selection(DefinitionRole::IntegerDivisionFloor));
-    let mut wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let mut wire: serde_json::Value = serde_json::from_slice(compiled.package().bytes()).unwrap();
     let nodes = wire["semantic_graph"]["nodes"].as_array_mut().unwrap();
     let (index, node) = nodes
         .iter_mut()
@@ -301,7 +304,7 @@ fn independent_reader_refuses_an_emitted_law_binding_not_selected_by_the_package
     );
 }
 
-fn compile_without_law(source: &str) -> Result<CompiledPackage, crate::ReplayRefusal> {
+fn compile_without_law(source: &str) -> Result<EmittedUnit, crate::ReplayRefusal> {
     compile_package(crate::CompileRequest::new(
         unit(source),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -350,11 +353,11 @@ fn a_law_header_without_div_or_rem_leaves_the_package_identity_unchanged() {
         "{HEADER}profile d = \"filament.value.integer-division.floor/v1\";\n{body}"
     ))
     .expect("an inert law header is admitted");
-    let read = |package: &CompiledPackage| {
+    let read = |package: &EmittedUnit| {
         let mut evidence = CheckedPackageEvidence::new();
         evidence.support_feature("filament.value.complete/v1");
         match CheckedPackageV2::read(
-            package.bytes(),
+            package.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
@@ -421,7 +424,8 @@ fn emit_and_read_back(body: &str, law: Option<&AdmittedIntegerDivision>) -> serd
         )),
     }
     .unwrap_or_else(|refusal| panic!("{body}: the package must emit: {refusal:?}"));
-    let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).expect("a JSON wire");
+    let wire: serde_json::Value =
+        serde_json::from_slice(compiled.package().bytes()).expect("a JSON wire");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
@@ -430,7 +434,7 @@ fn emit_and_read_back(body: &str, law: Option<&AdmittedIntegerDivision>) -> serd
         .insert_domain_package_document("example/config-version", CONFIG_VERSION.to_vec())
         .expect("the model document is evidence");
     match CheckedPackageV2::read(
-        compiled.bytes(),
+        compiled.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {

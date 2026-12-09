@@ -820,7 +820,7 @@ pub(super) fn prepare(
             "model_based_test.initial",
             initial_bytes.clone(),
         )
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
         let initial = supplied.reference.clone();
         let snapshot: Snapshot = serde_json::from_slice(&initial_bytes)
             .map_err(|error| invalid("initial", format!("invalid snapshot: {error}")))?;

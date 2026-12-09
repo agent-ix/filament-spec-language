@@ -7,7 +7,7 @@ use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::{InvalidNodeKey, PathSegment};
 use fsl_foundation::Setting;
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedContext, AdmittedLookupRefusal, DependencyInput,
+    compile_admitted, AdmittedContext, AdmittedLookupRefusal, DependencyInput, EmittedUnit,
     Identifier, NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary, WireIdError,
 };
 use ix_trace_rs::trace;
@@ -47,7 +47,7 @@ fn library() -> SuppliedLibrary {
     }
 }
 
-fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -63,12 +63,12 @@ fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
     .expect("the unit compiles")
 }
 
-fn own() -> AdmittedCompilation {
+fn own() -> EmittedUnit<AdmittedContext> {
     admit(&format!("{HEADER}{UNIT}"), &DependencyInput::default())
 }
 
 /// A unit importing the library, and the library's own context.
-fn importing() -> (AdmittedCompilation, AdmittedCompilation) {
+fn importing() -> (EmittedUnit<AdmittedContext>, EmittedUnit<AdmittedContext>) {
     let lib = library();
     let alone = compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {

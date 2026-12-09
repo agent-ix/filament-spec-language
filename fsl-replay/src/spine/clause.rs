@@ -57,7 +57,7 @@ pub use correction::{
     CorrectionRefusal, EvidenceLedgerFile, EvidenceLedgerReadError, RunRelation,
     EVIDENCE_LEDGER_FORMAT,
 };
-pub use ledger_wire::{read_ledger, write_ledger, LedgerReadError};
+pub use ledger_wire::{read_ledger, write_ledger};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 pub use package_authentication::{

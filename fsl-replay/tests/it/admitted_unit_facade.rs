@@ -8,8 +8,8 @@
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedLookupRefusal, DependencyInput, NodeKey,
-    ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary,
+    compile_admitted, AdmittedContext, AdmittedLookupRefusal, DependencyInput, EmittedUnit,
+    NodeKey, ReplayLimits, SourceIdentity, StageLimits, SuppliedLibrary,
 };
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -89,7 +89,7 @@ fn wire(key: NodeKey) -> NodeKey {
     key.clone()
 }
 
-fn admit(text: &str, dependencies: &DependencyInput) -> AdmittedCompilation {
+fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
@@ -193,7 +193,10 @@ fn spine_expected(graph: &CheckedGraph) -> Expected {
     }
 }
 
-fn unit_named<'a>(admitted: &'a AdmittedCompilation, name: &str) -> &'a fsl_replay::AdmittedUnit {
+fn unit_named<'a>(
+    admitted: &'a EmittedUnit<AdmittedContext>,
+    name: &str,
+) -> &'a fsl_replay::AdmittedUnit {
     admitted
         .context()
         .units()
@@ -446,7 +449,7 @@ fn a_dependencys_unit_is_foreign() {
     }
 }
 
-fn find_unit<'a>(admitted: &'a AdmittedCompilation, name: &str) -> &'a AdmittedUnit {
+fn find_unit<'a>(admitted: &'a EmittedUnit<AdmittedContext>, name: &str) -> &'a AdmittedUnit {
     unit_named(admitted, name)
 }
 

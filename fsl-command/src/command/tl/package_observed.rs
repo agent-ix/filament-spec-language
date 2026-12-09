@@ -108,7 +108,7 @@ pub(in crate::command) fn initial(
         )
     })?;
     let mut observation = SuppliedObservation::from_document(super::INITIAL_KEY, bytes.to_vec())
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     observation.path = Some(initial.clone());
     let snapshots: DocumentProvision =
         BTreeMap::from([(observation.reference.clone(), observation.bytes.clone())]);
@@ -129,14 +129,14 @@ fn clause_selection(
     let parts = selection
         .selection
         .into_parts()
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     let observations = initial
         .map(|initial| {
             BTreeMap::from([(super::INITIAL_KEY.to_owned(), initial.observation.clone())])
         })
         .unwrap_or_default();
     read_clause_selection(parts, &observations, None)
-        .map_err(|error| invalid(&error.member, error.reason))
+        .map_err(|error| invalid(&error.at, error.reason))
 }
 
 /// The native valuation `lowering`'s `cross_evaluate` asks of the clause

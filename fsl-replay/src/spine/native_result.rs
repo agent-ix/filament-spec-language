@@ -20,6 +20,7 @@ use crate::limits::AccountingLimits;
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::RecordWire;
+use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
 use fsl_semantics::value::environment_stage::membership_failure_cause;
 use ix_trace_rs::implements;
@@ -89,7 +90,7 @@ pub enum NativeRunResultError {
     Correction(#[from] super::clause::CorrectionRefusal),
     /// The report's progress ledger has no document form.
     #[error("cannot write the progress ledger: {0}")]
-    Ledger(#[from] super::clause::LedgerReadError),
+    Ledger(LocatedReason),
     /// An item refusal names a code the catalog does not define.
     #[error("unknown catalog code `{0}`")]
     UnknownCatalogCode(String),
@@ -147,13 +148,8 @@ pub enum NativeRunReadError {
         requested: usize,
     },
     /// A report member contradicts another report member.
-    #[error("invalid member {member}: {reason}")]
-    Invalid {
-        /// The member at fault.
-        member: &'static str,
-        /// The failed constraint.
-        reason: &'static str,
-    },
+    #[error("invalid member {0}")]
+    Invalid(LocatedReason),
     /// The typed separating record is malformed.
     #[error("invalid member witness: {0}")]
     Witness(#[from] crate::result::CauseCodecError),
@@ -162,6 +158,13 @@ pub enum NativeRunReadError {
     /// (FSpec FR-352).
     #[error("invalid member analysis.key: {0}")]
     AnalysisKey(#[source] crate::protocol_analysis::KeyReadError),
+}
+
+impl NativeRunReadError {
+    /// A report member refused for `reason`.
+    pub(crate) fn invalid(member: &str, reason: &str) -> Self {
+        Self::Invalid(LocatedReason::new(member, reason))
+    }
 }
 
 /// FR-535: the caller's two independent bounds on reading one `/2` document.
@@ -219,7 +222,7 @@ impl WorkingBudget {
         if self.refused.is_some() {
             self.denied()
         } else {
-            NativeRunReadError::Invalid { member, reason }
+            NativeRunReadError::invalid(member, reason)
         }
     }
 
@@ -654,7 +657,7 @@ fn read_typed<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, NativeR
 fn validate_run_identity(
     document: &ClauseRunDocument,
 ) -> Result<Option<OccurrenceKey>, NativeRunReadError> {
-    let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
+    let invalid = |member, reason| NativeRunReadError::invalid(member, reason);
     if matches!(document.disposition.stage, Stage::Compile) {
         let member = match (&document.package_id, &document.claim) {
             (Some(_), _) => Some("package_id"),
@@ -697,16 +700,16 @@ fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError>
         return Ok(());
     };
     if !crate::shared_wire::kernel_diagnostic_pair(code, cause) {
-        return Err(NativeRunReadError::Invalid {
-            member: "disposition.outcome.cause",
-            reason: "kernel refusal cause disagrees with catalog code",
-        });
+        return Err(NativeRunReadError::invalid(
+            "disposition.outcome.cause",
+            "kernel refusal cause disagrees with catalog code",
+        ));
     }
     let Some(fields) = fields.as_ref().and_then(serde_json::Value::as_object) else {
-        return Err(NativeRunReadError::Invalid {
-            member: "disposition.outcome.fields",
-            reason: "kernel refusal needs its catalog fields",
-        });
+        return Err(NativeRunReadError::invalid(
+            "disposition.outcome.fields",
+            "kernel refusal needs its catalog fields",
+        ));
     };
     if fields.len() != required.len()
         || required.iter().any(|key| {
@@ -716,22 +719,22 @@ fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError>
                 .is_none()
         })
     {
-        return Err(NativeRunReadError::Invalid {
-            member: "disposition.outcome.fields",
-            reason: "kernel refusal catalog fields disagree",
-        });
+        return Err(NativeRunReadError::invalid(
+            "disposition.outcome.fields",
+            "kernel refusal catalog fields disagree",
+        ));
     }
     if locus.is_none() {
-        return Err(NativeRunReadError::Invalid {
-            member: "disposition.outcome.locus",
-            reason: "kernel refusal needs its source locus",
-        });
+        return Err(NativeRunReadError::invalid(
+            "disposition.outcome.locus",
+            "kernel refusal needs its source locus",
+        ));
     }
     if location.is_none() {
-        return Err(NativeRunReadError::Invalid {
-            member: "disposition.outcome.location",
-            reason: "kernel refusal needs its expression location",
-        });
+        return Err(NativeRunReadError::invalid(
+            "disposition.outcome.location",
+            "kernel refusal needs its expression location",
+        ));
     }
     Ok(())
 }
@@ -741,9 +744,11 @@ fn validate_compile_limit(refusal: &RefusalRecord) -> Result<(), NativeRunReadEr
     if refusal.code != "stage_limit_exceeded" {
         return Ok(());
     }
-    let invalid = || NativeRunReadError::Invalid {
-        member: "disposition.refusal.fields",
-        reason: "compile limit needs its exact kind, bound, actual and setting",
+    let invalid = || {
+        NativeRunReadError::invalid(
+            "disposition.refusal.fields",
+            "compile limit needs its exact kind, bound, actual and setting",
+        )
     };
     let fields = refusal.fields.as_ref().ok_or_else(invalid)?;
     if fields.len() != 4 {
@@ -812,7 +817,7 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
     else {
         return Ok(());
     };
-    let invalid = |member, reason| Err(NativeRunReadError::Invalid { member, reason });
+    let invalid = |member, reason| Err(NativeRunReadError::invalid(member, reason));
     let expected = raising_setting(limit);
     if setting.as_deref() != expected {
         return invalid(
@@ -837,7 +842,7 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
 #[ix_trace_rs::string_edge]
 #[implements("FR-941-AC-8")]
 fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
-    let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
+    let invalid = |member, reason| NativeRunReadError::invalid(member, reason);
     temporal::refuse_temporal_only_outcome(value.outcome.as_ref())?;
     if let Some(refusal) = &value.refusal {
         if let Some(locus) = &refusal.locus {
@@ -1163,9 +1168,11 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
 }
 
 fn validate_refusal_locus(value: &RefusalLocus) -> Result<(), NativeRunReadError> {
-    let invalid = || NativeRunReadError::Invalid {
-        member: "disposition.refusal.locus",
-        reason: "a closed refusal locus with an RFC 6901 pointer",
+    let invalid = || {
+        NativeRunReadError::invalid(
+            "disposition.refusal.locus",
+            "a closed refusal locus with an RFC 6901 pointer",
+        )
     };
     let valid_identity = |identity: &SourceRef| {
         !identity.authority.trim().is_empty() && !identity.identity.trim().is_empty()
@@ -1682,7 +1689,7 @@ fn validate_command_details(
     code: Code,
     budget: &mut WorkingBudget,
 ) -> Result<(), NativeRunReadError> {
-    let invalid = |member, reason| NativeRunReadError::Invalid { member, reason };
+    let invalid = |member, reason| NativeRunReadError::invalid(member, reason);
     if code == Code::UnsupportedProjection
         && document.stage == "check"
         && document.cause.as_deref() == Some("unbounded-extent")
@@ -2172,15 +2179,14 @@ pub fn read_outcome_diagnostics(
     if format != crate::outcome::OUTCOME_FORMAT {
         return Err(NativeRunReadError::UnsupportedFormat(format.to_owned()));
     }
-    let diagnostics = root.get("diagnostics").ok_or(NativeRunReadError::Invalid {
-        member: "diagnostics",
-        reason: "a diagnostic array is required",
+    let diagnostics = root.get("diagnostics").ok_or_else(|| {
+        NativeRunReadError::invalid("diagnostics", "a diagnostic array is required")
     })?;
     let Node::Array(entries) = diagnostics.node() else {
-        return Err(NativeRunReadError::Invalid {
-            member: "diagnostics",
-            reason: "a diagnostic array is required",
-        });
+        return Err(NativeRunReadError::invalid(
+            "diagnostics",
+            "a diagnostic array is required",
+        ));
     };
     let count = entries.len();
     budget.charge(
@@ -2200,10 +2206,10 @@ pub fn read_outcome_diagnostics(
     for (index, entry) in entries.enumerate() {
         let details = entry.get("details");
         if !details.is_some_and(|details| matches!(details.node(), Node::Object(_) | Node::Null)) {
-            return Err(NativeRunReadError::Invalid {
-                member: "diagnostics.details",
-                reason: "an object or null is required",
-            });
+            return Err(NativeRunReadError::invalid(
+                "diagnostics.details",
+                "an object or null is required",
+            ));
         }
         let encoded = budget
             .canonical(&entry)
@@ -2221,17 +2227,16 @@ pub fn read_outcome_diagnostics(
             })?;
         if diagnostic.cause.is_none() || diagnostic.locus.is_none() || diagnostic._details.is_none()
         {
-            return Err(NativeRunReadError::Invalid {
-                member: "diagnostics",
-                reason: "cause, details and locus must be present, possibly null",
-            });
+            return Err(NativeRunReadError::invalid(
+                "diagnostics",
+                "cause, details and locus must be present, possibly null",
+            ));
         }
         if let Some(locus) = diagnostic.locus() {
             validate_refusal_locus(locus).map_err(|error| match error {
-                NativeRunReadError::Invalid { reason, .. } => NativeRunReadError::Invalid {
-                    member: "diagnostics.locus",
-                    reason,
-                },
+                NativeRunReadError::Invalid(LocatedReason { reason, .. }) => {
+                    NativeRunReadError::invalid("diagnostics.locus", &reason)
+                }
                 other => other,
             })?;
         }
@@ -2262,10 +2267,10 @@ pub fn read_native_run_result_bounded(
     // `analysis` and `disposition` is present, never by other content.
     if root.get("analysis").is_some() {
         if root.get("disposition").is_some() {
-            return Err(NativeRunReadError::Invalid {
-                member: "disposition",
-                reason: "a protocol-analysis record carries no disposition",
-            });
+            return Err(NativeRunReadError::invalid(
+                "disposition",
+                "a protocol-analysis record carries no disposition",
+            ));
         }
         budget.charge(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
         return ProtocolAnalysisRecord::read(bytes)
@@ -2278,10 +2283,10 @@ pub fn read_native_run_result_bounded(
             || root.get("witness").is_some())
     {
         if root.get("disposition").is_none() {
-            return Err(NativeRunReadError::Invalid {
-                member: "disposition",
-                reason: "clause-run document needs its disposition",
-            });
+            return Err(NativeRunReadError::invalid(
+                "disposition",
+                "clause-run document needs its disposition",
+            ));
         }
         let splice = WitnessSplice {
             document: &tree,
@@ -2299,10 +2304,10 @@ pub fn read_native_run_result_bounded(
             if !value.parse::<u64>().ok().is_some_and(|count| {
                 (1..=9_007_199_254_740_991).contains(&count) && count.to_string() == *value
             }) {
-                return Err(NativeRunReadError::Invalid {
-                    member: "limits.expansion.max_candidates",
-                    reason: "a canonical positive Count string",
-                });
+                return Err(NativeRunReadError::invalid(
+                    "limits.expansion.max_candidates",
+                    "a canonical positive Count string",
+                ));
             }
         }
         let deciding_element = splice
@@ -2319,9 +2324,11 @@ pub fn read_native_run_result_bounded(
             })
             .transpose()?;
         if let Some(ledger) = &document.ledger {
-            let invalid = |_| NativeRunReadError::Invalid {
-                member: "ledger",
-                reason: "a closed filament.progress-ledger/1 document",
+            let invalid = |_| {
+                NativeRunReadError::invalid(
+                    "ledger",
+                    "a closed filament.progress-ledger/1 document",
+                )
             };
             let bytes = serde_json::to_vec(ledger).map_err(|error| invalid(error.to_string()))?;
             super::clause::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
@@ -2336,10 +2343,10 @@ pub fn read_native_run_result_bounded(
             if counterexample.is_some_and(|counterexample| {
                 counterexample.is_model() != document.limits.is_some()
             }) {
-                return Err(NativeRunReadError::Invalid {
-                    member: "disposition.temporal.counterexample.trace",
-                    reason: "counterexample arm must match the model limits context",
-                });
+                return Err(NativeRunReadError::invalid(
+                    "disposition.temporal.counterexample.trace",
+                    "counterexample arm must match the model limits context",
+                ));
             }
             temporal::validate_temporal(
                 &document.disposition,
@@ -2358,10 +2365,10 @@ pub fn read_native_run_result_bounded(
             ))));
         }
         if document.basis.is_decisive() != document.witness.is_some() {
-            return Err(NativeRunReadError::Invalid {
-                member: "witness",
-                reason: "presence disagrees with basis",
-            });
+            return Err(NativeRunReadError::invalid(
+                "witness",
+                "presence disagrees with basis",
+            ));
         }
         if let Some(witness) = &document.witness {
             witness.validate_state()?;
@@ -2379,20 +2386,20 @@ pub fn read_native_run_result_bounded(
             && (!matches!(document.basis, SettlementBasis::ClosedScope)
                 || document.witness.is_some())
         {
-            return Err(NativeRunReadError::Invalid {
-                member: "basis",
-                reason: "frame violation requires closed scope without a separating witness",
-            });
+            return Err(NativeRunReadError::invalid(
+                "basis",
+                "frame violation requires closed scope without a separating witness",
+            ));
         }
         if matches!(
             document.disposition.category,
             Category::Success | Category::Violation
         ) != document.disposition.truth.is_some()
         {
-            return Err(NativeRunReadError::Invalid {
-                member: "truth",
-                reason: "presence disagrees with category",
-            });
+            return Err(NativeRunReadError::invalid(
+                "truth",
+                "presence disagrees with category",
+            ));
         }
         let verdict = matches!(
             document.disposition.category,
@@ -2407,10 +2414,10 @@ pub fn read_native_run_result_bounded(
             ))
             || (!verdict && !matches!(document.basis, SettlementBasis::Unavailable))
         {
-            return Err(NativeRunReadError::Invalid {
-                member: "basis",
-                reason: "basis disagrees with disposition",
-            });
+            return Err(NativeRunReadError::invalid(
+                "basis",
+                "basis disagrees with disposition",
+            ));
         }
         let claim = validate_run_identity(&document)?;
         Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(
@@ -2430,20 +2437,16 @@ pub fn read_native_run_result_bounded(
             return Err(NativeRunReadError::UnsupportedFormat(document.format));
         }
         if !matches!(document.basis, SettlementBasis::Unavailable) {
-            return Err(NativeRunReadError::Invalid {
-                member: "basis",
-                reason: "command errors use unavailable",
-            });
+            return Err(NativeRunReadError::invalid(
+                "basis",
+                "command errors use unavailable",
+            ));
         }
-        let details = root.get("details").ok_or(NativeRunReadError::Invalid {
-            member: "details",
-            reason: "expected an object",
-        })?;
+        let details = root
+            .get("details")
+            .ok_or_else(|| NativeRunReadError::invalid("details", "expected an object"))?;
         let Some(code) = Code::from_code(&document.code) else {
-            return Err(NativeRunReadError::Invalid {
-                member: "code",
-                reason: "unknown catalog code",
-            });
+            return Err(NativeRunReadError::invalid("code", "unknown catalog code"));
         };
         validate_command_details(&document, details, code, &mut budget)?;
         Ok(NativeRunResult::CommandError(Box::new(CommandErrorRecord(
@@ -3884,7 +3887,7 @@ fn write_document(
     let ledger = report
         .ledger
         .as_ref()
-        .map(super::clause::write_ledger)
+        .map(|ledger| super::clause::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the
@@ -4094,8 +4097,8 @@ mod qsl_3117_deciding_run {
         };
         assert!(
             match &read {
-                Err(NativeRunReadError::Invalid { member, .. })
-                    if *member == "extraction.map.segments" =>
+                Err(NativeRunReadError::Invalid(located))
+                    if located.at == "extraction.map.segments" =>
                     true,
                 Err(NativeRunReadError::MalformedMember { member, .. })
                     if member == "extraction.map.segments" =>
@@ -4144,13 +4147,13 @@ mod qsl_3117_deciding_run {
             document["extraction"] = extraction;
             let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
             let observed = match &result {
-                Err(NativeRunReadError::Invalid { member, .. }) => *member,
+                Err(NativeRunReadError::Invalid(located)) => located.at.as_str(),
                 Err(NativeRunReadError::MalformedMember { member, .. }) => member.as_str(),
                 Ok(_) => "accepted",
                 Err(_) => "refused without a member path",
             };
             assert!(
-                matches!(&result, Err(NativeRunReadError::Invalid { member, .. }) if *member == expected)
+                matches!(&result, Err(NativeRunReadError::Invalid(located)) if located.at == expected)
                     || matches!(&result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == expected),
                 "expected refusal naming {expected}, got {observed}"
             );
@@ -4179,10 +4182,7 @@ mod qsl_3117_deciding_run {
         assert!(
             matches!(
                 result,
-                Err(NativeRunReadError::Invalid {
-                    member: "extraction.map",
-                    ..
-                })
+                Err(NativeRunReadError::Invalid(ref located)) if located.at == "extraction.map"
             ) || matches!(result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == "extraction.map"),
             "missing extraction.map must be reported at that member"
         );
@@ -4209,10 +4209,7 @@ mod qsl_3117_deciding_run {
         assert!(
             matches!(
                 result,
-                Err(NativeRunReadError::Invalid {
-                    member: "extraction.original_regions",
-                    ..
-                })
+                Err(NativeRunReadError::Invalid(ref located)) if located.at == "extraction.original_regions"
             ) || matches!(result, Err(NativeRunReadError::MalformedMember { member, .. }) if member == "extraction.original_regions"),
             "empty extraction.original_regions must be reported at that member"
         );
@@ -4298,7 +4295,7 @@ mod qsl_3117_deciding_run {
             let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
             let observed = match &result {
                 Err(NativeRunReadError::MalformedMember { member, .. }) => member.as_str(),
-                Err(NativeRunReadError::Invalid { member, .. }) => *member,
+                Err(NativeRunReadError::Invalid(located)) => located.at.as_str(),
                 Ok(_) => "accepted",
                 Err(_) => "refused without a member path",
             };
@@ -4371,7 +4368,7 @@ mod qsl_3117_deciding_run {
             let result = read_native_run_result(&serde_json::to_vec(&document).unwrap());
             let observed = match &result {
                 Err(NativeRunReadError::MalformedMember { member, .. }) => member.as_str(),
-                Err(NativeRunReadError::Invalid { member, .. }) => *member,
+                Err(NativeRunReadError::Invalid(located)) => located.at.as_str(),
                 Ok(_) => "accepted",
                 Err(_) => "refused without a member path",
             };
@@ -4391,7 +4388,7 @@ mod qsl_3117_deciding_run {
         match read_native_run_result(&serde_json::to_vec(&document).unwrap()) {
             Ok(_) => None,
             Err(NativeRunReadError::MalformedMember { member, .. }) => Some(member),
-            Err(NativeRunReadError::Invalid { member, .. }) => Some(member.to_owned()),
+            Err(NativeRunReadError::Invalid(located)) => Some(located.at),
             Err(other) => panic!("refused without a member path: {other}"),
         }
     }

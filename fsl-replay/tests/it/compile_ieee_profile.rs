@@ -5,8 +5,8 @@ use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_replay::{
-    compile_admitted, AdmittedCompilation, AdmittedRefusal, Code, DependencyInput, ReplayLimits,
-    SourceIdentity, StageLimits,
+    compile_admitted, AdmittedContext, AdmittedRefusal, Code, DependencyInput, EmittedUnit,
+    ReplayLimits, SourceIdentity, StageLimits,
 };
 use fsl_semantics::check::CheckCause;
 use ix_trace_rs::trace;
@@ -19,7 +19,7 @@ const ADD64: &str = include_str!("../fixtures/ieee_float/add64.native");
 const ADD32: &str = include_str!("../fixtures/ieee_float/add32.native");
 const TO_R: &str = include_str!("../fixtures/ieee_float/to_rational.native");
 
-fn compile(text: &str) -> Result<AdmittedCompilation, AdmittedRefusal> {
+fn compile(text: &str) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "ieee"),

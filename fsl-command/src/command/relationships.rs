@@ -24,7 +24,7 @@ pub(super) fn validate_request(call: Option<&wire::Call>) -> Result<()> {
 
     fsl_replay::spine::RelationshipSelection::read(selection)
         .map(|_| ())
-        .map_err(|error| invalid(&error.path, error.reason))
+        .map_err(|error| invalid(&error.at, error.reason))
 }
 
 /// Detects duplicate members before deserializing into `serde_json::Value`,
@@ -215,7 +215,7 @@ pub(super) fn validate_package_mappings(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<std::collections::BTreeSet<String>> {
     let selection = fsl_replay::spine::RelationshipSelection::read(selection)
-        .map_err(|error| invalid(&error.path, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     let mut domain_packages = Vec::new();
     for identity in model_identities {
         let (package_ref, document) = fsl_semantics::model::intake::admit(
@@ -458,7 +458,7 @@ mod tests {
         let error = fsl_replay::spine::RelationshipSelection::read(&duplicate_relationships)
             .expect_err("a package relationship maps once");
         assert_eq!(
-            error.path,
+            error.at,
             "/call/relationships/relationship_identities/1/relationship"
         );
 
@@ -475,7 +475,7 @@ mod tests {
         let error = fsl_replay::spine::RelationshipSelection::read(&duplicate_declarations)
             .expect_err("a Producer declaration maps once");
         assert_eq!(
-            error.path,
+            error.at,
             "/call/relationships/relationship_identities/1/declaration_identity"
         );
     }

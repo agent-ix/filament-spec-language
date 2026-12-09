@@ -393,7 +393,7 @@ pub(super) fn prepare(
             super::relationships::snapshot_document(bytes, call.relationships.as_ref())?;
         let observation =
             fsl_replay::spine::SuppliedObservation::from_document("snapshot", snapshot_bytes)
-                .map_err(|error| invalid(&error.member, error.reason))?;
+                .map_err(|error| invalid(&error.at, error.reason))?;
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
@@ -469,7 +469,7 @@ fn prepare_clause(
     let parts = clause
         .selection
         .into_parts()
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     let frame = match &parts {
         ClauseSelectionPartsKind::Frame { operation, .. } => Some(operation.clone()),
         _ => None,
@@ -505,7 +505,7 @@ fn prepare_clause(
         Some(limits) => limits,
         None => {
             fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
-                .map_err(|error| invalid(&error.member, error.reason))?
+                .map_err(|error| invalid(&error.at, error.reason))?
         }
     };
     let stage = overrides.spine_limits();
@@ -555,7 +555,7 @@ fn prepare_clause(
             .get(index)
             .ok_or_else(|| invalid("clause.observations", "an observation file was not read"))?;
         let mut observation = SuppliedObservation::from_document(key, bytes.clone())
-            .map_err(|error| invalid(&error.member, error.reason))?;
+            .map_err(|error| invalid(&error.at, error.reason))?;
         observation.path = Some(file.clone());
         observations.insert(key.clone(), observation);
     }
@@ -565,13 +565,13 @@ fn prepare_clause(
             .get(observed)
             .map(|bytes| {
                 fsl_replay::spine::read_ledger(bytes)
-                    .map_err(|error| invalid(&error.member, error.reason))
+                    .map_err(|error| invalid(&error.at, error.reason))
             })
             .transpose()?,
         None => None,
     };
     let selection = read_clause_selection(parts, &observations, ledger)
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     if let Some((name, arguments, key)) = function {
         return prepare_claim(
             ClaimParts {
@@ -856,7 +856,7 @@ fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm)
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
-        PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
+        PackageSelectionNotRead::Selection(located) => invalid(&located.at, located.reason),
         PackageSelectionNotRead::UnsupportedOperation { operation, reason } => {
             RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::UnknownRequiredFeature,
@@ -1707,7 +1707,7 @@ fn execute_inner(
             }
             let relationship_selection =
                 fsl_replay::spine::RelationshipSelection::read(selection_value)
-                    .map_err(|error| invalid(&error.path, error.reason))?;
+                    .map_err(|error| invalid(&error.at, error.reason))?;
             if let Some(member) = fsl_replay::spine::invalid_snapshot_relationship_identity(
                 snapshot.relationship_extents.as_ref(),
                 &relationship_selection,
@@ -1971,7 +1971,7 @@ pub(super) fn prepare_value_invariants(
         }
         Some(limits) => limits,
         None => fsl_replay::spine::ObservationLimitsWire::resolve(requested.as_ref())
-            .map_err(|error| invalid(&error.member, error.reason))?,
+            .map_err(|error| invalid(&error.at, error.reason))?,
     };
     let mut files: Vec<&str> = Vec::new();
     for file in observation_files.values() {
@@ -1997,7 +1997,7 @@ pub(super) fn prepare_value_invariants(
             .ok_or_else(|| invalid("items.observations", "an observation file was not read"))?;
         let mut observation =
             fsl_replay::spine::SuppliedObservation::from_document(key, bytes.clone())
-                .map_err(|error| invalid(&error.member, error.reason))?;
+                .map_err(|error| invalid(&error.at, error.reason))?;
         observation.path = Some(file.clone());
         observations.insert(key.clone(), observation);
     }
@@ -2290,7 +2290,7 @@ fn prepare_claim(
         population_admission,
     } = parts;
     let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
-        .map_err(|error| invalid(&error.member, error.reason))?;
+        .map_err(|error| invalid(&error.at, error.reason))?;
     let cancel = filament_exact::Cancel::new();
     let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
