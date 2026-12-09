@@ -96,7 +96,7 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
                 .iter()
                 .find(|clause| clause.name() == "V4")
                 .expect("the original V4 clause");
-            let original_key = clause.identity();
+            let original_key = clause.identity().clone();
             let graph = WireGraph::read_package_bytes(emission.package().bytes()).unwrap();
             let position = graph.index_of(&original_key).unwrap_or_else(|| {
                 let id = node_id(&original_key);

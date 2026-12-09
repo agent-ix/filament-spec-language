@@ -938,6 +938,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
             .iter()
             .position(|place| place.path().first() == Some(&PlaceStep::Field(root.to_owned())))
             .expect("the aggregate clock place");
+        let place = &model.clocks()[place_index];
         let [field, terminal] = model_facts
             .clock(place_index)
             .expect("the clock place facts")

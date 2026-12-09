@@ -277,7 +277,7 @@ fn canonical_standalone_checked_body_debug_grows_linearly_with_depth() {
                         ),
                     };
                     let package = source_package_for_debug(&expression);
-                    let body = package.graph().function_state(0).unwrap().body.body();
+                    let body = package.graph().function_state(0).unwrap().body().body();
                     let clone = body.clone();
                     assert_eq!(&clone, body, "{label}: the body equals its clone");
                     let started = Instant::now();
@@ -343,7 +343,7 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
                 &fsl_semantics::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("checks: {refusals:?}"));
-        let body = graph.function_state(0).unwrap().body.body();
+        let body = graph.function_state(0).unwrap().body().body();
         let started = Instant::now();
         let text = format!("{body:?}");
         eprintln!(

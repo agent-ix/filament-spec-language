@@ -721,7 +721,8 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
             .iter()
             .find(|clause| clause.clause().name() == name)
             .expect("the named source clause in its own checked dependency")
-            .identity();
+            .identity()
+            .clone();
         let emission = emit_checked(&dependency.package).expect("the genuine dependency emits");
         let graph = WireGraph::read_package_bytes(emission.package().bytes())
             .expect("the dependency's document graph");
