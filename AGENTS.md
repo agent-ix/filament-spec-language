@@ -21,7 +21,7 @@ with C before overlapping edits.
 - Keep private research, traces and issue links out of public releases.
 - Use isolated worktrees for concurrent code sessions; preserve unrelated edits.
 - Run the actual build/test commands documented in README.md.
-- New integration tests go in `tests/it/<name>.rs` with a `mod <name>;` line added to `tests/it/main.rs` never a new top-level `tests/*.rs` file.
+- New integration tests go in `tests/it/<name>.rs` with a `mod <name>;` line added to `tests/it/main.rs` never a new top-level `tests/*.rs` file. In `fsl-eval` and `fsl-semantics`, add the `mod` line to the crate root under `tests/it/` that owns the area (`main.rs`, `temporal.rs`, `model.rs`, plus `qualification.rs` and `protocol.rs` in `fsl-eval`).
 - Owner directive: qualification checks run locally until stable. The native compiler CI workflow remains manual-dispatch only (`workflow_dispatch`); do not add automatic qualification triggers or dispatch a run without explicit direction. The existing CLA workflow is separate. See NFR-002.
 
 <!-- required-language-policy:start -->
