@@ -5,7 +5,7 @@ version = 1
 source = "fsl-package/src"
 
 [ratchet]
-upward = 13
+upward = 12
 sideways = 0
 scc_modules = 28
 
@@ -81,5 +81,4 @@ paths = [
     "emit",
     "emit_own_evidence",
     "source_supply",
-    "verification_plan::native",
 ]
