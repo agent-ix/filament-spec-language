@@ -20,7 +20,7 @@ fn parse(declarations: &str) -> (String, ParsedSource) {
         SourceIdentity::new("a", "u"),
         "union.native",
         text.as_bytes(),
-        fsl_cst::Limits::default()
+        fsl_cst::SyntaxLimits::default()
             .with_source_bytes(usize::MAX)
             .with_tokens(usize::MAX)
             .with_nodes(usize::MAX),
@@ -488,7 +488,7 @@ fn default_frontend_limits_admit_a_thousand_nested_cases_and_charge_binder_nodes
         SourceIdentity::new("a", "u"),
         "case.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("default S1 limits");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -521,7 +521,7 @@ fn wide_arm_binders_are_admitted_or_refused_by_the_existing_s1_node_budget() {
         identity(),
         "union.native",
         text.as_bytes(),
-        fsl_cst::Limits::default().with_nodes(nodes),
+        fsl_cst::SyntaxLimits::default().with_nodes(nodes),
     )
     .expect("exact node budget admits");
     assert!(exact.is_admissible(), "{:?}", exact.diagnostics());
@@ -532,7 +532,7 @@ fn wide_arm_binders_are_admitted_or_refused_by_the_existing_s1_node_budget() {
         identity(),
         "union.native",
         text.as_bytes(),
-        fsl_cst::Limits::default().with_nodes(nodes - 1),
+        fsl_cst::SyntaxLimits::default().with_nodes(nodes - 1),
     )
     .expect_err("one fewer node refuses");
     assert_eq!(refused.code, fsl_cst::CompleteCode::StageLimitExceeded);

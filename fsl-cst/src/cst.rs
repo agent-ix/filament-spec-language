@@ -977,7 +977,7 @@ impl LosslessCst {
 #[cfg(test)]
 mod tests {
     use super::{LosslessCst, Production, SourceChange};
-    use crate::{parse, Limits, ParserContext};
+    use crate::{parse, SyntaxLimits, ParserContext};
     use fsl_foundation::{SourceIdentity, Span};
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile Complete = \"filament.value.complete/v1\";\n";
@@ -1002,7 +1002,7 @@ mod tests {
             },
             "unit.native",
             text.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .expect("parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

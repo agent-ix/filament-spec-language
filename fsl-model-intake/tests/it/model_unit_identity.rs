@@ -23,7 +23,7 @@ fn selected(declarations: &str) -> Result<SelectedModels, Box<UnitIntakeRefusal>
         SourceIdentity::new("test", "identity-model"),
         "identity.fsl",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("model source metadata admits");
     compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
@@ -34,7 +34,7 @@ fn selected(declarations: &str) -> Result<SelectedModels, Box<UnitIntakeRefusal>
         SourceIdentity::new("test", "identity-selection"),
         "selection.fsl",
         b"language \"ix:native\" edition \"1-draft\"; model M = \"example/identity\";",
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("selection parses");
     let built = fsl_forms::build_unit(&selection).expect("selection builds");

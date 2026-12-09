@@ -187,7 +187,7 @@ mod stack_charge_tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default()
+            fsl_cst::SyntaxLimits::default()
                 .with_source_bytes(usize::MAX)
                 .with_tokens(usize::MAX)
                 .with_nodes(usize::MAX),

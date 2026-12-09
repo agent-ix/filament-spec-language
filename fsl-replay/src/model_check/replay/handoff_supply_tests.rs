@@ -49,7 +49,7 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
         fsl_foundation::SourceIdentity::new("fixture", name),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     let declarations = PackageDeclarations::assemble(

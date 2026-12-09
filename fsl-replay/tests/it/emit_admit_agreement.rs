@@ -33,7 +33,7 @@ use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageLimits, ParseRequest, SpineLimits,
+    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
 };
 use ix_trace_rs::trace;
 use proptest::prelude::*;
@@ -80,7 +80,7 @@ fn emit_with_model_documents(
         ),
     )?
     .into_value();
-    Ok(spine::package(&checked, PackageLimits::default(), &cancel)?.into_value())
+    Ok(spine::package(&checked, PackageEmissionLimits::default(), &cancel)?.into_value())
 }
 
 fn protocol_source(members: &str) -> String {

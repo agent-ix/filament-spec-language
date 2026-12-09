@@ -293,7 +293,7 @@ impl World {
             fsl_foundation::SourceIdentity::new("test", "fr-188"),
             "fr-188.native",
             unit.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 parses the unit");
         assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
@@ -305,7 +305,11 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+            fsl_forms::parse_clause_text(
+                &qsl3309_parser_context,
+                text,
+                fsl_cst::SyntaxLimits::default(),
+            )
         })
         .expect("the kept operation clauses parse");
         let mut declarations = PackageDeclarations::assemble(

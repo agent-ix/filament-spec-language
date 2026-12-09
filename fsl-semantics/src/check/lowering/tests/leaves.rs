@@ -570,7 +570,7 @@ fn union_leaf_vectors_match_the_complete_ordered_contract() {
             SourceIdentity::new("union-vector", "source-arm-order"),
             "union.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the source");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

@@ -37,7 +37,7 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
         SourceIdentity::new("a", "dimensionless-derived-unit"),
         "dimensionless.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

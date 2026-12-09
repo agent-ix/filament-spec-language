@@ -1515,7 +1515,7 @@ pub(crate) fn run_package_temporal_over(
         // FR-516: the capacity is the system setting
         // `progress.covered_positions` (FR-255), not a request member.
         progress_capacity: request.bounds.covered_positions,
-        emit: crate::spine::PackageLimits::default().emit(),
+        emit: crate::spine::PackageEmissionLimits::default().emit(),
     };
     run_temporal_meter(
         &run,

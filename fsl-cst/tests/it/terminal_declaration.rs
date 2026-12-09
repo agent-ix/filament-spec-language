@@ -2,7 +2,7 @@
 //! FR-124-AC-4: the shared grammar's `terminal-decl` -- `terminal <name>
 //! using <alias> on <model> (when <block> | any) ;` -- parses to one
 //! `TerminalDeclaration` node per declaration (TC-1060).
-use fsl_cst::{CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -22,7 +22,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "terminal.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

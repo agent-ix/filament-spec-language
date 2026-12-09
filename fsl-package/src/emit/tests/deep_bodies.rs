@@ -363,7 +363,7 @@ fn deep_source_at(label: &str, depth: usize) -> String {
 fn deep_declarations(source: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = source.len();
-    let mut limits = fsl_cst::Limits::default();
+    let mut limits = fsl_cst::SyntaxLimits::default();
     limits.source_bytes = limits.source_bytes.max(bytes);
     limits.tokens = limits.tokens.max(bytes);
     limits.nodes = limits.nodes.max(bytes.saturating_mul(16));
@@ -699,7 +699,7 @@ fn and_chain(levels: usize) -> Option<PackageDeclarations> {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .ok()
     .filter(fsl_cst::ParsedSource::is_admissible)?;
@@ -724,7 +724,7 @@ fn the_longest_and_chain_s1_admits_checks_and_emits_at_the_defaults() {
         .stack_size(STACK)
         .spawn(|| {
             // The longest chain S1 admits: `admitted` is, `refused` is not.
-            let (mut admitted, mut refused) = (1, fsl_cst::Limits::default().nodes);
+            let (mut admitted, mut refused) = (1, fsl_cst::SyntaxLimits::default().nodes);
             assert!(and_chain(admitted).is_some() && and_chain(refused).is_none());
             while refused - admitted > 1 {
                 let middle = admitted + (refused - admitted) / 2;

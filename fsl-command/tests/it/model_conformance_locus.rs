@@ -29,7 +29,7 @@ fn model_document(text: &str) -> Value {
         SourceIdentity::new("agent-ix", "conformance/inheritance-model"),
         "type-027-refusal-model.native",
         text.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .unwrap();
     let packages =

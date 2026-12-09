@@ -13,6 +13,8 @@ pub mod canonical_types;
 pub mod checked_input;
 /// Per-crate ratchet for ignored `map_err` sources.
 pub mod discarded_error_ratchet;
+/// Duplicate production `*Limits` type name guard.
+pub mod duplicate_limits;
 /// Architecture-check diagnostic types.
 pub mod error;
 /// Evaluator checker-dependency source guard.

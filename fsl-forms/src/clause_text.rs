@@ -8,7 +8,7 @@
 //! back out. S1 and S2 each run exactly as they do over a unit; nothing here
 //! reads an expression a second way.
 
-use fsl_cst::{CompleteDiagnostic, Limits, ParserContext};
+use fsl_cst::{CompleteDiagnostic, SyntaxLimits, ParserContext};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::implements;
 
@@ -35,7 +35,7 @@ pub enum ClauseTextRefusal {
 pub fn parse_clause_text(
     context: &ParserContext,
     text: &str,
-    limits: Limits,
+    limits: SyntaxLimits,
 ) -> Result<Expression, ClauseTextRefusal> {
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile p = \"filament.value.complete/v1\";\npre Clause using p on M::T::op {{ {text} }}\n"
@@ -77,7 +77,7 @@ pub fn parse_type_text(context: &ParserContext, text: &str) -> Result<TypeForm, 
         SourceIdentity::new("type-text", "type-ref"),
         "type.native",
         unit.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .map_err(ClauseTextRefusal::Source)?;
     let built =

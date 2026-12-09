@@ -474,7 +474,7 @@ pub fn dependency_fixture_identity(
             source.clone(),
             path,
             bytes,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         let formatted = fsl_cst::format::format(&parsed).unwrap();
@@ -483,7 +483,7 @@ pub fn dependency_fixture_identity(
             source,
             path,
             formatted.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         assert_eq!(

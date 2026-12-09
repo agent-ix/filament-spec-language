@@ -2,7 +2,7 @@
 //! FR-980 (TC-2770, TC-2772): `let x: T = e in b` parses with the
 //! annotation on the binder, malformed annotations refuse at the offending
 //! token, and the formatter keeps the annotation's tokens.
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource, Production, TokenClass};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production, TokenClass};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -22,7 +22,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "annotated-let.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

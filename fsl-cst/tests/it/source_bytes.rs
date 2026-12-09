@@ -4,7 +4,7 @@
 //!
 //! These live in `fsl-cst` because `fsl-cst` depends on `fsl-foundation`; the
 //! reader properties are in `fsl-foundation/tests/source_bytes.rs`.
-use fsl_cst::{CompleteCause, CompleteCode, Limits, ParsedSource};
+use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource};
 use fsl_foundation::{Phase, SourceIdentity, Span};
 use fsl_proptest_policy as prop;
 use ix_trace_rs::trace;
@@ -57,7 +57,7 @@ fn parse(bytes: &[u8]) -> Result<ParsedSource, ()> {
         SourceIdentity::new("agent-ix", "source-bytes"),
         "generated.native",
         bytes,
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .map_err(|_| ())
 }

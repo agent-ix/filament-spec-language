@@ -312,7 +312,7 @@ fn assemble_k2_unit(document: &Value, declarations: &str) -> PackageDeclarations
         SourceIdentity::new("test", "tc235-assembly"),
         "tc235-assembly.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

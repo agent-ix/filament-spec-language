@@ -65,18 +65,18 @@
 //! A [`ParsedUnitSource`] is not a [`CheckedUnit`], so it cannot be emitted:
 //!
 //! ```compile_fail
-//! # use fsl_replay::spine::{package, PackageLimits, ParsedUnitSource};
+//! # use fsl_replay::spine::{package, PackageEmissionLimits, ParsedUnitSource};
 //! # use filament_exact::Cancel;
 //! fn emit(parsed: &ParsedUnitSource) {
-//!     let _ = package(parsed, PackageLimits::default(), &Cancel::new());
+//!     let _ = package(parsed, PackageEmissionLimits::default(), &Cancel::new());
 //! }
 //! ```
 //!
 //! ```
-//! # use fsl_replay::spine::{package, CheckedUnit, PackageLimits};
+//! # use fsl_replay::spine::{package, CheckedUnit, PackageEmissionLimits};
 //! # use filament_exact::Cancel;
 //! fn control(checked: &CheckedUnit) {
-//!     let _ = package(checked, PackageLimits::default(), &Cancel::new());
+//!     let _ = package(checked, PackageEmissionLimits::default(), &Cancel::new());
 //! }
 //! ```
 
@@ -87,7 +87,7 @@ use std::sync::Arc;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::semantic_node::IdentityRefusal;
-use fsl_cst::Limits as SourceLimits;
+use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_forms::{parse_clause_text, FormsRefusal, ParsedUnit};
 use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, StageWork, Staged};
@@ -143,7 +143,7 @@ pub struct ParseReport {
     /// Source byte count.
     pub bytes: usize,
     /// Effective limits under which S1 ran.
-    pub limits: fsl_cst::Limits,
+    pub limits: fsl_cst::SyntaxLimits,
     /// S1 token count.
     pub tokens: usize,
     /// S1 CST node count.
@@ -1052,7 +1052,7 @@ pub struct ProfileCatalogInput<'a> {
     /// Exact registered definitions.
     pub catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
     /// Resource limits applied to every selected profile closure.
-    pub limits: fsl_semantics::library::bundle::PackageLimits,
+    pub limits: fsl_semantics::library::bundle::ResolvedPackageLimits,
 }
 
 /// Type evidence retained by S3 for one source unit.
@@ -2379,7 +2379,7 @@ pub(crate) fn check_controlled(
 /// Behavior 5). This outer configuration states the published default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub struct PackageLimits {
+pub struct PackageEmissionLimits {
     /// Inclusive canonical bytes of one emitted package, set by
     /// `emit.output_bytes`. Defaults to 16777216.
     pub output_bytes: u64,
@@ -2389,7 +2389,7 @@ pub struct PackageLimits {
     pub use_location_storage: u64,
 }
 
-impl Default for PackageLimits {
+impl Default for PackageEmissionLimits {
     fn default() -> Self {
         Self {
             output_bytes: super::EMIT_OUTPUT_BYTES_DEFAULT,
@@ -2399,7 +2399,7 @@ impl Default for PackageLimits {
     }
 }
 
-impl PackageLimits {
+impl PackageEmissionLimits {
     /// These limits with `emit.output_bytes` set to `bound`, including zero.
     #[must_use]
     pub const fn with_output_bytes(mut self, bound: u64) -> Self {
@@ -2416,7 +2416,7 @@ impl PackageLimits {
 }
 
 /// FR-255: the `emit.output_bytes` setting, mapped through the emit limits.
-impl fsl_foundation::SettingLimits for PackageLimits {
+impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         self.emit().bounds()
     }
@@ -2435,7 +2435,7 @@ impl fsl_foundation::SettingLimits for PackageLimits {
 /// provision (FR-278). It runs no stage up to S4.
 pub fn package(
     checked: &CheckedUnit,
-    limits: PackageLimits,
+    limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections(checked, &[], limits, cancel)
@@ -2446,7 +2446,7 @@ pub fn package(
 pub fn package_with_temporal_selections(
     checked: &CheckedUnit,
     selections: &[fsl_package::TemporalClockSelection],
-    limits: PackageLimits,
+    limits: PackageEmissionLimits,
     cancel: &Cancel,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl(
@@ -2465,7 +2465,7 @@ pub fn package_with_temporal_selections(
 pub fn package_with_temporal_selections_and_probe(
     checked: &CheckedUnit,
     selections: &[fsl_package::TemporalClockSelection],
-    limits: PackageLimits,
+    limits: PackageEmissionLimits,
     cancel: &Cancel,
     probe: &mut dyn fsl_package::test_support::EmitProbe,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
@@ -2475,7 +2475,7 @@ pub fn package_with_temporal_selections_and_probe(
 fn package_with_temporal_selections_impl(
     checked: &CheckedUnit,
     selections: &[fsl_package::TemporalClockSelection],
-    limits: PackageLimits,
+    limits: PackageEmissionLimits,
     cancel: &Cancel,
     #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
@@ -3451,7 +3451,7 @@ fn emit_unit(
     package: &pkg::CheckedPackage,
     selections: &[fsl_package::TemporalClockSelection],
     cancel: &Cancel,
-    limits: PackageLimits,
+    limits: PackageEmissionLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
     let emission = package
         .original_source_operation()

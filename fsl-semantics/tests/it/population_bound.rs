@@ -48,7 +48,7 @@ fn unit(extra: &[(&str, &str)], declarations: &str) -> (String, DeclarationsOrRe
         fsl_foundation::SourceIdentity::new("test", "tc-1054"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     let assembled = PackageDeclarations::assemble(

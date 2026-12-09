@@ -398,7 +398,7 @@ mod component_tests {
         use fsl_eval::simulation::model::TimedSystem;
 
         use crate::zone_check::search::{Halt, Judged, Run, Searched};
-        use crate::zone_check::{ZoneCheckLimits, ZoneStop};
+        use crate::zone_check::ZoneStop;
 
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("first", &["phase", "x"])]),
@@ -431,13 +431,20 @@ mod component_tests {
                 }
             });
             slot.set(cancel.clone()).expect("initialize once");
+            let limits = super::super::ZoneCheckLimits::default();
+            let budget = fsl_foundation::budget::Budget::from_settings(
+                &limits,
+                system.meter_limits(),
+                &cancel,
+            );
             let mut run = Run::new(
                 &timed,
                 Judged::StateGraph,
                 None,
                 &[],
-                ZoneCheckLimits::default(),
+                limits,
                 &cancel,
+                budget,
             );
             assert!(run.search().is_ok(), "the search completes");
             let before = polls.load(Ordering::Relaxed);

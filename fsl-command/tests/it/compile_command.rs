@@ -211,7 +211,7 @@ fn source_selection_and_dependent_byte_refusals_are_typed() {
     );
     spine_request(directory.path(), oversized.as_bytes());
     let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits::default()),
+        limits: Some(fsl_command::command::CommandRunLimits::default()),
         overrides: fsl_command::command::RequestOverrides::default(),
         ..fsl_command::command::CompileRequest::new(&directory.path().join("compile.json"))
     })
@@ -317,7 +317,7 @@ fn compile_accepts_a_multi_unit_program_array() {
     .into_value();
     let composed = fsl_replay::spine::package(
         &checked[0],
-        fsl_replay::spine::PackageLimits::default(),
+        fsl_replay::spine::PackageEmissionLimits::default(),
         &cancel,
     )
     .unwrap()
@@ -1039,7 +1039,7 @@ fn refinement_internals_compile_matches_the_spine_composition() {
         .into_value();
         fsl_replay::spine::package(
             &checked[0],
-            fsl_replay::spine::PackageLimits::default(),
+            fsl_replay::spine::PackageEmissionLimits::default(),
             &cancel,
         )
         .unwrap()
@@ -1300,7 +1300,7 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
         source_bytes as u64 - 1,
     )]);
     let s1_error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits {
+        limits: Some(fsl_command::command::CommandRunLimits {
             dependent_bytes: 8_388_609,
             ..Default::default()
         }),
@@ -1329,7 +1329,7 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
         ..Default::default()
     };
     let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits::default()),
+        limits: Some(fsl_command::command::CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -1343,7 +1343,7 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
     assert!(value.get("artifact").is_none(), "{value}");
 
     let outcome = fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits {
+        limits: Some(fsl_command::command::CommandRunLimits {
             dependent_bytes: 8_388_609,
             ..Default::default()
         }),
@@ -1381,7 +1381,7 @@ fn rational_literal_over_the_default_bit_ceiling_refuses_at_its_literal() {
         ..Default::default()
     };
     let error = match fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits::default()),
+        limits: Some(fsl_command::command::CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&directory.path().join("compile.json"))
     }) {

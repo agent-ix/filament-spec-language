@@ -99,7 +99,7 @@ mod tests {
             SourceIdentity::new("test", "interval-arena-order"),
             "interval.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the native fixture parses");
         let unit = build_unit(&parsed).expect("the source forms build");

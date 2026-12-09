@@ -1247,7 +1247,7 @@ fn a_wide_domain_and_a_literal_above_i64_max_are_decided_exactly() {
             fsl_foundation::SourceIdentity::new("test", "tc-911"),
             "unit.native",
             unit.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source admits");
         let declarations = PackageDeclarations::assemble(

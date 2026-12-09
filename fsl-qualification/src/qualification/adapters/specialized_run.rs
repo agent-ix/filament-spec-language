@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::{RequestOverrides, RunLimits};
+use fsl_command::command::{RequestOverrides, CommandRunLimits};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 
@@ -76,7 +76,7 @@ pub(super) fn execute(
     let host = host.ok_or_else(|| Failure::decode("", "specialized host was not preflighted"))?;
     let result = host.run_specialized(
         &directory.path().join(&file.path),
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &overrides,
         &cancel,
     );

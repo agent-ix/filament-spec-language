@@ -59,7 +59,7 @@ fn fixture(
         fsl_foundation::SourceIdentity::new("test", identity),
         "interval.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

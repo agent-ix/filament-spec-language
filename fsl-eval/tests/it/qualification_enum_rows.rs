@@ -44,7 +44,7 @@ fn source_declarations_for(source_name: &str, body: &str) -> PackageDeclarations
         fsl_foundation::SourceIdentity::new("qualification", source_name),
         "enum-row.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("source intake succeeds");
     assert!(

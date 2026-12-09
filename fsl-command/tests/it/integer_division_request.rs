@@ -267,7 +267,7 @@ fn native_run_package_and_integer_division_refuse_before_reading_files() {
     body["package"] = json!({"file":"package.json"});
     let path = request(directory.path(), None, "native-run/1", body);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: command::RunLimits::default(),
+        limits: command::CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -347,7 +347,7 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
     body["package"] = json!({"file":"package.json"});
     let path = request(directory.path(), None, "native-run/1", body);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: command::RunLimits::default(),
+        limits: command::CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()

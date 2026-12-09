@@ -969,7 +969,7 @@ mod tests {
                 fsl_foundation::SourceIdentity::new("agent-ix", identity),
                 "original.native",
                 text.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .unwrap();
             assert!(parsed.diagnostics().is_empty());

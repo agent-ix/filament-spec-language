@@ -161,7 +161,7 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     )
     .expect("checks")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("packages")
         .into_value();
     let source_invocation = invocation_ref("source");

@@ -1545,7 +1545,7 @@ fn native_run_live_occurrence_limit_default_and_zero_are_accepted() {
     selected["evaluation"] = json!({"live_occurrences": 0});
     spine_run_request(directory.path(), RECURSION.as_bytes(), selected);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::RunLimits::default(),
+        limits: fsl_command::command::CommandRunLimits::default(),
         ..fsl_command::command::RunRequest::new(
             &directory.path().join("request.json"),
             &crate::negotiation::Fr290,

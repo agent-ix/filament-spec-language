@@ -8,7 +8,7 @@
 use super::super::request::{self, Floor};
 use super::super::{assemble_for_evidence, Assembled, Disposition, Rederived};
 use super::refuse;
-use crate::command::{RequestOverrides, Result, RunCause, RunLimits, RunResult};
+use crate::command::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -87,7 +87,7 @@ pub(super) fn bind(
     directory: &Path,
     bytes: &[u8],
     body: &Map<String, Value>,
-    limits: RunLimits,
+    limits: CommandRunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Binding> {
     let obligation = member(body, "obligation");

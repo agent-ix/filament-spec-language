@@ -24,7 +24,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
         source.clone(),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible());
@@ -53,7 +53,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
             identity.clone(),
             "unit.native",
             formatted.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         assert!(reparsed.is_admissible());
@@ -545,7 +545,7 @@ fn protocol_attempt_identity(declarations: &str) {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1249,7 +1249,7 @@ fn ieee_fixture_identity(text: &str) {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         let built = fsl_forms::build_unit(&parsed).unwrap();
@@ -1287,7 +1287,7 @@ fn ieee_fixture_identity(text: &str) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     let formatted = fsl_cst::format::format(&parsed).unwrap();
@@ -1296,7 +1296,7 @@ fn ieee_fixture_identity(text: &str) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         formatted.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert_eq!(
@@ -1815,12 +1815,12 @@ fn replay_large_source_generator_keeps_format_identity() {
     );
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{profile}{body}");
     let mut limits = fsl_replay::spine::SpineLimits {
-        source: fsl_cst::Limits {
+        source: fsl_cst::SyntaxLimits {
             source_bytes: 1 << 28,
             tokens: 1 << 28,
             nodes: 1 << 28,
             work_units: 1 << 20,
-            ..fsl_cst::Limits::default()
+            ..fsl_cst::SyntaxLimits::default()
         },
         ..fsl_replay::spine::SpineLimits::default()
     };
@@ -1863,7 +1863,7 @@ fn longest_admitted_and_chain_keeps_format_identity() {
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         ) else {
             return false;
         };
@@ -1882,7 +1882,7 @@ fn longest_admitted_and_chain_keeps_format_identity() {
         )
         .is_ok()
     };
-    let (mut admitted, mut refused) = (1, fsl_cst::Limits::default().nodes);
+    let (mut admitted, mut refused) = (1, fsl_cst::SyntaxLimits::default().nodes);
     assert!(admits(admitted) && !admits(refused));
     while refused - admitted > 1 {
         let middle = admitted + (refused - admitted) / 2;
@@ -2527,7 +2527,7 @@ fn mode_switch_declarations_format_to_one_line_and_keep_package_identity() {
         source.clone(),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -2543,7 +2543,7 @@ fn mode_switch_declarations_format_to_one_line_and_keep_package_identity() {
         source.clone(),
         "unit.native",
         formatted.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert_eq!(fsl_cst::format::format(&reparsed).unwrap(), formatted);

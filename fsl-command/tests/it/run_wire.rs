@@ -392,7 +392,7 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units,
-                output_bytes: fsl_replay::spine::PackageLimits::default().output_bytes,
+                output_bytes: fsl_replay::spine::PackageEmissionLimits::default().output_bytes,
             },
         );
         let typed_bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
@@ -1490,7 +1490,7 @@ fn a_timed_trace_answers_a_timed_clause() {
 #[test]
 #[trace("TC-1668", "FR-644-AC-1", "TC-1669", "FR-644-AC-4")]
 fn command_monitor_streams_events_to_its_sink() {
-    use fsl_command::command::{monitor, MonitorEvent, RunLimits};
+    use fsl_command::command::{monitor, MonitorEvent, CommandRunLimits};
 
     let directory = tempfile::tempdir().unwrap();
     let request = monitor_request(
@@ -1524,7 +1524,7 @@ fn command_monitor_streams_events_to_its_sink() {
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &fsl_command::command::CommandLimits::monitor(
             fsl_command::command::MonitorPreparationLimits {
                 work: 16_777_216,
@@ -1564,7 +1564,7 @@ fn command_monitor_streams_events_to_its_sink() {
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &fsl_command::command::CommandLimits::monitor(
             fsl_command::command::MonitorPreparationLimits {
                 work: 16_777_216,
@@ -1633,7 +1633,7 @@ fn silent_provider(backend: &str) -> fsl_analyze::analyze::Engine {
 /// naming `providers`, exit 20, before any record is read.
 #[test]
 fn command_monitor_takes_the_started_providers() {
-    use fsl_command::command::{monitor, MonitorEvent, RunLimits};
+    use fsl_command::command::{monitor, MonitorEvent, CommandRunLimits};
 
     let directory = tempfile::tempdir().unwrap();
     let request = monitor_request(
@@ -1661,7 +1661,7 @@ fn command_monitor_takes_the_started_providers() {
                 providers,
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &fsl_command::command::CommandLimits::monitor(
                 fsl_command::command::MonitorPreparationLimits {
                     work: 16_777_216,
@@ -1724,7 +1724,7 @@ fn monitor_records(
     Result<fsl_command::command::MonitorSummary, Box<fsl_command::command::RunError>>,
     usize,
 ) {
-    use fsl_command::command::{monitor, RunLimits};
+    use fsl_command::command::{monitor, CommandRunLimits};
 
     let directory = tempfile::tempdir().unwrap();
     let request = monitor_request(clauses, json!({"kind": "finite"}));
@@ -1752,7 +1752,7 @@ fn monitor_records(
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &fsl_command::command::CommandLimits::monitor(
             fsl_command::command::MonitorPreparationLimits {
                 work: 16_777_216,
@@ -2369,7 +2369,7 @@ fn monitor_with_members(
     Result<fsl_command::command::MonitorSummary, Box<fsl_command::command::RunError>>,
     Vec<Value>,
 ) {
-    use fsl_command::command::{monitor, MonitorEvent, MonitorProviders, RunLimits};
+    use fsl_command::command::{monitor, MonitorEvent, MonitorProviders, CommandRunLimits};
 
     let directory = tempfile::tempdir().unwrap();
     let mut request = monitor_request(clauses, json!({"kind": "finite"}));
@@ -2394,7 +2394,7 @@ fn monitor_with_members(
             providers,
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &fsl_command::command::CommandLimits::monitor(
             fsl_command::command::MonitorPreparationLimits {
                 work: 16_777_216,
@@ -2913,7 +2913,7 @@ fn release_blocked_provider(
 #[trace("FR-255-AC-25")]
 fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
     use fsl_command::command::{
-        monitor, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
+        monitor, CommandLimits, MonitorPreparationLimits, MonitorProviders, CommandRunLimits,
     };
     use fsl_foundation::{Setting, SettingName};
 
@@ -2940,7 +2940,7 @@ fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &caller,
         &filament_exact::Cancel::new(),
     );

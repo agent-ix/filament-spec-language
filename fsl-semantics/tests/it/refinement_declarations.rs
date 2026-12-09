@@ -538,7 +538,7 @@ pub(crate) fn assemble(
         fsl_foundation::SourceIdentity::new("test", "tc-540"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), [], "the unit is admissible: {text}");

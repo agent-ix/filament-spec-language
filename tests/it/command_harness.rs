@@ -9,7 +9,7 @@
 //! The process boundary (arguments, streams, `/dev/full`) is the driver's
 //! and is tested there (FR-287-AC-3 to AC-9, TC-1262).
 
-use fsl_command::command::{self, RunLimits};
+use fsl_command::command::{self, CommandRunLimits};
 use std::path::Path;
 
 /// The exit status of one in-process call.
@@ -85,11 +85,11 @@ pub(crate) fn compile_file(path: &Path) -> Output {
 
 /// `command::run` over the request file at `path`.
 pub(crate) fn run_file(path: &Path) -> Output {
-    run_file_with_limits(path, RunLimits::default())
+    run_file_with_limits(path, CommandRunLimits::default())
 }
 
 /// `command::run` with byte ceilings over the request file at `path`.
-pub(crate) fn run_file_with_limits(path: &Path, limits: RunLimits) -> Output {
+pub(crate) fn run_file_with_limits(path: &Path, limits: CommandRunLimits) -> Output {
     match command::run(&fsl_command::command::RunRequest {
         limits,
         ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)

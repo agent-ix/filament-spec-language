@@ -4,7 +4,7 @@
 //! `probabilistic-clause` -- and the `quantity-literal` they use. These tests
 //! are parse-only: they carry the TC ids of the S2 cases that build the same
 //! fixtures (TC-890, TC-1077) and back no acceptance criterion by themselves.
-use fsl_cst::{CompleteCode, Limits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -24,7 +24,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "probabilistic.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

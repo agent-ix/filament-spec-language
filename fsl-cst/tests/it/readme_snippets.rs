@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Keep the README's FSL examples parseable as the grammar changes.
 
-use fsl_cst::{Limits, ParsedSource};
+use fsl_cst::{SyntaxLimits, ParsedSource};
 use fsl_foundation::SourceIdentity;
 
 const README: &str = include_str!("../../../README.md");
@@ -13,7 +13,7 @@ fn parse(text: &str) -> ParsedSource {
         SourceIdentity::new("test", "readme-snippets"),
         "readme.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("README example is valid UTF-8 within the source ceiling")
 }

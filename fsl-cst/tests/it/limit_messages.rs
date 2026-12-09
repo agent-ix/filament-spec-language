@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-255 limit messages identify the source by its logical identity.
 
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
@@ -22,7 +22,7 @@ fn limit_message_does_not_render_source_identity_as_a_path() {
         SourceIdentity::new("issuer", "logical-document"),
         "/tmp/physical-source.native",
         source_text.as_bytes(),
-        Limits::default().with_nodes(1),
+        SyntaxLimits::default().with_nodes(1),
     )
     .expect_err("the one-node ceiling must refuse the nested expression");
     let region = error
@@ -47,7 +47,7 @@ fn source_byte_limit_message_names_its_setting() {
         SourceIdentity::new("issuer", "logical-document"),
         "physical-source.native",
         b"more than one byte",
-        Limits::default().with_source_bytes(1),
+        SyntaxLimits::default().with_source_bytes(1),
     )
     .expect_err("the one-byte source ceiling must refuse");
     assert!(

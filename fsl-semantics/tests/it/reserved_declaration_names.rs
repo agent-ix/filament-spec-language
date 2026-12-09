@@ -25,7 +25,7 @@ fn checks(profile: &str, body: &str) {
         SourceIdentity::new("test", "ordinary-identifier-spellings"),
         "ordinary.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());

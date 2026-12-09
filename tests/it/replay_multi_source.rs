@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, PathSegment, ScalarLimits};
 use filament_semantic_value::catalog::Category;
-use fsl_cst::Limits as SourceLimits;
+use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
@@ -135,7 +135,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
     )
     .unwrap()
     .into_value();
-    spine::package(&checked[0], spine::PackageLimits::default(), &Cancel::new())
+    spine::package(&checked[0], spine::PackageEmissionLimits::default(), &Cancel::new())
         .unwrap()
         .into_value()
         .package()

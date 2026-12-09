@@ -84,7 +84,7 @@ fn package_with_aliases(
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -284,7 +284,7 @@ fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
         fsl_foundation::SourceIdentity::new("test", "fr-091-ac-72"),
         "fr-091-ac-72.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -743,7 +743,7 @@ fn a_carried_quantity_exponent_expression_is_not_admitted() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(!parsed.is_admissible(), "the unsupported exponent refuses");

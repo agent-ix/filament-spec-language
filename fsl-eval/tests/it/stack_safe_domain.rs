@@ -48,7 +48,7 @@ fn counters() -> (CheckedPackage, ModelPackageInput) {
         fsl_foundation::SourceIdentity::new("test", "stack-safe-domain"),
         "stack-safe-domain.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the unit");
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

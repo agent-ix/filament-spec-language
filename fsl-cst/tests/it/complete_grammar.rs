@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use fsl_cst::{
     CompleteCause, CompleteCode, CstElement, ExtensionForms, ExtensionProduction, HostCause,
-    Limits, ParsedSource, Production, TokenClass,
+    SyntaxLimits, ParsedSource, Production, TokenClass,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -292,7 +292,7 @@ fn parse(id: &str, text: &str) -> ParsedSource {
         },
         format!("{id}.native"),
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .unwrap()
 }
@@ -682,7 +682,7 @@ fn first_diagnostic(id: &str, bytes: &[u8]) -> (CompleteCode, CompleteCause) {
         identity,
         format!("{id}.native"),
         bytes,
-        Limits::default(),
+        SyntaxLimits::default(),
     ) {
         Ok(parsed) => {
             for diagnostic in parsed.diagnostics() {
@@ -775,7 +775,7 @@ fn complete_source_diagnostics_carry_their_catalogued_typed_cause() {
                 },
                 "unnamed.native",
                 &bytes,
-                Limits::default(),
+                SyntaxLimits::default(),
             )
             .unwrap_err();
             (refusal.code, refusal.cause)
@@ -978,7 +978,7 @@ fn default_and_caller_forms_preserve_parser_outputs() {
             identity.clone(),
             format!("{id}.native"),
             text.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .unwrap();
         let with_empty_forms = fsl_cst::parse_with_extensions(
@@ -986,7 +986,7 @@ fn default_and_caller_forms_preserve_parser_outputs() {
             identity,
             format!("{id}.native"),
             text.as_bytes(),
-            Limits::default(),
+            SyntaxLimits::default(),
             &no_forms,
             &filament_exact::Cancel::new(),
         )
@@ -1018,7 +1018,7 @@ fn default_and_caller_forms_preserve_parser_outputs() {
         },
         "caller-forms.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
         &forms,
         &filament_exact::Cancel::new(),
     )
@@ -1049,7 +1049,7 @@ fn extension_keyword_expectations_preserve_derived_form_messages() {
         },
         "extension-keyword-expectation.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
         &forms,
         &filament_exact::Cancel::new(),
     )
