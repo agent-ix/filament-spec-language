@@ -936,7 +936,7 @@ pub(crate) fn measure_declaration(
 /// `work_budget` is charged against the shared kernel meter instead (PR
 /// #302 review finding 3) -- see `StageLimits`'s own doc.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DeclarationMetrics {
+pub(super) struct DeclarationMetrics {
     /// The measured encoding's logical byte length.
     pub(crate) input_bytes: u64,
     /// The number of base writes performed.

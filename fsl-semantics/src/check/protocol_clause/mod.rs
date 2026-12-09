@@ -39,8 +39,8 @@ mod types;
 mod tests;
 
 use crate::check::Edge;
-pub use awaits::Selections;
-pub use coverage::{content, profile_uses};
+pub(super) use awaits::Selections;
+pub(super) use coverage::{content, profile_uses};
 pub(crate) use graph::{dominates, repeat_body};
 use types::PendingPredicateJoin;
 pub use types::{
@@ -101,7 +101,7 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
 /// protocol (its `attempts` empty: S4/lowering fills it in) alongside the
 /// S3-level `BoundAttempt`s `check::mod`'s own pipeline lowers next.
 #[allow(clippy::too_many_arguments)] // each input is a distinct package table the check reads
-pub fn check(
+pub(super) fn check(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
     native_names: &BTreeSet<String>,

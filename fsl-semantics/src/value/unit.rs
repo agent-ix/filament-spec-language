@@ -288,9 +288,9 @@ pub struct UnitPreimage {
 
 /// The ordinal of a dimension's key. Ordinal 0 stays with records, tuples
 /// and enums, which a same-named dimension must not share a key with.
-pub const DIMENSION_ORDINAL: u64 = 1;
+pub(crate) const DIMENSION_ORDINAL: u64 = 1;
 /// The ordinal of a unit's key: the one after the same-named dimension's.
-pub const UNIT_ORDINAL: u64 = DIMENSION_ORDINAL + 1;
+pub(crate) const UNIT_ORDINAL: u64 = DIMENSION_ORDINAL + 1;
 
 impl UnitPreimage {
     /// Build a preimage from its parts, applying the schema checks
