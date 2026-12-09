@@ -31,30 +31,27 @@ use crate::zone_check::{
 /// The settlement method of an EN-6 record (FR-235).
 pub(crate) const ZONE_CERTIFIED: &str = "zone-certified";
 
-/// What FR-235 settles for one item over a timed subject: the request
-/// writer's disposition of an item it routed to no engine, or EN-6's
-/// outcome.
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(feature = "test-support"),
-    allow(unreachable_pub, reason = "the parent modules are private without test-support")
-)]
-pub enum ZoneItem<'o, S> {
+test_support_public!(
+    pub(crate),
+    /// What FR-235 settles for one item over a timed subject: the request
+    /// writer's disposition of an item it routed to no engine, or EN-6's
+    /// outcome.
+    #[derive(Clone, Copy, Debug)]
+    enum ZoneItem<'o, S> {
     /// V-8: the request writer disposed the item `Unsupported`, and it ran
     /// on no engine.
     Unsupported(&'o UnsupportedItem),
     /// EN-6's outcome.
     Outcome(&'o ZoneCheckOutcome<S>),
-}
+    }
+);
 
-/// One EN-6 item's terminal record (FR-235 Outputs).
-#[derive(Debug)]
-#[non_exhaustive]
-#[cfg_attr(
-    not(feature = "test-support"),
-    allow(unreachable_pub, reason = "the parent modules are private without test-support")
-)]
-pub struct ZoneCheckRecord {
+test_support_public!(
+    pub(crate),
+    /// One EN-6 item's terminal record (FR-235 Outputs).
+    #[derive(Debug)]
+    #[non_exhaustive]
+    struct ZoneCheckRecord {
     /// The terminal value.
     pub value: TerminalValue,
     /// Its FSpec FR-360 label.
@@ -75,7 +72,8 @@ pub struct ZoneCheckRecord {
     /// The counterexample a `refuted` record carries, which replay
     /// reproduced.
     pub counterexample: Option<TemporalCounterexample>,
-}
+    }
+);
 
 impl ZoneCheckRecord {
     fn row(
@@ -149,7 +147,9 @@ impl ZoneCheckRecord {
     }
 }
 
-/// FR-235: settle `item` as one terminal record. The map is exhaustive with
+test_support_public!(
+    pub(crate),
+    /// FR-235: settle `item` as one terminal record. The map is exhaustive with
 /// no `_` arm:
 ///
 /// - V-1: `Holds` whose certificate `check` accepts is
@@ -175,12 +175,8 @@ impl ZoneCheckRecord {
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
-#[cfg_attr(
-    not(feature = "test-support"),
-    allow(unreachable_pub, reason = "the parent modules are private without test-support")
-)]
-#[implements("FSpec-FR-331-AC-87")]
-pub fn settle_zone_check<S>(
+    #[implements("FSpec-FR-331-AC-87")]
+    fn settle_zone_check<S>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -307,7 +303,8 @@ pub fn settle_zone_check<S>(
             Err(refusal) => return replay_refusal(refusal),
         },
     })
-}
+    }
+);
 
 /// The V-6 cause of an undecided EN-6 run.
 pub(crate) fn undecided_cause(cause: &ZoneUndecided) -> InconclusiveCause {
@@ -434,7 +431,9 @@ fn certified<O>(
     Ok(record)
 }
 
-/// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
+test_support_public!(
+    pub(crate),
+    /// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
 /// terminal record. Its safety half settles by FR-144's rows over EN-6's
 /// causes:
 ///
@@ -458,12 +457,8 @@ fn certified<O>(
 /// (ADR-020 CT-4); a `Violated` one is `refuted` only through `replay` of its
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
-#[cfg_attr(
-    not(feature = "test-support"),
-    allow(unreachable_pub, reason = "the parent modules are private without test-support")
-)]
-#[implements("FSpec-FR-331-AC-87")]
-pub fn settle_timed_refinement<S>(
+    #[implements("FSpec-FR-331-AC-87")]
+    fn settle_timed_refinement<S>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -514,7 +509,8 @@ pub fn settle_timed_refinement<S>(
         }
         TimedLivenessHalf::Refused(_) => ZoneCheckRecord::failed(),
     })
-}
+    }
+);
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
 fn timed_safety<S>(
