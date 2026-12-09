@@ -6,13 +6,14 @@ use filament_exact::Incomplete;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::stop::Stop;
+use fsl_foundation::diagnostic::FaultEnvelope;
 impl From<fsl_semantics::value::model_query::ModelQueryHalt> for Halt {
     fn from(halt: fsl_semantics::value::model_query::ModelQueryHalt) -> Self {
         use filament_eval::StateModelUndefined;
         use filament_semantic_value::catalog::render_identity;
         use fsl_semantics::value::model_query::ModelQueryHalt;
         match halt {
-            ModelQueryHalt::Fault(fault) => Self::Fault(fault),
+            ModelQueryHalt::Fault(fault) => Self::Fault(fault.into()),
             ModelQueryHalt::Stop(stop) => Self::Stop(stop),
             ModelQueryHalt::Refused(refusal) => Self::Family(FamilyResult::Refused(Box::new(
                 fsl_eval::value::ModelQueryRefusal {
@@ -46,11 +47,17 @@ pub(super) enum Halt {
         location: Option<ExpressionLocation>,
     },
     Family(FamilyResult),
-    Fault(InternalFault),
+    Fault(FaultEnvelope),
 }
 
 pub(super) fn fault(identifier: &'static str) -> Halt {
-    Halt::Fault(InternalFault::new("S6a", identifier))
+    Halt::Fault(InternalFault::new("S6a", identifier).into())
+}
+
+impl From<InternalFault> for Halt {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault.into())
+    }
 }
 
 impl From<Stop> for Halt {

@@ -96,7 +96,7 @@ fn duration_window<W: FormWork>(
     work: &mut W,
 ) -> Result<AggregateWindow, W::Error> {
     let malformed = || BareClauseRefusal::from(fault("aggregate-duration-is-admitted"));
-    let mut bound = |name: &str, work: &mut W| -> Result<_, W::Error> {
+    let bound = |name: &str, work: &mut W| -> Result<_, W::Error> {
         let term = member(term, name, work)?;
         literal(term, work)?;
         let read = term.literal_read().ok_or_else(malformed)?;

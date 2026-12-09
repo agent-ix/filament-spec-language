@@ -27,7 +27,7 @@ pub struct ImplementationGuaranteeTerm {
     environment: Vec<EnvironmentEntry>,
 }
 
-fsl_foundation::debug_with_struct!(ImplementationGuaranteeTerm, "ImplementationGuaranteeTerm" { clause: with, relation: with, initial: plain, progress: with, environment: with });
+filament_semantic_value::debug_with_struct!(ImplementationGuaranteeTerm, "ImplementationGuaranteeTerm" { clause: with, relation: with, initial: plain, progress: with, environment: with });
 
 /// A progress measure: `{decreases: RustPath}` or `{bound: PositiveCount}`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -46,7 +46,7 @@ pub struct ProgressEntry {
     measure: MeasureEntry,
 }
 
-fsl_foundation::debug_with_struct!(ProgressEntry, "ProgressEntry" { context: with, operation: plain, measure: plain });
+filament_semantic_value::debug_with_struct!(ProgressEntry, "ProgressEntry" { context: with, operation: plain, measure: plain });
 
 /// What an `environment` entry supplies: `{fairness: {kind, granularity,
 /// context, operation}}` or `{assumption: NodeRef}`.
@@ -67,13 +67,13 @@ pub enum SuppliesEntry {
     Assumption(NodeRef),
 }
 
-impl fsl_foundation::source::node_table::DebugWith for SuppliesEntry {
+impl filament_semantic_value::node_table::DebugWith for SuppliesEntry {
     fn fmt_with(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        table: &fsl_foundation::source::node_table::DebugTable,
+        table: &filament_semantic_value::node_table::DebugTable,
     ) -> std::fmt::Result {
-        use fsl_foundation::source::node_table::With;
+        use filament_semantic_value::node_table::With;
         match self {
             Self::Fairness {
                 kind,
@@ -97,7 +97,7 @@ impl fsl_foundation::source::node_table::DebugWith for SuppliesEntry {
 
 impl std::fmt::Debug for SuppliesEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fsl_foundation::source::node_table::standalone(f, self)
+        filament_semantic_value::node_table::standalone(f, self)
     }
 }
 
@@ -109,7 +109,7 @@ pub struct EnvironmentEntry {
     supplies: SuppliesEntry,
 }
 
-fsl_foundation::debug_with_struct!(EnvironmentEntry, "EnvironmentEntry" { name: plain, supplier: plain, supplies: with });
+filament_semantic_value::debug_with_struct!(EnvironmentEntry, "EnvironmentEntry" { name: plain, supplier: plain, supplies: with });
 
 impl ProgressEntry {
     /// The operation's declaring object type node.

@@ -17,7 +17,7 @@ pub enum BareProtocolPreparationError {
     /// A Denied marker leaves the first actual stop in the caller adapter.
     Identity(WireGraphPreparationError),
     /// The original literal/kernel stop under the actual invocation meter.
-    Native(DiagnosticStop),
+    Native(Box<DiagnosticStop>),
     /// The supplied original world belongs to a different BarePackage owner.
     ForeignWorld,
 }
@@ -43,7 +43,7 @@ impl From<WireGraphPreparationError> for BareProtocolPreparationError {
 impl From<DiagnosticStop> for BareProtocolPreparationError {
     #[implements("FR-226-AC-13")]
     fn from(failure: DiagnosticStop) -> Self {
-        Self::Native(failure)
+        Self::Native(Box::new(failure))
     }
 }
 
@@ -162,7 +162,7 @@ impl SlotAdmission<'_> {
         }
     }
     #[implements("FR-226-AC-13")]
-    pub(crate) fn from_projection<T>(
+    pub(crate) fn map_projection_result<T>(
         &self,
         result: Result<T, BareProtocolPreparationError>,
     ) -> Result<T, SlotFailure> {

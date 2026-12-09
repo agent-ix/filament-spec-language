@@ -3720,7 +3720,7 @@ fn observed(case: &SourceCase) -> Observation {
     ) {
         Ok(declarations) => declarations,
         Err(errors) => {
-            let error = errors.errors.first().expect("assembly refusal");
+            let error = errors.errors().first().expect("assembly refusal");
             return Observation {
                 result: Expected::Refused {
                     code: error.cause.code().as_str().to_owned(),
@@ -4758,7 +4758,7 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
         )
         .map(|_| ())
         .expect_err("the row's unit graph refuses");
-        let first = refusal.errors.first().expect("an assembly refusal");
+        let first = refusal.errors().first().expect("an assembly refusal");
         if matches!(id, "U11g2" | "U11g4") {
             let (dimension_name, unit_name) = match id {
                 "U11g2" => ("L", "m3"),

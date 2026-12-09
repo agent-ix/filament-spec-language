@@ -39,7 +39,7 @@ use serde_json::{json, Value as Json};
 #[path = "ring_queue.rs"]
 pub(crate) mod ring_queue;
 
-pub use ring_queue::{key, node, QUEUE, RING};
+pub(crate) use ring_queue::{key, node, QUEUE, RING};
 
 const BOOLEAN: &str = "ix://filament/native/Boolean";
 
@@ -1403,4 +1403,4 @@ impl MapWorld {
     unused_imports,
     reason = "each test binary uses the part of the fixture it needs"
 )]
-pub use ring_queue::ITEMS;
+pub(crate) use ring_queue::ITEMS;

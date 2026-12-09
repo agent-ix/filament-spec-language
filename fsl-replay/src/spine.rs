@@ -34,18 +34,18 @@ use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
 use fsl_foundation::diagnostic::{unit_spelling, LimitExceeded, Locus};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Setting;
-use fsl_foundation::{Code, SourceIdentity, Span};
+use fsl_foundation::{Code, NonEmptyVec, SourceIdentity, Span};
 pub use fsl_package::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal,
 };
 use fsl_package::{ImportViewRefusal, LinkRefusal, OmittedNode};
-use fsl_semantics::check::AssemblyLimits;
 use fsl_semantics::check::{
     AccessClass, AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause,
     Obligation, ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval,
     RefinementCause, RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration,
     SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
 };
+use fsl_semantics::check::{AssemblyError, AssemblyLimits};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
@@ -257,6 +257,7 @@ pub use run_value::{
 };
 
 pub(crate) mod clause;
+mod refusal_types;
 pub use clause::{
     admit_progress, assertion_json, assertion_of, authenticate_emission,
     authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
@@ -295,6 +296,7 @@ pub use clause::{
     ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
     EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
+pub use refusal_types::LocatedAssemblyRefusal;
 mod refinement;
 pub use refinement::{
     classify_clause_run, classify_compile, classify_refusal, Classification, ReachedLimit,
@@ -324,7 +326,6 @@ pub use native_result::{
     ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
     TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
-pub(crate) use native_result::{kernel_diagnostic_fields, kernel_diagnostic_pair};
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
     write_clause_run_result_for_with_admission, write_clause_run_result_for_with_extraction,
@@ -426,7 +427,7 @@ pub enum CompileRefusal {
     #[error("{}", .refusals[0].message())]
     Profile {
         /// Every refusing profile in source order, never empty.
-        refusals: Vec<ProfileRefusal>,
+        refusals: NonEmptyVec<ProfileRefusal>,
         /// The region of the first refusal's identity literal.
         region: Option<SourceRegion>,
     },
@@ -437,10 +438,8 @@ pub enum CompileRefusal {
     /// E3: the FR-091 assembler refused the unit.
     #[error("{}", assembly_message(.refusal))]
     Assembly {
-        /// Every assembly error, never empty.
-        refusal: AssemblyRefusal,
-        /// The region of each error, in assembly order.
-        regions: Vec<Option<SourceRegion>>,
+        /// Every assembly error and its source region, paired in assembly order.
+        refusal: LocatedAssemblyRefusal,
     },
     /// E3: the checker refused the package.
     #[error("{}", check_refusals_message(.refusals))]
@@ -716,14 +715,9 @@ impl CompileRefusal {
                     ClauseTextRefusal::NotOneExpression => Code::InvalidSyntax,
                 }
             }
-            Self::Profile { refusals, .. } => refusals
-                .first()
-                .map_or(Code::RuntimeInvariant, ProfileRefusal::code),
+            Self::Profile { refusals, .. } => refusals.first().code(),
             Self::Extension(refusal) => refusal.code(),
-            Self::Assembly { refusal, .. } => refusal
-                .errors
-                .first()
-                .map_or(Code::RuntimeInvariant, |error| error.cause.code()),
+            Self::Assembly { refusal } => refusal.pairs().first().first().cause.code(),
             Self::Check { refusals } => refusals.head().refusal.cause.code(),
             Self::DependencyInput(refusal) => refusal.code(),
             Self::Import { refusal, .. } => refusal.code(),
@@ -755,11 +749,10 @@ impl CompileRefusal {
             }
             Self::SourceDiagnostics { diagnostics } => Some(diagnostics.first()?.cause.as_str()),
             Self::Check { refusals } => refusals.head().refusal.cause.cause(),
-            Self::Assembly { refusal, .. } => refusal
-                .errors
-                .first()
-                .map(|error| error.cause.catalog_code().cause()),
-            Self::Profile { refusals, .. } => refusals.first().map(ProfileRefusal::cause),
+            Self::Assembly { refusal } => {
+                Some(refusal.pairs().first().first().cause.catalog_code().cause())
+            }
+            Self::Profile { refusals, .. } => Some(refusals.first().cause()),
             Self::Extension(refusal) => Some(refusal.cause().as_str()),
             Self::DependencyInput(refusal) => refusal.cause(),
             Self::Import { refusal, .. } => refusal.cause(),
@@ -794,10 +787,9 @@ impl CompileRefusal {
             Self::Extension(refusal) if refusal.code() == Code::MissingImport => {
                 Some(MissingSelection::ExtensionDefinition)
             }
-            Self::Assembly { refusal, .. } => refusal
-                .errors
-                .first()
-                .and_then(|error| MissingSelection::of_assembly_cause(&error.cause)),
+            Self::Assembly { refusal } => {
+                MissingSelection::of_assembly_cause(&refusal.pairs().first().first().cause)
+            }
             Self::Import {
                 refusal: ImportRefusal::MissingSelection { .. },
                 ..
@@ -1048,7 +1040,7 @@ impl CompileRefusal {
             | Self::Intake { region, .. }
             | Self::Profile { region, .. }
             | Self::Import { region, .. } => region.as_ref(),
-            Self::Assembly { regions, .. } => regions.first().and_then(Option::as_ref),
+            Self::Assembly { refusal } => refusal.regions().first().and_then(Option::as_ref),
             Self::Check { refusals } => refusals.first_region(),
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Emit(_, region) => region.as_ref(),
@@ -1121,17 +1113,16 @@ impl CompileRefusal {
                     .collect(),
                 _ => vec![OutcomeDiagnostic::from_compile_refusal(self)],
             },
-            Self::Assembly { refusal, regions } => refusal
-                .errors
+            Self::Assembly { refusal } => refusal
                 .iter()
-                .enumerate()
-                .map(|(index, error)| {
+                .map(|pair| {
+                    let error = pair.first();
+                    let region = pair.second();
                     OutcomeDiagnostic::new(
                         Some(error.cause.catalog_code().cause()),
                         error.cause.code().as_str(),
-                        regions
-                            .get(index)
-                            .and_then(Option::as_ref)
+                        region
+                            .as_ref()
                             .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
                         assembly_error_message(&error.cause),
                     )
@@ -1429,14 +1420,10 @@ fn intake_refusal_message(refusal: &UnitIntakeRefusal) -> String {
 }
 
 /// A readable account of every assembler error in assembly order.
-fn assembly_message(refusal: &AssemblyRefusal) -> String {
-    if refusal.errors.is_empty() {
-        return "no error recorded".to_owned();
-    }
+fn assembly_message(refusal: &LocatedAssemblyRefusal) -> String {
     refusal
-        .errors
         .iter()
-        .map(|error| assembly_error_message(&error.cause))
+        .map(|pair| assembly_error_message(&pair.first().cause))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -4438,9 +4425,9 @@ mod tests {
         )
         .expect_err("a protocol naming an undeclared model must not compile to a package");
         match refusal.as_ref() {
-            CompileRefusal::Assembly { refusal, .. } => {
+            CompileRefusal::Assembly { refusal } => {
                 assert!(
-                    refusal.errors.iter().any(|error| matches!(
+                    refusal.errors().any(|error| matches!(
                         error.cause,
                         fsl_semantics::check::AssemblyCause::UnresolvedTypeName { .. }
                     )),

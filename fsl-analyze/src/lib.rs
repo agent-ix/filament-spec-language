@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
+
 //! `fsl-analyze`: the ADR-011 §6.1 layer **A** crate (ADR-011 §7.3 X-12,
 //! ADR-029 CB-3) -- the in-process analysis engines, above the qualified
 //! core. Nothing in layers K to 6, R or tool depends on it.
@@ -20,6 +22,45 @@
 //! (ADR-026 §12, FR-247).
 
 #![forbid(unsafe_code)]
+
+macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub enum $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback enum $($item)*
+    };
+    ($fallback:vis, $(#[$attr:meta])* struct $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub struct $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback struct $($item)*
+    };
+    ($fallback:vis, $(#[$attr:meta])* fn $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub fn $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback fn $($item)*
+    };
+    ($fallback:vis, $(#[$attr:meta])* trait $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub trait $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback trait $($item)*
+    };
+}
 
 #[cfg(test)]
 #[path = "../tests/support/world.rs"]

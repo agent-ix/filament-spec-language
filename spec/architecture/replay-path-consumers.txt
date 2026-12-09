@@ -57,9 +57,7 @@ tools/arch-lint/typestate_scan.rs
 tools/fsl-hybrid-test-provider/Cargo.toml
 tools/fsl-probability-check/Cargo.toml
 xtask/Cargo.toml
-xtask/limit-literals.allow
 xtask/src/ci_feature_lane_tests.rs
 xtask/src/merge_gate_recipe.rs
 xtask/src/proofs_tests.rs
 xtask/src/seam_probe.rs
-xtask/src/string_edge.rs

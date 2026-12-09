@@ -20,9 +20,8 @@
 
 use core::{convert::Infallible, fmt, marker::PhantomData};
 use filament_exact::{Integer, Rational};
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 

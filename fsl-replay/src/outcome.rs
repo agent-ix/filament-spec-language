@@ -8235,7 +8235,7 @@ impl OutcomeDocument {
             .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(error)]);
         }
         if let Some(failure) = refusal.output_admission_failure() {
-            let (code, cause) = crate::execute::output_admission_catalog(failure);
+            let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(failure);
             return Self::new(Operation::Replay, replay_stage(refusal), code.category())
                 .with_diagnostics(vec![OutcomeDiagnostic::new(
                     Some(cause),
@@ -12207,7 +12207,8 @@ mod tests {
                         requested,
                     } => (*limit, *consumed, *requested),
                 };
-                let (code, cause) = crate::execute::output_admission_catalog(original);
+                let (code, cause) =
+                    crate::shared_wire::diagnostic::output_admission_catalog(original);
                 let outcome = OutcomeDocument::from_replay_refusal(&refusal);
                 // Arch's QSL-3899 ruling retains only this legacy three-member
                 // owner form; it is not an AC-19 schema-conformance assertion.

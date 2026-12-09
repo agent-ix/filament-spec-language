@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, With};
 use ix_trace_rs::implements;
 
 use super::{PathConditionBuilder, RequirementRecord};

@@ -25,11 +25,12 @@ const BOTH: BoundMembers = BoundMembers {
     policy: true,
 };
 
+test_support_public!(pub(super),
 /// The members a proof document keeps as the `side` document.
 ///
 /// # Errors
 /// As `members`.
-pub fn proof_members(
+fn proof_members(
     document: &ProbabilityProofDocument,
     side: SubsystemBoundKind,
 ) -> Result<BoundMembers, ProbabilityDocumentError> {
@@ -44,6 +45,7 @@ pub fn proof_members(
         side,
     )
 }
+);
 
 /// The facts of a base the table reads.
 #[derive(Clone, Copy)]

@@ -680,61 +680,6 @@ fn validate_run_identity(
         .ok_or_else(|| invalid("claim", "the occurrence role is `claim`"))
 }
 
-/// FR-096's kernel rows always carry a located record and these catalog
-/// fields. Family causes without a row have no fields; their optional
-/// location cannot be inferred from their code alone.
-#[ix_trace_rs::string_edge]
-fn kernel_fields(code: &str) -> Option<&'static [&'static str]> {
-    match code {
-        "cardinality_out_of_bound" => Some(&["collection", "bound", "count"]),
-        "foreign_reference" => Some(&["required", "supplied"]),
-        "inexact_decimal"
-        | "inexact_conversion"
-        | "decimal_out_of_domain"
-        | "division_out_of_domain"
-        | "modulo_out_of_domain"
-        | "text_length_out_of_domain"
-        | "integer_out_of_domain"
-        | "rational_out_of_domain"
-        | "ieee_rational_out_of_domain" => Some(&["expected"]),
-        "ieee_not_exact" => Some(&["expected", "flags"]),
-        "ieee_nan_payload_not_representable" => Some(&["expected", "actual"]),
-        _ => None,
-    }
-}
-
-#[ix_trace_rs::string_edge]
-fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
-    match code {
-        "cardinality_out_of_bound" => Some(&["above-maximum", "below-minimum"]),
-        "foreign_reference" => Some(&["foreign-universe"]),
-        "inexact_decimal" => Some(&["nonzero-discarded-digit"]),
-        "inexact_conversion" => Some(&["inexact-conversion"]),
-        "division_out_of_domain" => Some(&["quotient-outside-domain", "remainder-outside-domain"]),
-        "ieee_not_exact" => Some(&["rounding-required"]),
-        "ieee_nan_payload_not_representable" => Some(&["payload-exceeds-target"]),
-        "decimal_out_of_domain"
-        | "modulo_out_of_domain"
-        | "text_length_out_of_domain"
-        | "integer_out_of_domain"
-        | "rational_out_of_domain"
-        | "ieee_rational_out_of_domain" => Some(&["outside-domain"]),
-        _ => None,
-    }
-}
-
-/// Reuse the native kernel diagnostic owner's closed cause rows.
-#[implements("FSpec-FR-331-AC-80")]
-pub(crate) fn kernel_diagnostic_pair(code: &str, cause: &str) -> bool {
-    kernel_causes(code).is_some_and(|causes| causes.contains(&cause))
-}
-
-/// Required catalog-owned kernel payload names, shared by both native readers.
-#[implements("FSpec-FR-331-AC-80")]
-pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
-    kernel_fields(code)
-}
-
 #[implements("FSpec-FR-331-AC-80")]
 fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError> {
     let Outcome::Refused {
@@ -748,10 +693,10 @@ fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError>
     else {
         return Ok(());
     };
-    let Some(required) = kernel_fields(code) else {
+    let Some(required) = crate::shared_wire::kernel_diagnostic_fields(code) else {
         return Ok(());
     };
-    if !kernel_causes(code).is_some_and(|causes| causes.contains(&cause.as_str())) {
+    if !crate::shared_wire::kernel_diagnostic_pair(code, cause) {
         return Err(NativeRunReadError::Invalid {
             member: "disposition.outcome.cause",
             reason: "kernel refusal cause disagrees with catalog code",

@@ -4169,7 +4169,8 @@ fn shortest_partition_path(
                             )?
                             .1,
                         depth: current.depth,
-                        findings,
+                        findings: fsl_foundation::NonEmptyVec::try_from_vec(findings)
+                            .expect("state findings are guarded by a non-empty check"),
                     });
                     }
                     successors
@@ -4425,7 +4426,8 @@ fn build_partition_trace(
                 )?
                 .1,
             depth: steps.len(),
-            findings: final_findings,
+            findings: fsl_foundation::NonEmptyVec::try_from_vec(final_findings)
+                .expect("state findings are guarded by a non-empty check"),
         });
     }
     let trace = Trace {

@@ -254,8 +254,8 @@ fn quantity_types_check_in_every_position_over_the_one_unit_node() {
         &format!("{UNITS}record R {{ d: Quantity<Time>; }}\n"),
     )
     .expect_err("Quantity<Time> names no unit");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("one error: {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!("one error: {:?}", refusal.errors());
     };
     assert_eq!(
         error.cause,

@@ -81,7 +81,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::root(
             graph,
             expression.root(),
@@ -101,7 +101,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::root(
             graph,
             function.body,
@@ -123,7 +123,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::cursor_root(
             World::Source(graph),
             root,
@@ -150,7 +150,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         live: &'run mut LiveContext,
         context: &'run Context<'a>,
         _cancel: &filament_exact::Cancel,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::cursor_root(
             world,
             root,
@@ -174,7 +174,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
         context: Option<&'run Context<'a>>,
-    ) -> Result<Evaluation, InternalFault> {
+    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         let mut units = UnitScope::new(world.types().units());
         if let Some(formed) = formed {
             formed.evaluator_view().seed(&mut units);
@@ -220,7 +220,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn drive(&mut self, root: N) -> Result<Evaluation, InternalFault> {
+    fn drive(&mut self, root: N) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         while let Some(task) = self.tasks.pop() {
             let site = match &task {
                 Task::Eval(n)
@@ -249,7 +249,8 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                             "S6a",
                             "checked-program-invariant",
                             cause,
-                        ))
+                        )
+                        .into())
                     }
                     Halt::Stop(stop) => (
                         FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
@@ -263,7 +264,8 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                             "S6a",
                             "checked-program-invariant",
                             cause,
-                        ))
+                        )
+                        .into())
                     }
                     Halt::Located { stop, location } => {
                         let location = self
@@ -289,10 +291,10 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         }
         let value = self.pop().map_err(|halt| match halt {
             Halt::Fault(fault) => fault,
-            _ => InternalFault::new("S6a", "evaluation-result-stack-invalid"),
+            _ => InternalFault::new("S6a", "evaluation-result-stack-invalid").into(),
         })?;
         if !self.values.is_empty() {
-            return Err(InternalFault::new("S6a", "evaluation-result-stack-invalid"));
+            return Err(InternalFault::new("S6a", "evaluation-result-stack-invalid").into());
         }
         Ok(Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
@@ -334,7 +336,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let (value, absent) = self.stack().forwarded()?;
                 self.frame()?
                     .bind_forwarded(slot, value, absent)
-                    .map_err(Halt::Fault)?;
+                    .map_err(Halt::from)?;
                 Ok(())
             }
             Task::Branch(node) => {
@@ -449,8 +451,8 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 return Ok(());
             }
             NodeKind::Local(slot) => {
-                let value = self.frame()?.read(*slot).map_err(Halt::Fault)?.clone();
-                let absent = self.frame()?.is_absent(*slot).map_err(Halt::Fault)?;
+                let value = self.frame()?.read(*slot).map_err(Halt::from)?.clone();
+                let absent = self.frame()?.is_absent(*slot).map_err(Halt::from)?;
                 self.push_forwarded(value, absent);
                 return Ok(());
             }
@@ -868,7 +870,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             Flow::Visit { element, .. } => {
                 let body = match node.kind() {
                     NodeKind::Query { slot, body, .. } => {
-                        self.frame()?.bind(*slot, element).map_err(Halt::Fault)?;
+                        self.frame()?.bind(*slot, element).map_err(Halt::from)?;
                         *body
                     }
                     NodeKind::Fold {
@@ -882,8 +884,8 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                             .ok_or_else(|| fault("fold-accumulator-missing"))?;
                         self.frame()?
                             .bind(*accumulator, total)
-                            .map_err(Halt::Fault)?;
-                        self.frame()?.bind(*binder, element).map_err(Halt::Fault)?;
+                            .map_err(Halt::from)?;
+                        self.frame()?.bind(*binder, element).map_err(Halt::from)?;
                         *step
                     }
                     _ => return Err(fault("iteration-node-invalid")),
@@ -908,7 +910,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         if let Some(bound) = collections::sequence_step(&mut state, result, self.meter)? {
             self.frame()?
                 .bind(*slot, Value::Integer(bound))
-                .map_err(Halt::Fault)?;
+                .map_err(Halt::from)?;
             self.tasks.push(Task::Sequence(node, state));
             self.tasks.push(Task::Eval(node.at(*body)));
         } else {

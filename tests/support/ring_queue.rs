@@ -42,9 +42,9 @@ impl fsl_semantics::check::RewardEvaluator for NoRewards {
 }
 
 /// The abstract package.
-pub(super) const QUEUE: &str = "example/ring-queue-spec";
+pub(crate) const QUEUE: &str = "example/ring-queue-spec";
 /// The concrete package.
-pub(super) const RING: &str = "example/ring-queue-impl";
+pub(crate) const RING: &str = "example/ring-queue-impl";
 
 const INTEGER: &str = "ix://filament/native/Integer";
 const BOOLEAN: &str = "ix://filament/native/Boolean";
@@ -97,7 +97,7 @@ pub(super) fn declaration(package: &str, path: &str, kind: &str, members: Value)
 }
 
 /// `Int[0, upper]` as a declared value type.
-pub(super) fn bounded(package: &str, name: &str, upper: u32) -> Value {
+pub(crate) fn bounded(package: &str, name: &str, upper: u32) -> Value {
     ranged(package, name, 0, upper)
 }
 
@@ -153,13 +153,13 @@ pub(super) fn field(
     })
 }
 
-pub(super) fn single(package: &str, owner: &str, name: &str, type_ref: &str) -> Value {
+pub(crate) fn single(package: &str, owner: &str, name: &str, type_ref: &str) -> Value {
     field(package, owner, name, type_ref, (1, 1, false))
 }
 
 /// The operation `name` of `owner`, taking `parameters` (name, type) and
 /// returning `returns`, whose frame modifies `modifies`.
-pub(super) fn operation(
+pub(crate) fn operation(
     package: &str,
     owner: &str,
     name: &str,
@@ -206,7 +206,7 @@ pub(super) fn operation(
     value
 }
 
-pub(super) fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Vec<Value>) -> Value {
+pub(crate) fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Vec<Value>) -> Value {
     declaration(
         package,
         name,
@@ -220,7 +220,7 @@ pub(super) fn object_type(package: &str, name: &str, fields: Vec<Value>, operati
     )
 }
 
-pub(super) fn population(package: &str, name: &str, member: &str) -> Value {
+pub(crate) fn population(package: &str, name: &str, member: &str) -> Value {
     json!({
         "identity": node(package, name), "displayName": node(package, name),
         "kind": {"module": package, "name": "population"},
@@ -229,7 +229,7 @@ pub(super) fn population(package: &str, name: &str, member: &str) -> Value {
     })
 }
 
-pub(super) fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Vec<u8> {
+pub(crate) fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Vec<u8> {
     let has_record = types
         .iter()
         .any(|ty| ty["kind"]["name"] == "record_value_type");
@@ -364,7 +364,7 @@ pub(super) fn ring_buffer() -> Vec<u8> {
 
 /// The `items` row of ADR-020 §8. `s.index + 0` is `s.index` as an
 /// `Integer`, which is what an equality with the `mod` result types.
-pub(super) const ITEMS: &str = "items = seq(i in 0 .. self.size - 1: \
+pub(crate) const ITEMS: &str = "items = seq(i in 0 .. self.size - 1: \
      only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: s.value));";
 
 /// The `Queue` object row's field rows: the `items` row of ADR-020 §8 and

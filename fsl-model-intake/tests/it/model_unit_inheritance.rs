@@ -115,7 +115,7 @@ fn check_causes(packages: &ModelPackageInput) -> Vec<&'static str> {
         Err(refusal) => {
             eprintln!("S3 assembly refusal: {refusal:#?}");
             return refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| error.cause.catalog_code().cause())
                 .collect();

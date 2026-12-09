@@ -158,7 +158,10 @@ pub enum FootprintDerivationError {
     Denied,
     /// The actual native temporary/output reservation failed.
     #[error("footprint allocation of {requested} bytes failed")]
-    Allocation { requested: usize },
+    Allocation {
+        /// Requested allocation size in bytes.
+        requested: usize,
+    },
     /// A planned logical length/work amount is not representable.
     #[error("footprint size overflow")]
     SizeOverflow,
@@ -819,6 +822,7 @@ fn populations(model: &StateModel) -> Result<Vec<PopulationTypes<'_>>, Footprint
 }
 
 #[implements("FR-155-AC-7", "FR-226-AC-13")]
+#[cfg(test)]
 fn populations_with_budget<'model>(
     model: &'model StateModel,
     admission: &FootprintAdmission<'_>,
@@ -1829,6 +1833,7 @@ impl<'a> Reader<'a> {
 
     /// The populations that can hold an object of `target` or of a subtype
     /// of it.
+    #[cfg(test)]
     fn populations_relating(&self, target: EffectiveId) -> impl Iterator<Item = &DeclarationKey> {
         self.populations
             .iter()
@@ -1841,6 +1846,7 @@ impl<'a> Reader<'a> {
             .map(|population| population.key)
     }
 
+    #[cfg(test)]
     fn field_key(
         &self,
         owner: EffectiveId,
@@ -2807,6 +2813,7 @@ pub fn atom_form<'a, C: Copy, L, N>(
 /// Every node under `root`, root excluded, in pre-order.
 #[implements("FR-155-AC-2")]
 #[implements("FR-356-AC-11")]
+#[cfg(test)]
 fn descendants<'a, N: ReadNode<'a>>(root: N) -> Vec<N> {
     let result = descendants_using(
         root,

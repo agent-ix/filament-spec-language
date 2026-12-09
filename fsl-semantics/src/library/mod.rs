@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use crate::model::key::EffectiveDeclarationPreimage;
 use crate::value::semantic_node::is_qualified_name;
 use filament_exact::NodeKey;
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, NodeMap};
 use fsl_foundation::diagnostic::{Code, ALLOCATION_FAILED};
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, NodeMap};
 
 pub mod bundle;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -547,7 +547,7 @@ mod import_view_debug_tests {
     #[test]
     fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
         use crate::check::{CheckedJoinPolicy, CheckedProtocolNodeKeys, ConstraintTargetNodes};
-        use fsl_foundation::source::node_table::scoped;
+        use filament_semantic_value::node_table::scoped;
         use std::fmt;
         struct Records(
             ConstraintTargetNodes,

@@ -25,10 +25,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 119
+upward = 116
 sideways = 10
 scc_modules = 34
-items_upward = 433
+items_upward = 427
 items_sideways = 13
 
 [[crates]]
@@ -41,7 +41,7 @@ paths = [
     "witness", "witness_entry_name",
     "exact_probabilistic", "product_action", "reference_codec",
     "task_transition", "timed",
-    "test_support",
+    "test_support", "outcome_selection_pair_test",
     "model_check::counterexample", "model_check::existential_outcome",
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
@@ -76,7 +76,7 @@ name = "certificate"
 rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
-    "probability_certificate_wire", "smt",
+    "probability_certificate_wire", "probability_certificate_tests", "smt",
 ]
 
 [[crates]]

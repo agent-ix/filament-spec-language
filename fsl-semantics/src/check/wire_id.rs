@@ -19,7 +19,7 @@
 
 use ix_trace_rs::implements;
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeList};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -821,6 +821,11 @@ fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, WireGraphErro
 
 /// The index segments `id` holds anywhere in its path, in path order.
 #[implements("FR-226-AC-13")]
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "called by the 100,000-node wire ID stress test in the test module"
+)]
 fn index_segments(id: &CheckedNodeId) -> Vec<u64> {
     preparation::index_segments_unmetered(id)
 }

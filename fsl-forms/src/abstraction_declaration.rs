@@ -11,7 +11,8 @@
 //! them.
 
 use fsl_cst::{CstNode, CstToken, LosslessCst, Production, TokenKind};
-use fsl_foundation::Span;
+use fsl_foundation::{NonEmptyVec, Span};
+use ix_trace_rs::implements;
 
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{DeclarationForm, DeclaredName, NameForm, UsingAlias};
@@ -39,7 +40,7 @@ pub struct AbstractionDeclarationForm {
     /// The `using` alias.
     pub profile: UsingAlias,
     /// The bindings in source order; never empty.
-    pub bindings: Vec<AbstractionBindingForm>,
+    pub bindings: NonEmptyVec<AbstractionBindingForm>,
     /// The span of the whole declaration, closing brace included.
     pub span: Span,
 }
@@ -117,6 +118,7 @@ pub struct ParameterBindingForm {
 }
 
 /// `abstraction Name using p { binding+ }` (FR-304 "Placement").
+#[implements("FR-304-AC-8")]
 pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, FormsRefusal> {
     let cst = construct.cst;
     let node = production_node(construct)?;
@@ -142,9 +144,7 @@ pub(crate) fn declaration(construct: Construct<'_>) -> Result<DeclarationForm, F
             _ => return Err(unexpected(child)),
         });
     }
-    if bindings.is_empty() {
-        return Err(unexpected(node));
-    }
+    let bindings = NonEmptyVec::try_from_vec(bindings).map_err(|_| unexpected(node))?;
     Ok(DeclarationForm::Abstraction(Box::new(
         AbstractionDeclarationForm {
             name: named(name, node)?,

@@ -45,7 +45,7 @@
 
 use filament_checked::node::{NodeKind, OrderedKind};
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
@@ -936,7 +936,7 @@ pub(crate) fn measure_declaration(
 /// `work_budget` is charged against the shared kernel meter instead (PR
 /// #302 review finding 3) -- see `StageLimits`'s own doc.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct DeclarationMetrics {
+pub(crate) struct DeclarationMetrics {
     /// The measured encoding's logical byte length.
     pub(crate) input_bytes: u64,
     /// The number of base writes performed.
@@ -2610,7 +2610,8 @@ pub(super) mod fixtures {
 
     /// `declaration`'s [`DeclarationMetrics`] as `ValueFunctionFamily::check`
     /// measures it: over its signature resolved against `scope`.
-    pub fn measure_resolved(
+    #[cfg(test)]
+    pub(crate) fn measure_resolved(
         scope: &Scope,
         declaration: &FunctionDeclaration,
     ) -> DeclarationMetrics {

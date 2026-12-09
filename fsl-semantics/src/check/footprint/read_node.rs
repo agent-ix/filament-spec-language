@@ -258,7 +258,7 @@ impl PreReadLocations for BTreeSet<Location> {
 }
 impl PreReadLocations for Vec<&Location> {
     fn contains(&self, location: &Location) -> bool {
-        self.iter().any(|candidate| *candidate == location)
+        self.as_slice().contains(&location)
     }
     fn contains_with_work(
         &self,

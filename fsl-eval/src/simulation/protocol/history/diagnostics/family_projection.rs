@@ -79,7 +79,10 @@ pub(super) fn project(
             });
             match flatten(projected) {
                 Ok((code, fields)) => Ok(DiagnosticEvaluation::Stopped {
-                    cause: DiagnosticStop::ProjectedFamilyRefused { code, fields },
+                    cause: DiagnosticStop::ProjectedFamilyRefused {
+                        code,
+                        fields: fields.map(std::boxed::Box::new),
+                    },
                     location,
                     locus,
                 }),
@@ -173,11 +176,11 @@ pub(super) fn project(
                     Ok(DiagnosticEvaluation::Stopped {
                         cause: DiagnosticStop::ProjectedFamilyIncomplete {
                             code,
-                            fields,
-                            occurrence_index,
+                            fields: fields.map(Box::new),
+                            occurrence_index: occurrence_index.map(Box::new),
                             source: cause,
-                            value_path,
-                            location: semantic_location,
+                            value_path: Box::new(value_path),
+                            location: Box::new(semantic_location),
                         },
                         location,
                         locus,

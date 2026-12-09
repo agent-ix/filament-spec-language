@@ -54,10 +54,11 @@ pub(super) fn settled_over(
     (judged(judge, None, false, horizon) == activated).then_some(activated)
 }
 
+test_support_public!(pub(crate),
 /// Which way a formula's truth can move as positions are appended to a
 /// trace whose earlier positions are unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Monotone {
+enum Monotone {
     /// Every temporal operator is a bounded `eventually`, under `and` and
     /// `or` only: a later position can only add a witness, so a formula
     /// that holds keeps holding.
@@ -67,12 +68,15 @@ pub enum Monotone {
     /// that fails keeps failing.
     Falling,
 }
+);
 
+test_support_public!(pub(crate),
 /// The direction `formula`'s truth moves in as positions are appended, or
 /// `None` where it can move both ways, or holds no temporal operator.
-pub fn monotone(formula: &CheckedFormula) -> Option<Monotone> {
+fn monotone(formula: &CheckedFormula) -> Option<Monotone> {
     direction(formula.nodes(), formula.root()).ok().flatten()
 }
+);
 
 /// `Ok(None)` for a node with no temporal operator below it, `Ok(Some(d))`
 /// for one whose operators all move one way, `Err(())` otherwise.

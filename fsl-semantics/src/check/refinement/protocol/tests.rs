@@ -435,13 +435,6 @@ fn only_refinement(graph: &FslCheckedGraph) -> &CheckedRefinement {
     refinement
 }
 
-fn missing(class: RowClass, name: &str) -> RefinementCause {
-    RefinementCause::MissingRow {
-        class,
-        name: name.to_owned(),
-    }
-}
-
 fn assert_missing_row(cause: &RefinementCause, class: RowClass, name: &str) {
     assert!(matches!(
         cause,

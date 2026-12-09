@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use filament_walk::drop_children;
 use fsl_eval::fairness::{Graph, Identity, Vertex};
-use fsl_foundation::walk::drop_children;
 use ix_trace_rs::trace;
 
 use super::{components_of, ProductStateKey, Refined, Shape};

@@ -285,7 +285,7 @@ pub(crate) fn check_with_checker(
         Ok(declarations) => declarations,
         Err(refusal) => {
             return Err(refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| Refused {
                     code: error.cause.code().as_str().to_owned(),

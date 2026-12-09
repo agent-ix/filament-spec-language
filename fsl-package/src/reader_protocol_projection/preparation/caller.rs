@@ -254,8 +254,7 @@ impl ReaderProvision for PreparationCaller<'_> {
     #[implements("FR-226-AC-13")]
     fn overflow(&self) -> AdmissionStopped {
         self.admitted::<()>(|_| Err(WireGraphPreparationError::SizeOverflow.into()))
-            .err()
-            .expect("the original size error is stored")
+            .expect_err("the original size error is stored")
     }
     #[implements("FR-226-AC-13")]
     fn text(&self, original: &str) -> Result<String, AdmissionStopped> {

@@ -24,6 +24,7 @@ use ix_trace_rs::implements;
 use super::long_run_subject::{long_run_subject, LongRunSubject};
 use super::model_graph::{self, charge, tick, Built, Question, Reading, Scope};
 
+test_support_public!(pub(super),
 /// The unweighted long-run document for `claim` (FR-201's long-run profile)
 /// with the solver's `values` and `components`.
 ///
@@ -34,7 +35,7 @@ use super::model_graph::{self, charge, tick, Built, Question, Reading, Scope};
 /// or the cancellation cause.
 #[implements("FR-201-AC-27", "FR-203-AC-29")]
 #[allow(clippy::too_many_arguments)]
-pub fn long_run_document(
+fn long_run_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -52,7 +53,9 @@ pub fn long_run_document(
     }
     Ok(document)
 }
+);
 
+test_support_public!(pub(super),
 /// The weighted long-run document for `claim` (FR-201's weighted long-run
 /// profile): the unweighted members and the checked weight objective.
 ///
@@ -61,7 +64,7 @@ pub fn long_run_document(
 /// [`long_run_document`], with the reward objective's refusal.
 #[implements("FR-201-AC-31", "FR-203-AC-29")]
 #[allow(clippy::too_many_arguments)]
-pub fn weighted_long_run_document(
+fn weighted_long_run_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -80,6 +83,7 @@ pub fn weighted_long_run_document(
         weight,
     })
 }
+);
 
 /// The scheduler optimisation a long-run document is written for (FR-411
 /// "Long-run fractions"): the workload's single chain, or under every

@@ -115,6 +115,7 @@ fn key_code(error: &ModelKeyError) -> Code {
             fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
         },
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
+        ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Origins(error) => match error {
             OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {
                 Code::ResourceExhausted

@@ -196,13 +196,8 @@ pub mod test_support {
     use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
     /// Test-only signature index used by downstream family contract tests.
+    #[derive(Default)]
     pub struct Signatures(super::Signatures);
-
-    impl Default for Signatures {
-        fn default() -> Self {
-            Self(super::Signatures::default())
-        }
-    }
 
     impl Signatures {
         pub(crate) fn inner(&self) -> &super::Signatures {
@@ -376,7 +371,7 @@ pub use type_invariant::{
 };
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use check::FormedUnits;
 pub(crate) use check::NamedScope;
@@ -393,13 +388,13 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
-use fsl_foundation::diagnostic::{Locus, StageFailure};
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
     NodeValueMap, Seq, ValueMap, With,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
+use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::SourceRegion;
 
 pub use lowering::use_capture::{
@@ -418,9 +413,6 @@ pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use profile::{
     integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
 };
-// Named only by `fixtures::measure_resolved`'s return type.
-#[cfg(any(test, feature = "test-support"))]
-use family::DeclarationMetrics;
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,
@@ -649,7 +641,7 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    admitted_source, declaration, empty_scope, fixture_source, json_depth, measure_resolved,
+    admitted_source, declaration, empty_scope, fixture_source, json_depth,
     received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
@@ -758,7 +750,7 @@ pub use protocol_clause::{
 pub fn checked_protocol_node_id(
     node: ProtocolNodeId,
 ) -> filament_checked::model::protocol::ProtocolNodeId {
-    filament_checked::construct::protocol_node_id(node.0)
+    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
 }
 
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
@@ -2230,16 +2222,6 @@ impl CheckedExpression {
     /// The checked expression's whole node arena.
     pub fn body(&self) -> &ir::CheckedBody {
         &self.root
-    }
-
-    /// Source-free expression projection used by evaluator consumers.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
-        filament_checked::construct::checked_expression(
-            self.parameters.clone(),
-            self.root.evaluator_view().clone(),
-            self.slots,
-        )
     }
 
     /// The evaluation slot count evaluation allocates.
@@ -4942,6 +4924,10 @@ impl FslCheckedGraph {
     /// Transform unit refusals before any retained source handle escapes.
     ///
     /// A shared source returns the unchanged graph without invoking `map`.
+    #[expect(
+        clippy::result_large_err,
+        reason = "return the unchanged graph when shared ownership prevents in-place mapping"
+    )]
     #[implements("FR-356-AC-14")]
     pub fn try_map_unit_refusals(
         mut self,
