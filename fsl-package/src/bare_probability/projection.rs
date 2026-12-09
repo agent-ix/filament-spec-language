@@ -5,7 +5,11 @@ use super::ProjectedProbabilityForm;
 use crate::bare_term::BareClauseRefusal;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
-use filament_checked::model::probabilistic::Weighting;
+use filament_checked::construct;
+use filament_checked::model::probabilistic::{
+    Bound, BoundedMeasure, CheckedPredicate, Event, FractionMeasure, ProbForm, ReachTarget,
+    Weighting,
+};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
@@ -15,10 +19,7 @@ use filament_contract_model::{
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, Event, FractionMeasure, PackageProbabilityClaimBody,
-    ProbForm, ReachTarget,
-};
+use fsl_semantics::check::PackageProbabilityClaimBody;
 use ix_trace_rs::implements;
 
 struct Reader<'a, 'p> {
@@ -65,6 +66,7 @@ impl BarePackage<'_> {
             return Err(reader.pending("probabilistic-origin-exact-form"));
         }
         let mut time_unit = None;
+        let mut elapsed_spans = Vec::new();
         let (form, bounded) = match &read.form {
             ProbabilisticClaimForm::Reach { target, bound } => {
                 let target = match target {
@@ -108,7 +110,8 @@ impl BarePackage<'_> {
                 false,
             ),
             ProbabilisticClaimForm::MeanOfFraction { measure, bound } => {
-                let BoundedMeasure::Fraction(fraction) = reader.measure(measure, &mut time_unit)?
+                let BoundedMeasure::Fraction(fraction) =
+                    reader.measure(measure, &mut time_unit, &mut elapsed_spans)?
                 else {
                     return Err(reader.pending("probabilistic-fraction-measure"));
                 };
@@ -129,7 +132,7 @@ impl BarePackage<'_> {
                 (
                     ProbForm::Quantile {
                         q: reader.rational(&level.numerator, &level.denominator)?,
-                        measure: reader.measure(measure, &mut time_unit)?,
+                        measure: reader.measure(measure, &mut time_unit, &mut elapsed_spans)?,
                         threshold: reader.bound(bound, unit.as_ref())?,
                     },
                     true,
@@ -144,7 +147,7 @@ impl BarePackage<'_> {
                     ProbForm::Probability {
                         bound: reader.bound(probability, None)?,
                         event: Event::Compare {
-                            measure: reader.measure(measure, &mut time_unit)?,
+                            measure: reader.measure(measure, &mut time_unit, &mut elapsed_spans)?,
                             bound: reader.bound(bound, unit.as_ref())?,
                         },
                     },
@@ -173,6 +176,7 @@ impl BarePackage<'_> {
         Ok(Some(ProjectedProbabilityForm {
             body: PackageProbabilityClaimBody::Projected {
                 form: Box::new(form),
+                elapsed_spans,
             },
             profile,
             time_unit,
@@ -207,9 +211,9 @@ impl Reader<'_, '_> {
             &node,
             self.declaration_index,
         )?;
-        Ok(CheckedPredicate::of_package(
-            self.claim.clone(),
-            node,
+        Ok(construct::checked_probabilistic_predicate(
+            None,
+            Some((self.claim.clone(), node)),
             projected.projection().frame_slots(),
         ))
     }
@@ -461,6 +465,7 @@ impl Reader<'_, '_> {
         &self,
         measure: &ProbabilisticMeasure,
         time_unit: &mut Option<NodeKey>,
+        elapsed_spans: &mut Vec<fsl_foundation::Span>,
     ) -> Result<BoundedMeasure, BareClauseRefusal> {
         match measure {
             ProbabilisticMeasure::Fraction {
@@ -469,12 +474,12 @@ impl Reader<'_, '_> {
                 weighting,
             } => {
                 let (window, timed_window) = self.horizon(window, time_unit)?;
-                Ok(BoundedMeasure::Fraction(FractionMeasure {
-                    predicate: self.predicate(predicate)?,
+                Ok(BoundedMeasure::Fraction(construct::fraction_measure(
+                    self.predicate(predicate)?,
                     window,
                     timed_window,
-                    weight: self.weight(*weighting)?,
-                }))
+                    self.weight(*weighting)?,
+                )))
             }
             ProbabilisticMeasure::Elapsed {
                 from,
@@ -482,13 +487,13 @@ impl Reader<'_, '_> {
                 within,
             } => {
                 let (_, within) = self.horizon(within, time_unit)?;
+                elapsed_spans.push(fsl_foundation::Span {
+                    start: usize::try_from(self.row.declaration_region.start)
+                        .map_err(|_| self.pending("probabilistic-measure-span"))?,
+                    end: usize::try_from(self.row.declaration_region.end)
+                        .map_err(|_| self.pending("probabilistic-measure-span"))?,
+                });
                 Ok(BoundedMeasure::Elapsed {
-                    span: fsl_foundation::Span {
-                        start: usize::try_from(self.row.declaration_region.start)
-                            .map_err(|_| self.pending("probabilistic-measure-span"))?,
-                        end: usize::try_from(self.row.declaration_region.end)
-                            .map_err(|_| self.pending("probabilistic-measure-span"))?,
-                    },
                     from: Box::new(self.predicate(from)?),
                     until: Box::new(self.predicate(until)?),
                     within: within.ok_or_else(|| self.pending("probabilistic-measure-horizon"))?,
