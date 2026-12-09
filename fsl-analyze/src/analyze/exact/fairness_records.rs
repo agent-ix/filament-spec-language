@@ -28,6 +28,7 @@ use ix_trace_rs::implements;
 
 use super::model_graph::poll;
 
+test_support_public!(pub(super),
 /// Whether `claim` is one of the fair profiles a fairness set may ride on:
 /// non-empty fairness under every scheduler, with the temporal profile its
 /// form needs. The checker reads the same form with its own code before it
@@ -36,7 +37,7 @@ use super::model_graph::poll;
 /// # Errors
 /// `Unsupported` for any other claim.
 #[implements("FR-201-AC-48")]
-pub fn admit_fair_profile(
+fn admit_fair_profile(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProbabilityDocumentError> {
     let profile = TemporalProfile::from_identity(claim.profile.identity());
@@ -86,6 +87,7 @@ pub fn admit_fair_profile(
         Err(ProbabilityDocumentError::Unsupported)
     }
 }
+);
 
 /// The claim's fairness set as canonical record octets, strictly ascending.
 ///
@@ -222,6 +224,7 @@ fn rows(
     Ok(rows)
 }
 
+test_support_public!(pub(super),
 /// Write the expected-elapsed `document` of the fair timed `claim` with the
 /// producer's own fairness records in its objective (FR-198, FR-201 "fairness
 /// records"). The records are derived here, under a fresh meter on the
@@ -232,7 +235,7 @@ fn rows(
 /// or a claim with no fairness; `Unsupported` for a claim outside the fair
 /// profiles; the records' refusal; or the writer's refusal.
 #[implements("FR-201-AC-48")]
-pub fn write_timed_fair_document(
+fn write_timed_fair_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     document: &fsl_replay::ProbabilityCertificateDocument,
@@ -252,6 +255,7 @@ pub fn write_timed_fair_document(
     let records = fair_records(system, claim, limits, cancel, &mut meter, &mut storage)?;
     fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
 }
+);
 
 /// FR-201's record: `{fairness_kind, granularity, target: {declaration,
 /// kind: "operation", name}}`, members in RFC 8785 order.

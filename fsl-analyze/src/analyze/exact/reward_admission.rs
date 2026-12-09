@@ -39,6 +39,7 @@ pub(super) enum Profile {
     CyclicMdp,
 }
 
+test_support_public!(pub(super),
 /// Admit `claim`'s expected-reward subject in `system`.
 ///
 /// # Errors
@@ -46,7 +47,7 @@ pub(super) enum Profile {
 /// key owner's, accounting or expansion refusal; an undefined or refused
 /// predicate; or the cancellation cause.
 #[implements("FR-201-AC-45")]
-pub fn admit_expected_reward_subject(
+fn admit_expected_reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
@@ -60,13 +61,15 @@ pub fn admit_expected_reward_subject(
         IdentityLimits::default(),
     )
 }
+);
 
+test_support_public!(pub(super),
 /// [`admit_expected_reward_subject`] under an explicit owner identity ceiling.
 ///
 /// # Errors
 /// As [`admit_expected_reward_subject`].
 #[implements("FR-201-AC-45")]
-pub fn admit_expected_reward_subject_with_identity(
+fn admit_expected_reward_subject_with_identity(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     limits: ProbabilityDocumentLimits,
@@ -111,6 +114,7 @@ pub fn admit_expected_reward_subject_with_identity(
         result => result.map(drop),
     }
 }
+);
 
 /// The cyclic-DTMC reward reading of `claim` alone, with no profile tried
 /// before it (FR-201 "cyclic DTMC" first-hit expected reward).

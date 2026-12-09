@@ -56,6 +56,8 @@ mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use reward::RewardProbabilityPhase;
 mod cyclic_state;
 mod state_predicate;
 pub(crate) use bounded::probabilistic_formula_monitor_context;
