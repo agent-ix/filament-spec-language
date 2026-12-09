@@ -676,10 +676,7 @@ fn is_unbounded_eventually_formula(formula: &filament_checked::model::probabilis
 fn is_origin_bounded_always_formula(
     claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> bool {
-    if !matches!(
-        &claim.activation(),
-        filament_checked::model::probabilistic::ClaimActivation::Origin
-    ) || !claim.fairness().is_empty()
+    if claim.activation().is_each() || !claim.fairness().is_empty()
     {
         return false;
     }
@@ -8196,7 +8193,7 @@ fn activation_reference(
     let Some(value_type) = claim.activation().value_type() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    let filament_exact::ValueType::Reference(object) = &**value_type else {
+    let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     system

@@ -847,9 +847,9 @@ where
         phase: Option<ActivationPhase>,
     ) -> Result<(Option<ActivationPhase>, bool), Error> {
         self.work(1)?;
-        let arguments = match (&self.claim.activation(), self.activation, phase) {
-            (ClaimActivation::Origin, None, None) => Vec::new(),
-            (ClaimActivation::Each { .. }, Some(instance), Some(_)) => {
+        let arguments = match (self.claim.activation().is_each(), self.activation, phase) {
+            (false, None, None) => Vec::new(),
+            (true, Some(instance), Some(_)) => {
                 self.reserve(std::mem::size_of::<Value>())?;
                 vec![Value::Reference(instance.clone())]
             }
@@ -863,7 +863,7 @@ where
                     self.work(1)?;
                     let mut readings = self.system.state_predicates_bound_with_cancel(
                         state.discrete(),
-                        &[(&guard, self.binding, arguments.clone())],
+                        &[(guard, self.binding, arguments.clone())],
                         self.cancel,
                     )?;
                     match readings

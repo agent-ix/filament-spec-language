@@ -90,11 +90,11 @@ pub(super) fn claim_bindings(
     let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
-    let filament_exact::ValueType::Reference(object) = &over.value_type else {
+    let filament_exact::ValueType::Reference(object) = over.1 else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let listed = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(|refusal| match refusal {
             NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
                 ExactProbabilityGraphError::RequiresBound

@@ -198,14 +198,14 @@ pub(crate) fn conditions(
         return Ok(None);
     };
     let (form, takes_event_maximum) = claim_form(claim);
-    let read_from = match &claim.activation() {
-        ClaimActivation::Origin => match elapsed_from(claim) {
+    let read_from = match claim.activation().is_each() {
+        false => match elapsed_from(claim) {
             Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
             }
             _ => ReadFrom::Origin,
         },
-        _ => ReadFrom::Later,
+        true => ReadFrom::Later,
     };
     let Some(evaluator_claim) = system
         .input()
@@ -647,10 +647,10 @@ fn holds_at_every_initial(
     let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
+            let ValueType::Reference(object) = over.1 else {
                 return Ok(false);
             };
-            let Ok(instances) = system.instances(&over.value_type) else {
+            let Ok(instances) = system.instances(over.1) else {
                 return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());

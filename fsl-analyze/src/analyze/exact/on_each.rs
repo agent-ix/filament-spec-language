@@ -212,7 +212,7 @@ impl Instances {
         };
         let overs = match &claim.over {
             None => vec![None],
-            Some(over) => references(system, &over.value_type)?
+            Some(over) => references(system, over.1)?
                 .into_iter()
                 .map(Some)
                 .collect(),

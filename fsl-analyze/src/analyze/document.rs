@@ -2024,12 +2024,18 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     );
     // FR-630: a refinement is named by its declared name and keyed at the
     // node of its requirement record (FR-144).
-    names.extend(graph.refinements().iter().filter_map(|refinement| {
-        Some((
-            refinement.name().to_owned(),
-            refinement.requirement_occurrence()?.node().clone(),
-        ))
-    }));
+    names.extend(
+        graph
+            .refinements()
+            .iter()
+            .zip(graph.refinement_facts())
+            .filter_map(|(refinement, facts)| {
+                Some((
+                    refinement.name().to_owned(),
+                    facts.requirement_occurrence()?.node().clone(),
+                ))
+            }),
+    );
     names
 }
 
@@ -2370,15 +2376,20 @@ fn refinement_operation_contract_occurrences(
     let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
     let node = declarations.get(name)?;
-    let refinement = package.graph().refinements().iter().find(|refinement| {
-        refinement
-            .requirement_occurrence()
-            .is_some_and(|occurrence| occurrence.node() == node)
-    })?;
-    if refinement.proof_eligible() {
+    let graph = package.graph();
+    let (refinement, facts) = graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .find(|(_, facts)| {
+            facts
+                .requirement_occurrence()
+                .is_some_and(|occurrence| occurrence.node() == node)
+        })?;
+    if facts.proof_eligible() {
         Some(operation_contract_simulation_occurrences(node, refinement))
     } else {
-        refinement
+        facts
             .requirement_occurrence()
             .cloned()
             .map(|occurrence| vec![occurrence])

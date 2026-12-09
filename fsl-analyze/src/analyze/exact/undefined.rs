@@ -48,10 +48,7 @@ pub(super) fn run(
     ) {
         return not_yet(NOT_YET);
     }
-    let refusal_claim = match &claim.activation() {
-        filament_checked::model::probabilistic::ClaimActivation::Origin => Some(claim),
-        filament_checked::model::probabilistic::ClaimActivation::Each { .. } => None,
-    };
+    let refusal_claim = (!claim.activation().is_each()).then_some(claim);
     let checker = check_subject(&simulation, cancel);
     let system = match admit_in_scope(simulation, work.clone(), cancel) {
         Ok(system) => system,
@@ -235,10 +232,10 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let instance = match (&claim.activation(), &path.key.activation_binding) {
-        (filament_checked::model::probabilistic::ClaimActivation::Origin, None) => None,
-        (filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
-            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+    let instance = match (claim.activation().value_type(), &path.key.activation_binding) {
+        (None, None) => None,
+        (Some(value_type), Some(selected)) => {
+            let filament_exact::ValueType::Reference(object) = value_type else {
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system

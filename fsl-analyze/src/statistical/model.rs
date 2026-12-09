@@ -770,13 +770,13 @@ fn bindings(
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
     };
-    let ValueType::Reference(object) = &over.value_type else {
+    let ValueType::Reference(object) = over.1 else {
         return Err(crate::statistical::internal_refusal(
             "over-is-an-object-type",
         ));
     };
     let instances = system
-        .claim_instances(&over.value_type)
+        .claim_instances(over.1)
         .map_err(instancing_refusal)?;
     instances
         .as_slice()

@@ -487,7 +487,7 @@ mod tests {
                 .unwrap();
         let instance = claim.over.as_ref().map(|over| {
             system
-                .claim_bindings(&over.value_type)
+                .claim_bindings(over.1)
                 .unwrap()
                 .into_instances()
                 .pop()

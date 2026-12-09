@@ -395,15 +395,15 @@ fn configured_with_starts<'s, 'a, 'c>(
         };
     let window_instance = binding_override.is_some()
         || (activation_frontier
-            && matches!(
-                (&claim.activation(), &claim.over()),
-                (ClaimActivation::Each { .. }, None)
-            ));
+            && claim.activation().is_each()
+            && claim.over().is_none());
     let over_bindings = if let Some((instance, reference)) = binding_override {
         vec![(Some(instance), Some(reference))]
-    } else if let (ClaimActivation::Each { value_type, .. }, None, true) =
-        (&claim.activation(), &claim.over(), activation_frontier)
-    {
+    } else if let (Some(value_type), None, true) = (
+        claim.activation().value_type(),
+        claim.over(),
+        activation_frontier,
+    ) {
         instance_bindings(value_type)?
     } else {
         match &claim.over() {
@@ -412,14 +412,14 @@ fn configured_with_starts<'s, 'a, 'c>(
                 // FR-125-AC-13: the empty claim (no initial state, no instance)
                 // is settled by the caller before this build reads a product,
                 // so only the instances of a non-empty claim are read here.
-                instance_bindings(&over.value_type)?
+                instance_bindings(over.1)?
             }
         }
     };
-    let each_bindings = match &claim.activation() {
+    let each_bindings = match claim.activation().value_type() {
         _ if window_instance => vec![None],
-        filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } => {
-            let ValueType::Reference(object) = &**value_type else {
+        Some(value_type) => {
+            let ValueType::Reference(object) = value_type else {
                 return Err(fault("on-each-activation-is-an-object-type"));
             };
             system
@@ -435,7 +435,7 @@ fn configured_with_starts<'s, 'a, 'c>(
                 })
                 .collect::<Result<Vec<_>, ProductRefusal>>()?
         }
-        filament_checked::model::probabilistic::ClaimActivation::Origin => vec![None],
+        None => vec![None],
     };
     let bindings = over_bindings
         .into_iter()
@@ -1933,7 +1933,7 @@ fn scale_of_in(
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
-            for (constraint, _) in part.clocks() {
+            for constraint in part.clocks() {
                 note(constraint.bound())?;
             }
         }
@@ -2073,7 +2073,7 @@ pub(super) fn strict_reading(
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
-        || matches!(&claim.form(), ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
+        || matches!(&claim.form(), ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))))
         // FR-877: `M < c` is strict, so a `>=` quantile takes the region route.
         || matches!(
             &claim.form(),
@@ -2244,7 +2244,7 @@ fn caps_of_in(
     }
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
-            for (constraint, _) in part.clocks() {
+            for constraint in part.clocks() {
                 let constant =
                     units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
                 let entry = largest

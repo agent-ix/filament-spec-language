@@ -298,7 +298,7 @@ fn build_configured(
     let bindings = match &claim.over() {
         None => vec![(None, None)],
         Some(over) => {
-            let ValueType::Reference(object) = &over.value_type else {
+            let ValueType::Reference(object) = over.1 else {
                 return Err(
                     crate::exact_probabilistic::product_fault("over-is-an-object-type").into(),
                 );
@@ -307,7 +307,7 @@ fn build_configured(
             // is settled by the caller before this build reads a product,
             // so only the instances of a non-empty claim are read here.
             system
-                .claim_bindings(&over.value_type)
+                .claim_bindings(over.1)
                 .map_err(ProductRefusal::NotSimulated)?
                 .into_instances()
                 .into_iter()
