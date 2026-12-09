@@ -703,9 +703,10 @@ impl ReplayRefusal {
                 _ => None,
             },
             Self::RefinementInternals { pointer, .. } => Some(Cow::Owned(pointer.clone())),
-            Self::WrongReplayTarget { target, .. } => {
-                Some(Cow::Borrowed(target.member().pointer()))
-            }
+            Self::WrongReplayTarget { target, .. } => target
+                .member()
+                .ok()
+                .map(|member| Cow::Borrowed(member.pointer())),
             Self::HybridTrace(refusal) => Some(Cow::Owned(refusal.pointer.to_string())),
             Self::HybridCertificate(refusal) => Some(Cow::Owned(refusal.pointer.clone())),
             Self::WrongObservedTemporalTarget { .. } => {
@@ -1054,7 +1055,7 @@ fn replay_observed_temporal(
     let Some(target) = request.replay_target() else {
         return Err(ReplayRefusal::WrongModelGraphEntry);
     };
-    if target.member() != TargetMember::StateClause {
+    if target.member() != Ok(TargetMember::StateClause) {
         return Err(ReplayRefusal::WrongObservedTemporalTarget {
             target: Box::new(target.clone()),
         });
@@ -1856,7 +1857,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     }
     if request
         .replay_target()
-        .is_some_and(|target| target.member() == TargetMember::Function)
+        .is_some_and(|target| target.member() == Ok(TargetMember::Function))
     {
         match request.source() {
             ReplaySource::ClaimFree => {
@@ -1887,7 +1888,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     )?;
     if request
         .replay_target()
-        .is_some_and(|target| target.member() == TargetMember::Function)
+        .is_some_and(|target| target.member() == Ok(TargetMember::Function))
         && matches!(
             request.source(),
             ReplaySource::Witness(_) | ReplaySource::Input(_)

@@ -4860,16 +4860,7 @@ fn function_result_type_locus(
     None
 }
 
-fn checker_type_spelling(value_type: &ValueType) -> String {
-    match value_type {
-        ValueType::Boolean => "Boolean".to_owned(),
-        ValueType::Integer => "Integer".to_owned(),
-        ValueType::Int(interval) => {
-            format!("Int[{}, {}]", interval.lower(), interval.upper())
-        }
-        _ => "unknown".to_owned(),
-    }
-}
+include!("clause_type_spelling.rs");
 
 #[cfg(test)]
 pub(crate) mod tests;

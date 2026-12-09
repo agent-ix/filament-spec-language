@@ -385,7 +385,7 @@ fn limit_of_leaf(
         // are the caller's budgets wherever they are read, so intake keeps
         // them as its `resource_exhausted` refusal (ADR-014 section 1,
         // FR-255 Behavior 1), not a stage limit.
-        CompileRefusal::Intake { .. } => None,
+        CompileRefusal::Intake { .. } | CompileRefusal::CanonicalIdentity(_) => None,
         CompileRefusal::Check { refusals } => {
             let located = &**refusals;
             if let Some((index, bound, required)) =

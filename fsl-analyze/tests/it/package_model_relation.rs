@@ -161,7 +161,8 @@ pub(super) fn assert_tuple_evaluator_parity(
         .iter()
         .zip(descriptor.executions())
         .map(|(system, (_, operation))| {
-            let operation = fsl_semantics::check::operation_text(operation);
+            let operation = fsl_semantics::check::operation_text(operation)
+                .expect("checked operation identity encodes");
             let operation = operation.as_str();
             system
                 .try_initial()
