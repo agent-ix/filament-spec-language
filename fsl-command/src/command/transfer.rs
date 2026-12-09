@@ -211,7 +211,7 @@ impl Transfer<'_> {
             }
         })?;
         let transfers = result
-            .transfers
+            .transfers()
             .iter()
             .map(|transfer| {
                 Ok(wire::refinement_transfer_result::Transfer {

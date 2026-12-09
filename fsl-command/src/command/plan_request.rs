@@ -437,7 +437,7 @@ pub fn plan_outcome(
             return None;
         }
         let mut written = json!({"type": report.kind.name(), "entries": report.entries});
-        match &report.outcome {
+        match report.outcome() {
             CertificateOutcome::Accepted => written["outcome"] = json!("accepted"),
             CertificateOutcome::Rejected { rule, entry } => {
                 written["outcome"] = json!("rejected");
@@ -491,9 +491,9 @@ pub fn plan_outcome(
     document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     document.insert(
         "explored".to_owned(),
-        json!({"states": result.explored.states, "work": result.explored.work,
-            "nan_objectives": result.explored.nan_objectives,
-            "undefined_objectives": result.explored.undefined_objectives}),
+        json!({"states": result.explored.states(), "work": result.explored.work(),
+            "nan_objectives": result.explored.nan_objectives(),
+            "undefined_objectives": result.explored.undefined_objectives()}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert(

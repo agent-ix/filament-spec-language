@@ -13,7 +13,7 @@ use crate::plan_search::{PlanExplored, PlanLimit, PlanResult, PlanSearchLimits, 
 
 /// Why an emitted hybrid candidate did not pass checked-package admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub(crate) enum HybridCandidateAdmissionFailure {
+pub enum HybridCandidateAdmissionFailure {
     /// Evidence derived from the source model could not be assembled.
     #[error("candidate package evidence could not be assembled")]
     Evidence,
@@ -55,6 +55,10 @@ pub struct HybridCandidateCounts {
 }
 
 impl HybridCandidateCounts {
+    /// Construct counts at the command edge after applying its local work.
+    pub fn new(states: u64, work: u64) -> Self {
+        Self { states, work }
+    }
     /// Candidate paths admitted to the search frontier.
     pub fn states(&self) -> u64 {
         self.states
@@ -62,6 +66,10 @@ impl HybridCandidateCounts {
     /// Transitions and dwell assignments examined.
     pub fn work(&self) -> u64 {
         self.work
+    }
+    /// Return these counts with an updated work value.
+    pub fn with_work(self, work: u64) -> Self {
+        Self { work, ..self }
     }
 }
 

@@ -92,7 +92,7 @@ impl PopulationBound {
 
 /// Resolve export obligations from the admitted V2 package's name rows.
 /// No source program is read or compiled on this route.
-pub(crate) fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
+pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
     let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
         .map_err(|_| internal("the package's node identities do not rebuild"))?;

@@ -399,9 +399,11 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::RunResult {
         declaration,
         request,
         sources,
-        counts: PlanCounts { states, work },
+        counts,
         cause,
     } = input;
+    let states = counts.states();
+    let work = counts.work();
     let cause = match cause {
         IncompleteCause::Limit { limit, value } => json!({
             "type": "limit-reached",
@@ -689,10 +691,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             },
         }));
     }
-    let counts = PlanCounts {
-        work: counts.work() + 1,
-        ..counts
-    };
+    let counts = counts.with_work(counts.work() + 1);
     let Some(space) = rendering::infeasibility_source(
         source.source().text(),
         model,

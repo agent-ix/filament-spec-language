@@ -699,7 +699,7 @@ fn render(
     };
     let scope = package.graph().scope();
     let steps = reported
-        .steps
+        .steps()
         .iter()
         .map(|step| {
             let operation = rules
@@ -736,7 +736,7 @@ fn render(
         })
         .collect::<Result<_, RunCause>>()?;
     let states = reported
-        .states
+        .states()
         .iter()
         .map(|state| {
             state_document(system, scope, state)

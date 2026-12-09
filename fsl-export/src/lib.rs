@@ -135,7 +135,7 @@ pub enum ExportError {
     },
 }
 /// Result type returned by producer mapping functions.
-pub(crate) type Result<T> = std::result::Result<T, ExportError>;
+pub type Result<T> = std::result::Result<T, ExportError>;
 /// FSpec FR-298 disposition of one obligation record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Disposition {
@@ -267,4 +267,4 @@ impl Unlowered {
     }
 }
 pub(crate) use map::{mangle, module_name};
-pub use map::{map_package, ClauseFact, PopulationBound};
+pub use map::{map_package, package_clauses, ClauseFact, PopulationBound};
