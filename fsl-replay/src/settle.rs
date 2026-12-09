@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 
 mod contract_check;
-pub mod exact_probabilistic;
+pub(crate) mod exact_probabilistic;
 mod value_check;
 pub mod zone_check;
 
