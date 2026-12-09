@@ -78,24 +78,9 @@ fn producer_name(path: &Path) -> String {
     format!("source:{}", path.display())
 }
 
-/// The producer's own bytes for `source` over `documents`, by the spine's
-/// four operations rather than by the runnable output.
-///
-/// The bytes carry the source's labels and display path, so the oracle is
-/// given the labels the runnable output derives from `path`.
-pub(crate) fn producer_bytes(path: &Path, source: &str, documents: &[&[u8]]) -> Vec<u8> {
-    crate::support::front_end::emitted(
-        SourceIdentity::new("local", format!("source:{}", path.display())),
-        &path.display().to_string(),
-        source.as_bytes(),
-        &fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
-        &DependencyInput::default(),
-    )
-    .expect("the producer emits")
-    .package()
-    .bytes()
-    .to_vec()
-}
+#[path = "../../../tests/support/package_inputs_helpers.rs"]
+mod helpers;
+pub(crate) use helpers::{producer_bytes, read_back};
 
 /// The checked-package v2 bytes of the spine fixtures, from the runnable
 /// output, are the producer's bytes and read back admitted; `--out` writes the
