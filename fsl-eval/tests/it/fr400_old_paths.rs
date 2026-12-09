@@ -16,7 +16,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     let public_source = temp_path.join("public_path.rs");
     std::fs::write(
         &public_source,
-        "use fsl_semantics::{CheckedBody as PublicBody, CheckedGraph as PublicGraph};\npub fn public_path(_: Option<(PublicGraph, PublicBody)>) {}\n",
+        "use fsl_semantics::CheckedGraph as PublicGraph;\npub fn public_path(_: Option<PublicGraph>) {}\n",
     )
     .expect("public-path source");
     let public_output = Command::new("rustc")
@@ -39,7 +39,9 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     );
 
     let old_paths = [
-        ("fsl_semantics", "filament_checked::CheckedBody"),
+        ("fsl_semantics", "fsl_semantics::CheckedBody"),
+        ("fsl_semantics", "fsl_semantics::CheckedNode"),
+        ("fsl_semantics", "fsl_semantics::check::CheckedBody"),
         ("fsl_semantics", "fsl_semantics::check::CheckedGraph"),
         ("fsl_semantics", "fsl_semantics::model::key::DeclarationKey"),
         // The FSL-specific bound kind remains in F: its `finite_kind` method
