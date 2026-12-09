@@ -800,7 +800,7 @@ impl ReadDocument {
     /// replay, `replay-parity` for one the replay did not reproduce; `None`
     /// for a reproduced violation, which settles `refuted`.
     #[implements("FSpec-FR-485-AC-13")]
-    pub(crate) fn inconclusive_cause(&self) -> Option<crate::InconclusiveCause> {
+    pub fn inconclusive_cause(&self) -> Option<crate::InconclusiveCause> {
         use filament_semantic_value::catalog::Category;
         match self {
             Self::Reproduced(_) => None,
