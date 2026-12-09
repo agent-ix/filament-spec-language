@@ -8,21 +8,18 @@ mod false_claim;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
-    TimedLivenessOutcome, TimedRefinementRequest, TimedRefinementStop, TimedRefinementUndecided,
-    TimedSafetyOutcome, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
-    ZoneCheckRequest, ZoneStop, ZoneUndecided,
+    TimedLivenessOutcome, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
+    ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest, ZoneStop,
+    ZoneUndecided,
 };
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
-use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::refinement::open_systems;
 use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
     RefinementTraceSettlement, TemporalCounterexample,
 };
-use fsl_replay::{CertifiedItem, ZoneCertificateRequest};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
-use fsl_semantics::check::CheckedRefinement;
 use ix_trace_rs::trace;
 
 use fsl_semantics::model::intake::meaning;
@@ -31,6 +28,16 @@ use serde_json::{json, Value as Json};
 use crate::timed_world::{
     document, ident, refining, refining_from, renamed_package, wire_field, wire_type, Refining,
     DENSE, PACKAGE,
+};
+
+#[allow(
+    dead_code,
+    reason = "the fixtures are shared by split integration test binaries that each use part of them"
+)]
+#[path = "../support/timed_refinement_fixtures.rs"]
+mod timed_refinement_fixtures;
+pub(crate) use timed_refinement_fixtures::{
+    certificate_request, free_delay_world, obligation, refinement, safety_request, the_refinement,
 };
 
 /// FR-430-AC-1's untimed `Req`: the object `c` (here `Call`) with `sent`
@@ -64,95 +71,11 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
         .collect()
 }
 
-/// The subject every refinement obligation of these tests names.
-pub(crate) const SUBJECT: &str = "timed-refinement";
-
-/// `world`'s one refinement.
-pub(crate) fn the_refinement(world: &Refining) -> &CheckedRefinement {
-    let [refinement] = world.package.graph().refinements() else {
-        panic!("one refinement");
-    };
-    refinement
-}
-
-/// The obligation of `world`'s one refinement item (FR-144). A refinement
-/// with no record (one the v2 writer does not emit) names a fixed
-/// occurrence: only a proof's certificate reads it.
-pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
-    let unrecorded = || {
-        filament_semantic_value::provenance::OccurrenceKey::new(
-            crate::fixture_ids::node_key([0]),
-            filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
-        )
-    };
-    ItemObligation {
-        subject: SUBJECT,
-        kind: ObligationKind::Refinement {
-            occurrence: the_refinement(world)
-                .requirement_occurrence()
-                .cloned()
-                .unwrap_or_else(unrecorded),
-            abstract_initial: world.abstract_initials.iter().cloned().collect(),
-        },
-        reductions: ObligationReductions::default(),
-    }
-}
-
-/// EN-6's request for the safety half of `world`'s one refinement.
-pub(crate) fn safety_request(world: &Refining) -> TimedRefinementRequest<'_, &'static str> {
-    TimedRefinementRequest {
-        obligation: obligation(world),
-        refinement: the_refinement(world),
-        concrete: world.concrete_request(),
-        abstract_package: &world.package,
-        abstract_initial: world.abstract_initials.clone(),
-        limits: ZoneCheckLimits::default(),
-    }
-}
-
 /// EN-6's safety half of `world`'s one refinement.
 pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<&'static str> {
     check_timed_refinement(safety_request(world), &Cancel::new())
         .expect("EN-6 takes the refinement")
         .safety
-}
-
-/// A timed abstract `A` and an untimed concrete `M`, with the abstract
-/// clock guard supplied by the caller.
-pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
-    let abstract_model = renamed_package(
-        &document(&["y"], &[("send", &["inflight"])]),
-        "test/abstract",
-    );
-    let concrete = document(&[], &[("send", &["inflight"])]);
-    let time_source = DENSE.replace("time M dense unit ms;", "time A dense unit ms;");
-    refining(
-        &abstract_model,
-        &concrete,
-        &format!(
-            "{time_source}post ASend using v on A::Call::send {{ self.inflight }}\n\
-             pre ASendable using v on A::Call::send {{ {abstract_guard} }}\n\
-             pre MSend using v on M::Call::send {{ true }}\n\
-             post MSent using v on M::Call::send {{ self.inflight }}\n{}",
-            refinement("self.inflight")
-        ),
-    )
-    .unwrap_or_else(|refusals| panic!("{refusals:?}"))
-}
-
-/// FR-245's request for checking a certificate of `world`'s one refinement.
-pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
-    ZoneCertificateRequest {
-        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
-            .expect("the zone subject names its package"),
-        model: "M",
-        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        item: CertifiedItem::Refinement {
-            refinement: the_refinement(world),
-            abstract_package: &world.package,
-            abstract_initial: std::slice::from_ref(&world.abstract_initial),
-        },
-    }
 }
 
 /// Native claim and initial bindings for the checker-owned replay subjects.
@@ -178,17 +101,6 @@ pub(crate) fn replay_request<'w, 'r>(
 pub(crate) const CONTRACTS: &str = "post ASend using v on A::Call::send { self.inflight }\n\
      pre MSend using v on M::Call::send { self.x >= 1 ms }\n\
      post MSent using v on M::Call::send { self.inflight }\n";
-
-/// The refinement of `A` by `M` with the field row `inflight = {row}`.
-pub(crate) fn refinement(row: &str) -> String {
-    format!(
-        "refinement Timed using inf abstract A concrete M {{\n\
-         population A::calls from M::calls;\n\
-         object A::Call from M::Call {{ phase = self.phase; inflight = {row}; late = self.late; retried = self.retried; }}\n\
-         step M::Call::send -> A::Call::send(self);\n\
-         }}\n"
-    )
-}
 
 pub(crate) fn unit(row: &str) -> Result<Refining, Vec<(String, String, String)>> {
     refining(
