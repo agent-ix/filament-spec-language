@@ -363,7 +363,7 @@ fn check_step_inner(
 /// # Errors
 ///
 /// The original refusal when an abstract protocol initial state fails to settle.
-pub(super) fn check_protocol_initial(
+pub(crate) fn check_protocol_initial(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
@@ -492,7 +492,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
 /// FR-148: decide a concrete model edge against abstract protocol states.
 /// Model operation matching reuses FR-141's argument evaluation and contract
 /// decisions; the protocol expansion then retains matching protocol steps.
-pub(super) fn check_protocol_step(
+pub(crate) fn check_protocol_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-replay`: the ADR-011 §6.1 layer **6** crate (ADR-011 §7.3
 //! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
 //! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.

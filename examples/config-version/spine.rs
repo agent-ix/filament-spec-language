@@ -33,7 +33,7 @@ use std::{collections::BTreeMap, io, path::Path};
 /// emission-to-admission corpus.
 #[path = "spine_unit.rs"]
 mod unit;
-pub use unit::{DOMAIN_PACKAGE, PACKAGE_IDENTITY};
+pub(crate) use unit::{DOMAIN_PACKAGE, PACKAGE_IDENTITY};
 
 fn config_version_type() -> String {
     format!("ix://{PACKAGE_IDENTITY}/ConfigVersion")
