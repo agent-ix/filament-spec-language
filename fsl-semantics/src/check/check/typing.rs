@@ -113,7 +113,7 @@ fn population_operand(population: &super::NamedPopulation, location: &Location) 
             population: population.key.clone(),
             members: population.members.clone(),
         },
-        ValueType::Population(population.domain.maximum),
+        ValueType::Population(population.domain.maximum()),
         location,
     )
 }
@@ -5406,7 +5406,7 @@ impl<'a> Typer<'a> {
         self.enter(location)?;
         let operand = population_operand(population, &location.child(0));
         self.all_instances(
-            &ValueType::Reference(population.domain.object.clone()),
+            &ValueType::Reference(population.domain.object().clone()),
             operand,
             location,
         )

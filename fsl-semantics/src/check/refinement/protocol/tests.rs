@@ -18,7 +18,7 @@ use ix_trace_rs::trace;
 use fsl_foundation::Span;
 
 use crate::check::{
-    observation, AbstractSide, CheckCause, FslCheckedGraph, LabelStep, PackageDeclarations,
+    observation, AbstractSide, CheckCause, CheckedGraph, LabelStep, PackageDeclarations,
     RefinementCatalogNode, RefinementCause, RefinementFairnessOrigin, RefinementRefusal,
     RefinementThreadTarget, RowClass, RowObservation, SemanticCheckRefusal, StepLabel,
     UnsupportedFeature,
@@ -196,7 +196,7 @@ impl Refused {
     }
 }
 
-fn check_text(text: &str) -> Result<FslCheckedGraph, Vec<Refused>> {
+fn check_text(text: &str) -> Result<CheckedGraph, Vec<Refused>> {
     check_with_internals(text, None)
 }
 
@@ -204,7 +204,7 @@ fn check_text(text: &str) -> Result<FslCheckedGraph, Vec<Refused>> {
 fn check_with_internals(
     text: &str,
     internals: Option<serde_json::Value>,
-) -> Result<FslCheckedGraph, Vec<Refused>> {
+) -> Result<CheckedGraph, Vec<Refused>> {
     check_over(text, vec![concrete_model(), abstract_model()], internals)
 }
 
@@ -214,7 +214,7 @@ fn check_over(
     text: &str,
     models: Vec<SelectedModel>,
     internals: Option<serde_json::Value>,
-) -> Result<FslCheckedGraph, Vec<Refused>> {
+) -> Result<CheckedGraph, Vec<Refused>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
@@ -265,7 +265,7 @@ fn check_over(
         })
 }
 
-fn checks(text: &str) -> FslCheckedGraph {
+fn checks(text: &str) -> CheckedGraph {
     check_text(text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"))
 }
 
@@ -477,7 +477,7 @@ impl<'g> Refinement<'g> {
     }
 }
 
-fn only_refinement(graph: &FslCheckedGraph) -> Refinement<'_> {
+fn only_refinement(graph: &CheckedGraph) -> Refinement<'_> {
     let [record] = graph.refinements() else {
         panic!("one refinement: {:?}", graph.refinements());
     };
@@ -1393,7 +1393,7 @@ const PAY_ROWS: &str = "step M::Pay::C -> stutter;\n\
 
 /// The checked graph has exactly one of each of `Refund`'s `cend`, `cfail`,
 /// `ctimeout` and `cexpire` classes.
-fn assert_one_class_per_compensation_outcome(graph: &FslCheckedGraph) {
+fn assert_one_class_per_compensation_outcome(graph: &CheckedGraph) {
     let classes: Vec<&CheckedStepClass> = only_refinement(graph)
         .steps()
         .iter()
@@ -2473,7 +2473,7 @@ fn effect_commit_and_cend_classes_are_catalogued() {
 
 /// `check_text` without the test opt-in that tolerates unwritten protocol
 /// constructs, so a protocol's clause key is as production resolves it.
-fn check_written(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check_written(text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),

@@ -52,7 +52,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
-use super::family::{OccurrenceMap, OccurrenceRole};
+use super::family::{DeclarationOccurrences, OccurrenceRole};
 use super::ir::{coerce_builds_narrow, scalar_conversion_target};
 use super::lowering::SemanticGraph;
 use super::node_key::{ApplicationTerm, BodyTerm, LeafTerm, MemberTerm, NodeKeyRefusal};
@@ -583,7 +583,7 @@ impl PathGuard {
 }
 
 /// One requirement record of the checked package (ADR-012 §13.5, ADR-011
-/// E7), keyed in [`super::FslCheckedGraph::requirements`] by its application's
+/// E7), keyed in [`super::CheckedGraph::requirements`] by its application's
 /// `expression` occurrence.
 #[derive(Clone, Eq, PartialEq)]
 pub struct RequirementRecord {
@@ -1376,7 +1376,7 @@ fn unique_direct_narrow(
 #[implements("FR-062-AC-13")]
 pub(crate) fn key_claims(
     claims: Vec<ValueClaim>,
-    occurrences: &OccurrenceMap<Location>,
+    occurrences: &DeclarationOccurrences<Location>,
     graph: &SemanticGraph,
     binders: &BTreeMap<BinderSite, NodeKey>,
 ) -> Result<HashMap<OccurrenceKey, RequirementRecord>, KeyFault> {

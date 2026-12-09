@@ -926,10 +926,10 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
     );
     // C-26 carries the id into the kernel type unchanged.
     assert_eq!(
-        to_kernel_value_type(&CheckedTypeNode::Scalar {
-            node: m,
-            shape: ScalarShape::Quantity(metre.clone()),
-        }),
+        to_kernel_value_type(&filament_checked::construct::checked_type_node_scalar(
+            m,
+            ScalarShape::Quantity(metre.clone()),
+        )),
         filament_exact::ValueType::Quantity(metre)
     );
     // C-30 admits only a unit's node key.

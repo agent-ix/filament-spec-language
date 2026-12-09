@@ -496,7 +496,7 @@ impl RowDraft {
 
     /// Project the evaluator row while retaining source spans and row-site
     /// data on this FSL record.
-    pub(crate) fn evaluator_view(&self) -> filament_checked::model::refinement::CheckedRow {
+    pub(crate) fn checked_row(&self) -> filament_checked::model::refinement::CheckedRow {
         use filament_checked::construct;
         use filament_checked::model::observation::Observation as EvaluatorObservation;
         use filament_checked::model::refinement::PopulationValue as EvaluatorPopulationValue;
@@ -1595,7 +1595,7 @@ impl std::fmt::Debug for RefinementDraft {
 
 impl RefinementDraft {
     /// FR-144: the occurrence that keys the refinement's requirement record
-    /// in [`super::FslCheckedGraph::requirements`], the `declaration`
+    /// in [`super::CheckedGraph::requirements`], the `declaration`
     /// occurrence of its V2 node. `None` for a refinement S3 wrote no record
     /// for, which a package that emits never holds.
     pub(crate) fn requirement_occurrence(

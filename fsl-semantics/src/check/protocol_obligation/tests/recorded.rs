@@ -12,7 +12,7 @@ use super::{
     ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
     obligation_causes, only, other, refusals, BASE,
 };
-use crate::check::{CheckCause, FslCheckedGraph, ObligationCause, ProtocolAnchorCause};
+use crate::check::{CheckCause, CheckedGraph, ObligationCause, ProtocolAnchorCause};
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -83,7 +83,7 @@ fn the_refund_template_checks_and_records_every_stage() {
 }
 
 /// The frame records keyed at `frame` in `graph`.
-fn frame_records(graph: &FslCheckedGraph, frame: &filament_exact::NodeKey) -> usize {
+fn frame_records(graph: &CheckedGraph, frame: &filament_exact::NodeKey) -> usize {
     graph
         .requirements()
         .keys()

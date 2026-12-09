@@ -20,7 +20,7 @@ use super::test_support::{fixture_key, view};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
-use crate::check::{FslCheckedGraph, PackageDeclarations};
+use crate::check::{CheckedGraph, PackageDeclarations};
 use filament_checked::CheckedBody;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -80,7 +80,7 @@ fn type_nodes(
     owner: &SourceOwner,
     value_types: &[ValueType],
 ) -> (SemanticGraph, Vec<NodeKey>) {
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let location = generated_location();
     let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
@@ -542,7 +542,7 @@ fn the_type_and_lowering_matches_have_no_catch_all_arm() {
 fn check_under(
     source: RawSourceRef,
     functions: Vec<FunctionDeclaration>,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     PackageDeclarations {
         functions,
         ..PackageDeclarations::new(
@@ -560,7 +560,7 @@ fn check_under(
 
 fn check(
     functions: Vec<FunctionDeclaration>,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     check_under(fixture_source(), functions)
 }
 
@@ -679,7 +679,7 @@ fn seq_lowers_as_a_map_over_its_integer_range() {
     .with_root_binder_annotation(int(0, 1));
     let scope = empty_scope();
     let owner = SourceOwner::from(&fixture_source());
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let location = generated_location();
     let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
@@ -1248,7 +1248,7 @@ fn nested_arithmetic_keeps_each_literal_inline_in_its_application() {
 fn with_lowering<T>(body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
     let scope = empty_scope();
     let owner = SourceOwner::from(&fixture_source());
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
         &scope,

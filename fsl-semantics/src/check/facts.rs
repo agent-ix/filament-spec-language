@@ -127,7 +127,7 @@ pub(crate) enum ArgumentShape {
 /// `definition-cycle` before the measure logic runs; an ordinary cycle keeps
 /// its existing measure-decrease obligations unaffected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum EdgeKind {
+pub(crate) enum CallEdgeKind {
     Ordinary,
     Dispatch,
 }
@@ -138,7 +138,7 @@ pub(crate) struct CallSite {
     pub(crate) callee: usize,
     pub(crate) location: Location,
     pub(crate) arguments: Vec<ArgumentShape>,
-    pub(crate) kind: EdgeKind,
+    pub(crate) kind: CallEdgeKind,
 }
 
 /// Arithmetic used by the interval kernel, implemented with exact integers in
@@ -2403,7 +2403,7 @@ impl<'a> Definedness<'a> {
                     callee: *function,
                     location: node.location().clone(),
                     arguments,
-                    kind: EdgeKind::Ordinary,
+                    kind: CallEdgeKind::Ordinary,
                 });
                 Ok(())
             }
@@ -2449,7 +2449,7 @@ impl<'a> Definedness<'a> {
                         callee,
                         location: node.location().clone(),
                         arguments: Vec::new(),
-                        kind: EdgeKind::Dispatch,
+                        kind: CallEdgeKind::Dispatch,
                     });
                 }
                 Ok(())

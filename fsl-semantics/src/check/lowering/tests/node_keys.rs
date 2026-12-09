@@ -5,7 +5,7 @@ use super::*;
 use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckMode;
 
-fn source(text: &str) -> FslCheckedGraph {
+fn source(text: &str) -> CheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -37,7 +37,7 @@ fn source(text: &str) -> FslCheckedGraph {
     .expect("the source checks")
 }
 
-fn graph_body(graph: &FslCheckedGraph, name: &str) -> NodeKey {
+fn graph_body(graph: &CheckedGraph, name: &str) -> NodeKey {
     graph
         .semantic_graph()
         .node(graph.function_identity(name).expect("declared function"))
@@ -199,7 +199,7 @@ fn a_cloned_body_keeps_its_owning_graph_context_without_shared_mutation() {
         .clone();
     let scope = empty_scope();
     let owner = SourceOwner::new("different", "owner").expect("valid source owner");
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
         &scope,
@@ -264,7 +264,7 @@ fn resolution_visits(functions: usize, pending: bool) -> usize {
     let graph = source(&declarations);
     let scope = empty_scope();
     let owner = SourceOwner::new("node-keys", "unit").expect("valid source owner");
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let mut lowering = Lowering::new_with_source_owners(
         &scope,

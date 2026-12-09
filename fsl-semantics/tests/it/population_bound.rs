@@ -241,13 +241,13 @@ fn a_bounded_population_is_not_an_unbounded_domain_and_the_clause_is_bounded() {
     };
     assert_eq!(
         (
-            recorded.label.as_str(),
-            recorded.model.as_str(),
-            recorded.maximum
+            recorded.label(),
+            recorded.model(),
+            recorded.maximum()
         ),
         ("OrdersBound", "M", 3)
     );
-    assert_eq!(recorded.population.as_str(), "orders");
+    assert_eq!(recorded.population().as_str(), "orders");
     assert!(unbounded.population_bounds().is_empty());
 }
 

@@ -29,7 +29,7 @@ use ix_trace_rs::string_edge;
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain};
-use super::FslCheckedGraph;
+use super::CheckedGraph;
 use super::SemanticNode;
 use crate::family::CheckContext;
 use filament_checked::model::terminal::{CheckedTerminal, TerminalDeclaration};
@@ -335,7 +335,7 @@ impl std::fmt::Display for TerminalMismatch {
     }
 }
 
-impl FslCheckedGraph {
+impl CheckedGraph {
     /// FR-411 "Deadlock-freedom verdict join": each selected model's
     /// terminal node key, the node its declaration's `claim` occurrence
     /// names. Its ordinal is within the model identity's declarations sorted

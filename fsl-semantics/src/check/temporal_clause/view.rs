@@ -53,7 +53,7 @@ pub(crate) fn domain_kinds_to_provider(
 pub(crate) fn provider_population(population: &PopulationDomain) -> ProviderPopulation {
     filament_checked::construct::population_domain(
         population.object(),
-        population.ordinal,
+        population.ordinal(),
         population.maximum(),
     )
 }
@@ -76,11 +76,7 @@ pub(crate) fn claim_of(
 
 /// The FSL record of a population the provider's claim lists.
 pub fn fsl_population(population: &ProviderPopulation) -> PopulationDomain {
-    PopulationDomain {
-        object: population.object(),
-        ordinal: population.ordinal(),
-        maximum: population.maximum(),
-    }
+    population.clone()
 }
 
 /// The provider's spelling of an aggregate's comparison.

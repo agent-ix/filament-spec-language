@@ -6,7 +6,7 @@ use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
-use super::facts::{ArgumentShape, CallSite, EdgeKind};
+use super::facts::{ArgumentShape, CallSite, CallEdgeKind};
 use super::refusal::{CheckCause, MeasureObligation, SemanticCheckRefusal};
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;
@@ -233,7 +233,7 @@ fn check_components(
 /// dispatch edge, before any measure-decrease obligation is even attempted.
 /// Operation bodies and contract clauses have no `decreases` form, so this
 /// is checked ahead of, and instead of, [`check_component`]; an ordinary
-/// (all-[`EdgeKind::Ordinary`]) component is entirely unaffected.
+/// (all-[`CallEdgeKind::Ordinary`]) component is entirely unaffected.
 fn dispatch_cycle_refusal(
     members: &[TerminationSubject<'_>],
     component: &Component,
@@ -247,7 +247,7 @@ fn dispatch_cycle_refusal(
                 .calls
                 .iter()
                 .filter(move |call| {
-                    call.kind == EdgeKind::Dispatch && component.contains(call.callee)
+                    call.kind == CallEdgeKind::Dispatch && component.contains(call.callee)
                 })
                 .map(move |call| ((caller, call.callee), call.location.clone()))
         })
@@ -589,7 +589,7 @@ mod tests {
         }
     }
 
-    fn call(callee: usize, kind: EdgeKind, position: usize) -> CallSite {
+    fn call(callee: usize, kind: CallEdgeKind, position: usize) -> CallSite {
         CallSite {
             callee,
             location: Location::at(Origin::Expression, &[position]),
@@ -605,9 +605,9 @@ mod tests {
         let mut calls: Vec<Vec<CallSite>> = vec![Vec::new(); count];
         let mut add = |rng: &mut SplitMix, from: usize, to: usize| {
             let kind = if rng.chance(10) {
-                EdgeKind::Dispatch
+                CallEdgeKind::Dispatch
             } else {
-                EdgeKind::Ordinary
+                CallEdgeKind::Ordinary
             };
             let position = calls[from].len();
             let mut site = call(to, kind, position);
@@ -860,11 +860,11 @@ mod tests {
     fn components_are_recursive_only_and_in_first_member_order() {
         // f0 -> f3, f1 -> f1, f2 -> f4 -> f2, f3 -> f2
         let calls = vec![
-            vec![call(3, EdgeKind::Ordinary, 0)],
-            vec![call(1, EdgeKind::Ordinary, 0)],
-            vec![call(4, EdgeKind::Ordinary, 0)],
-            vec![call(2, EdgeKind::Ordinary, 0)],
-            vec![call(2, EdgeKind::Ordinary, 0)],
+            vec![call(3, CallEdgeKind::Ordinary, 0)],
+            vec![call(1, CallEdgeKind::Ordinary, 0)],
+            vec![call(4, CallEdgeKind::Ordinary, 0)],
+            vec![call(2, CallEdgeKind::Ordinary, 0)],
+            vec![call(2, CallEdgeKind::Ordinary, 0)],
         ];
         let names = names(calls.len());
         assert_eq!(
@@ -886,7 +886,7 @@ mod tests {
                 let chain: Vec<Vec<CallSite>> = (0..LENGTH)
                     .map(|member| {
                         if member + 1 < LENGTH {
-                            vec![call(member + 1, EdgeKind::Ordinary, 0)]
+                            vec![call(member + 1, CallEdgeKind::Ordinary, 0)]
                         } else {
                             Vec::new()
                         }
@@ -897,7 +897,7 @@ mod tests {
                     .list
                     .is_empty());
                 let ring: Vec<Vec<CallSite>> = (0..LENGTH)
-                    .map(|member| vec![call((member + 1) % LENGTH, EdgeKind::Ordinary, 0)])
+                    .map(|member| vec![call((member + 1) % LENGTH, CallEdgeKind::Ordinary, 0)])
                     .collect();
                 let components = recursive_components(&members(&names, &ring)).list;
                 assert_eq!(components.len(), 1);
@@ -929,7 +929,7 @@ mod scaling {
                         callee: index,
                         location: Location::root(Origin::Expression),
                         arguments: Vec::new(),
-                        kind: EdgeKind::Ordinary,
+                        kind: CallEdgeKind::Ordinary,
                     }]
                 })
                 .collect();

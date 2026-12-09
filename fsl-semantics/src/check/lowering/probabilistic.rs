@@ -1195,7 +1195,7 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
 #[cfg(test)]
 mod stack_safe_tests {
     use super::super::test_support::fixture_key;
-    use super::super::{OccurrenceMap, SourceOwner};
+    use super::super::{DeclarationOccurrences, SourceOwner};
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
     use crate::check::probabilistic::{
@@ -1628,7 +1628,7 @@ mod stack_safe_tests {
         } else {
             Vec::new()
         };
-        let mut occurrences = OccurrenceMap::default();
+        let mut occurrences = DeclarationOccurrences::default();
         let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
         let mut lowering = Lowering::new_with_source_owners(
             &scope,

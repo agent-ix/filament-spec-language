@@ -6,7 +6,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::implements;
 
 use super::{
-    FslCheckedGraph, PackageDeclarations, RewardEvaluator, SemanticCheckRefusal, SourceUseBudget,
+    CheckedGraph, PackageDeclarations, RewardEvaluator, SemanticCheckRefusal, SourceUseBudget,
     SourceUseLocus, SourceUseRefusal,
 };
 
@@ -17,7 +17,7 @@ pub struct SourceUseIdentity(super::CheckedGraphIdentity);
 impl SourceUseIdentity {
     /// Whether this is the same original source check, including its clones.
     #[implements("FSpec-FR-322-AC-666")]
-    pub fn matches(&self, graph: &FslCheckedGraph) -> bool {
+    pub fn matches(&self, graph: &CheckedGraph) -> bool {
         self.0.matches(&graph.graph_identity)
     }
 }
@@ -49,7 +49,7 @@ impl PackageDeclarations {
         cancel: &filament_exact::Cancel,
         budget: &mut B,
         continue_protocols: bool,
-    ) -> Result<FslCheckedGraph, SourcePreparedCheckRefusal<B::Error>>
+    ) -> Result<CheckedGraph, SourcePreparedCheckRefusal<B::Error>>
     where
         B::Error: std::fmt::Debug,
     {
@@ -65,7 +65,7 @@ impl PackageDeclarations {
     }
 }
 
-impl FslCheckedGraph {
+impl CheckedGraph {
     /// Borrow the identity already assigned to this original source check.
     #[implements("FSpec-FR-322-AC-666")]
     pub fn source_use_identity(&self) -> SourceUseIdentity {

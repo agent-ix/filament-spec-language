@@ -369,7 +369,7 @@ mod tests {
 
     use super::*;
     use crate::check::family::fixtures::{empty_scope, fixture_source};
-    use crate::check::family::OccurrenceMap;
+    use crate::check::family::DeclarationOccurrences;
     use crate::check::lowering::generated_location;
     use crate::check::lowering::test_support::view::preimage;
     use crate::check::node_key::SourceOwner;
@@ -383,7 +383,7 @@ mod tests {
     fn an_absent_payload_inside_a_present_option_is_a_node_the_option_value_names() {
         let scope = empty_scope();
         let owner = SourceOwner::from(&fixture_source());
-        let mut occurrences = OccurrenceMap::default();
+        let mut occurrences = DeclarationOccurrences::default();
         let mut meter = Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
         let mut lowering = Lowering::new_with_source_owners(
             &scope,

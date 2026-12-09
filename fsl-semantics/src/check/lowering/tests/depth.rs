@@ -93,7 +93,7 @@ pub(super) fn check_on_small_stack(
     records: Vec<CompositeDeclaration>,
     functions: Vec<FunctionDeclaration>,
     limits: CheckingLimits,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
@@ -118,7 +118,7 @@ pub(super) fn check_on_small_stack(
 }
 
 /// How many `record` nodes a checked package holds.
-fn record_nodes(graph: &FslCheckedGraph) -> usize {
+fn record_nodes(graph: &CheckedGraph) -> usize {
     graph
         .semantic_graph()
         .nodes()
@@ -281,7 +281,7 @@ fn the_text_leaf_walk_enters_two_visits_per_charged_record() {
 }
 
 /// The path of the one text leaf of `graph`'s structural equality.
-fn text_leaf_path(graph: &FslCheckedGraph) -> Vec<Json> {
+fn text_leaf_path(graph: &CheckedGraph) -> Vec<Json> {
     let node = application(graph.semantic_graph(), "filament.op.structural.eq");
     let leaves = node["body"]["operation"]["leaves"]
         .as_array()

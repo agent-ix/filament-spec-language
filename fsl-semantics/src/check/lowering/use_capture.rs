@@ -6,7 +6,7 @@ use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
 
-use super::super::family::OccurrenceMap;
+use super::super::family::DeclarationOccurrences;
 use super::super::node_key::{LeafTerm, MemberTerm, NodeRef};
 
 /// A non-owning position in the producer's retained capture arena.
@@ -160,7 +160,7 @@ pub struct SourceUseRoot<'g> {
     /// The shared provider-owned consuming slot.
     pub slot: Slot,
     captures: &'g Captures,
-    occurrences: &'g OccurrenceMap<Location>,
+    occurrences: &'g DeclarationOccurrences<Location>,
     edge: Option<usize>,
     interval_edge: Option<usize>,
     owner: usize,
@@ -328,7 +328,7 @@ impl Captures {
 
     pub(crate) fn roots<'g>(
         &'g self,
-        occurrences: &'g OccurrenceMap<Location>,
+        occurrences: &'g DeclarationOccurrences<Location>,
     ) -> SourceUseRoots<'g> {
         SourceUseRoots {
             captures: self,
@@ -346,7 +346,7 @@ impl Captures {
     #[implements("FR-531-AC-65", "FR-531-AC-67")]
     pub(crate) fn locations<'g, B: SourceUseBudget>(
         &'g self,
-        occurrences: &'g OccurrenceMap<Location>,
+        occurrences: &'g DeclarationOccurrences<Location>,
         declaration: &NodeKey,
         occurrence: &Origin,
         slot: Slot,
@@ -413,7 +413,7 @@ fn push<T, B: SourceUseBudget>(
 /// A bounded cursor over original roots, including raw formula preorder repeats.
 pub struct SourceUseRoots<'g> {
     captures: &'g Captures,
-    occurrences: &'g OccurrenceMap<Location>,
+    occurrences: &'g DeclarationOccurrences<Location>,
     owner: usize,
     direct: usize,
     formula_started: bool,
@@ -550,7 +550,7 @@ impl<'g> SourceUseRoots<'g> {
 /// A bounded cursor lending captured occurrences in one exact root's wire order.
 pub struct SourceUseLocations<'g> {
     captures: &'g Captures,
-    occurrences: &'g OccurrenceMap<Location>,
+    occurrences: &'g DeclarationOccurrences<Location>,
     pending: Vec<usize>,
     interval: Option<usize>,
     visit: u64,
@@ -726,8 +726,8 @@ mod tests {
         NodeKey::new("capture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
     }
 
-    fn fixture() -> (Captures, OccurrenceMap<Location>) {
-        let mut occurrences = OccurrenceMap::default();
+    fn fixture() -> (Captures, DeclarationOccurrences<Location>) {
+        let mut occurrences = DeclarationOccurrences::default();
         let claim = key("claim");
         let application = key("shared");
         let declaration = Location::root(ExpressionOwner::Expression);

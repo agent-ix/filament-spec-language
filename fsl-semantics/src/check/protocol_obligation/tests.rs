@@ -21,7 +21,7 @@ use super::{
 };
 use crate::check::refusal::{ObservationReason, SlotKind};
 use crate::check::{
-    CheckCause, FslCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, CheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
 };
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
@@ -148,7 +148,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
 }
 
 /// The checked graph of a protocol that checks as a whole.
-fn checked(declarations: &str) -> FslCheckedGraph {
+fn checked(declarations: &str) -> CheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(

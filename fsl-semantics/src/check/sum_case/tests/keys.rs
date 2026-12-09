@@ -10,7 +10,7 @@ use filament_semantic_value::checking::CheckMode;
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::check::{FslCheckedGraph, SemanticNode};
+use crate::check::{CheckedGraph, SemanticNode};
 
 const SHAPE_DECL: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n";
 
@@ -22,7 +22,7 @@ const AREA: &str = "function area using v(s: Shape): Integer pure \
 const RECT: &str = "function rect using v(): Shape pure { Shape::Rect(2, 3) }\n";
 
 /// `declarations` through S1, S2, the assembler and S3.
-fn graph(declarations: &str) -> FslCheckedGraph {
+fn graph(declarations: &str) -> CheckedGraph {
     unit(declarations)
         .package
         .check(
@@ -47,7 +47,7 @@ struct Ids {
 }
 
 /// The declaration handle of the union `name` in `graph`'s scope.
-fn handle(graph: &FslCheckedGraph, name: &str) -> NodeKey {
+fn handle(graph: &CheckedGraph, name: &str) -> NodeKey {
     graph
         .scope()
         .types()
@@ -58,7 +58,7 @@ fn handle(graph: &FslCheckedGraph, name: &str) -> NodeKey {
 }
 
 /// The nodes of `graph` with `semantic_form`, ascending by id.
-fn forms<'g>(graph: &'g FslCheckedGraph, semantic_form: &str) -> Vec<&'g SemanticNode> {
+fn forms<'g>(graph: &'g CheckedGraph, semantic_form: &str) -> Vec<&'g SemanticNode> {
     graph
         .semantic_graph()
         .nodes()
@@ -68,7 +68,7 @@ fn forms<'g>(graph: &'g FslCheckedGraph, semantic_form: &str) -> Vec<&'g Semanti
 
 /// The ids of `graph`'s union `Shape`, each member's `VariantId` read from
 /// the sealed type environment.
-fn ids(graph: &FslCheckedGraph) -> Ids {
+fn ids(graph: &CheckedGraph) -> Ids {
     let types = graph.scope().types();
     let handle = handle(graph, "Shape");
     let union = types

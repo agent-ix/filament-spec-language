@@ -1023,7 +1023,7 @@ fn check_clause(
             declarations.scope.types(),
         )
         .into_iter()
-        .filter(|domain| domain.maximum.is_none())
+        .filter(|domain| domain.maximum().is_none())
         .collect(),
         _ => Vec::new(),
     };

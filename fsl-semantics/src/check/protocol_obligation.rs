@@ -1062,7 +1062,7 @@ impl Checker<'_, '_> {
             operation.declaring().clone(),
             self.scope().types(),
         ) {
-            Ok(domain) => Some(domain.map(|domain| domain.to_provider())),
+            Ok(domain) => Some(domain),
             Err(populations) => {
                 self.refuse(ObligationCause::AmbiguousPopulation {
                     compensation: form.name.name.clone(),

@@ -1008,7 +1008,7 @@ pub(super) fn stage_signatures_and_models(
         .filter_map(|clause| {
             Some((
                 clause.form.name.name.clone(),
-                FslCheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
+                CheckedGraph::subject_alias_of(&clause.form.over.value_type.head)?,
             ))
         })
         .collect();
@@ -1203,7 +1203,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
             .iter()
             .map(|member| {
                 Identifier::new(member.case().to_owned())
-                    .map(identity::SumVariant::new)
+                    .map(identity::sum_variant)
                     .expect(
                         "an EnumBinding's own AdmittedEnumDeclaration/EnumMemberPreimage \
                              admission already validated every case name as an \
@@ -1211,7 +1211,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
                     )
             })
             .collect();
-        let variants = identity::SumVariants::new(
+        let variants = identity::admit_sum_variants(
             variants,
             enum_binding.declaration.declaration().is_ordered(),
         )
@@ -1223,7 +1223,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         );
         type_nodes.push((
             node.clone(),
-            identity::CheckedTypeNode::Sum { node, variants },
+            filament_checked::construct::checked_type_node_sum(node, variants),
         ));
     }
     // `node_count` reads the same `CheckingLimits.nodes()` the `Typer`
@@ -1252,7 +1252,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
     {
         let mut sealing_meter =
             filament_exact::Meter::new(contract_meter_limits).with_cancel(cancel.clone());
-        let mut sealing_occurrences = family::OccurrenceMap::default();
+        let mut sealing_occurrences = family::DeclarationOccurrences::default();
         let mut sealing = lowering::Lowering::new_with_source_owners(
             &scope,
             &owner,
@@ -3499,7 +3499,7 @@ pub(super) fn stage_lowering_inputs(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
             (callees, protocols)
         })
         .collect();
-    let occurrences = family::OccurrenceMap::default();
+    let occurrences = family::DeclarationOccurrences::default();
     // FR-094: the package's units and every compound unit typing formed,
     // kept until lowering has keyed each one's type node.
     let mut units = scope.types().units().clone();
@@ -4440,8 +4440,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
                         reference: location,
                     },
                     frame_population: template
-                        .frame_population()
-                        .map(state_clause::PopulationDomain::of_provider),
+                        .frame_population().cloned(),
                 };
                 match lowering.protocol_attempt(&input) {
                     Ok(lowered) => *slot = Some(lowered),
@@ -5101,11 +5100,11 @@ pub(super) fn stage_lower_remaining<'a>(
             Ok(node) => {
                 type_nodes.push((
                     node.clone(),
-                    identity::CheckedTypeNode::Composite {
+                    filament_checked::construct::checked_type_node_composite(
                         node,
-                        declaration: composite.key(),
-                        form: composite.shape().into(),
-                    },
+                        composite.key(),
+                        identity::composite_form(composite.shape()),
+                    ),
                 ));
             }
             Err(refusal) => {
@@ -5988,7 +5987,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                             state_clause::named_domains(condition.body.root(), &named_scope)
                                 .into_iter()
                                 .map(|(domain, _)| domain)
-                                .filter(|domain| domain.maximum.is_none()),
+                                .filter(|domain| domain.maximum().is_none()),
                         );
                     }
                     domains
@@ -6392,8 +6391,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
             } = lowered_template.binding.clone();
             let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> =
                 template
-                    .frame_population()
-                    .map(state_clause::PopulationDomain::of_provider)
+                    .frame_population().cloned()
                     .zip(lowered_template.population_object.clone())
                     .into_iter()
                     .collect();
@@ -6437,7 +6435,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
 
 pub(super) fn stage_assemble_graph(
     cx: &mut Cx<'_>,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_clause_facts,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_claim_facts,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
     let state_clause_facts = scope.facts.take_state_clause_facts();
     let operation_clause_facts = scope.facts.take_operation_clause_facts();
@@ -6780,7 +6778,7 @@ pub(super) fn stage_assemble_graph(
         published_type_invariants.push(checked);
         type_invariant_facts.insert(key, facts);
     }
-    let mut graph = FslCheckedGraph {
+    let mut graph = CheckedGraph {
         graph_identity: CheckedGraphIdentity::fresh(),
         source,
         profile_selections: self_profile_selections,
