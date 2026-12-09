@@ -5,7 +5,7 @@
 //! operation anchor carrying an `execution_point` binding validates against
 //! the published checked-package V2 schema (FSpec FR-342-AC-12).
 //!
-use fsl_foundation::{Code, IntakeLimits};
+use fsl_qualification::conformance_support::fsl_foundation::{Code, IntakeLimits};
 use fsl_semantics::model::intake::{admit, read_records};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -18,7 +18,9 @@ fn orders() -> Value {
 /// empty when every node reads.
 fn refusal_codes(document: &Value) -> Vec<Code> {
     let bytes = serde_json::to_vec(document).expect("JSON");
-    let input = match fsl_model_intake::package_input([bytes.as_slice()]) {
+    let input = match fsl_qualification::conformance_support::fsl_model_intake::package_input([
+        bytes.as_slice(),
+    ]) {
         Ok(input) => input,
         Err(refusal) => return vec![refusal.code],
     };

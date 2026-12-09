@@ -54,21 +54,21 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
     let rejection = checked.expect_err("the forged refutation is rejected");
     assert_eq!(
         rejection.rule,
-        fsl_replay::CertificateRule::ProofStepInvalid,
+        fsl_qualification::conformance_support::fsl_replay::CertificateRule::ProofStepInvalid,
         "{rejection:?}"
     );
     // Commands 0 to 17 are the initial flag, three history transitions of four
     // commands, four reflexivity steps and the final assumption; 18 splits it
     // and 19 is the closing resolution.
-    let at = fsl_replay::CertificateLocus::ProofStep {
-        part: fsl_replay::QueryPart::Unrolling,
+    let at = fsl_qualification::conformance_support::fsl_replay::CertificateLocus::ProofStep {
+        part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling,
         index: 19,
     };
     assert!(
         matches!(
             rejection.at,
-            fsl_replay::CertificateLocus::ProofStep {
-                part: fsl_replay::QueryPart::Unrolling,
+            fsl_qualification::conformance_support::fsl_replay::CertificateLocus::ProofStep {
+                part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling,
                 index: 19,
             }
         ),
@@ -88,8 +88,8 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         settled,
-        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { rule, at: settled_at })
-            if rule == fsl_replay::CertificateRule::ProofStepInvalid
-                && matches!(settled_at.as_locus(), fsl_replay::CertificateLocus::ProofStep { part: fsl_replay::QueryPart::Unrolling, index: 19 })
+        TerminalValue::Inconclusive(fsl_qualification::conformance_support::fsl_replay::InconclusiveCause::CertificateRejected { rule, at: settled_at })
+            if rule == fsl_qualification::conformance_support::fsl_replay::CertificateRule::ProofStepInvalid
+                && matches!(settled_at.as_locus(), fsl_qualification::conformance_support::fsl_replay::CertificateLocus::ProofStep { part: fsl_qualification::conformance_support::fsl_replay::QueryPart::Unrolling, index: 19 })
     ));
 }

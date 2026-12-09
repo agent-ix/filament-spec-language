@@ -10,7 +10,10 @@ build = "build.rs"
 
 [features]
 default = []
-test-support = ["dep:serde_json_canonicalizer"]
+test-support = [
+    "dep:serde_json_canonicalizer",
+    "filament-observation/test-support",
+]
 
 [dependencies]
 filament-specification = { workspace = true }

@@ -7,38 +7,20 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "FR-564, FR-565 (ADR-029 CB-4): the lifecycle conformance matrix the library half and the driver CLI half both run."
 
-[features]
-default = []
-# Preserve the test-only reference substitution for existing fixture tests.
-test-support = ["fsl-qualification/test-support"]
-
 # The test package exercises the product API directly. Its catalog data and
 # fixture ownership remain here, while executable qualification lives in
 # `fsl-qualification`.
 [dependencies]
 [dev-dependencies]
 fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
-fsl-eval = { path = "../fsl-eval" }
-fsl-foundation = { path = "../fsl-foundation" }
-fsl-route = { path = "../fsl-route" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
-fsl-replay = { path = "../fsl-replay" }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
-filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
-filament-observation = { workspace = true, features = ["test-support"] }
-filament-eval = { workspace = true }
-filament-exact = { workspace = true }
-filament-semantic-value = { workspace = true }
 thiserror = "2.0.20"
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 serde = { version = "1.0.228", features = ["derive"] }
-filament-specification = { workspace = true }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
-filament-canonical = { workspace = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-fsl-model-intake = { path = "../fsl-model-intake" }
-fsl-conformance = { path = ".", features = ["test-support"] }
 fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 filament-verification-contracts = { git = "https://github.com/agent-ix/filament-verification-contracts", rev = "e8167ac733a57bc01c90592b8afa41ceed8ca210" }
 fsl-command = { path = "../fsl-command" }

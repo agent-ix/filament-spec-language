@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Closed owner artifacts for the guide's adjacent-window and snapshot queries.
 
-use filament_observation::authority::{
+use fsl_qualification::conformance_support::filament_observation::authority::{
     self, bundle, query, AuthoritySelection, Context, History, Limits, OpenClosed,
     SubjectSelection, TemporalBoundary,
 };
-use filament_observation::{
+use fsl_qualification::conformance_support::filament_observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, AdmittedStaticBundle, Anchor,
     ClockRange, Digest, Identity, Member, ObservationBinding, PackageSelection,
     QualifiedObservation, QualifiedSubject, Relationship, RelationshipExtent,
@@ -58,7 +58,7 @@ pub(super) fn admit_records(
     // This public owner fixture is the CURRENT selected producer. Its expanded
     // inventory is retained; it is not renamed to the older guide's bundle.
     let producer =
-        StaticProducerBundle::admit_json(filament_observation::test_support::FCD_STATIC_BUNDLE_1_2)
+        StaticProducerBundle::admit_json(fsl_qualification::conformance_support::filament_observation::test_support::FCD_STATIC_BUNDLE_1_2)
             .unwrap();
     let root = subject(&producer, ORDER, "order:O1");
     let end = start + 30;

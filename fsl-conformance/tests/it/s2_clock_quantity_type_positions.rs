@@ -4,7 +4,7 @@
 use fsl_forms::{
     build_unit, BuiltinType, DeclarationForm, ObjectMemberForm, ParsedUnit, TypeForm, TypeFormHead,
 };
-use fsl_foundation::{SourceIdentity, Span};
+use fsl_qualification::conformance_support::fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 const DECLARATIONS: &str = "function f(c: Clock): Clock pure { c }\n\
@@ -222,10 +222,10 @@ fn clock_and_quantity_forms_keep_type_position_and_span_under_each_facet() {
             let expected_clock = matches!(index, 0 | 2 | 4 | 6 | 8);
             let expected_head = match index {
                 0 | 1 => TypeFormHead::Builtin(BuiltinType::Option),
-                2 | 3 => TypeFormHead::Collection(filament_exact::CollectionKind::Set),
-                4 | 5 => TypeFormHead::Collection(filament_exact::CollectionKind::Sequence),
-                6 | 7 => TypeFormHead::Collection(filament_exact::CollectionKind::Bag),
-                8 | 9 => TypeFormHead::Collection(filament_exact::CollectionKind::OrderedSet),
+                2 | 3 => TypeFormHead::Collection(fsl_qualification::conformance_support::filament_exact::CollectionKind::Set),
+                4 | 5 => TypeFormHead::Collection(fsl_qualification::conformance_support::filament_exact::CollectionKind::Sequence),
+                6 | 7 => TypeFormHead::Collection(fsl_qualification::conformance_support::filament_exact::CollectionKind::Bag),
+                8 | 9 => TypeFormHead::Collection(fsl_qualification::conformance_support::filament_exact::CollectionKind::OrderedSet),
                 10 | 11 => TypeFormHead::Builtin(BuiltinType::Map),
                 _ => panic!("unexpected collection field index {index}"),
             };

@@ -7,12 +7,12 @@ mod query_input;
 use filament_contract_model::{
     CheckedPackageReadLimits, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Origin, Role};
 use fsl_analyze::monitor_root::{PlanAuthorityRefusal, PlanAuthorityValidationCaps};
+use fsl_qualification::conformance_support::filament_exact::{Origin, Role};
+use fsl_qualification::conformance_support::fsl_replay::MonitorSubject;
 use fsl_qualification::runtime_authority::{
     admit_plan_authority, PlanAuthorityQualificationError, ProgressInput,
 };
-use fsl_replay::MonitorSubject;
 use ix_trace_rs::trace;
 
 fn caps() -> PlanAuthorityValidationCaps {
@@ -25,7 +25,7 @@ fn caps() -> PlanAuthorityValidationCaps {
             diagnostics: 10_000,
             work: 1_000_000_000,
         },
-        order: filament_canonical::Limits::new(1 << 20),
+        order: fsl_qualification::conformance_support::filament_canonical::Limits::new(1 << 20),
     }
 }
 
@@ -48,10 +48,10 @@ fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
         .unwrap()
         .bytes()
         .to_vec();
-    let independent = filament_observation::authority::admission::admit_progress(
+    let independent = fsl_qualification::conformance_support::filament_observation::authority::admission::admit_progress(
         &fixture.progress_request,
         None,
-        filament_observation::authority::Limits::owner_max(),
+        fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
     )
     .unwrap();
     let association = independent
@@ -69,7 +69,7 @@ fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
         ProgressInput {
             request: &fixture.progress_request,
             events: None,
-            limits: filament_observation::authority::Limits::owner_max(),
+            limits: fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
         },
         caps(),
         &mut budget,
@@ -116,7 +116,7 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
         let claim = MonitorSubject::new(
             fixture.claim.package().clone(),
             node.clone(),
-            filament_semantic_value::provenance::OccurrenceKey::new(node, origin),
+            fsl_qualification::conformance_support::filament_semantic_value::provenance::OccurrenceKey::new(node, origin),
             fixture.claim.clause_name(),
         );
         let mut budget =
@@ -128,7 +128,7 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
             ProgressInput {
                 request: &fixture.progress_request,
                 events: None,
-                limits: filament_observation::authority::Limits::owner_max(),
+                limits: fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
             },
             caps(),
             &mut budget,
@@ -151,12 +151,12 @@ fn foreign_checked_source_cannot_gain_authority_from_genuine_progress() {
         NativeJoinBudget::new(100_000_000, 100_000_000).with_read_storage_limit(100_000_000);
     let result = admit_plan_authority(
         fixture.root,
-        &fsl_foundation::SourceIdentity::new("agent-ix", "foreign-source"),
+        &fsl_qualification::conformance_support::fsl_foundation::SourceIdentity::new("agent-ix", "foreign-source"),
         &fixture.claim,
         ProgressInput {
             request: &fixture.progress_request,
             events: None,
-            limits: filament_observation::authority::Limits::owner_max(),
+            limits: fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
         },
         caps(),
         &mut budget,
@@ -173,8 +173,8 @@ fn foreign_checked_source_cannot_gain_authority_from_genuine_progress() {
 #[test]
 #[trace("FR-1060-AC-2")]
 fn changed_observation_clock_and_source_retain_the_owner_admission_refusal() {
-    use filament_observation::authority::admission::AdmissionStage;
-    use filament_observation::authority::ErrorCode;
+    use fsl_qualification::conformance_support::filament_observation::authority::admission::AdmissionStage;
+    use fsl_qualification::conformance_support::filament_observation::authority::ErrorCode;
     for (pointer, stage, code) in [
         (
             "/progress/clock/clock_identity",
@@ -201,7 +201,7 @@ fn changed_observation_clock_and_source_retain_the_owner_admission_refusal() {
             ProgressInput {
                 request: &bytes,
                 events: None,
-                limits: filament_observation::authority::Limits::owner_max(),
+                limits: fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
             },
             caps(),
             &mut budget,
@@ -211,7 +211,7 @@ fn changed_observation_clock_and_source_retain_the_owner_admission_refusal() {
             panic!("changed observation selection must fail native progress admission")
         };
         assert_eq!(error.stage(), stage, "control {pointer}");
-        let filament_observation::authority::admission::AdmissionCause::Authority(cause) =
+        let fsl_qualification::conformance_support::filament_observation::authority::admission::AdmissionCause::Authority(cause) =
             error.cause()
         else {
             panic!("a producer or observation-qualification failure cannot satisfy this control")
@@ -233,7 +233,7 @@ fn malformed_raw_progress_stays_an_observation_admission_refusal() {
         ProgressInput {
             request: b"{",
             events: None,
-            limits: filament_observation::authority::Limits::owner_max(),
+            limits: fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
         },
         caps(),
         &mut budget,
@@ -244,16 +244,16 @@ fn malformed_raw_progress_stays_an_observation_admission_refusal() {
     };
     assert_eq!(
         error.stage(),
-        filament_observation::authority::admission::AdmissionStage::Request
+        fsl_qualification::conformance_support::filament_observation::authority::admission::AdmissionStage::Request
     );
-    let filament_observation::authority::admission::AdmissionCause::Authority(cause) =
+    let fsl_qualification::conformance_support::filament_observation::authority::admission::AdmissionCause::Authority(cause) =
         error.cause()
     else {
         panic!("malformed JSON must retain the owning authority decoder refusal")
     };
     assert_eq!(
         cause.code(),
-        filament_observation::authority::ErrorCode::InvalidJson
+        fsl_qualification::conformance_support::filament_observation::authority::ErrorCode::InvalidJson
     );
 }
 
@@ -270,7 +270,7 @@ fn mixed_records_and_event_input_stay_the_closed_owner_ingress_refusal() {
         ProgressInput {
             request: &fixture.progress_request,
             events: Some(b""),
-            limits: filament_observation::authority::Limits::owner_max(),
+            limits: fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(),
         },
         caps(),
         &mut budget,
@@ -281,32 +281,33 @@ fn mixed_records_and_event_input_stay_the_closed_owner_ingress_refusal() {
     };
     assert_eq!(
         error.stage(),
-        filament_observation::authority::admission::AdmissionStage::Request
+        fsl_qualification::conformance_support::filament_observation::authority::admission::AdmissionStage::Request
     );
-    let filament_observation::authority::admission::AdmissionCause::Authority(cause) =
+    let fsl_qualification::conformance_support::filament_observation::authority::admission::AdmissionCause::Authority(cause) =
         error.cause()
     else {
         panic!("mixed record provisions must retain the owning request refusal")
     };
     assert_eq!(
         cause.code(),
-        filament_observation::authority::ErrorCode::InvalidSelection
+        fsl_qualification::conformance_support::filament_observation::authority::ErrorCode::InvalidSelection
     );
 }
 
 fn qualified_query(
-    lineage: &filament_observation::authority::bundle::LineageView,
-    selection: &filament_observation::authority::query::Selection,
-    limits: filament_observation::authority::query::Limits,
+    lineage: &fsl_qualification::conformance_support::filament_observation::authority::bundle::LineageView,
+    selection: &fsl_qualification::conformance_support::filament_observation::authority::query::Selection,
+    limits: fsl_qualification::conformance_support::filament_observation::authority::query::Limits,
 ) -> Result<
-    filament_observation::authority::query::Evaluation,
-    filament_observation::authority::Error,
+    fsl_qualification::conformance_support::filament_observation::authority::query::Evaluation,
+    fsl_qualification::conformance_support::filament_observation::authority::Error,
 > {
     fsl_qualification::runtime_authority::evaluate_query(
         lineage.document().bytes(),
         lineage.head(),
         &[],
-        filament_observation::authority::Limits::owner_max(),
+        fsl_qualification::conformance_support::filament_observation::authority::Limits::owner_max(
+        ),
         selection,
         limits,
     )
@@ -315,7 +316,9 @@ fn qualified_query(
 #[test]
 #[trace("FR-1060-AC-3")]
 fn adjacent_half_open_queries_retain_complete_owner_bytes_identity_and_usage() {
-    use filament_observation::authority::query::{self, AggregateValue, Outcome};
+    use fsl_qualification::conformance_support::filament_observation::authority::query::{
+        self, AggregateValue, Outcome,
+    };
     for (effects, start, expected_count) in [
         (
             vec![("shipment:start", "1", 0), ("shipment:last", "1", 29)],
@@ -350,7 +353,9 @@ fn adjacent_half_open_queries_retain_complete_owner_bytes_identity_and_usage() {
 #[test]
 #[trace("FR-1060-AC-3")]
 fn closed_snapshot_retains_explicit_membership_and_declared_participation_order() {
-    use filament_observation::authority::query::{self, AggregateValue, Outcome};
+    use fsl_qualification::conformance_support::filament_observation::authority::query::{
+        self, AggregateValue, Outcome,
+    };
     let lineage = query_input::lineage(
         &[("shipment:S1", "4", -100), ("shipment:S2", "6", 100)],
         true,
@@ -386,15 +391,17 @@ fn unlisted_snapshot_members_do_not_reach_query_participation() {
         0,
     );
     assert!(
-        matches!(result,filament_observation::AdmissionOutcome::Incomplete {reasons}
-        if reasons==[filament_observation::IncompleteReason::MissingMembership])
+        matches!(result,fsl_qualification::conformance_support::filament_observation::AdmissionOutcome::Incomplete {reasons}
+        if reasons==[fsl_qualification::conformance_support::filament_observation::IncompleteReason::MissingMembership])
     );
 }
 
 #[test]
 #[trace("FR-1060-AC-4")]
 fn foreign_independent_progress_selection_retains_the_native_query_refusal() {
-    use filament_observation::authority::query::{self, Outcome, RefusalReason};
+    use fsl_qualification::conformance_support::filament_observation::authority::query::{
+        self, Outcome, RefusalReason,
+    };
     let lineage = query_input::lineage(&[("shipment:member", "4", 5)], false, 0, &[0]);
     let selection = query_input::selection(&lineage, true);
     let evaluation = qualified_query(&lineage, &selection, query::Limits::owner_max()).unwrap();
@@ -410,7 +417,9 @@ fn foreign_independent_progress_selection_retains_the_native_query_refusal() {
 #[test]
 #[trace("FR-1060-AC-4", "FR-1060-AC-5")]
 fn lineage_mutation_and_query_limits_keep_the_exact_owner_errors() {
-    use filament_observation::authority::{self, bundle, query};
+    use fsl_qualification::conformance_support::filament_observation::authority::{
+        self, bundle, query,
+    };
     let lineage = query_input::lineage(
         &[("shipment:a", "1", 0), ("shipment:b", "1", 29)],
         false,

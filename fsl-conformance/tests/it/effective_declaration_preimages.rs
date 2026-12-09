@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public effective-declaration identity and derivation mutations.
 
-use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{EffectiveId, OriginalDeclarationKey, Presence};
+use fsl_qualification::conformance_support::filament_checked::key::DeclarationKey;
+use fsl_qualification::conformance_support::filament_checked::model::domain_package::DomainPackageRef;
+use fsl_qualification::conformance_support::filament_exact::{
+    EffectiveId, OriginalDeclarationKey, Presence,
+};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,

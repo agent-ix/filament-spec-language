@@ -3,16 +3,16 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
 use fsl_package::{
     read_import_view, AdmittedPackages, CheckedNodeId, ClockConfiguration, ClockExactNumber,
     ClockSelectionCause, EmitLimits, EmitRefusal, V2ReadLimits,
 };
-use fsl_replay::spine::{
+use fsl_qualification::conformance_support::filament_exact::Cancel;
+use fsl_qualification::conformance_support::fsl_replay::spine::{
     check, package_with_temporal_selections, parse, select, CompileRefusal, DependencyInput,
     PackageLimits, ParseRequest, RequestClocks, SpineLimits,
 };
-use fsl_replay::StateGraphIdentity;
+use fsl_qualification::conformance_support::fsl_replay::StateGraphIdentity;
 use ix_trace_rs::trace;
 
 const MODEL_SOURCE: &[u8] = br#"language "ix:native" edition "1-draft";
@@ -35,12 +35,15 @@ possible CounterClaim using v over (c: M::Counter) { true }
 "#;
 
 fn prepared_unit() -> (
-    fsl_replay::spine::ParsedUnitSource,
-    fsl_replay::spine::AdmittedModels,
+    fsl_qualification::conformance_support::fsl_replay::spine::ParsedUnitSource,
+    fsl_qualification::conformance_support::fsl_replay::spine::AdmittedModels,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let cancel = Cancel::new();
-    let source = fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2094-ac30");
+    let source = fsl_qualification::conformance_support::fsl_foundation::SourceIdentity::new(
+        "agent-ix",
+        "test:qsl-2094-ac30",
+    );
     let parsed = parse(
         &ParseRequest {
             source: &source,
@@ -54,7 +57,8 @@ fn prepared_unit() -> (
     .into_value();
     let model = model_bytes();
     let packages =
-        fsl_model_intake::package_input([model.as_slice()]).expect("the domain package admits");
+        fsl_qualification::conformance_support::fsl_model_intake::package_input([model.as_slice()])
+            .expect("the domain package admits");
     let models = select(
         &parsed,
         &packages,
@@ -68,7 +72,8 @@ fn prepared_unit() -> (
 
 fn model_bytes() -> Vec<u8> {
     let input =
-        fsl_model_intake::package_input([MODEL_SOURCE]).expect("the base domain package compiles");
+        fsl_qualification::conformance_support::fsl_model_intake::package_input([MODEL_SOURCE])
+            .expect("the base domain package compiles");
     let mut document: serde_json::Value = serde_json::from_slice(
         &input
             .get("acme/rpc")
@@ -91,23 +96,23 @@ fn model_bytes() -> Vec<u8> {
 fn checked_with_clocks(
     clocks: &RequestClocks,
 ) -> (
-    fsl_replay::spine::ParsedUnitSource,
-    fsl_replay::spine::AdmittedModels,
+    fsl_qualification::conformance_support::fsl_replay::spine::ParsedUnitSource,
+    fsl_qualification::conformance_support::fsl_replay::spine::AdmittedModels,
     fsl_semantics::model::intake::ModelPackageInput,
-    fsl_replay::spine::CheckedUnit,
+    fsl_qualification::conformance_support::fsl_replay::spine::CheckedUnit,
 ) {
     let cancel = Cancel::new();
     let (parsed, models, packages) = prepared_unit();
     let selections = clocks.check_selections(&parsed);
     let checked = check(
-        fsl_replay::spine::CheckSubject {
+        fsl_qualification::conformance_support::fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&BTreeMap::new()),
         },
-        fsl_replay::spine::UnitCheckOptions {
+        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &selections,
             clocks: Some(clocks),
-            ..fsl_replay::spine::UnitCheckOptions::new(
+            ..fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
                 "acme/orders".to_owned(),
                 &models,
                 &DependencyInput::default(),
@@ -281,14 +286,14 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         "fixed-sample is not a timestamp selection"
     );
     let wrong_checked = check(
-        fsl_replay::spine::CheckSubject {
+        fsl_qualification::conformance_support::fsl_replay::spine::CheckSubject {
             parsed: &wrong_parsed,
             execution_points: Some(&BTreeMap::new()),
         },
-        fsl_replay::spine::UnitCheckOptions {
+        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &wrong_selection,
             clocks: Some(&wrong_kind),
-            ..fsl_replay::spine::UnitCheckOptions::new(
+            ..fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
                 "acme/orders".to_owned(),
                 &wrong_models,
                 &DependencyInput::default(),

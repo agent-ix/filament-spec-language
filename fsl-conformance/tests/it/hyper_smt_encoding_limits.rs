@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-315-AC-40's hyper-query size boundary and identity behavior.
 
-use filament_exact::Meter;
 use fsl_analyze::model_check::{ModelCheckRequest, ModelCheckRequestIdentity};
-use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
-use fsl_replay::{
+use fsl_qualification::conformance_support::filament_exact::Meter;
+use fsl_qualification::conformance_support::fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
+use fsl_qualification::conformance_support::fsl_replay::{
     encode_hyper_query, HyperProductIdentity, HyperQueryRequest, SmtEncodingLimits, SmtQueryKind,
 };
 use ix_trace_rs::trace;
@@ -62,23 +62,27 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
         workers: 1,
         subject: world.subject(),
         temporal_clock_selections: &[],
-        item: fsl_replay::ModelCheckItem::DeadlockFreedom,
+        item: fsl_qualification::conformance_support::fsl_replay::ModelCheckItem::DeadlockFreedom,
         max_depth: None,
-        limits: fsl_replay::ModelCheckLimits::default(),
-        reductions: fsl_route::reductions::Reductions::default(),
+        limits: fsl_qualification::conformance_support::fsl_replay::ModelCheckLimits::default(),
+        reductions:
+            fsl_qualification::conformance_support::fsl_route::reductions::Reductions::default(),
         smt_encoding,
         smt_run,
     };
 
     let defaults = request(
-        fsl_replay::SmtEncodingLimits::default(),
-        fsl_replay::SmtRunLimits::default(),
+        fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits::default(),
+        fsl_qualification::conformance_support::fsl_replay::SmtRunLimits::default(),
     );
     assert_eq!(
         defaults.smt_encoding,
-        fsl_replay::SmtEncodingLimits::default()
+        fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits::default()
     );
-    assert_eq!(defaults.smt_run, fsl_replay::SmtRunLimits::default());
+    assert_eq!(
+        defaults.smt_run,
+        fsl_qualification::conformance_support::fsl_replay::SmtRunLimits::default()
+    );
     assert_eq!(
         defaults
             .certificate_request(None)
@@ -90,18 +94,18 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
     let default_identity: ModelCheckRequestIdentity = defaults.identity();
 
     let constants_7 = request(
-        fsl_replay::SmtEncodingLimits {
+        fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits {
             max_constants: 7,
-            ..fsl_replay::SmtEncodingLimits::default()
+            ..fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits::default()
         },
-        fsl_replay::SmtRunLimits::default(),
+        fsl_qualification::conformance_support::fsl_replay::SmtRunLimits::default(),
     );
     let constants_8 = request(
-        fsl_replay::SmtEncodingLimits {
+        fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits {
             max_constants: 8,
-            ..fsl_replay::SmtEncodingLimits::default()
+            ..fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits::default()
         },
-        fsl_replay::SmtRunLimits::default(),
+        fsl_qualification::conformance_support::fsl_replay::SmtRunLimits::default(),
     );
     assert_ne!(constants_7.identity(), constants_8.identity());
     assert_eq!(
@@ -113,19 +117,19 @@ fn model_check_request_smt_limits_have_the_specified_identity_effects() {
     );
 
     let time_1 = request(
-        fsl_replay::SmtEncodingLimits::default(),
-        fsl_replay::SmtRunLimits {
+        fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits::default(),
+        fsl_qualification::conformance_support::fsl_replay::SmtRunLimits {
             max_solver_time: 1,
-            ..fsl_replay::SmtRunLimits::default()
+            ..fsl_qualification::conformance_support::fsl_replay::SmtRunLimits::default()
         },
     );
     assert_eq!(default_identity, time_1.identity());
 
     let steps_1 = request(
-        fsl_replay::SmtEncodingLimits::default(),
-        fsl_replay::SmtRunLimits {
+        fsl_qualification::conformance_support::fsl_replay::SmtEncodingLimits::default(),
+        fsl_qualification::conformance_support::fsl_replay::SmtRunLimits {
             max_solver_steps: 1,
-            ..fsl_replay::SmtRunLimits::default()
+            ..fsl_qualification::conformance_support::fsl_replay::SmtRunLimits::default()
         },
     );
     assert_ne!(default_identity, steps_1.identity());

@@ -2,23 +2,27 @@
 //! TC-1395: a registered process plugin changes no matrix outcome and only
 //! the candidate sets it advertises (FR-566).
 
-use filament_exact::Cancel;
-use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::analyze::{analyze_items, AnalyzeRefusal, Engine, Engines};
 use fsl_analyze::provider::{
     provider_item, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict,
 };
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
-use fsl_qualification::{lifecycle_matrix, run_case_with, MatrixCell};
-use fsl_replay::value_check::ValueTarget;
-use fsl_replay::{Certification, ProofBasis, TerminalValue};
-use fsl_route::{
+use fsl_qualification::conformance_support::filament_exact::Cancel;
+use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckMode;
+use fsl_qualification::conformance_support::filament_semantic_value::checking::CheckingLimits;
+use fsl_qualification::conformance_support::fsl_foundation::budget::{
+    OutputAdmission, OutputAdmissionLimits,
+};
+use fsl_qualification::conformance_support::fsl_foundation::{BackendId, RequestIndex};
+use fsl_qualification::conformance_support::fsl_replay::value_check::ValueTarget;
+use fsl_qualification::conformance_support::fsl_replay::{
+    Certification, ProofBasis, TerminalValue,
+};
+use fsl_qualification::conformance_support::fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
     ProviderOrigin, Registry,
 };
+use fsl_qualification::{lifecycle_matrix, run_case_with, MatrixCell};
 use fsl_semantics::check::{BodyTerm, Capability, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
@@ -36,8 +40,11 @@ impl ExternalProvider for Standin {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &Cancel,
-        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        _output_admission: &mut fsl_qualification::conformance_support::fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<ProviderAnswer>,
+        fsl_qualification::conformance_support::fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         Ok({
             (0..request.items().len())
                 .map(|index| {
@@ -157,7 +164,10 @@ fn guarded_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
-        fsl_foundation::SourceIdentity::new("filament", "guarded.native"),
+        fsl_qualification::conformance_support::fsl_foundation::SourceIdentity::new(
+            "filament",
+            "guarded.native",
+        ),
         "guarded.native",
         GUARDED.as_bytes(),
         fsl_cst::Limits::default(),
@@ -184,7 +194,7 @@ fn guarded_package() -> CheckedPackage {
             .check(
                 CheckMode::Linked,
                 CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator,
+                &fsl_qualification::conformance_support::fsl_eval::value::S6aRewardEvaluator,
             )
             .expect("the package checks"),
     )
@@ -243,7 +253,7 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
             },
         )],
         &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
+        fsl_qualification::conformance_support::fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .unwrap_or_else(|refusal: AnalyzeRefusal| panic!("plugin analysis was refused: {refusal:?}"));

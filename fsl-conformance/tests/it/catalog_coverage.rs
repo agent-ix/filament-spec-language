@@ -8,16 +8,16 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
     ClockConfiguration, ClockExactNumber,
 };
-use filament_exact::{Cancel, Integer, Rational};
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
-use fsl_foundation::SourceIdentity;
 use fsl_package::{EmitLimits, SourceWitnessSupplier, V2ReadLimits};
-use fsl_replay::spine::{
+use fsl_qualification::conformance_support::filament_exact::{Cancel, Integer, Rational};
+use fsl_qualification::conformance_support::fsl_foundation::SourceIdentity;
+use fsl_qualification::conformance_support::fsl_replay::spine::{
     self, DependencyInput, ParseRequest, ProfileCatalogInput, RequestClocks, SpineLimits,
     SuppliedLibrary,
 };
-use fsl_replay::{MonitorTarget, TimingObligationSettings};
+use fsl_qualification::conformance_support::fsl_replay::{MonitorTarget, TimingObligationSettings};
 use fsl_semantics::library::bundle::{
     Definition, DefinitionCatalog, DefinitionRole, PackageLimits, ReaderAuthority,
 };
@@ -495,7 +495,9 @@ fn declared_packages<'a>(
 ) -> BTreeMap<String, BTreeSet<Vec<u8>>> {
     let mut declared = BTreeMap::<String, BTreeSet<Vec<u8>>>::new();
     for bytes in documents {
-        let Ok(one) = fsl_model_intake::package_input([bytes]) else {
+        let Ok(one) =
+            fsl_qualification::conformance_support::fsl_model_intake::package_input([bytes])
+        else {
             continue;
         };
         for (identity, document) in &one {
@@ -520,8 +522,10 @@ fn pool_of<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> ModelPackageInp
         })
         .map(|(_, document)| document)
         .collect::<Vec<_>>();
-    fsl_model_intake::package_input(unique.iter().map(Vec::as_slice))
-        .expect("the unique declared packages parse")
+    fsl_qualification::conformance_support::fsl_model_intake::package_input(
+        unique.iter().map(Vec::as_slice),
+    )
+    .expect("the unique declared packages parse")
 }
 
 /// The pooled packages, with each of `documents` supplied under the identity
@@ -530,7 +534,8 @@ fn pool_with(documents: &[&[u8]]) -> ModelPackageInput {
     let mut pool = model_pool().clone();
     for bytes in documents {
         let replacement =
-            fsl_model_intake::package_input([*bytes]).expect("a case's domain package reads");
+            fsl_qualification::conformance_support::fsl_model_intake::package_input([*bytes])
+                .expect("a case's domain package reads");
         let identity = replacement
             .iter()
             .next()
@@ -583,7 +588,7 @@ fn inputs_for(
                     .flat_map(|input| {
                         documents.iter().map(|document| {
                             let replacement =
-                                fsl_model_intake::package_input([document.as_slice()])
+                                fsl_qualification::conformance_support::fsl_model_intake::package_input([document.as_slice()])
                                     .expect("the selected package parses");
                             replace_package(input, identity, replacement)
                         })
@@ -776,7 +781,7 @@ fn try_compile_supplied_inspecting(
     let dependencies = DependencyInput::new(libraries).expect("a case's libraries are distinct");
     let checked = spine::check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
             "catalog-source".to_owned(),
             &models,
             &dependencies,
@@ -1689,8 +1694,10 @@ fn model_unit_produced_forms() -> &'static BTreeSet<String> {
     static FORMS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     FORMS.get_or_init(|| {
         let source = include_str!("../../cases/catalog-source/model-forms-domain.native");
-        let packages =
-            fsl_model_intake::package_input([source.as_bytes()]).expect("the model unit compiles");
+        let packages = fsl_qualification::conformance_support::fsl_model_intake::package_input([
+            source.as_bytes(),
+        ])
+        .expect("the model unit compiles");
         let (_, document) = admit(
             "catalog/model-forms",
             &packages,

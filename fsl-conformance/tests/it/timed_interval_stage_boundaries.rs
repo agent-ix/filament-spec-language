@@ -3,13 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
 use fsl_forms::{
     build_unit, DeclarationForm, ExactValueKind, OperatorInterval, TemporalNodeForm,
     TimeSourceSyntax, TimedUpper,
 };
-use fsl_foundation::{SourceIdentity, Span};
-use fsl_replay::spine::{
+use fsl_qualification::conformance_support::filament_exact::Cancel;
+use fsl_qualification::conformance_support::fsl_foundation::{SourceIdentity, Span};
+use fsl_qualification::conformance_support::fsl_replay::spine::{
     check, parse, select, CompileRefusal, DependencyInput, ParseRequest, SpineLimits,
 };
 use fsl_semantics::check::{CheckCause, CheckedInterval, TemporalCause};
@@ -55,7 +55,8 @@ fn forms(text: &str) -> fsl_forms::ParsedUnit {
 }
 
 fn model_bytes() -> Vec<u8> {
-    let base = fsl_model_intake::package_input([MODEL]).expect("the base domain model admits");
+    let base = fsl_qualification::conformance_support::fsl_model_intake::package_input([MODEL])
+        .expect("the base domain model admits");
     let mut document: serde_json::Value = serde_json::from_slice(
         &base
             .get("acme/timed-counter")
@@ -75,7 +76,12 @@ fn model_bytes() -> Vec<u8> {
     document.to_string().into_bytes()
 }
 
-fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRefusal>> {
+fn s3_result(
+    text: &str,
+) -> Result<
+    fsl_qualification::conformance_support::fsl_replay::spine::CheckedUnit,
+    Box<CompileRefusal>,
+> {
     let cancel = Cancel::new();
     let source = SourceIdentity::new("agent-ix", "test:qsl-2094-fr393-ac4");
     let parsed = parse(
@@ -91,7 +97,8 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
     .into_value();
     let bytes = model_bytes();
     let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("the model fixture admits");
+        fsl_qualification::conformance_support::fsl_model_intake::package_input([bytes.as_slice()])
+            .expect("the model fixture admits");
     let models = select(
         &parsed,
         &packages,
@@ -101,12 +108,12 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
     .expect("I1 selects the domain model")
     .into_value();
     check(
-        fsl_replay::spine::CheckSubject {
+        fsl_qualification::conformance_support::fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&BTreeMap::new()),
         },
-        fsl_replay::spine::UnitCheckOptions {
-            ..fsl_replay::spine::UnitCheckOptions::new(
+        fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions {
+            ..fsl_qualification::conformance_support::fsl_replay::spine::UnitCheckOptions::new(
                 "acme/timed-claims".to_owned(),
                 &models,
                 &DependencyInput::default(),
@@ -177,9 +184,9 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     let [checked_interval] = intervals.as_slice() else {
         panic!("one checked timed interval: {intervals:?}");
     };
-    let expected = filament_exact::Rational::new(
-        filament_exact::Integer::from(3_u64),
-        filament_exact::Integer::from(1_u64),
+    let expected = fsl_qualification::conformance_support::filament_exact::Rational::new(
+        fsl_qualification::conformance_support::filament_exact::Integer::from(3_u64),
+        fsl_qualification::conformance_support::filament_exact::Integer::from(1_u64),
     )
     .expect("the denominator is nonzero");
     assert_eq!(checked_interval.upper(), Some(&expected));
@@ -187,11 +194,11 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     for (formula, expected_reason) in [
         (
             "eventually(2 ms, 2 ms] holds(true)",
-            filament_semantic_value::bound::InvalidTimedInterval::EmptyOpenEnd,
+            fsl_qualification::conformance_support::filament_semantic_value::bound::InvalidTimedInterval::EmptyOpenEnd,
         ),
         (
             "eventually[3 ms, 2 ms] holds(true)",
-            filament_semantic_value::bound::InvalidTimedInterval::Inverted,
+            fsl_qualification::conformance_support::filament_semantic_value::bound::InvalidTimedInterval::Inverted,
         ),
     ] {
         let text = source(formula);

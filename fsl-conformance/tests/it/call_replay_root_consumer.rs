@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Root-only consumer route for the FR-404 call replay facade.
 
-use fsl_replay::{
+use fsl_qualification::conformance_support::fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallValue, CallerLimits, Cancel,
     CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PathSegment, ProofBound, RequestIndex,
@@ -21,7 +21,7 @@ function r using v(x: Int[0, 9]): Integer pure { 10 mod (x + 1) }\n";
 fn public_root_consumer_runs_builds_and_settles() {
     let source_invocation = invocation_ref("source");
     let invocation = invocation_ref("product");
-    let observation = filament_semantic_value::value_path::ObservationIdentity {
+    let observation = fsl_qualification::conformance_support::filament_semantic_value::value_path::ObservationIdentity {
         authority: "fixture".to_owned(),
         identity: "selected-observation".to_owned(),
     };
@@ -51,31 +51,34 @@ fn public_root_consumer_runs_builds_and_settles() {
             projection_bytes: u64::MAX,
         },
         supplied: SuppliedLimits::default(),
-        backend: fsl_replay::ExecutionBackendChoice::Interpreter,
+        backend:
+            fsl_qualification::conformance_support::fsl_replay::ExecutionBackendChoice::Interpreter,
         live_occurrences: 1_048_576,
     };
-    let result = run_with_replay_context(fsl_replay::ReplayContextRun {
-        unit: fsl_replay::CompileUnit {
-            source: SourceIdentity::new("agent-ix", "fr404:root-consumer"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: SOURCE.as_bytes(),
+    let result = run_with_replay_context(
+        fsl_qualification::conformance_support::fsl_replay::ReplayContextRun {
+            unit: fsl_qualification::conformance_support::fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "fr404:root-consumer"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            packages: &ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            limits: CallerLimits::default(),
+            source_invocation,
+            invocation,
+            observation,
+            source_documents,
+            call: &call,
+            objects: &ObjectEnvironment::default(),
+            cancel: &Cancel::new(),
         },
-        packages: &ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: CallerLimits::default(),
-        source_invocation,
-        invocation,
-        observation,
-        source_documents,
-        call: &call,
-        objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
-    })
+    )
     .expect("the call runs");
     assert!(matches!(
         result.outcome(),
-        fsl_replay::CallOutcome::Completed(CallValue::Integer(value)) if *value == Integer::from(4_i64)
+        fsl_qualification::conformance_support::fsl_replay::CallOutcome::Completed(CallValue::Integer(value)) if *value == Integer::from(4_i64)
     ));
     assert_eq!(result.requirements().members().len(), 1);
 
@@ -130,7 +133,7 @@ fn public_root_consumer_runs_builds_and_settles() {
         .expect("foreign request index refuses");
     assert!(matches!(
         &refusal,
-        fsl_replay::PluginReplayRefusal::NotACallItem { request_index }
+        fsl_qualification::conformance_support::fsl_replay::PluginReplayRefusal::NotACallItem { request_index }
             if *request_index == foreign_index
     ));
     let record = refusal.record(foreign_index, plugin.clone());

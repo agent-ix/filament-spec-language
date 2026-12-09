@@ -31,11 +31,10 @@ pub(super) fn looks_like_model_unit(context: &ParserContext, bytes: &[u8]) -> bo
     if !text.trim_start().starts_with("language") {
         return false;
     }
-    let Ok(parsed) = context.parse(
+    let Ok(parsed) = context.parse_with_defaults(
         SourceIdentity::new("filament", "model-unit-probe"),
         "model-unit.fsl",
         bytes,
-        fsl_cst::Limits::default(),
     ) else {
         return false;
     };
@@ -63,11 +62,10 @@ pub(super) fn compile_model_unit_bytes(
     bytes: &[u8],
 ) -> Result<CompiledModelUnit, ModelRefusal> {
     let probe = context
-        .parse(
+        .parse_with_defaults(
             SourceIdentity::new("filament", "model-unit-probe"),
             "model-unit.fsl",
             bytes,
-            fsl_cst::Limits::default(),
         )
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     let tokens = probe
@@ -81,15 +79,14 @@ pub(super) fn compile_model_unit_bytes(
         .get(6)
         .and_then(|value| serde_json::from_str::<String>(value).ok())
         .ok_or_else(|| refusal("model-unit domain identity is missing"))?;
-    let source = cst::diagnostic::read_source(
+    let source = cst::diagnostic::read_source_with_defaults(
         SourceIdentity::new("filament", identity),
         "model-unit.fsl",
         bytes,
-        fsl_cst::Limits::default().source_bytes,
     )
     .map_err(|error| refusal(format!("{error}")))?;
     let parsed = context
-        .parse_source(source, fsl_cst::Limits::default())
+        .parse_source_with_defaults(source)
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default()).map_err(
         |diagnostics| {
@@ -113,7 +110,7 @@ pub fn package_input_from_sources<'a>(
     let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
         let parsed = parser_context
-            .parse_source(source.clone(), fsl_cst::Limits::default())
+            .parse_source_with_defaults(source.clone())
             .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
         let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
             .map_err(|diagnostics| {

@@ -2,9 +2,9 @@
 //! Specialized native requests are deliberately outside function-entry parity.
 
 use super::{corpus_only, inc_corpus};
-use filament_eval::ExecutionBackendChoice;
-use filament_exact::Cancel;
-use fsl_eval::execution::Interpreter;
+use fsl_qualification::conformance_support::filament_eval::ExecutionBackendChoice;
+use fsl_qualification::conformance_support::filament_exact::Cancel;
+use fsl_qualification::conformance_support::fsl_eval::execution::Interpreter;
 use fsl_qualification::{run_parity, BackendEntry, ParityLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

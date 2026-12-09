@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Helpers the row tests share.
 
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_qualification::conformance_support::fsl_foundation::budget::{
+    OutputAdmission, OutputAdmissionLimits,
+};
+use fsl_qualification::conformance_support::fsl_replay::OutcomeDocument;
 use fsl_qualification::{
     lifecycle_matrix, run_case, CaseOutcome, MatrixCase, MatrixCell, OutcomeKind, Report, Verb,
 };
-use fsl_replay::OutcomeDocument;
 use ix_trace_rs::implements;
 
 /// The explicit allowance for this fixture's additional read-only checks.
@@ -65,7 +67,9 @@ pub fn diagnostic(outcome: &CaseOutcome) -> (String, Option<String>) {
 /// FR-364's wire form (FR-286 `from_analyze`).
 pub fn assert_one_formula_counterexample(outcome: &CaseOutcome) {
     use fsl_analyze::analyze::Counterexample;
-    use fsl_replay::{CounterexampleKind, OutcomeItem, OutcomeItemError};
+    use fsl_qualification::conformance_support::fsl_replay::{
+        CounterexampleKind, OutcomeItem, OutcomeItemError,
+    };
 
     let [record] = outcome.records() else {
         panic!("one record: {:?}", outcome.records());
@@ -228,7 +232,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
                 assert_eq!(left.values.len(), right.values.len(), "{label}");
                 for (left, right) in left.values.iter().zip(&right.values) {
                     assert_eq!(
-                        filament_exact::compare_bytes_with_funding(
+                        fsl_qualification::conformance_support::filament_exact::compare_bytes_with_funding(
                             left.state.as_bytes(),
                             right.state.as_bytes(),
                             &mut |request| owner.admit_value_funding(request)
@@ -272,13 +276,13 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
         assert_no_diagnostic_stream(right.load_buffering_diagnostics(), label);
         match (left.replay_result(), right.replay_result()) {
             (
-                Some(fsl_replay::ReplayResult::ObservedTemporal(left)),
-                Some(fsl_replay::ReplayResult::ObservedTemporal(right)),
+                Some(fsl_qualification::conformance_support::fsl_replay::ReplayResult::ObservedTemporal(left)),
+                Some(fsl_qualification::conformance_support::fsl_replay::ReplayResult::ObservedTemporal(right)),
             ) => {
                 assert_eq!(left.position(), right.position(), "{label}");
                 let (
-                    fsl_eval::temporal::TemporalOutcome::Violated { at: left_at },
-                    fsl_eval::temporal::TemporalOutcome::Violated { at: right_at },
+                    fsl_qualification::conformance_support::fsl_eval::temporal::TemporalOutcome::Violated { at: left_at },
+                    fsl_qualification::conformance_support::fsl_eval::temporal::TemporalOutcome::Violated { at: right_at },
                 ) = (left.outcome(), right.outcome())
                 else {
                     panic!("{label}: the lifecycle counterexample reproduces a violation");
@@ -305,7 +309,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
         ] {
             match (left, right) {
                 (Some(left), Some(right)) => assert_eq!(
-                    filament_exact::compare_bytes_with_funding(left, right, &mut |request| owner
+                    fsl_qualification::conformance_support::filament_exact::compare_bytes_with_funding(left, right, &mut |request| owner
                         .admit_value_funding(request))
                     .expect("fixture certificate comparison is funded"),
                     std::cmp::Ordering::Equal,
@@ -340,7 +344,10 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
     }
 }
 
-fn assert_no_diagnostic_stream(stream: Option<&fsl_replay::RecordedDiagnosticStream>, label: &str) {
+fn assert_no_diagnostic_stream(
+    stream: Option<&fsl_qualification::conformance_support::fsl_replay::RecordedDiagnosticStream>,
+    label: &str,
+) {
     assert!(
         stream.is_none(),
         "{label}: the lifecycle request supplies no diagnostic grant"
@@ -349,7 +356,7 @@ fn assert_no_diagnostic_stream(stream: Option<&fsl_replay::RecordedDiagnosticStr
 
 fn assert_text(left: &str, right: &str, owner: &mut OutputAdmission, label: &str) {
     assert_eq!(
-        filament_exact::compare_bytes_with_funding(
+        fsl_qualification::conformance_support::filament_exact::compare_bytes_with_funding(
             left.as_bytes(),
             right.as_bytes(),
             &mut |request| owner.admit_value_funding(request)
@@ -373,8 +380,8 @@ fn assert_optional_text(
 }
 
 fn assert_diagnostics(
-    left: &[fsl_replay::OutcomeDiagnostic],
-    right: &[fsl_replay::OutcomeDiagnostic],
+    left: &[fsl_qualification::conformance_support::fsl_replay::OutcomeDiagnostic],
+    right: &[fsl_qualification::conformance_support::fsl_replay::OutcomeDiagnostic],
     owner: &mut OutputAdmission,
     label: &str,
 ) {
@@ -397,8 +404,8 @@ fn assert_diagnostics(
 
 /// Assert the actual typed row fields and already-stored wire members.
 pub fn assert_same_item(
-    left: &fsl_replay::OutcomeItem,
-    right: &fsl_replay::OutcomeItem,
+    left: &fsl_qualification::conformance_support::fsl_replay::OutcomeItem,
+    right: &fsl_qualification::conformance_support::fsl_replay::OutcomeItem,
     owner: &mut OutputAdmission,
     label: &str,
 ) {
@@ -591,8 +598,8 @@ pub fn assert_same_item(
 }
 
 fn assert_rational(
-    left: &fsl_replay::ExactRational,
-    right: &fsl_replay::ExactRational,
+    left: &fsl_qualification::conformance_support::fsl_replay::ExactRational,
+    right: &fsl_qualification::conformance_support::fsl_replay::ExactRational,
     owner: &mut OutputAdmission,
     label: &str,
 ) {
@@ -607,8 +614,8 @@ fn assert_rational(
 }
 
 fn assert_reference(
-    left: Option<&filament_exact::ObjectReference>,
-    right: Option<&filament_exact::ObjectReference>,
+    left: Option<&fsl_qualification::conformance_support::filament_exact::ObjectReference>,
+    right: Option<&fsl_qualification::conformance_support::filament_exact::ObjectReference>,
     owner: &mut OutputAdmission,
     label: &str,
 ) {
@@ -624,12 +631,12 @@ fn assert_reference(
 }
 
 fn assert_basis(
-    left: &fsl_replay::ProofBasis,
-    right: &fsl_replay::ProofBasis,
+    left: &fsl_qualification::conformance_support::fsl_replay::ProofBasis,
+    right: &fsl_qualification::conformance_support::fsl_replay::ProofBasis,
     owner: &mut OutputAdmission,
     label: &str,
 ) {
-    use fsl_replay::ProofBasis;
+    use fsl_qualification::conformance_support::fsl_replay::ProofBasis;
     owner.admit_work(1).expect("fixture basis visit is funded");
     match (left, right) {
         (ProofBasis::Checks { success_checks: left }, ProofBasis::Checks { success_checks: right }) => assert_eq!(left, right, "{label}"),
@@ -645,7 +652,7 @@ fn assert_basis(
                 assert_reference(left.instance.as_ref(), right.instance.as_ref(), owner, label);
                 assert_eq!(left.extremum, right.extremum, "{label}");
                 match (&left.value, &right.value) {
-                    (fsl_replay::ExactOrBounds::Exact { value: left }, fsl_replay::ExactOrBounds::Exact { value: right }) => assert_rational(left, right, owner, label),
+                    (fsl_qualification::conformance_support::fsl_replay::ExactOrBounds::Exact { value: left }, fsl_qualification::conformance_support::fsl_replay::ExactOrBounds::Exact { value: right }) => assert_rational(left, right, owner, label),
                     _ => panic!("{label}: exact fixture entries must stay exact"),
                 }
             }
@@ -656,12 +663,12 @@ fn assert_basis(
 }
 
 fn assert_value(
-    left: &fsl_replay::TerminalValue,
-    right: &fsl_replay::TerminalValue,
+    left: &fsl_qualification::conformance_support::fsl_replay::TerminalValue,
+    right: &fsl_qualification::conformance_support::fsl_replay::TerminalValue,
     owner: &mut OutputAdmission,
     label: &str,
 ) {
-    use fsl_replay::{IncompleteCause, TerminalValue};
+    use fsl_qualification::conformance_support::fsl_replay::{IncompleteCause, TerminalValue};
     assert_eq!(left.category(), right.category(), "{label}");
     assert_eq!(left.certification(), right.certification(), "{label}");
     if let (Some((left, _)), Some((right, _))) = (left.proof_view(), right.proof_view()) {
