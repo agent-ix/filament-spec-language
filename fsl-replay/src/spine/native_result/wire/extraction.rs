@@ -455,19 +455,19 @@ pub(in crate::spine::native_result) fn validate_extraction(
             |segments| matches!(segments.node(), Node::Array(entries) if entries.len() == 0),
         );
     if segments_empty {
-        return Err(NativeRunReadError::Invalid {
-            member: "extraction.map.segments",
-            reason: "a non-empty segment array",
-        });
+        return Err(NativeRunReadError::invalid(
+            "extraction.map.segments",
+            "a non-empty segment array",
+        ));
     }
     let regions_empty = value.get("original_regions").is_some_and(
         |regions| matches!(regions.node(), Node::Array(entries) if entries.len() == 0),
     );
     if regions_empty {
-        return Err(NativeRunReadError::Invalid {
-            member: "extraction.original_regions",
-            reason: "a non-empty region array",
-        });
+        return Err(NativeRunReadError::invalid(
+            "extraction.original_regions",
+            "a non-empty region array",
+        ));
     }
     Ok(())
 }

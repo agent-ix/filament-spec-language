@@ -6,9 +6,7 @@
 //! **Rule 1, shape.** In the packages of [`SHAPE_PACKAGES`], a struct or an
 //! enum variant with named fields that are exactly one location (`member`,
 //! `path`, `pointer` or `at`) and one reason (`reason` or `message`), each a
-//! string, is a finding unless `tools/arch-lint/located-reason.baseline`
-//! lists it. The baseline may only shrink: an entry that no longer matches
-//! a site fails the check.
+//! string, is a finding. No site is allowed.
 //!
 //! **Rule 2, no catch-all.** In every production package, a `match` with an
 //! arm whose pattern names a type of [`READ_ERRORS`] has no arm that
@@ -31,7 +29,7 @@
 //! `Cow<str>` or `Rc<str>`.
 //!
 //! **Failing closed.** An unreadable or unparsable file, an unresolved
-//! module, a listed type its file no longer defines, a stale baseline entry
+//! module, a listed type its file no longer defines
 //! and a scan that reads no file each fail the check.
 
 use std::{
@@ -136,14 +134,6 @@ pub struct Shape {
     pub item: String,
     /// The line.
     pub line: usize,
-}
-
-impl Shape {
-    /// The baseline key of the site: file and item, no line.
-    #[must_use]
-    pub fn key(&self) -> String {
-        format!("{}\t{}", self.file, self.item)
-    }
 }
 
 /// A catch-all arm in a `match` over a read error.
@@ -529,134 +519,34 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member], rules: &Rules<'_>)
     Ok(scan)
 }
 
-/// The rows of one `section` of `baseline`: `origin` is the inventory fixed
-/// when the rule landed and `baseline` the part of it still allowed. Each row
-/// is `section<TAB>file<TAB>item`; `#` lines and blank lines are comments.
-fn section_keys(baseline: &str, section: &str) -> BTreeSet<String> {
-    let prefix = format!("{section}\t");
-    baseline
-        .lines()
-        .map(str::trim_end)
-        .filter_map(|line| line.strip_prefix(prefix.as_str()))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The verdict of `scan` against `baseline`.
-#[derive(Debug, Default)]
-pub struct Verdict {
-    /// Rule 1 sites the baseline does not list.
-    pub new_shapes: Vec<Shape>,
-    /// Baseline entries that no site matches any more.
-    pub stale: Vec<String>,
-    /// Baseline entries the origin inventory does not hold: an added allowance.
-    pub grown: Vec<String>,
-    /// The origin inventory differs from the pinned fingerprint.
-    pub origin_changed: Option<(u64, u64)>,
-    /// Rule 2 findings.
-    pub catch_alls: Vec<CatchAll>,
-}
-
-impl Verdict {
-    /// Whether nothing is reported.
-    #[must_use]
-    pub fn passed(&self) -> bool {
-        self.new_shapes.is_empty()
-            && self.stale.is_empty()
-            && self.grown.is_empty()
-            && self.origin_changed.is_none()
-            && self.catch_alls.is_empty()
-    }
-}
-
-/// Judge `scan` against the shrink-only `baseline`, whose `origin` section
-/// must have the fingerprint `pinned`.
-///
-/// The `baseline` section may only lose rows: a row the `origin` section
-/// does not hold, and a change to the `origin` section, each fail, so an
-/// allowance for a new site cannot be added by editing the baseline.
-#[implements("FR-1067-AC-2", "FR-1067-AC-3")]
-#[must_use]
-pub fn judge(scan: &Scan, baseline: &str, pinned: u64) -> Verdict {
-    let listed = section_keys(baseline, "baseline");
-    let origin = section_keys(baseline, "origin");
-    let actual = origin_fingerprint(baseline);
-    let present: BTreeSet<String> = scan.shapes.iter().map(Shape::key).collect();
-    Verdict {
-        new_shapes: scan
-            .shapes
-            .iter()
-            .filter(|shape| !listed.contains(&shape.key()))
-            .cloned()
-            .collect(),
-        stale: listed.difference(&present).cloned().collect(),
-        grown: listed.difference(&origin).cloned().collect(),
-        origin_changed: (actual != pinned).then_some((pinned, actual)),
-        catch_alls: scan.catch_alls.clone(),
-    }
-}
-
-/// The fingerprint of the `origin` section of baseline text.
-#[must_use]
-pub fn origin_fingerprint(baseline: &str) -> u64 {
-    crate::size_baseline::fingerprint(baseline, "origin")
-}
-
-/// Fingerprint of the `origin` section of `located-reason.baseline`.
-pub const ORIGIN_FINGERPRINT: u64 = 0x4bccb56d852b3687;
-
-/// The shrink-only baseline of rule 1, relative to the workspace root.
-pub const BASELINE: &str = "tools/arch-lint/located-reason.baseline";
-
 /// FR-1067 over the workspace at `root`: the report and whether it passed.
 ///
 /// # Errors
 ///
-/// Those of [`scan`], an unreadable baseline, and a failing `cargo metadata`.
+/// Those of [`scan`] and a failing `cargo metadata`.
 #[implements("FR-1067-AC-1")]
 pub fn run(root: &Path) -> Result<(String, bool)> {
     let root = fs::canonicalize(root).map_err(|error| Error::io(root, error))?;
     let policy = Policy::load(&root)?;
-    let baseline_path = root.join(BASELINE);
-    let baseline =
-        fs::read_to_string(&baseline_path).map_err(|error| Error::io(&baseline_path, error))?;
     let scan = scan(&root, &policy, &workspace_members(&root)?, &RULES)?;
-    let verdict = judge(&scan, &baseline, ORIGIN_FINGERPRINT);
     let mut report = format!(
         "FR-1067 read errors: {} production packages, {} files\n",
         scan.packages.len(),
         scan.files
     );
-    for shape in &verdict.new_shapes {
+    for shape in &scan.shapes {
         report.push_str(&format!(
             "  {}:{}: `{}` is only a location and a reason: use LocatedReason\n",
             shape.file, shape.line, shape.item
         ));
     }
-    for stale in &verdict.stale {
-        report.push_str(&format!(
-            "  {BASELINE}: `{}` no longer matches a site: remove it\n",
-            stale.replace('\t', " ")
-        ));
-    }
-    for grown in &verdict.grown {
-        report.push_str(&format!(
-            "  {BASELINE}: `{}` is not in the origin inventory: a baseline may only shrink\n",
-            grown.replace('\t', " ")
-        ));
-    }
-    if let Some((expected, found)) = verdict.origin_changed {
-        report.push_str(&format!(
-            "  {BASELINE}: origin inventory changed (expected {expected:016x}, found {found:016x})\n"
-        ));
-    }
-    for found in &verdict.catch_alls {
+    for found in &scan.catch_alls {
         report.push_str(&format!(
             "  {}:{}: catch-all arm in a match over `{}`\n",
             found.file, found.line, found.names
         ));
     }
-    let passed = verdict.passed();
+    let passed = scan.shapes.is_empty() && scan.catch_alls.is_empty();
     report.push_str(if passed {
         "  PASS: read errors are shaped and matched exhaustively\n"
     } else {

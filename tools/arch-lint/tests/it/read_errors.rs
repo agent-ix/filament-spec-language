@@ -4,7 +4,7 @@
 use std::{fs, path::Path, process::Command};
 
 use arch_lint::layering::Policy;
-use arch_lint::read_errors::{judge, scan, Member, Rules, Scan};
+use arch_lint::read_errors::{scan, Member, Rules, Scan};
 use ix_trace_rs::trace;
 
 const RULES: Rules<'static> = Rules {
@@ -102,38 +102,15 @@ fn other_shapes_and_the_shared_type_are_not_sites() {
 
 #[test]
 #[trace("TC-3306", "FR-1067-AC-3")]
-fn a_site_outside_the_baseline_and_a_stale_entry_each_fail() {
+fn a_site_is_reported_and_no_baseline_file_allows_it() {
     let found = scanned("pub struct R { member: String, reason: String }");
-    let origin = |rows: &[&str]| -> (String, u64) {
-        let text: String = rows.iter().map(|row| format!("origin\t{row}\n")).collect();
-        let pin = arch_lint::read_errors::origin_fingerprint(&text);
-        (text, pin)
-    };
-    let (text, pin) = origin(&["src/lib.rs\tR", "src/lib.rs\tGone"]);
-    let active = |rows: &[&str]| -> String {
-        let mut all = format!("# a comment\n\n{text}");
-        for row in rows {
-            all.push_str(&format!("baseline\t{row}\n"));
-        }
-        all
-    };
-    assert!(judge(&found, &active(&["src/lib.rs\tR"]), pin).passed());
-    let missing = judge(&found, &active(&[]), pin);
-    assert_eq!(missing.new_shapes.len(), 1);
-    assert!(!missing.passed());
-    let stale = judge(&found, &active(&["src/lib.rs\tR", "src/lib.rs\tGone"]), pin);
-    assert_eq!(stale.stale, ["src/lib.rs\tGone"]);
-    assert!(!stale.passed());
-    // An allowance added after the origin was pinned fails, even though a
-    // site matches it.
-    let grown = judge(&found, &active(&["src/lib.rs\tR", "src/lib.rs\tNew"]), pin);
-    assert_eq!(grown.grown, ["src/lib.rs\tNew"]);
-    assert!(!grown.passed());
-    // Editing the origin section fails against its pin.
-    let (edited, _) = origin(&["src/lib.rs\tR", "src/lib.rs\tGone", "src/lib.rs\tNew"]);
-    let changed = judge(&found, &format!("{edited}baseline\tsrc/lib.rs\tR\n"), pin);
-    assert!(changed.origin_changed.is_some());
-    assert!(!changed.passed());
+    assert_eq!(found.shapes.len(), 1);
+    assert_eq!(found.shapes[0].file, "src/lib.rs");
+    assert_eq!(found.shapes[0].item, "R");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert!(!root
+        .join("tools/arch-lint/located-reason.baseline")
+        .exists());
 }
 
 #[test]
@@ -280,7 +257,7 @@ fn a_broken_input_fails_the_scan_without_a_clean_result() {
 
 #[test]
 #[trace("TC-3306", "FR-1067-AC-1")]
-fn this_workspace_passes_its_baseline() {
+fn this_workspace_passes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO_BIN_EXE_arch-lint"))
         .args(["read-errors", "--fsl"])

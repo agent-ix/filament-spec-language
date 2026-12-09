@@ -1828,10 +1828,7 @@ fn bind_admitted(
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
     let mut binding = super::RunBinding::of_admitted(package, name).ok_or_else(|| {
-        PackageSelectionNotRead::Selection {
-            member: "clause.selection",
-            reason: "an admitted clause node has a key".to_owned(),
-        }
+        PackageSelectionNotRead::selection("clause.selection", "an admitted clause node has a key")
     })?;
     binding.claim = binding.claim.filter(|claim| driven == Some(claim.node()));
     report.binding = Some(Box::new(binding));
@@ -1909,10 +1906,10 @@ fn evaluate_sampled(
                 progress, window, ..
             } = &screened.trace
             else {
-                return Err(PackageSelectionNotRead::Selection {
-                    member: "clause.selection.trace",
-                    reason: "screening retains the timestamped trace kind".to_owned(),
-                });
+                return Err(PackageSelectionNotRead::selection(
+                    "clause.selection.trace",
+                    "screening retains the timestamped trace kind",
+                ));
             };
             kept = TraceInput::Timestamped {
                 observations: screened
