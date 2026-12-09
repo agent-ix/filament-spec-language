@@ -64,14 +64,24 @@ pub(crate) fn complete_origin_document(
     recording
 }
 
+/// Why [`complete_litmus_origin_document`] attached no lifecycle.
+#[derive(Debug)]
+pub(crate) enum NoPrefix {
+    /// This builder does not cover the recording: replicated or dynamic roles,
+    /// a missing typed instance or lifecycle evidence, or an unbuildable system.
+    Unsupported,
+    /// The search reached its state bound before it finished.
+    Bounded,
+    /// Every enabled successor sequence was tried and none covers the rows.
+    Exhausted { visited: usize },
+}
+
 /// Add lifecycle authority for an origin recording whose rows already carry
 /// explicit typed workflow-instance identities. Every prefix step and
 /// observation binding comes from the selected checked protocol's real
-/// successor relation. Rows without a typed instance or dynamic-role rows
-/// remain unchanged. One unmatched send may remain unbound so the analyzer can
-/// assess its raw enabledness; the native owner admits that row only when the
-/// raw result identifies it as violated/unexpected. Claimed local order and
-/// correlations remain untouched; they do not choose native prefix chronology.
+/// successor relation, matched on kind, node, role and record (FSpec FR-737
+/// "Closed scope and causal coverage"). Claimed local order and correlations
+/// remain untouched; they do not choose native prefix chronology.
 pub(crate) fn complete_litmus_origin_document(
     recording: Value,
     source: &str,
@@ -80,10 +90,43 @@ pub(crate) fn complete_litmus_origin_document(
     over_key: &str,
     execution_instance: Value,
     evidence: &[(usize, Value)],
-) -> Option<Value> {
+) -> Result<Value, NoPrefix> {
     if recording.get("lifecycle").is_some() {
-        return Some(recording);
+        return Ok(recording);
     }
+    let mut visited = 0usize;
+    match origin_prefix(
+        recording,
+        source,
+        protocol,
+        over_population,
+        over_key,
+        execution_instance,
+        evidence,
+        &mut visited,
+    ) {
+        Some(Some(recording)) => Ok(recording),
+        Some(None) => Err(NoPrefix::Exhausted { visited }),
+        None if visited > SEARCH_BOUND => Err(NoPrefix::Bounded),
+        None => Err(NoPrefix::Unsupported),
+    }
+}
+
+const SEARCH_BOUND: usize = 10_000;
+
+/// `None` when the builder cannot search, `Some(None)` when the search
+/// finished without a covering prefix.
+#[allow(clippy::too_many_arguments)]
+fn origin_prefix(
+    recording: Value,
+    source: &str,
+    protocol: &str,
+    over_population: &str,
+    over_key: &str,
+    execution_instance: Value,
+    evidence: &[(usize, Value)],
+    visited: &mut usize,
+) -> Option<Option<Value>> {
     if source.lines().any(|line| {
         let line = line.trim();
         line.starts_with("role ") && line.split_whitespace().any(|word| word == "each")
@@ -140,7 +183,6 @@ pub(crate) fn complete_litmus_origin_document(
         .enumerate()
         .filter_map(|(index, observation)| (observation["kind"] != "case").then_some(index))
         .collect::<BTreeSet<_>>();
-    let mut visited = 0usize;
     if !match_native_successors(
         &system,
         initial,
@@ -148,9 +190,9 @@ pub(crate) fn complete_litmus_origin_document(
         remaining,
         &mut prefix,
         &mut bindings,
-        &mut visited,
+        visited,
     )? {
-        return None;
+        return Some(None);
     }
 
     let checkpoint = prefix.len();
@@ -163,7 +205,7 @@ pub(crate) fn complete_litmus_origin_document(
             "checkpoint": checkpoint
         }
     });
-    Some(recording)
+    Some(Some(recording))
 }
 
 fn match_native_successors(
@@ -179,7 +221,7 @@ fn match_native_successors(
         return Some(true);
     }
     *visited = (*visited).checked_add(1)?;
-    if *visited > 10_000 {
+    if *visited > SEARCH_BOUND {
         return None;
     }
     let expansion = system.successors(&state).ok()?;
@@ -205,13 +247,15 @@ fn match_native_successors(
                 "recovery" => &[StepKind::CEnd, StepKind::CExpire][..],
                 _ => return None,
             };
-            if observation_matches(
-                &transition,
-                observation.get("node")?.as_str()?,
-                observation.get("role")?.as_str()?,
-                row_kinds,
-                observation.get("outcome").and_then(Value::as_str),
-            ) {
+            if record_agrees(&step, kind, observation)
+                && observation_matches(
+                    &transition,
+                    observation.get("node")?.as_str()?,
+                    observation.get("role")?.as_str()?,
+                    row_kinds,
+                    observation.get("outcome").and_then(Value::as_str),
+                )
+            {
                 matching.push(*observation_index);
             }
         }
@@ -257,15 +301,27 @@ fn match_native_successors(
             prefix.pop();
         }
     }
-    if remaining.len() == 1
-        && remaining
-            .first()
-            .and_then(|index| observations.get(*index))
-            .is_some_and(|observation| observation["kind"] == "send")
-    {
-        return Some(true);
-    }
     Some(false)
+}
+
+/// Whether the observation states the record its native step carries: a send's
+/// payload fields or an event's record fields.
+fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
+    let native = match kind {
+        "send" => &step["send_record"]["payload"],
+        "event" => &step["transition"]["record"],
+        _ => return true,
+    };
+    let Some(supplied) = observation["record"].as_object() else {
+        return true;
+    };
+    native["fields"].as_array().is_none_or(|fields| {
+        fields.len() == supplied.len()
+            && fields.iter().all(|field| {
+                field["name"].as_str().and_then(|name| supplied.get(name))
+                    == Some(&field["value"]["value"])
+            })
+    })
 }
 
 fn observation_matches(
@@ -276,8 +332,12 @@ fn observation_matches(
     outcome: Option<&str>,
 ) -> bool {
     kinds.contains(&transition.kind())
-        && transition.node() == Some(node)
-        && transition.actor().is_some_and(|actor| actor.role == role)
+        && transition.node()
+            == node
+                .split_once("::")
+                .map(|(_, path)| path.replace("::", "/"))
+                .as_deref()
+        && transition.actor().is_none_or(|actor| actor.role == role)
         && outcome.is_none_or(|expected| transition.compensation_outcome() == Some(expected))
 }
 

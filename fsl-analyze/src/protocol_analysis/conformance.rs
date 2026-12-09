@@ -1136,14 +1136,6 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_native_stop_terminal(index, stopped, diagnostic_storage)
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
-    } else if assessment.global.label == "inconclusive" {
-        recording_complete_terminal(
-            index,
-            &assessment,
-            diagnostic_storage
-                .take_backend()
-                .expect("original backend was prepared"),
-        )
     } else {
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };

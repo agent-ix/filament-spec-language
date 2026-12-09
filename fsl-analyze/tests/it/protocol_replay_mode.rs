@@ -12,14 +12,8 @@ use serde_json::{json, Value};
 use fsl_analyze::protocol_analysis::recording::RecordingAssessment;
 
 use crate::analyze_cli_support::{
-    analyze, litmus_request, order_protocol, request_over, Run, Workspace,
+    analyze, label, litmus_request, order_protocol, request_over, Run, Workspace,
 };
-
-fn label(item: &Value) -> &str {
-    item["result"]
-        .as_str()
-        .unwrap_or_else(|| panic!("an item with a top-level result: {item}"))
-}
 
 fn assert_json_parity(
     left: &serde_json::Value,
@@ -302,7 +296,7 @@ fn chosen_yes() -> Value {
 /// The observation that the protocol reached `Flow::Done`.
 fn finished() -> Value {
     json!({"kind": "finish", "node": "Flow::Done", "role": "Seller",
-           "instance": workflow_key(), "keys": {}, "record": {"zz": true}})
+           "instance": workflow_key(), "keys": {}})
 }
 
 /// The closure premises of a recording of `Pay` in state `closure`: none are
@@ -437,7 +431,13 @@ fn replay_with_origin(
         serde_json::to_value(workflow_key()).expect("typed workflow key"),
         &[],
     )
-    .unwrap_or_else(|| recording.clone());
+    .unwrap_or_else(|none| {
+        eprintln!(
+            "DIAG NOPREFIX thread={:?} {none:?}",
+            std::thread::current().name()
+        );
+        recording.clone()
+    });
     replay_with(name, protocol, &completed, entry, items)
 }
 
@@ -708,9 +708,16 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
 
     let make_item = |name: &str, ceiling: u64, assessment: &str| {
         let limits = serde_json::Map::from_iter([(name.to_owned(), json!(ceiling))]);
-        json!({"claim":"Pay", "kind":"global-conformance",
-            "execution_instance": workflow_key(), "recording": recording_identity(), "assessment":assessment,
-            "temporal":{"limits":limits}})
+        crate::recording_fixture::complete_item(
+            json!({"claim":"Pay", "kind":"global-conformance",
+                "execution_instance": workflow_key(), "recording": recording_identity(),
+                "assessment":assessment, "temporal":{"limits":limits}}),
+            crate::recording_fixture::fill_root(&body, "Pay", "c"),
+            serde_json::to_value(workflow_key()).expect("typed workflow key"),
+            Some(crate::recording_fixture::fill_subject(
+                &body, "Pay", "cells", "c",
+            )),
+        )
     };
     let mut items = Vec::new();
     for (name, ceiling) in scopes {
@@ -803,7 +810,8 @@ fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
         "over":{"reference":{"population":"ix://test/litmus/cores","key":"core"}},
         "roles":{"Buyer":binding,"Seller":binding},
         "capacities":{"Bound":"1"}
-    }}}});
+    }}},
+    "assessed_root": crate::recording_fixture::litmus_root(&protocol, "Flow", "Core", "cores", "core")});
     let snapshots = crate::litmus::Documents::new().snapshots.len();
     let result = analyze(&litmus_request(
         &ws,

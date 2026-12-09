@@ -206,17 +206,12 @@ fn request_proved_over(
         fsl_foundation::BackendId::new("fsl-en-1"),
         crate::fixture_ids::evidence_document(&world.package, simulation.clone(), claim, &payload),
     );
-    let mut wire = crate::model_settle_support::request(
+    let mut wire = crate::model_settle_support::model_graph_request(
         &world.package,
-        &[],
         &world.documents.document,
         world.documents.snapshots.iter(),
         &world.extra.unit,
     );
-    wire.replay_target = fsl_replay::RequestTargetWire::default();
-    wire.invocation = None;
-    wire.source_invocation = None;
-    wire.observation = None;
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
     wire.accounting_limits = simulation.meter;

@@ -1000,20 +1000,21 @@ fn global_conformance_is_decided_over_every_behaviour() {
 #[test]
 fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     let ws = Workspace::new("cli-replay-mode");
+    let instance = crate::recording_fixture::workflow_instance();
     let recording = json!({
         "format": "filament.protocol-recording/1",
         "protocol": "Flow",
         "observations": [
             {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": instance, "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}},
             {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": instance, "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}},
             {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
-             "instance": "w-1", "keys": {}},
+             "instance": instance, "keys": {}},
             {"kind": "finish", "node": "Flow::Done", "role": "Seller",
-             "instance": "w-1", "keys": {}, "record": {"zz": true}}
+             "instance": instance, "keys": {}}
         ],
         "local_order": {"Seller": [1, 2, 3], "Buyer": [0]},
         "correlations": [{"send": 0, "receive": 1}],
@@ -1023,15 +1024,37 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
+    let unit = order_protocol(true);
+    let recording = crate::recording_fixture::complete_litmus_origin_document(
+        recording,
+        &unit,
+        "Flow",
+        "cores",
+        "core",
+        instance.clone(),
+        &[],
+    )
+    .expect("the conforming recording has a covering prefix");
     ws.write("recording.json", recording.to_string().as_bytes());
+    let item = crate::recording_fixture::complete_item(
+        json!({"claim": "Flow", "kind": "global-conformance",
+            "recording": {"authority": "test", "identity": "recording"}}),
+        crate::recording_fixture::litmus_root(&unit, "Flow", "Core", "cores", "core"),
+        instance,
+        Some(crate::recording_fixture::litmus_subject(
+            &unit, "Flow", "cores", "core",
+        )),
+    );
+    let mut documents: Vec<Value> = (0..crate::litmus::Documents::new().snapshots.len())
+        .map(|n| json!({"file": format!("snapshot-{n}.json")}))
+        .collect();
+    documents.push(json!({"file": "recording.json", "identity": {
+        "authority": "test", "identity": "recording"
+    }}));
     let run = analyze(&litmus_request(
         &ws,
-        &order_protocol(true),
-        json!({"items": [{"claim": "Flow", "kind": "global-conformance",
-                  "recording": {"authority": "test", "identity": "recording"}}],
-        "documents": [{"file": "recording.json", "identity": {
-            "authority": "test", "identity": "recording"
-        }}]}),
+        &unit,
+        json!({"items": [item], "documents": documents}),
     ));
     let item = run.item(0);
     assert_eq!(label(&item), "proved", "{item}");

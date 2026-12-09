@@ -249,6 +249,27 @@ fn selected() -> QualifiedName {
     QualifiedName::new(vec![Identifier::new("Noop").expect("an identifier")]).expect("a name")
 }
 
+/// [`request`] for a model-graph source, which has no function target: it
+/// clears every function-only member.
+pub(crate) fn model_graph_request<'a>(
+    checked: &CheckedPackage,
+    document: &[u8],
+    snapshots: impl Iterator<
+        Item = (
+            &'a fsl_semantics::model::observation::DocumentRef,
+            &'a Vec<u8>,
+        ),
+    >,
+    unit: &[u8],
+) -> ReplayRequestWire {
+    let mut wire = request(checked, &[], document, snapshots, unit);
+    wire.replay_target = fsl_replay::RequestTargetWire::default();
+    wire.invocation = None;
+    wire.source_invocation = None;
+    wire.observation = None;
+    wire
+}
+
 /// FR-098's request retaining the original checked package's emission,
 /// with its source, domain package and snapshots in the byte provision.
 pub(crate) fn request<'a>(

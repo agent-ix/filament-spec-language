@@ -410,23 +410,24 @@ fn an_absent_mismatch_is_reported_before_a_weaker_one_at_a_lower_slot() {
 #[test]
 fn only_a_declared_peer_is_an_assumption_of_the_slot_key() {
     let world = World::new();
-    let subject = |chain: &Chain, slot: usize| {
-        chain.declaration.slots()[slot]
+    let assumptions = |chain: &Chain, slot: usize| {
+        let key = chain.declaration.slots()[slot]
             .key
             .to_wire()
-            .expect("slot identity")
-            .get("temporal")
-            .and_then(|temporal| temporal.get("subject"))
-            .expect("temporal subject")
-            .clone()
+            .expect("slot identity");
+        assert!(key["temporal"]["subject"].get("assumptions").is_none());
+        key["assumptions"].clone()
     };
     let declared = world.chain("assume-guarantee", CASE_ONE_MEMBERS);
-    assert!(subject(&declared, DONE).get("assumptions").is_some());
+    assert_eq!(
+        assumptions(&declared, DONE),
+        serde_json::json!([SENDS, COUNTED])
+    );
     let undeclared = world.chain(
         "assume-guarantee",
         "guarantee Consumer::Done; rely Consumer::Done on Producer::Counted; ",
     );
-    assert!(subject(&undeclared, 0).get("assumptions").is_none());
+    assert_eq!(assumptions(&undeclared, 0), serde_json::json!([]));
 }
 
 /// A wrong or unproved supplied result under a declared, non-weaker
