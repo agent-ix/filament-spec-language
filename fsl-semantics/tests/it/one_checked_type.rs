@@ -35,7 +35,7 @@ struct Allowed {
     expires: (i64, u32, u32),
 }
 
-const ALLOWED: [Allowed; 17] = [
+const ALLOWED: [Allowed; 19] = [
     Allowed {
         file: "fsl-analyze/src/analyze/exact/model_graph.rs",
         name: "Node",
@@ -76,6 +76,18 @@ const ALLOWED: [Allowed; 17] = [
         file: "fsl-eval/src/temporal/evidence/counters.rs",
         name: "Visit",
         reason: "a unit of charged work (FR-523), not a checked node; confirmed another concept, QSL-4412",
+        expires: (2027, 3, 31),
+    },
+    Allowed {
+        file: "fsl-eval/src/simulation/model/task_automaton.rs",
+        name: "EdgeKind",
+        reason: "the kind of a task-automaton edge (a source transition carrying its released task templates, or a scheduler action), not the protocol causal-edge rule enum of filament-checked; confirmed another concept, QSL-4412",
+        expires: (2027, 3, 31),
+    },
+    Allowed {
+        file: "fsl-forms/src/hyper_clause.rs",
+        name: "QuantifierKind",
+        reason: "the parsed `forall|exists trace` form of layer S2; fsl-forms is below filament-checked and does not depend on it, and fsl-semantics maps this form to the provider kind at the S3 boundary; confirmed another layer, QSL-4412",
         expires: (2027, 3, 31),
     },
     Allowed {
