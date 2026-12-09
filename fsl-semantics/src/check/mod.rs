@@ -301,6 +301,10 @@ pub mod test_support {
 }
 
 mod settings;
+// Staged for the body switch (FR-400, QSL-4412 step 3b): the sidecar has no
+// reader until the FSL body is deleted.
+#[allow(dead_code)]
+mod source_facts;
 mod source_model;
 pub use source_model::{
     package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
