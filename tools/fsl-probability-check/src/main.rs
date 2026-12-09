@@ -719,10 +719,13 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             byte_length,
             ..
         } => Some(json!({"setting":"s1.input_bytes", "bound":byte_bound, "actual":byte_length})),
-        ProbabilitySourceError::Document(Document::Accounting(incomplete)) => Some(json!({
-            "setting":fsl_replay::AccountingLimits::setting_of(incomplete.limit_kind).name(),
-            "bound":incomplete.limit, "consumed":incomplete.consumed, "next_charge":incomplete.next_charge.to_string(),
-        })),
+        ProbabilitySourceError::Document(Document::Accounting(incomplete)) => {
+            let (_, _, setting) = fsl_replay::AccountingLimits::reached(incomplete);
+            Some(json!({
+                "setting":setting,
+                "bound":incomplete.limit, "consumed":incomplete.consumed, "next_charge":incomplete.next_charge.to_string(),
+            }))
+        }
         ProbabilitySourceError::Document(Document::IntegerText {
             bit_bound,
             decimal_digits,
@@ -977,5 +980,26 @@ mod tests {
         assert_eq!(value["status"], "refused");
         assert!(value["limit"].is_null());
         assert!(value.get("at").is_none());
+    }
+
+    #[trace("FR-201-AC-90")]
+    #[test]
+    fn accounting_limit_keeps_the_typed_live_occurrences_setting() {
+        let incomplete = filament_exact::Incomplete {
+            limit_kind: filament_exact::LimitKind::LiveOccurrences,
+            limit: 3,
+            consumed: 3,
+            next_charge: Integer::from(1_u64),
+            charge_point: filament_exact::ChargePoint::GraphEdge,
+        };
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::Accounting(Box::new(incomplete)),
+        ))
+        .expect("typed accounting refusals serialize");
+
+        assert_eq!(value["status"], "stopped");
+        assert_eq!(value["limit"]["setting"], "evaluation.live_occurrences");
+        assert_eq!(value["limit"]["bound"], 3);
+        assert_eq!(value["limit"]["consumed"], 3);
     }
 }
