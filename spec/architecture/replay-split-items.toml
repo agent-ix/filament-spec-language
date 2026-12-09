@@ -816,7 +816,7 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "protocol_analysis::ProtocolAnalysisSettlement"
+item = "protocol_analysis::settle::ProtocolAnalysisSettlement"
 class = "invert"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
