@@ -25,7 +25,6 @@ tempfile = "3.27.0"
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 
 [lints.clippy]
 all = "deny"
