@@ -9,6 +9,7 @@ use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::ExpansionStop;
+use fsl_foundation::setting::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
 pub(crate) fn zero() -> Rational {
@@ -146,6 +147,38 @@ impl PlanSearchLimits {
             PlanLimit::MaxCheckWork => &mut self.max_check_work,
             PlanLimit::MaxStateKeyBytes => &mut self.max_state_key_bytes,
         }
+    }
+}
+
+impl SettingLimits for PlanSearchLimits {
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        PlanLimit::ALL
+            .into_iter()
+            .map(|limit| (setting_for(limit), self.get(limit)))
+            .collect()
+    }
+
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let limit = match setting {
+            Setting::PlanSearchMaxStates => PlanLimit::MaxStates,
+            Setting::PlanSearchMaxWork => PlanLimit::MaxWork,
+            Setting::PlanSearchMaxCertificateEntries => PlanLimit::MaxCertificateEntries,
+            Setting::PlanSearchMaxCheckWork => PlanLimit::MaxCheckWork,
+            Setting::PlanSearchMaxStateKeyBytes => PlanLimit::MaxStateKeyBytes,
+            _ => return false,
+        };
+        *self.slot(limit) = bound;
+        true
+    }
+}
+
+fn setting_for(limit: PlanLimit) -> Setting {
+    match limit {
+        PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
+        PlanLimit::MaxWork => Setting::PlanSearchMaxWork,
+        PlanLimit::MaxCertificateEntries => Setting::PlanSearchMaxCertificateEntries,
+        PlanLimit::MaxCheckWork => Setting::PlanSearchMaxCheckWork,
+        PlanLimit::MaxStateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
     }
 }
 

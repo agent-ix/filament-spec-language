@@ -607,7 +607,6 @@ pub fn search<R: PlanRules>(
 impl<R: PlanRules> Search<'_, '_, R> {
     /// FSpec FR-801 "Charge order" step 5: grant one `limit` unit or deny.
     fn charge(&mut self, limit: PlanLimit) -> Result<(), Stop> {
-        let bound = self.request.limits.get(limit);
         let count = match limit {
             PlanLimit::MaxStates => &mut self.explored.states,
             PlanLimit::MaxWork => &mut self.explored.work,
@@ -617,9 +616,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                 return Ok(());
             }
         };
-        if *count >= bound {
-            return Err(Stop::Cause(limit_reached(limit, bound)));
-        }
+        let bound = self.request.limits.get(limit);
         if let Err(stop) = self.budget.charge(setting_for(limit), 1) {
             return Err(Stop::Cause(match stop {
                 BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
