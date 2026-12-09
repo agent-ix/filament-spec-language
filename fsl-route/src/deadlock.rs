@@ -44,8 +44,9 @@ use filament_exact::{Origin, Role};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    CheckedProtocol, CheckedRefinement, CheckedTerminalMember, TerminalDeclaration, TerminalKeys,
+    CheckedProtocol, CheckedRefinement, CheckedTerminalMember, TerminalKeys,
 };
+use filament_checked::model::terminal::TerminalDeclaration;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

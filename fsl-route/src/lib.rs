@@ -1235,11 +1235,11 @@ impl StateGraphFormKind {
     }
 
     /// The form of a checked claim.
-    pub fn of(form: &fsl_semantics::check::StateGraphForm) -> Self {
-        match form {
-            fsl_semantics::check::StateGraphForm::Possible { .. } => Self::Possible,
-            fsl_semantics::check::StateGraphForm::AlwaysPossible { .. } => Self::AlwaysPossible,
-            fsl_semantics::check::StateGraphForm::UniquePath { .. } => Self::UniquePath,
+    pub fn of(form: &filament_checked::model::state_graph::StateGraphForm) -> Self {
+        match form.view() {
+            filament_checked::model::state_graph::StateGraphFormView::Possible { .. } => Self::Possible,
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. } => Self::AlwaysPossible,
+            filament_checked::model::state_graph::StateGraphFormView::UniquePath { .. } => Self::UniquePath,
         }
     }
 }
