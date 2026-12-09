@@ -29,18 +29,10 @@ fn run_qualification(operands: &[OsString]) -> Result<Outcome> {
         &fsl_jit::Jit,
         Some(fsl_jit::coverage()),
     )];
-    let inputs = fsl_qualification::qualify::QualifyInputs {
-        fspec: PathBuf::from(fspec.path()),
-        operands: operands.to_vec(),
-        #[cfg(feature = "test-support")]
-        matrix: None,
-        #[cfg(feature = "test-support")]
-        parity: None,
-        #[cfg(feature = "test-support")]
-        parity_count: None,
-        #[cfg(not(feature = "test-support"))]
-        _marker: std::marker::PhantomData,
-    };
+    let inputs = fsl_qualification::qualify::QualifyInputs::new(
+        PathBuf::from(fspec.path()),
+        operands.to_vec(),
+    );
     let execution = fsl_qualification::qualify::execute_with_backends(&inputs, &backends)?;
     Ok(Outcome {
         stdout: execution.outcome.stdout,

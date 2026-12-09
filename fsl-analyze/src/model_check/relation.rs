@@ -405,8 +405,15 @@ pub(crate) fn check_model_relation_input_with_accounting(
         .map_err(ModelRelationRefusal::Fault)?;
     let operation_names: Vec<String> = executions
         .iter()
-        .map(|(_, operation)| fsl_semantics::check::operation_text(operation))
-        .collect();
+        .map(|(_, operation)| {
+            fsl_semantics::check::operation_text(operation).map_err(|_| {
+                ModelRelationRefusal::Fault(InternalFault::new(
+                    "EN-1",
+                    "operation-identity-encoding-failed",
+                ))
+            })
+        })
+        .collect::<Result<_, _>>()?;
     let edges: Vec<Vec<usize>> = operation_names
         .iter()
         .enumerate()
@@ -819,7 +826,12 @@ fn certificate(
             if owner != alias {
                 continue;
             }
-            let operation = fsl_semantics::check::operation_text(operation);
+            let operation = fsl_semantics::check::operation_text(operation).map_err(|_| {
+                ModelRelationRefusal::Fault(InternalFault::new(
+                    "EN-1",
+                    "operation-identity-encoding-failed",
+                ))
+            })?;
             let transitions = graph
                 .edges()
                 .iter()
