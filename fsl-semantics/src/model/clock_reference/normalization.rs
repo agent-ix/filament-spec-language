@@ -6,7 +6,7 @@
 use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::BTreeMap;
 
-use crate::fault::clock_declaration as fault;
+use crate::model::fault::clock_declaration as fault;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;

@@ -165,6 +165,7 @@ pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide
 mod diagnostic_join;
 mod diagnostic_points;
 mod extension;
+mod fault;
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;

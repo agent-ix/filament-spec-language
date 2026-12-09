@@ -68,7 +68,7 @@ use filament_checked::model::temporal::TimedPropertyForm;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::fault::temporal_clause as fault;
+use crate::check::fault::temporal_clause as fault;
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
     NativeJoinLocusSource,

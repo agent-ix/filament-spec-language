@@ -26,7 +26,7 @@ use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, Nod
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use crate::fault::hyper_clause as fault;
+use crate::check::fault::hyper_clause as fault;
 use filament_checked::model::observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
