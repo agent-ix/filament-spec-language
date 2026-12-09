@@ -3177,9 +3177,9 @@ fn resolve_one_at_occurrence(
                     if selection.protocol != *clause
                         || selection.roles.len() != protocol.roles().len()
                         || protocol.roles().iter().any(|role| {
-                            selection.roles.get(&role.name()).is_none_or(|selected| {
+                            selection.roles.get(role.name()).is_none_or(|selected| {
                                 selected.kind != "model-binding"
-                                    || role.model_selection().as_deref().or_else(|| {
+                                    || role.model_selection().or_else(|| {
                                         role.context()
                                             .as_ref()
                                             .map(|context| context.original().package())

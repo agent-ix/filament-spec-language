@@ -80,6 +80,8 @@ impl<'c> Plan<'c> {
         max_automaton_states: u64,
         meter: Meter,
     ) -> Result<(Self, Reads<'c>), PlanFault> {
+        let claim_ref = claim;
+        let claim = claim.claim();
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
         Ok(match &claim.form() {
@@ -129,8 +131,8 @@ impl<'c> Plan<'c> {
             } => Self::of_measure(
                 measure,
                 threshold(bound),
-                claim.facts().span(),
-                elapsed_span(claim),
+                claim_ref.facts().span(),
+                elapsed_span(claim_ref),
             )?,
             ProbForm::Quantile {
                 measure,
@@ -139,15 +141,15 @@ impl<'c> Plan<'c> {
             } => Self::of_measure(
                 measure,
                 threshold(bound),
-                claim.facts().span(),
-                elapsed_span(claim),
+                claim_ref.facts().span(),
+                elapsed_span(claim_ref),
             )?,
             ProbForm::MeanOfFraction { fraction, .. } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
                     window: fraction.window(),
-                    weight: reward_weight(fraction.weight(), claim.facts().span())?,
+                    weight: reward_weight(fraction.weight(), claim_ref.facts().span())?,
                 }),
-                vec![role(PredicateRole::Target, &fraction.predicate())],
+                vec![role(PredicateRole::Target, fraction.predicate())],
             ),
             ProbForm::LongRunFraction { predicate, .. } => {
                 (Self::Labels, vec![role(PredicateRole::Target, predicate)])

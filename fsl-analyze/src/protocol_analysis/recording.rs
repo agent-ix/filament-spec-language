@@ -7467,7 +7467,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     .iter()
                     .filter_map(|child| protocol.controls.control(*child))
                 {
-                    labels.push(branch.name().clone());
+                    labels.push(branch.name().to_owned());
                     kids.push(Reach::Branch(branch, occurrence));
                 }
                 Entered::Open(Gather::Parallel {

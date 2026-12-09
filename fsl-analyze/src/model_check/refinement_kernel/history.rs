@@ -96,7 +96,7 @@ fn carried(
                     .get(&(at.clone(), row.field().to_owned()))
                     .cloned()
                     .unwrap_or_else(|| row.initial().clone());
-                entries.insert((at.clone(), row.field().clone()), value);
+                entries.insert((at.clone(), row.field().to_owned()), value);
             }
         }
     }
@@ -207,7 +207,7 @@ pub(super) fn advance(
             field: row.field().to_owned(),
             operation: update.operation().clone(),
         };
-        let evaluator_expression = update.expression().evaluator_view();
+        let evaluator_expression = update.expression();
         let reading = system
             .read_history_update(
                 &evaluator_expression,
@@ -247,7 +247,7 @@ pub(super) fn advance(
         }
     }
     for (field, value) in written {
-        values.entries.insert((receiver.clone(), field), value);
+        values.entries.insert((receiver.clone(), field.to_owned()), value);
     }
     for entry in &failed {
         values.entries.remove(entry);

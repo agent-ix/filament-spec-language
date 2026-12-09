@@ -904,8 +904,8 @@ fn window_form<'c>(
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
     let weighted = |fraction: &'_ filament_checked::model::probabilistic::FractionMeasure| match (
-        &fraction.weight(),
-        &fraction.timed_window(),
+        fraction.weight(),
+        fraction.timed_window(),
     ) {
         (Some(Weighting::Reward(name)), Some(h)) => {
             Some((Some(name.clone()), h.clone(), FractionWeight::Reward))
@@ -995,7 +995,7 @@ fn window_form<'c>(
                     Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
                     None if timed_profile && fraction.timed_window().is_none() => (
                         Some(
-                            fsl_semantics::check::weighting_reward(fraction.weight().as_ref()?)?
+                            fsl_semantics::check::weighting_reward(fraction.weight()?)?
                                 .clone(),
                         ),
                         WindowHorizon::Positions(fraction.window()),
@@ -1026,7 +1026,7 @@ fn window_form<'c>(
                 Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
                 None if timed_profile && fraction.timed_window().is_none() => (
                     Some(
-                        fsl_semantics::check::weighting_reward(fraction.weight().as_ref()?)?.clone(),
+                        fsl_semantics::check::weighting_reward(fraction.weight()?)?.clone(),
                     ),
                     WindowHorizon::Positions(fraction.window()),
                     FractionWeight::Reward,

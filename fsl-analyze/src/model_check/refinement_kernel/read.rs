@@ -79,6 +79,7 @@ pub(crate) fn population_mappings(
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => Box::new(
             owner
+                .refinement()
                 .populations()
                 .iter()
                 .map(|row| row as &dyn PopulationMapping),
@@ -97,7 +98,7 @@ pub(crate) fn object_mappings(
 ) -> Box<dyn Iterator<Item = &dyn ObjectMapping> + '_> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => {
-            Box::new(owner.objects().iter().map(|row| row as &dyn ObjectMapping))
+            Box::new(owner.refinement().objects().iter().map(|row| row as &dyn ObjectMapping))
         }
         RefinementMemberView::Package(owner) => {
             Box::new(owner.objects.iter().map(|row| row as &dyn ObjectMapping))
@@ -110,7 +111,7 @@ pub(crate) fn step_mappings(
 ) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => {
-            Box::new(owner.steps().iter().map(|row| row as &dyn StepMapping))
+            Box::new(owner.refinement().steps().iter().map(|row| row as &dyn StepMapping))
         }
         RefinementMemberView::Package(owner) => {
             Box::new(owner.steps.iter().map(|row| row as &dyn StepMapping))
@@ -124,6 +125,7 @@ pub(crate) fn concrete_operation_fairness(
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => Box::new(
             owner
+                .facts()
                 .concrete_fairness()
                 .iter()
                 .filter_map(|member| match member {
@@ -141,6 +143,7 @@ pub(crate) fn abstract_operation_fairness(
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => Box::new(
             owner
+                .facts()
                 .abstract_fairness()
                 .iter()
                 .filter_map(|member| match member {

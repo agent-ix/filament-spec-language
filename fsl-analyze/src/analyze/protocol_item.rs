@@ -515,7 +515,7 @@ fn replay_protocol(
                 .and_then(|keys| keys.clause().clone())
                 .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
             OccurrenceKey::new(
-                protocol_node,
+                protocol_node.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
                     u64::try_from(proof.repeat).map_err(|_| fault("loop-proof-repeat-ordinal"))?,

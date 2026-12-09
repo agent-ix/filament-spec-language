@@ -1117,9 +1117,9 @@ fn measure_of(measure: &BoundedMeasure) -> Option<Measure<'_>> {
 fn reduce(
     claim: fsl_replay::ClaimRef<'_>,
 ) -> Result<(StatisticalClaim, Reading<'_>), StatisticalRefusal> {
+    let claim = claim.claim();
     let confidence = claim
         .confidence()
-        .as_ref()
         .ok_or(StatisticalRefusal::MissingConfidence)?;
     let confidence = Confidence::new(
         confidence.alpha().clone(),
@@ -1226,7 +1226,7 @@ fn reduce(
     let timed_horizon = match &reading {
         Reading::Formula { timed_horizon, .. } => timed_horizon.clone(),
         Reading::Measure { measure, .. } => measure.timed_within.clone(),
-        Reading::Fraction { fraction, .. } => fraction.timed_window().clone(),
+        Reading::Fraction { fraction, .. } => fraction.timed_window().cloned(),
         Reading::LongRun { .. } => None,
     };
     let built = match written_quantile {
@@ -1845,7 +1845,7 @@ impl<'c> Shared<'_, '_, 'c> {
         let (fraction, event) = (*fraction, event.clone());
         let reads = vec![(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-            &fraction.predicate(),
+            fraction.predicate(),
         )];
         let zero = Rational::from_integer(Integer::zero());
         let (mut held, mut total) = (zero.clone(), zero);

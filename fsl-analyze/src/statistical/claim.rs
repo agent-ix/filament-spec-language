@@ -274,7 +274,7 @@ pub fn require_statistical(claim: fsl_replay::ClaimRef<'_>) -> Result<(), Statis
     if !fsl_semantics::check::claim_exact_only(claim.claim()) {
         return Ok(());
     }
-    Err(if claim.scheduler() == ProbScheduler::Every {
+    Err(if *claim.scheduler() == ProbScheduler::Every {
         StatisticalRefusal::EveryScheduler
     } else if fsl_semantics::check::claim_exact_only_form(claim.claim()) {
         StatisticalRefusal::ExactOnlyForm

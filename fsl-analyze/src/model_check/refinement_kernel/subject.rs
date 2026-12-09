@@ -177,15 +177,14 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
         .filter(|role| !role.replicated())
         .map(|role| {
             role.model_selection()
-                .clone()
                 .or_else(|| {
                     role.context()
                         .as_ref()
-                        .map(|context| context.original().package().to_owned())
+                        .map(|context| context.original().package())
                 })
                 .map(|model| RoleBinding {
                     role: role.name().to_owned(),
-                    model,
+                    model: model.to_owned(),
                 })
                 .ok_or(SubjectRefusal::ProtocolAbstractSide)
         })

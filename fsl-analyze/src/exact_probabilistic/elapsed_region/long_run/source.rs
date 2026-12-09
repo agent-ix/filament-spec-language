@@ -857,7 +857,7 @@ where
         };
         let mut next = phase;
         if phase == Some(ActivationPhase::Waiting) {
-            let active = match self.claim.activation().guard() {
+            let active = match self.claim.claim().activation().guard() {
                 None => true,
                 Some(guard) => {
                     self.work(1)?;

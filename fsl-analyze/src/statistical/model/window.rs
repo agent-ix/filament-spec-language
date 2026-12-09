@@ -204,7 +204,7 @@ impl<'c> Shared<'_, '_, 'c> {
                 })
             }
             Reading::Fraction { fraction, .. } => {
-                fraction.timed_window().as_ref().map(|within| TimedWindow {
+                fraction.timed_window().map(|within| TimedWindow {
                     within: within.clone(),
                     starts: None,
                 })
@@ -723,7 +723,7 @@ impl Shared<'_, '_, '_> {
         let locked = matches!(run.end, SampleEnd::TimeLock { .. });
         let reads = [(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-            &fraction.predicate(),
+            fraction.predicate(),
         )];
         let mut holds = Vec::with_capacity(run.run.positions().len());
         for position in 0..run.run.positions().len() {
