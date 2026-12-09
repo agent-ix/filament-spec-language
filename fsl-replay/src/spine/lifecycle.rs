@@ -1375,17 +1375,6 @@ impl<C> EmittedUnit<C> {
         self.emission.package()
     }
 
-    /// The emitted `filament.checked-package/v2` bytes.
-    pub fn bytes(&self) -> &[u8] {
-        self.package().bytes()
-    }
-
-    /// The checked package's identity and document-type contract version.
-    #[implements("FR-404-AC-1")]
-    pub fn package_id(&self) -> crate::PackageId {
-        crate::PackageId::from_identity(self.package().name())
-    }
-
     /// The same final producer emission as the package bytes, retaining its
     /// opaque identity rows for the required checked-handoff carrier.
     pub fn emission(&self) -> &pkg::Emission {

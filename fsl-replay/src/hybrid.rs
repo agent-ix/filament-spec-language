@@ -1785,12 +1785,14 @@ mod tests {
             crate::ReplayLimits::default(),
         ))
         .unwrap();
-        let raw: serde_json::Value = serde_json::from_slice(package.bytes()).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(package.package().bytes()).unwrap();
         let resolved =
-            fsl_semantics::check::wire_id::resolved_package_value(package.bytes()).unwrap();
+            fsl_semantics::check::wire_id::resolved_package_value(package.package().bytes())
+                .unwrap();
         let raw_nodes = raw["semantic_graph"]["nodes"].as_array().unwrap();
         let graph =
-            fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package.bytes()).unwrap();
+            fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+                .unwrap();
         let positions: Vec<_> = raw_nodes
             .iter()
             .enumerate()
@@ -1829,7 +1831,7 @@ mod tests {
                 )
             };
             let request = HybridProcessRequest::compose(
-                package.bytes(),
+                package.package().bytes(),
                 &context,
                 20_000,
                 &[item(

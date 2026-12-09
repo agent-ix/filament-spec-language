@@ -1,7 +1,5 @@
 origin	filament-spec-language	const	VERSION
 baseline	filament-spec-language	const	VERSION
-origin	filament-spec-language	const	VERSION
-baseline	filament-spec-language	const	VERSION
 origin	filament-spec-language	const	population_fixtures::CASES
 baseline	filament-spec-language	const	population_fixtures::CASES
 origin	filament-spec-language	const	population_fixtures::DOMAIN_PACKAGE_FILE
@@ -45674,10 +45672,12 @@ origin	fsl-replay	method	spine::lifecycle::CheckedUnit::type_report
 baseline	fsl-replay	method	spine::lifecycle::CheckedUnit::type_report
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::build_provenance
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::build_provenance
+baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::context
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::emission
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::emission
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::evidence
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::evidence
+baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::into_parts
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::package
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::package
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::sources
@@ -62601,7 +62601,6 @@ baseline	fsl-semantics	field	check::assemble::AssemblyLimits::environment
 origin	fsl-semantics	field	check::assemble::AssemblyLimits::identity
 baseline	fsl-semantics	field	check::assemble::AssemblyLimits::identity
 origin	fsl-semantics	field	check::assemble::AssemblyRefusal::errors
-baseline	fsl-semantics	field	check::assemble::AssemblyRefusal::errors
 origin	fsl-semantics	field	check::assemble::AssemblyRun::cancel
 baseline	fsl-semantics	field	check::assemble::AssemblyRun::cancel
 origin	fsl-semantics	field	check::assemble::AssemblyRun::execution_points
@@ -65847,7 +65846,6 @@ origin	fsl-semantics	function	check::family::fixtures::json_depth
 baseline	fsl-semantics	function	check::family::fixtures::json_depth
 origin	fsl-semantics	function	check::family::fixtures::limits
 origin	fsl-semantics	function	check::family::fixtures::measure_resolved
-baseline	fsl-semantics	function	check::family::fixtures::measure_resolved
 origin	fsl-semantics	function	check::family::fixtures::received_kernel_causes
 baseline	fsl-semantics	function	check::family::fixtures::received_kernel_causes
 origin	fsl-semantics	function	check::family::fixtures::root_location
@@ -71003,7 +71001,6 @@ baseline	fsl-semantics	reexport	check::lowering::type_invariant_site
 origin	fsl-semantics	reexport	check::lowering::write_protocol_site
 baseline	fsl-semantics	reexport	check::lowering::write_protocol_site
 origin	fsl-semantics	reexport	check::measure_resolved
-baseline	fsl-semantics	reexport	check::measure_resolved
 origin	fsl-semantics	reexport	check::mint_union_member_key
 baseline	fsl-semantics	reexport	check::mint_union_member_key
 origin	fsl-semantics	reexport	check::model_operation_table
@@ -71902,7 +71899,6 @@ baseline	fsl-semantics	struct	check::assemble::AssemblyError
 origin	fsl-semantics	struct	check::assemble::AssemblyLimits
 baseline	fsl-semantics	struct	check::assemble::AssemblyLimits
 origin	fsl-semantics	struct	check::assemble::AssemblyRefusal
-baseline	fsl-semantics	struct	check::assemble::AssemblyRefusal
 origin	fsl-semantics	struct	check::assemble::AssemblyRun
 baseline	fsl-semantics	struct	check::assemble::AssemblyRun
 origin	fsl-semantics	struct	check::assemble::clock_forms::ClockReadingDeclaration
@@ -77397,11 +77393,8 @@ baseline	fsl-string-edge	field	detector::Occurrence::item
 origin	fsl-string-edge	field	detector::Occurrence::line
 baseline	fsl-string-edge	field	detector::Occurrence::line
 origin	fsl-string-edge	field	rules::AllowListEntry::file
-baseline	fsl-string-edge	field	rules::AllowListEntry::file
 origin	fsl-string-edge	field	rules::AllowListEntry::item
-baseline	fsl-string-edge	field	rules::AllowListEntry::item
 origin	fsl-string-edge	field	rules::AllowListEntry::reason
-baseline	fsl-string-edge	field	rules::AllowListEntry::reason
 origin	fsl-string-edge	field	rules::EdgeRules::allow_list
 baseline	fsl-string-edge	field	rules::EdgeRules::allow_list
 origin	fsl-string-edge	function	impl_self_name
@@ -77538,5 +77531,5 @@ origin	fsl-string-edge	variant	error::Error::RulesMalformed
 baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
-# origin fingerprint: 0xa7784ca4aff276af
-# active fingerprint: 0xb2e4896310ed67da
+# origin fingerprint: 0x086f2a655d39ebaa
+# active fingerprint: 0xe0d431b58b30bf67

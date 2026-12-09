@@ -1343,7 +1343,7 @@ mod tests {
         ReplayRequestWire {
             certificate: None,
             package: crate::ReplayPackage::read(
-                package.bytes(),
+                package.package().bytes(),
                 crate::ReplayLimits::default().input_bytes,
             )
             .unwrap(),

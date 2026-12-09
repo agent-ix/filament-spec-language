@@ -692,10 +692,10 @@ fn execute(
             )) {
                 Ok(compiled) => Ok(Execution {
                     actual: Deep::new(
-                        serde_json::from_slice(compiled.bytes())
+                        serde_json::from_slice(compiled.package().bytes())
                             .map_err(|error| Failure::decode("", error.to_string()))?,
                     ),
-                    bytes: Some(compiled.bytes().to_vec()),
+                    bytes: Some(compiled.package().bytes().to_vec()),
                     partition: Partition::Result,
                 }),
                 Err(refusal) => compile_refusal(&refusal),

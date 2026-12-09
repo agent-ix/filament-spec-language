@@ -1141,7 +1141,10 @@ mod tests {
         let spine_runs = crate::execute::spine_run_count();
         let acquired = acquire(&text, &input);
         assert_eq!(crate::execute::spine_run_count(), spine_runs + 1);
-        assert_eq!(acquired.package().bytes(), expected.package().bytes());
+        assert_eq!(
+            acquired.package().package().bytes(),
+            expected.package().bytes()
+        );
         assert_eq!(
             acquired.context().package_name(),
             expected.context().package_name()

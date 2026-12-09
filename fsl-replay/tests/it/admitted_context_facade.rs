@@ -164,7 +164,7 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
         ReplayLimits::default(),
     ))
     .expect("compile_package compiles the unit");
-    assert_eq!(admitted.package().bytes(), plain.bytes());
+    assert_eq!(admitted.package().bytes(), plain.package().bytes());
     assert_eq!(
         admitted.context().package_bytes(),
         admitted.package().bytes()

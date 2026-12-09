@@ -136,6 +136,7 @@ fn composed_bytes(text: &str, dependencies: &DependencyInput) -> Vec<u8> {
         ReplayLimits::default(),
     ))
     .expect("the composition compiles the source")
+    .package()
     .bytes()
     .to_vec()
 }

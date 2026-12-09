@@ -55,7 +55,7 @@ fn fixture_node(fill: u8) -> NodeKey {
 fn a_consumer_looks_keys_up_through_the_crate_root() {
     let admitted = admit(SOURCE.as_bytes(), limits(1 << 20)).expect("the unit compiles");
     let (package, context) = admitted.into_parts();
-    assert!(!package.bytes().is_empty());
+    assert!(!package.package().bytes().is_empty());
 
     let color = context.enums().next().expect("an enum");
     let declaration = color.key().clone();
