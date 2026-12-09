@@ -294,14 +294,14 @@ fn preimages(
             let population = refinement
                 .populations()
                 .iter()
-                .find(|row| row.abstract_population() == object.population)
+                .find(|row| *row.abstract_population() == object.population)
                 .map(|row| &row.concrete_population())
                 .ok_or_else(|| fault("every abstract population has a population row"))?;
             concrete
                 .objects
                 .iter()
                 .position(|candidate| {
-                    candidate.population == *population && candidate.key == object.key
+                    candidate.population == **population && candidate.key == object.key
                 })
                 .ok_or_else(|| fault("every abstract object is the image of a concrete object"))
         })
@@ -407,7 +407,7 @@ impl Sides<'_, '_> {
             &views,
             slots,
         )
-        .value(row.body())
+        .value(row.body().root())
     }
 
     /// `map(copy)`.
@@ -423,14 +423,14 @@ impl Sides<'_, '_> {
                 .refinement
                 .objects()
                 .iter()
-                .find(|row| row.concrete_type() == source.type_key)
+                .find(|row| *row.concrete_type() == source.type_key)
                 .ok_or_else(|| {
                     out_of_fragment(
                         &source.key,
                         "a concrete object whose type no object row maps",
                     )
                 })?;
-            if row.abstract_type() != object.type_key {
+            if *row.abstract_type() != object.type_key {
                 return Err(fault("an object maps to the abstract object of its key"));
             }
             let layout = &abstract_layout.objects()[index];
@@ -438,7 +438,7 @@ impl Sides<'_, '_> {
                 let mapping = row
                     .fields()
                     .iter()
-                    .find(|mapping| mapping.field() == declared.key)
+                    .find(|mapping| *mapping.field() == declared.key)
                     .ok_or_else(|| fault("a refinement with no hidden field maps every field"))?;
                 let site = format!("{}.{}", object.key, declared.name);
                 let encoded = self.read_row(

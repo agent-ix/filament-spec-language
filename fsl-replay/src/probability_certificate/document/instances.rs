@@ -420,7 +420,7 @@ fn each_claim<'a>(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -705,7 +705,7 @@ fn walk(
         )
     };
     let activates = |state: &ModelSimState| match &subject.guard {
-        Some(guard) => holds(system, state, guard, over, instance, cancel),
+        Some(guard) => holds(system, state, *guard, over, instance, cancel),
         None => Ok(true),
     };
     let first = match activates(start) {
@@ -997,7 +997,7 @@ fn roots_over(
                     WalkOutcome::Complete(walk) => walk,
                     WalkOutcome::Undefined(read) => {
                         let item = crate::probability_certificate::probabilistic_claim_identity(
-                            subject.claim,
+                            crate::probability_certificate::claim_occurrence(system, subject.claim),
                         )
                         .map_err(|_| ProbabilityDocumentError::Malformed)?;
                         return Ok(RootsOutcome::Undefined(Box::new(undefined_witness(
@@ -2778,7 +2778,7 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if claim.activation().is_each()
         && super::timed::is_window_claim(claim)
         && evidence.instance.is_some()
@@ -3074,7 +3074,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         poll(cancel)?;
         if !active {
             if let Some(guard) = &subject.guard {
-                match holds(system, &state, guard, binding.0, binding.1, cancel) {
+                match holds(system, &state, *guard, binding.0, binding.1, cancel) {
                     Ok(true) => active = true,
                     Ok(false) => {}
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
@@ -3189,7 +3189,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         } else {
             match &subject.guard {
                 Some(guard) => {
-                    match holds(system, &found.post, guard, binding.0, binding.1, cancel) {
+                    match holds(system, &found.post, *guard, binding.0, binding.1, cancel) {
                         Ok(active) => active,
                         Err(ProbabilityDocumentError::UndefinedPredicate(_)) => false,
                         Err(error) => return Err(error),
@@ -4389,7 +4389,7 @@ mod rebuilt {
         cancel: &Cancel,
     ) -> Result<Key, ProbabilityDocumentError> {
         let guard_holds = |state: &ModelSimState| match &subject.guard {
-            Some(guard) => holds(system, state, guard, over, instance, cancel),
+            Some(guard) => holds(system, state, *guard, over, instance, cancel),
             None => Ok(true),
         };
         let first = guard_holds(start)?;
@@ -5591,7 +5591,7 @@ fn check_timed_windows_mode(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if !claim.activation().is_each()
         || !super::timed::is_window_claim(claim)
         || !matches!(claim.scheduler(), ProbScheduler::Workload(_))
@@ -5791,7 +5791,7 @@ fn free_scheduler(
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     Ok(claim_workload(system, claim)?.is_none())
 }
 

@@ -67,7 +67,7 @@ pub fn protocol_transition_class(
 pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use read::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
-    RefinementRead, RefinementWorld, StepMapping,
+    RefinementRead, RefinementWorld, SourceRefinement, StepMapping,
 };
 pub use replay_subject::RefinementReplayRequest;
 pub(crate) use replay_subject::{

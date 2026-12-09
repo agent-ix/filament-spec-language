@@ -338,17 +338,16 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
     let roles = protocol
         .roles()
         .iter()
-        .filter(|role| !role.replicated)
+        .filter(|role| !role.replicated())
         .map(|role| {
             role.model_selection()
-                .clone()
+                .map(str::to_owned)
                 .or_else(|| {
                     role.context()
-                        .as_ref()
                         .map(|context| context.original().package().to_owned())
                 })
                 .map(|model| RoleBinding {
-                    role: role.name().clone(),
+                    role: role.name().to_owned(),
                     model,
                 })
                 .ok_or(SubjectRefusal::ProtocolAbstractSide)

@@ -620,7 +620,7 @@ fn activation_reading(
         .state_predicates_bound_with_cancel(
             state,
             &[(
-                &guard,
+                guard,
                 over,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],
@@ -1224,7 +1224,7 @@ fn measure_window(claim: &CheckedProbabilisticClaim) -> Option<&Rational> {
             measure: filament_checked::model::probabilistic::BoundedMeasure::Elapsed { within, .. },
             ..
         } => Some(within),
-        ProbForm::MeanOfFraction { fraction, .. } => fraction.timed_window().as_ref(),
+        ProbForm::MeanOfFraction { fraction, .. } => fraction.timed_window(),
         _ => None,
     }
 }

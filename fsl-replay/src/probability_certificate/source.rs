@@ -385,8 +385,13 @@ fn check_recompiled(
     }
     let certificate = resolved.as_deref().unwrap_or(request.certificate);
     let claims = checked.package().graph().probabilistic_model().claims();
-    super::bind_claim(claims, &claimed(request.item, held.is_some()), cancel)
-        .map_err(ProbabilityDocumentError::from)?;
+    super::bind_claim(
+        claims,
+        checked.package().graph().probabilistic_facts().claims(),
+        &claimed(request.item, held.is_some()),
+        cancel,
+    )
+    .map_err(ProbabilityDocumentError::from)?;
     let snapshots = request.provision.snapshots();
     let subject = ProbabilityCheckSubject::from_checked(
         checked.package(),

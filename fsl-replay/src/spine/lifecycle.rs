@@ -1230,20 +1230,20 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
     for protocol in graph.protocols() {
         if let Some(keys) = graph.protocol_node_keys(&protocol.name()) {
             for control in protocol.controls().controls().iter().filter(|control| {
-                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
             }) {
-                let Some(node) = keys.nodes().get(&control.node) else {
+                let Some(node) = keys.nodes().get(&control.node()) else {
                     continue;
                 };
                 let Some(body) = protocol
                     .slots()
                     .bodies()
                     .iter()
-                    .find(|body| body.node == control.node)
+                    .find(|body| body.node() == control.node())
                 else {
                     continue;
                 };
-                let location = body.body.root().location();
+                let location = body.body().root().location();
                 let Some(region) = regions(location) else {
                     continue;
                 };
@@ -1270,7 +1270,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             }
         }
         for requirement in protocol.requirements() {
-            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal) else {
+            let Some(temporal) = graph.temporal_clauses().get(requirement.temporal()) else {
                 continue;
             };
             let key = temporal.identity();
@@ -1333,10 +1333,10 @@ fn protocol_check_sites(
                     .controls()
                     .iter()
                     .filter(|control| {
-                        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
                     })
                     .filter_map(|control| {
-                        let key = keys.nodes().get(&control.node)?;
+                        let key = keys.nodes().get(&control.node())?;
                         let obligation = report.obligations.iter().find(|obligation| {
                             &obligation.node == key
                                 && obligation.capability_kind
@@ -1344,7 +1344,7 @@ fn protocol_check_sites(
                         })?;
                         Some(ProtocolCheckSite {
                             protocol: protocol.name().clone(),
-                            clause: control.name.clone(),
+                            clause: control.name().clone(),
                             region: obligation.span,
                         })
                     })

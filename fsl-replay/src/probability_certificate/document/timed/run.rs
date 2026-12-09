@@ -313,7 +313,7 @@ fn activation_holds(
         .state_predicates_bound_with_cancel(
             state,
             &[(
-                &guard,
+                guard,
                 subject.binding,
                 vec![filament_exact::Value::Reference(instance.clone())],
             )],

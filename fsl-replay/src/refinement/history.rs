@@ -144,14 +144,14 @@ fn carried(
                 key: key.to_string(),
             };
             for row in refinement.history() {
-                if !system.type_conforms(&object.type_identity, &row.object_type()) {
+                if !system.type_conforms(&object.type_identity, row.object_type()) {
                     continue;
                 }
                 let value = kept
                     .get(&at, &row.field())
                     .cloned()
                     .unwrap_or_else(|| row.initial().clone());
-                entries.insert((at.clone(), row.field().clone()), value);
+                entries.insert((at.clone(), row.field().to_owned()), value);
             }
         }
     }
@@ -179,7 +179,7 @@ fn update_of<'r>(
     filament_semantic_value::catalog::CatalogCode,
 > {
     for update in row.updates() {
-        let text = operation_identity_text(&update.operation).map_err(|stop| stop.cause)?;
+        let text = operation_identity_text(&update.operation()).map_err(|stop| stop.cause)?;
         if text == transition.operation() {
             return Ok(Some(update));
         }
@@ -264,7 +264,7 @@ pub(super) fn advance(
     // together.
     let mut written = Vec::new();
     for row in refinement.history() {
-        if !system.type_conforms(&receiver_type, &row.object_type()) {
+        if !system.type_conforms(&receiver_type, row.object_type()) {
             continue;
         }
         let Some(update) = update_of(row, transition).map_err(MappingFailure::Fault)? else {
@@ -272,13 +272,12 @@ pub(super) fn advance(
         };
         let at = MappingRowRef::History {
             object_type: row.object_type().clone(),
-            field: row.field().clone(),
+            field: row.field().to_owned(),
             operation: update.operation().clone(),
         };
-        let evaluator_expression = update.expression().evaluator_view();
         let reading = system
             .read_history_update(
-                &evaluator_expression,
+                update.expression(),
                 (&observed_pre, &observed_post),
                 bindings.clone(),
             )
@@ -286,9 +285,9 @@ pub(super) fn advance(
         match reading {
             RowReading::Value(value) => {
                 if row.declared().admits(&value) {
-                    written.push((row.field().clone(), value));
+                    written.push((row.field().to_owned(), value));
                 } else {
-                    failed.insert((receiver.clone(), row.field().clone()));
+                    failed.insert((receiver.clone(), row.field().to_owned()));
                     outcomes.record(MappingFailure::Undetermined(MappingUndetermined {
                         row: at,
                         object: Some(receiver.clone()),
@@ -297,7 +296,7 @@ pub(super) fn advance(
                 }
             }
             RowReading::Undefined(cause) => {
-                failed.insert((receiver.clone(), row.field().clone()));
+                failed.insert((receiver.clone(), row.field().to_owned()));
                 outcomes.record(MappingFailure::Undefined {
                     row: at,
                     object: Some(receiver.clone()),
@@ -305,7 +304,7 @@ pub(super) fn advance(
                 });
             }
             RowReading::Undetermined(outcome) => {
-                failed.insert((receiver.clone(), row.field().clone()));
+                failed.insert((receiver.clone(), row.field().to_owned()));
                 outcomes.record(MappingFailure::Undetermined(MappingUndetermined {
                     row: at,
                     object: Some(receiver.clone()),

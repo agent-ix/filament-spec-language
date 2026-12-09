@@ -3347,7 +3347,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         let valid_repeat =
             package.graph().protocol(name).is_some_and(|protocol| {
                 protocol.slots().repeats().iter().any(|repeat| {
-                    repeat.node.index() == proof.repeat && repeat.loop_proof.is_some()
+                    repeat.node().index() == proof.repeat && repeat.loop_proof().is_some()
                 })
             });
         if !valid_repeat {

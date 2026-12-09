@@ -105,3 +105,23 @@ pub(crate) fn protocol_facts<'g>(
         .position(|candidate| candidate == protocol)?;
     graph.protocol_facts().get(index)
 }
+
+/// The refinement of `graph` whose V2 emission has structural key
+/// `identity`, with its facts.
+pub(crate) fn refinement_emitting<'g>(
+    graph: &'g CheckedGraph,
+    identity: &filament_exact::NodeKey,
+) -> Option<(
+    &'g filament_checked::model::refinement::CheckedRefinement,
+    &'g fsl_semantics::source::RefinementFacts,
+)> {
+    graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .find(|(_, facts)| {
+            facts
+                .v2_emission()
+                .is_ok_and(|emission| emission.identity == *identity)
+        })
+}

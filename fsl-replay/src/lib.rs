@@ -600,7 +600,7 @@ pub use refinement::{
     ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
     ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
     RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld, SourceRefinement,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
     StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
     TerminalSuccessDirection, Undetermined, UnsteppedConstruct,

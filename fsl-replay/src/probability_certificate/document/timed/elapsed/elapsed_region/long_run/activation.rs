@@ -144,7 +144,7 @@ fn activation_at_state(
                             budget.retain(std::mem::size_of::<Value>())?;
                             let reading = timed.system().state_predicates_bound_with_cancel(
                                 state,
-                                &[(&guard, over, vec![Value::Reference(instance.clone())])],
+                                &[(guard, over, vec![Value::Reference(instance.clone())])],
                                 budget.cancel,
                             );
                             // Prefer the original typed cancellation outcome

@@ -303,7 +303,7 @@ pub(super) fn plan<'a>(
     let threshold = comparison.map(|bound| match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
     });
-    let weight = |weight: &'a Option<Weighting>| match weight {
+    let weight = |weight: Option<&'a Weighting>| match weight {
         None => Ok(None),
         Some(Weighting::Reward(name)) => Ok(Some(name)),
         Some(Weighting::Delay) => Err(ProbabilityDocumentError::Unsupported),
@@ -353,13 +353,13 @@ pub(super) fn plan<'a>(
             Some(reward),
         ),
         (Some(BoundedMeasure::Fraction(fraction)), _) | (None, Some(fraction)) => {
-            let weight = weight(&fraction.weight())?;
+            let weight = weight(fraction.weight())?;
             (
                 MeasurePlan::Fraction {
                     window: fraction.window(),
                     weight,
                 },
-                vec![&fraction.predicate()],
+                vec![fraction.predicate()],
                 if weight.is_some() {
                     "weighted-fraction"
                 } else {
@@ -2330,7 +2330,7 @@ pub(super) fn check(
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(filament_checked::model::temporal::TemporalProfile::Timed)
     {

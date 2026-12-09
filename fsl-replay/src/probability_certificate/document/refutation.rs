@@ -290,7 +290,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if (!claim.fairness().is_empty() && !fair_eventually(claim))
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
@@ -463,7 +463,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         undecided_accepts,
         reference: reference.cloned(),
         base,
-        fairness: claim.fairness().clone(),
+        fairness: claim.fairness().to_vec(),
     })
 }
 

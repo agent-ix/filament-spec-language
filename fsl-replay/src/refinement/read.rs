@@ -12,6 +12,7 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractSide, AbstractStepClass};
 use filament_checked::model::refinement::CheckedRefinement;
+use fsl_semantics::source::RefinementFacts;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::refinement::CheckedFieldRow;
 use filament_checked::model::refinement::CheckedHistoryRow;
@@ -28,12 +29,37 @@ pub(crate) mod sealed {
 
 impl sealed::Sealed for CheckedPackage {}
 impl sealed::Sealed for PackageModelInput<'_> {}
-impl sealed::Sealed for CheckedRefinement {}
+impl sealed::Sealed for SourceRefinement<'_> {}
 impl sealed::Sealed for CheckedRow {}
 impl sealed::Sealed for CheckedPopulationRow {}
 impl sealed::Sealed for CheckedFieldRow {}
 impl sealed::Sealed for CheckedObjectRow {}
 impl sealed::Sealed for CheckedStepRow {}
+
+/// A checked source refinement with the facts the checker keeps beside it.
+#[derive(Clone, Copy)]
+pub struct SourceRefinement<'a> {
+    refinement: &'a CheckedRefinement,
+    facts: &'a RefinementFacts,
+}
+
+impl<'a> SourceRefinement<'a> {
+    /// Pair a refinement of a graph with its facts (same index in the graph).
+    #[must_use]
+    pub const fn new(refinement: &'a CheckedRefinement, facts: &'a RefinementFacts) -> Self {
+        Self { refinement, facts }
+    }
+    /// The provider refinement.
+    #[must_use]
+    pub const fn refinement(&self) -> &'a CheckedRefinement {
+        self.refinement
+    }
+    /// The facts beside the refinement.
+    #[must_use]
+    pub const fn facts(&self) -> &'a RefinementFacts {
+        self.facts
+    }
+}
 
 /// The already constructed subject input used by both sides of a refinement.
 pub trait RefinementWorld: sealed::Sealed {
@@ -103,8 +129,7 @@ impl MappingExpression for CheckedRow {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let evaluator_row = self.evaluator_view();
-        system.read_row(&evaluator_row, observed, bindings)
+        system.read_row(self, observed, bindings)
     }
 }
 
@@ -282,7 +307,7 @@ impl StepMapping for CheckedStepRow {
 /// The one rule read interface used by mapping, step decisions and replay.
 pub enum RefinementMemberView<'a> {
     /// The original checked source declaration.
-    Source(&'a CheckedRefinement),
+    Source(&'a SourceRefinement<'a>),
     /// The original admitted package declaration.
     Package(&'a super::package::PackageRefinement<'a>),
 }
@@ -371,21 +396,22 @@ pub trait RefinementRead: sealed::Sealed {
     fn abstract_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_>;
 }
 
-impl RefinementRead for CheckedRefinement {
+impl RefinementRead for SourceRefinement<'_> {
     fn member_view(&self) -> RefinementMemberView<'_> {
         RefinementMemberView::Source(self)
     }
     fn name(&self) -> &str {
-        self.name()
+        self.refinement.name()
     }
     fn abstract_model(&self) -> &str {
-        self.abstract_model()
+        self.refinement.abstract_model()
     }
     fn concrete_model(&self) -> &str {
-        self.concrete_model()
+        self.refinement.concrete_model()
     }
     fn subject_models(&self) -> Option<(&str, &str)> {
-        self.populations()
+        self.refinement
+            .populations()
             .first()
             .map(|row| {
                 (
@@ -394,53 +420,65 @@ impl RefinementRead for CheckedRefinement {
                 )
             })
             .or_else(|| {
-                self.objects()
+                self.refinement
+                    .objects()
                     .first()
                     .map(|row| (&*row.concrete_type().package, &*row.abstract_type().package))
             })
     }
     fn selected_model_packages(&self) -> Option<(&str, &str)> {
         Some((
-            &self.concrete_model_selection().identity,
-            &self.abstract_model_selection().identity,
+            &self.facts.concrete_model_selection().identity,
+            &self.facts.abstract_model_selection().identity,
         ))
     }
     fn abstract_side(&self) -> &AbstractSide {
-        self.abstract_side()
+        self.facts.abstract_side()
     }
     fn concrete_protocol(&self) -> Option<&NodeKey> {
-        self.concrete_protocol()
+        self.refinement.concrete_protocol()
     }
     fn populations(&self) -> Box<dyn Iterator<Item = &dyn PopulationMapping> + '_> {
         Box::new(
-            self.populations()
+            self.refinement
+                .populations()
                 .iter()
                 .map(|row| row as &dyn PopulationMapping),
         )
     }
     fn objects(&self) -> Box<dyn Iterator<Item = &dyn ObjectMapping> + '_> {
-        Box::new(self.objects().iter().map(|row| row as &dyn ObjectMapping))
+        Box::new(
+            self.refinement
+                .objects()
+                .iter()
+                .map(|row| row as &dyn ObjectMapping),
+        )
     }
     fn steps(&self) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_> {
-        Box::new(self.steps().iter().map(|row| row as &dyn StepMapping))
+        Box::new(
+            self.refinement
+                .steps()
+                .iter()
+                .map(|row| row as &dyn StepMapping),
+        )
     }
     fn step_simulation_occurrences(&self) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
-        Box::new(self.step_simulations().iter().map(|entry| {
+        Box::new(self.facts.step_simulations().iter().map(|entry| {
             let origin = entry.occurrence().origin();
             (origin.role().as_str(), origin.ordinal())
         }))
     }
     fn history(&self) -> &[CheckedHistoryRow] {
-        self.history()
+        self.refinement.history()
     }
     fn abstract_internal(&self) -> &[AbstractStepClass] {
-        self.abstract_internal()
+        self.facts.abstract_internal()
     }
     fn concrete_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
-        Box::new(self.concrete_operation_fairness())
+        Box::new(self.facts.concrete_operation_fairness())
     }
     fn abstract_operation_fairness(&self) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
-        Box::new(self.abstract_operation_fairness())
+        Box::new(self.facts.abstract_operation_fairness())
     }
 }
 

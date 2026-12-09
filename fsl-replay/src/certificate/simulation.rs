@@ -509,7 +509,7 @@ pub enum SimulationRefusal {
 /// The refinement the checked package declares under `name`, and the world
 /// that holds its abstract model.
 pub(crate) enum Declared<'a> {
-    Source(&'a CheckedPackage, &'a CheckedRefinement),
+    Source(&'a CheckedPackage, crate::refinement::SourceRefinement<'a>),
     Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
 }
 
@@ -520,12 +520,18 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
     use fsl_package::AnalysisView;
     let owner = match *package {
         SubjectPackage::Source { package, .. } => {
-            return package
-                .graph()
+            let graph = package.graph();
+            return graph
                 .refinements()
                 .iter()
-                .find(|declared| declared.name() == name)
-                .map(|found| Declared::Source(package, found));
+                .zip(graph.refinement_facts())
+                .find(|(declared, _)| declared.name() == name)
+                .map(|(found, facts)| {
+                    Declared::Source(
+                        package,
+                        crate::refinement::SourceRefinement::new(found, facts),
+                    )
+                });
         }
         SubjectPackage::Package(owner) => owner,
     };
@@ -575,7 +581,7 @@ pub fn check_simulation_certificate(
         .ok_or_else(|| Checker::Simulation.fault("the-claimed-refinement-is-declared"))?;
     let (declared, world): (&dyn crate::RefinementRead, &dyn crate::RefinementWorld) = match &found
     {
-        Declared::Source(package, refinement) => (*refinement, *package),
+        Declared::Source(package, refinement) => (refinement, *package),
         Declared::Package(owner, refinement) => (refinement, *owner),
     };
     let concrete_request = request.concrete.simulation();

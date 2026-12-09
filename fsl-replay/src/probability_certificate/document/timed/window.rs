@@ -1018,7 +1018,7 @@ impl WindowWatch<'_> {
         let readings = system
             .state_predicates_bound_with_cancel(
                 state,
-                &[(&guard, binding, vec![Value::Reference(instance)])],
+                &[(guard, binding, vec![Value::Reference(instance)])],
                 cancel,
             )
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;

@@ -15,6 +15,7 @@ use ix_trace_rs::implements;
 /// subject binding, retaining the real S3 parameter node and instance key.
 #[implements("FR-1051-AC-25", "FR-338-AC-4")]
 pub(crate) fn probabilistic_formula_monitor_context(
+    system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
@@ -22,14 +23,13 @@ pub(crate) fn probabilistic_formula_monitor_context(
         // The checker refuses a non-temporal profile (`not-temporal-profile`,
         // probabilistic/claim.rs), so a checked claim always has one.
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let occurrence = claim
-        .occurrence()
+    let occurrence = super::claim_occurrence(system, claim)
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),
         (Some(over), Some(reference)) => vec![ContextBinding {
             parameter: over
-                .node()
+                .2
                 .ok_or(ExactProbabilityGraphError::ClaimNotBound)?
                 .clone(),
             value: ContextBindingValue::Instance(reference.object().as_str().to_owned()),

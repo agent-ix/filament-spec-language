@@ -88,7 +88,7 @@ pub(super) fn check(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
@@ -880,7 +880,7 @@ pub(super) fn check_window_from_activation(
     if &document.identity != item || !fairness_records.is_empty() {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -1189,7 +1189,7 @@ pub(super) fn check_chain_refutation(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
@@ -2182,7 +2182,7 @@ fn enumerate_region_mean_time(
     };
     let mut caps = place_caps(timed, scale)?;
     for part in predicate.clock_parts().into_iter().flatten() {
-        for (constraint, _) in part.clocks() {
+        for constraint in part.clocks() {
             let bound = time_units(constraint.bound(), scale)
                 .ok_or(ProbabilityDocumentError::Unsupported)?;
             for (place, cap) in timed.places().iter().zip(&mut caps) {
@@ -4016,7 +4016,7 @@ impl Watch<'_> {
                     .map(filament_exact::Value::Reference)
                     .collect();
                 let readings = system
-                    .state_predicates_bound_with_cancel(state, &[(guard, None, values)], cancel)
+                    .state_predicates_bound_with_cancel(state, &[(*guard, None, values)], cancel)
                     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
                 let phase = match (readings.as_slice(), previous) {
                     ([fsl_eval::simulation::model::PredicateReading::True], _) => Phase::Reached,
@@ -9547,7 +9547,7 @@ fn region_route(
             filament_checked::model::task::ClockOp::Less
                 | filament_checked::model::task::ClockOp::Greater
         )
-    }) || matches!(&claim.form(), filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|(constraint, _)| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
+    }) || matches!(&claim.form(), filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
         || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
         || matches!(
             &claim.form(),
@@ -9637,7 +9637,7 @@ fn certificate_scale(
     }
     if let filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } = &claim.form() {
         for part in until.clock_parts().into_iter().flatten() {
-            for (constraint, _) in part.clocks() {
+            for constraint in part.clocks() {
                 denominators.push(constraint.bound().denominator().as_big().clone());
             }
         }

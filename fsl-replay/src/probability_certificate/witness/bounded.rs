@@ -31,7 +31,7 @@ pub(super) fn replay(
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     };
     let fair_unbounded_eventual = !claim.fairness().is_empty()
-        && claim.scheduler() == filament_checked::model::probabilistic::ProbScheduler::Every
+        && *claim.scheduler() == filament_checked::model::probabilistic::ProbScheduler::Every
         && *horizon == 0
         && matches!(
             formula
@@ -64,7 +64,7 @@ pub(super) fn replay(
     if reference != witness.binding.as_ref() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let context = probabilistic_formula_monitor_context(claim, reference)?;
+    let context = probabilistic_formula_monitor_context(system, claim, reference)?;
     let mut monitor = BoundedMonitor::new(
         &formula.formula(),
         &context,

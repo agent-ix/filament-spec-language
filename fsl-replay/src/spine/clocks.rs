@@ -593,20 +593,20 @@ fn declarations(
     }
     for protocol in graph.protocols() {
         for await_form in protocol.awaits() {
-            let Some(profile) = await_form.profile else {
+            let Some(profile) = await_form.profile() else {
                 continue;
             };
             declarations.push(Declaration {
-                name: &await_form.name,
+                name: &await_form.name(),
                 profile,
-                clock: &await_form.clock,
+                clock: &await_form.clock(),
                 model: None,
                 trace_aliases: None,
                 source: graph.source().clone(),
                 span: await_form.span,
             });
         }
-        for template in &protocol.obligations().compensations() {
+        for template in protocol.obligations().compensations() {
             let Some(profile) = template.temporal_profile else {
                 continue;
             };

@@ -501,7 +501,7 @@ fn route_target(
                     .obligations()
                     .compensations()
                     .get(*index)
-                    .map(|compensation| format!("{}::{}", protocol.name(), compensation.name)),
+                    .map(|compensation| format!("{}::{}", protocol.name(), compensation.name())),
                 ProtocolRoute::Package { view, admitted } => {
                     let package = admitted.ok_or_else(unknown)?;
                     let declarations =
@@ -579,7 +579,7 @@ fn route_scheduler(
     match route {
         ProtocolRoute::Source(protocol) => {
             let tree = &protocol.controls();
-            for control in &tree.controls() {
+            for control in tree.controls() {
                 if control.step() != ControlStep::Parallel {
                     continue;
                 }
@@ -594,7 +594,7 @@ fn route_scheduler(
                     }
                 }
             }
-            for compensation in &protocol.obligations().compensations() {
+            for compensation in protocol.obligations().compensations() {
                 members.push(scheduler(ProtocolTarget::CompensationTemplate {
                     template: format!("{}::{}", protocol.name(), compensation.name),
                 }));
@@ -642,7 +642,7 @@ fn route_branches(
     match route {
         ProtocolRoute::Source(protocol) => {
             let tree = &protocol.controls();
-            for control in &tree.controls() {
+            for control in tree.controls() {
                 if control.step() != ControlStep::Parallel {
                     continue;
                 }

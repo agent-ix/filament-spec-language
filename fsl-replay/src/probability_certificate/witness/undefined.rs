@@ -46,7 +46,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
     if evidence.instance.is_some() {
         if !claim.activation().is_each() {
             return Err(ProbabilityWitnessError::Refused);
@@ -113,7 +113,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 },
             ..
         } => {
-            let context = probabilistic_formula_monitor_context(claim, reference)?;
+            let context = probabilistic_formula_monitor_context(system, claim, reference)?;
             Some(
                 BoundedMonitor::new(
                     &formula.formula(),

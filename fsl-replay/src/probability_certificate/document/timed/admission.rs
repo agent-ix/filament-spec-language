@@ -258,7 +258,7 @@ fn compared_measure(measure: &BoundedMeasure, compared: &Bound) -> ClaimForm {
 }
 
 fn windowed_fraction(fraction: &FractionMeasure) -> ClaimForm {
-    if fraction.weight() == Some(Weighting::Delay) {
+    if fraction.weight() == Some(&Weighting::Delay) {
         ClaimForm::DelayWeightedFraction
     } else if fraction.timed_window().is_none() {
         ClaimForm::DiscreteStepMeasure
