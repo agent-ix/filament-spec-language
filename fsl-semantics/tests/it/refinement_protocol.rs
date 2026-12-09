@@ -10,14 +10,16 @@
 //! the requirement record (S4, FR-147-AC-1)
 //! and the supplied-library value (FR-147-AC-10).
 
+use crate::refinement_declarations::{refinements, Refinement};
+use filament_checked::model::refinement::CheckedStepTarget;
 use filament_contract_model::CheckedTerm;
 use filament_exact::ValueType;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AbstractSide, CheckCause, CheckedRefinement, RefinementCatalogNode, RefinementCause,
-    RefinementSupport, SemanticCheckRefusal, StepTarget,
+    AbstractSide, CheckCause, RefinementCatalogNode, RefinementCause, RefinementSupport,
+    SemanticCheckRefusal,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -202,8 +204,9 @@ fn only(found: &[Found]) -> &Found {
     only
 }
 
-fn the_refinement(graph: &CheckedGraph) -> &CheckedRefinement {
-    let [refinement] = graph.refinements() else {
+fn the_refinement(graph: &CheckedGraph) -> Refinement<'_> {
+    let all = refinements(graph);
+    let [refinement] = all[..] else {
         panic!("one refinement: {:?}", graph.refinements());
     };
     refinement
@@ -257,7 +260,7 @@ fn a_replicated_role_on_a_model_alias_refuses_at_the_alias_only() {
     assert_eq!(refusal.at.as_deref(), Some("Spec"));
 }
 
-fn spellings(refinement: &CheckedRefinement) -> Vec<&str> {
+fn spellings(refinement: Refinement<'_>) -> Vec<&str> {
     refinement
         .abstract_internal()
         .iter()
@@ -306,8 +309,8 @@ fn a_refinement_over_a_protocol_checks_with_its_internal_list() {
     let nodes: Vec<_> = the_refinement(&graph)
         .steps()
         .iter()
-        .filter_map(|step| match &step.target {
-            StepTarget::Node {
+        .filter_map(|step| match &step.target() {
+            CheckedStepTarget::Node {
                 protocol,
                 node,
                 arguments,
@@ -521,9 +524,8 @@ fn the_list_resolves_in_the_byte_order_of_its_alias_free_spellings() {
         ]),
     ] {
         let graph = checked(&two_refinements, Some(value));
-        let found = graph
-            .refinements()
-            .iter()
+        let found = refinements(&graph)
+            .into_iter()
             .find(|r| r.name() == "CasTwice")
             .expect("CasTwice");
         assert_eq!(spellings(found), expected);
@@ -535,7 +537,7 @@ fn the_list_resolves_in_the_byte_order_of_its_alias_free_spellings() {
         Some(json!([{"refinement": "CasRefinesCounter", "internal": []}])),
     ] {
         let graph = checked(&two_refinements, value);
-        for refinement in graph.refinements() {
+        for refinement in refinements(&graph) {
             assert!(refinement.abstract_internal().is_empty());
         }
     }
@@ -1562,8 +1564,8 @@ fn a_node_row_whose_arguments_fit_the_binder_record_checks() {
         let arguments: Vec<_> = the_refinement(&graph)
             .steps()
             .iter()
-            .filter_map(|step| match &step.target {
-                StepTarget::Node {
+            .filter_map(|step| match &step.target() {
+                CheckedStepTarget::Node {
                     node, arguments, ..
                 } if node == "a1" => Some(arguments),
                 _ => None,
@@ -1703,8 +1705,8 @@ fn the_binder_record_has_a_field_per_parameter_result_and_record_field() {
         let arguments: Vec<_> = the_refinement(&graph)
             .steps()
             .iter()
-            .filter_map(|step| match &step.target {
-                StepTarget::Node { arguments, .. } => Some(arguments.len()),
+            .filter_map(|step| match &step.target() {
+                CheckedStepTarget::Node { arguments, .. } => Some(arguments.len()),
                 _ => None,
             })
             .collect();
@@ -1847,10 +1849,21 @@ fn memory_entries(graph: &CheckedGraph) -> Vec<(String, String, Option<&'static 
             // A memory class carries its typed step kind, and its spelling
             // and drain operation follow from it (#1718, SR-1738001).
             let kind = class.memory_step().expect("a memory class has a step kind");
-            assert_eq!(class.class(), format!("memory {}", kind.label()));
+            assert_eq!(
+                class.class(),
+                format!(
+                    "memory {}",
+                    match kind {
+                        filament_checked::model::refinement::CheckedMemoryStepKind::Drain =>
+                            "drain",
+                        filament_checked::model::refinement::CheckedMemoryStepKind::Flush =>
+                            "flush",
+                    }
+                )
+            );
             assert_eq!(
                 class.drain().is_some(),
-                kind == fsl_semantics::check::MemoryStepKind::Drain
+                kind == filament_checked::model::refinement::CheckedMemoryStepKind::Drain
             );
             (
                 class.class().to_owned(),

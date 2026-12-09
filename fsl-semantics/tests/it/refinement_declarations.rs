@@ -9,6 +9,7 @@
 //! types conform and which rows exist.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::{CheckedRefinement, CheckedStepClass, CheckedStepTarget};
 use filament_checked::node::NodeKind;
 use filament_contract_model::{CheckedTerm, RefinementGranularity};
 use filament_exact::{PathSegment, ValueType};
@@ -17,12 +18,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AssemblyRefusal, BindingValue, BodyTerm, CheckCause, CheckedRefinement, LeafTerm, LiteralValue,
-    MemberTerm, PackageDeclarations, RefinementCause, RefinementV2Emission, RowClass,
-    SemanticCheckRefusal, StepClass, StepTarget,
+    AssemblyRefusal, BindingValue, BodyTerm, CheckCause, LeafTerm, LiteralValue, MemberTerm,
+    PackageDeclarations, RefinementCause, RefinementV2Emission, RowClass, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
+use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -699,8 +700,151 @@ pub(crate) fn mutated(body: &str, from: &str, to: &str) -> String {
     body.replace(from, to)
 }
 
-pub(crate) fn only_refinement(graph: &CheckedGraph) -> &CheckedRefinement {
-    let [refinement] = graph.refinements() else {
+/// A checked refinement with its FSL-only facts: the provider's record and
+/// the `RefinementFacts` beside it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Refinement<'g> {
+    record: &'g CheckedRefinement,
+    facts: &'g RefinementFacts,
+}
+
+impl std::ops::Deref for Refinement<'_> {
+    type Target = CheckedRefinement;
+
+    fn deref(&self) -> &CheckedRefinement {
+        self.record
+    }
+}
+
+impl<'g> Refinement<'g> {
+    pub(crate) fn facts(&self) -> &'g RefinementFacts {
+        self.facts
+    }
+
+    pub(crate) fn class_catalog(&self) -> Option<&'g fsl_semantics::check::RefinementClassCatalog> {
+        self.facts.class_catalog()
+    }
+
+    pub(crate) fn class_catalog_keys(&self) -> Option<&'g fsl_semantics::check::KeyedClassCatalog> {
+        self.facts.class_catalog_keys()
+    }
+
+    pub(crate) fn v2_emittable(&self) -> bool {
+        self.facts.v2_emittable()
+    }
+
+    pub(crate) fn v2_emission(
+        &self,
+    ) -> Result<&'g RefinementV2Emission, &'g fsl_semantics::check::RefinementV2EncodingError> {
+        self.facts.v2_emission()
+    }
+
+    pub(crate) fn requirement_occurrence(
+        &self,
+    ) -> Option<&'g filament_semantic_value::provenance::OccurrenceKey> {
+        self.facts.requirement_occurrence()
+    }
+
+    pub(crate) fn abstract_model_selection(
+        &self,
+    ) -> &'g filament_checked::model::domain_package::DomainPackageRef {
+        self.facts.abstract_model_selection()
+    }
+
+    pub(crate) fn concrete_model_selection(
+        &self,
+    ) -> &'g filament_checked::model::domain_package::DomainPackageRef {
+        self.facts.concrete_model_selection()
+    }
+
+    pub(crate) fn abstract_model_version(&self) -> Option<&'g str> {
+        self.facts.abstract_model_version()
+    }
+
+    pub(crate) fn concrete_model_version(&self) -> Option<&'g str> {
+        self.facts.concrete_model_version()
+    }
+
+    pub(crate) fn step_sources(&self) -> &'g [fsl_semantics::check::RefinementStepSource] {
+        self.facts.step_sources()
+    }
+
+    pub(crate) fn abstract_side(&self) -> &'g fsl_semantics::check::AbstractSide {
+        self.facts.abstract_side()
+    }
+
+    pub(crate) fn abstract_internal(&self) -> &'g [fsl_semantics::check::AbstractStepClass] {
+        self.facts.abstract_internal()
+    }
+
+    pub(crate) fn abstract_fairness(&self) -> &'g [fsl_semantics::check::RefinementFairness] {
+        self.facts.abstract_fairness()
+    }
+
+    pub(crate) fn concrete_fairness(&self) -> &'g [fsl_semantics::check::RefinementFairness] {
+        self.facts.concrete_fairness()
+    }
+
+    pub(crate) fn abstract_operation_fairness(
+        &self,
+    ) -> impl Iterator<Item = &'g filament_semantic_value::fairness::FairnessConstraint> + 'g {
+        self.facts.abstract_operation_fairness()
+    }
+
+    pub(crate) fn concrete_operation_fairness(
+        &self,
+    ) -> impl Iterator<Item = &'g filament_semantic_value::fairness::FairnessConstraint> + 'g {
+        self.facts.concrete_operation_fairness()
+    }
+
+    pub(crate) fn step_simulations(&self) -> &'g [fsl_semantics::check::StepSimulationEntry] {
+        self.facts.step_simulations()
+    }
+
+    pub(crate) fn is_step_for_step(&self, dense: bool) -> bool {
+        fsl_semantics::source::is_step_for_step(self.record, dense)
+    }
+
+    pub(crate) fn name(&self) -> &'g str {
+        self.record.name()
+    }
+
+    pub(crate) fn populations(
+        &self,
+    ) -> &'g [filament_checked::model::refinement::CheckedPopulationRow] {
+        self.record.populations()
+    }
+
+    pub(crate) fn objects(&self) -> &'g [filament_checked::model::refinement::CheckedObjectRow] {
+        self.record.objects()
+    }
+
+    pub(crate) fn steps(&self) -> &'g [filament_checked::model::refinement::CheckedStepRow] {
+        self.record.steps()
+    }
+
+    pub(crate) fn history(&self) -> &'g [filament_checked::model::refinement::CheckedHistoryRow] {
+        self.record.history()
+    }
+
+    pub(crate) fn spelling(&self, step: usize) -> &'g str {
+        self.facts.step(step).expect("the step's facts").spelling()
+    }
+}
+
+/// Every checked refinement of `graph`, each with its facts.
+pub(crate) fn refinements(graph: &CheckedGraph) -> Vec<Refinement<'_>> {
+    graph
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
+        .map(|(record, facts)| Refinement { record, facts })
+        .collect()
+}
+
+pub(crate) fn only_refinement(graph: &CheckedGraph) -> Refinement<'_> {
+    let all = refinements(graph);
+    let [refinement] = all[..] else {
         panic!("one refinement: {:?}", graph.refinements());
     };
     refinement
@@ -710,10 +854,10 @@ pub(crate) fn only_refinement(graph: &CheckedGraph) -> &CheckedRefinement {
 /// is checked under, the path `["relation", "refinement", name]` (FSpec
 /// FR-375) and ordinal 0. The
 /// refinement's requirement occurrence names the same key.
-pub(crate) fn keyed_refinement_node(
-    refinement: &CheckedRefinement,
+pub(crate) fn keyed_refinement_node<'g>(
+    refinement: Refinement<'g>,
     name: &str,
-) -> RefinementV2Emission {
+) -> &'g RefinementV2Emission {
     let node = refinement
         .v2_emission()
         .expect("the checked refinement has a V2 node");
@@ -785,22 +929,22 @@ fn the_counter_refinement_checks_to_one_population_and_one_object_row() {
     let [population] = refinement.populations() else {
         panic!("one population row: {:?}", refinement.populations());
     };
-    assert_eq!(population.abstract_population, spec_key("counters"));
-    assert_eq!(population.concrete_population, cas_key("counters"));
+    assert_eq!(population.abstract_population(), &spec_key("counters"));
+    assert_eq!(population.concrete_population(), &cas_key("counters"));
 
     let [object] = refinement.objects() else {
         panic!("one object row: {:?}", refinement.objects());
     };
-    assert_eq!(object.abstract_type, spec_key("Counter"));
-    assert_eq!(object.concrete_type, cas_key("Counter"));
-    assert!(object.hidden.is_empty(), "{:?}", object.hidden);
-    let [field] = &object.fields[..] else {
-        panic!("one field row: {:?}", object.fields);
+    assert_eq!(object.abstract_type(), &spec_key("Counter"));
+    assert_eq!(object.concrete_type(), &cas_key("Counter"));
+    assert!(object.hidden().is_empty(), "{:?}", object.hidden());
+    let [field] = &object.fields()[..] else {
+        panic!("one field row: {:?}", object.fields());
     };
-    assert_eq!(field.field, spec_key("Counter/value"));
+    assert_eq!(field.field(), &spec_key("Counter/value"));
     assert_eq!(
         field
-            .expression
+            .expression()
             .parameters()
             .iter()
             .map(|(name, _)| name.as_str())
@@ -873,7 +1017,10 @@ fn checked_step_sources_keep_source_order_and_exact_rows_including_any() {
     let refinement = only_refinement(&graph);
     assert_eq!(refinement.steps().len(), 7);
     assert_eq!(refinement.step_sources().len(), 7);
-    assert!(matches!(&refinement.steps()[1].target, StepTarget::Any));
+    assert!(matches!(
+        &refinement.steps()[1].target(),
+        CheckedStepTarget::Any
+    ));
     for (ordinal, source_row) in refinement.step_sources().iter().enumerate() {
         assert_eq!(source_row.ordinal(), ordinal);
         let span = source_row.span();
@@ -1737,8 +1884,8 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
     let [object] = only_refinement(&graph).objects() else {
         panic!("one object row");
     };
-    assert!(object.fields.is_empty());
-    assert_eq!(object.hidden, [spec_key("Counter/value")]);
+    assert!(object.fields().is_empty());
+    assert_eq!(object.hidden(), [spec_key("Counter/value")]);
 
     let checked_with = |written: &str, read: &str| -> CheckedTerm {
         let graph = checked_counter(&mutated(&base, row, written));
@@ -1747,24 +1894,29 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
         let [object] = refinement.objects() else {
             panic!("one object row: {:?}", refinement.objects());
         };
-        assert!(object.hidden.is_empty(), "{:?}", object.hidden);
-        let [field] = &object.fields[..] else {
-            panic!("one field row: {:?}", object.fields);
+        assert!(object.hidden().is_empty(), "{:?}", object.hidden());
+        let [field] = &object.fields()[..] else {
+            panic!("one field row: {:?}", object.fields());
         };
-        assert_eq!(field.field, spec_key("Counter/value"));
-        assert_eq!(field.expression.parameters()[0].0, "self");
-        let body = field.expression.body();
+        assert_eq!(field.field(), &spec_key("Counter/value"));
+        assert_eq!(field.expression().parameters()[0].0, "self");
+        let body = field.expression().body();
         let NodeKind::Attribute {
             reference,
             field: attribute,
             ..
-        } = body.kind()
+        } = body.root().kind()
         else {
-            panic!("an attribute read: {:?}", body.kind());
+            panic!("an attribute read: {:?}", body.root().kind());
         };
-        assert!(matches!(body.at(*reference).kind(), NodeKind::Local(0)));
+        assert!(matches!(
+            body.root().at(*reference).kind(),
+            NodeKind::Local(0)
+        ));
         assert_eq!(attribute.name, read);
-        keyed_refinement_node(refinement, "CasRefinesCounter").body
+        keyed_refinement_node(refinement, "CasRefinesCounter")
+            .body
+            .clone()
     };
     let first = checked_with("value = self.value;", "value");
     let second = checked_with("value = self.tmpA;", "tmpA");
@@ -1799,11 +1951,11 @@ fn every_concrete_operation_has_a_checked_step_row() {
     let mut applied = Vec::new();
     let mut stuttered = 0;
     for step in steps {
-        let StepClass::Operation(concrete) = &step.class else {
-            panic!("an operation row: {:?}", step.class);
+        let CheckedStepClass::Operation(concrete) = &step.class() else {
+            panic!("an operation row: {:?}", step.class());
         };
-        match &step.target {
-            StepTarget::Abstract {
+        match &step.target() {
+            CheckedStepTarget::Abstract {
                 operation,
                 target_type: _,
                 receiver,
@@ -1815,15 +1967,15 @@ fn every_concrete_operation_has_a_checked_step_row() {
                     panic!("self alone: {:?}", receiver.parameters());
                 };
                 assert_eq!(name, "self");
-                assert_eq!(receiver.body().value_type(), receiver_type);
+                assert_eq!(receiver.body().root().value_type(), receiver_type);
                 assert!(matches!(receiver_type, ValueType::Reference(_)));
                 assert!(arguments.is_empty());
                 assert!(!binds_result);
                 applied.push(concrete.clone());
             }
-            StepTarget::Stutter => stuttered += 1,
-            StepTarget::Any => panic!("no row maps to any"),
-            StepTarget::Node { .. } => panic!("no row names a protocol node"),
+            CheckedStepTarget::Stutter => stuttered += 1,
+            CheckedStepTarget::Any => panic!("no row maps to any"),
+            CheckedStepTarget::Node { .. } => panic!("no row names a protocol node"),
         }
     }
     applied.sort();
@@ -1849,18 +2001,18 @@ fn every_concrete_operation_has_a_checked_step_row() {
     let [put, take] = only_refinement(&graph).steps() else {
         panic!("two step rows");
     };
-    let StepTarget::Abstract {
+    let CheckedStepTarget::Abstract {
         arguments: put_arguments,
         binds_result: put_binds,
         ..
-    } = &put.target
+    } = &put.target()
     else {
-        panic!("put applies enq: {:?}", put.target);
+        panic!("put applies enq: {:?}", put.target());
     };
     let [Some(put_argument)] = &put_arguments[..] else {
         panic!("one argument: {put_arguments:?}");
     };
-    assert_eq!(put_argument.body().value_type(), &ValueType::Integer);
+    assert_eq!(put_argument.body().root().value_type(), &ValueType::Integer);
     assert_eq!(
         put_argument
             .parameters()
@@ -1870,13 +2022,13 @@ fn every_concrete_operation_has_a_checked_step_row() {
         ["self", "x"]
     );
     assert!(!put_binds);
-    let StepTarget::Abstract {
+    let CheckedStepTarget::Abstract {
         arguments: take_arguments,
         binds_result: take_binds,
         ..
-    } = &take.target
+    } = &take.target()
     else {
-        panic!("take applies deq: {:?}", take.target);
+        panic!("take applies deq: {:?}", take.target());
     };
     assert!(take_arguments.is_empty());
     assert!(take_binds);
@@ -2026,7 +2178,9 @@ fn an_abstract_application_checks_its_arguments_and_result() {
             refusals.iter().map(|r| &r.refusal).collect::<Vec<_>>()
         )
     });
-    let StepTarget::Abstract { arguments, .. } = &only_refinement(&graph).steps()[0].target else {
+    let CheckedStepTarget::Abstract { arguments, .. } =
+        &only_refinement(&graph).steps()[0].target()
+    else {
         panic!("put applies enq");
     };
     assert!(matches!(&arguments[..], [None]));
@@ -2046,7 +2200,7 @@ fn an_abstract_application_checks_its_arguments_and_result() {
     );
 }
 
-fn constraints(refinement: &CheckedRefinement, concrete: bool) -> Vec<String> {
+fn constraints(refinement: Refinement<'_>, concrete: bool) -> Vec<String> {
     let set: Vec<_> = if concrete {
         refinement.concrete_operation_fairness().collect()
     } else {
@@ -2097,8 +2251,10 @@ fn the_fairness_rows_form_the_two_sets_in_source_order() {
     assert!(refinement
         .abstract_operation_fairness()
         .all(|row| !concrete_types.contains(&row.operation().declaring_type())));
-    let ensured = |refinement: &CheckedRefinement| {
-        let body = keyed_refinement_node(refinement, "CasRefinesCounter").body;
+    let ensured = |refinement: Refinement<'_>| {
+        let body = keyed_refinement_node(refinement, "CasRefinesCounter")
+            .body
+            .clone();
         let CheckedTerm::Refinement { ensure, .. } = &body else {
             panic!("a refinement body: {body:?}");
         };
@@ -2381,10 +2537,10 @@ fn present_option_history_initials_lower_through_the_package_route() {
     );
     for history in histories {
         assert!(
-            matches!(&history.initial, filament_exact::Value::Option(option) if option.payload().is_some()),
+            matches!(&history.initial(), filament_exact::Value::Option(option) if option.payload().is_some()),
             "{} has a present option initial: {:?}",
-            history.field,
-            history.initial
+            history.field(),
+            history.initial()
         );
     }
     let option_payloads = graph
@@ -2675,17 +2831,17 @@ fn state_machine_fields_are_checked_by_population_independent_object_rows() {
     let machine_row = refinement
         .objects()
         .iter()
-        .find(|row| row.abstract_type.node.ends_with("SpecMachine"))
+        .find(|row| row.abstract_type().node.ends_with("SpecMachine"))
         .unwrap_or_else(|| {
             panic!(
                 "the state-machine row is retained: {:?}",
                 refinement.objects()
             )
         });
-    assert!(machine_row.concrete_type.node.ends_with("ImplMachine"));
-    assert_eq!(machine_row.fields.len(), 1);
-    assert!(machine_row.fields[0]
-        .field
+    assert!(machine_row.concrete_type().node.ends_with("ImplMachine"));
+    assert_eq!(machine_row.fields().len(), 1);
+    assert!(machine_row.fields()[0]
+        .field()
         .node
         .ends_with("SpecMachine/value"));
 }
@@ -2845,7 +3001,7 @@ fn a_refinements_models_are_its_own_units_packages() {
     let [population] = refinement.populations() else {
         panic!("one population row: {:?}", refinement.populations());
     };
-    assert_eq!(population.concrete_population, cas_key("counters"));
+    assert_eq!(population.concrete_population(), &cas_key("counters"));
 }
 
 /// The queue model with an alias `D` of `ms` under `max` `10`, an optional

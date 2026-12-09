@@ -7,10 +7,9 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeSet;
 
+use crate::refinement_declarations::{refinements, Refinement};
 use filament_exact::ValueType;
-use fsl_semantics::check::{
-    CheckedRefinement, KeyedCatalogClass, RefinementCatalogClass, RefinementCatalogNode,
-};
+use fsl_semantics::check::{KeyedCatalogClass, RefinementCatalogClass, RefinementCatalogNode};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
@@ -60,8 +59,9 @@ fn checked(concrete: (&str, &[u8]), body: &str) -> CheckedGraph {
     .unwrap_or_else(|refusals| panic!("{body}: {refusals:?}"))
 }
 
-fn the_refinement(graph: &CheckedGraph) -> &CheckedRefinement {
-    let [refinement] = graph.refinements() else {
+fn the_refinement(graph: &CheckedGraph) -> Refinement<'_> {
+    let all = refinements(&graph);
+    let [refinement] = all[..] else {
         panic!("one refinement: {:?}", graph.refinements());
     };
     refinement
