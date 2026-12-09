@@ -48,7 +48,7 @@ impl LocatedAssemblyRefusal {
     }
 
     /// Iterates over assembly errors, in source order.
-    pub fn errors(&self) -> impl ExactSizeIterator<Item = &AssemblyError> {
+    pub(crate) fn errors(&self) -> impl ExactSizeIterator<Item = &AssemblyError> {
         self.pairs.iter().map(PairedItem::first)
     }
 
