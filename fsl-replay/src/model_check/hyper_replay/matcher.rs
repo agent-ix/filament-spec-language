@@ -275,7 +275,7 @@ mod tests {
     #[trace("FR-487-AC-4")]
     fn own_match_reads_real_checked_conjuncts_and_skips_ended_traces() {
         let unit = fixture("a.step.op = b.step.op");
-        let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();
+        let clause = unit.package.graph().hyper_clauses()[0];
         let package = SubjectPackage::Source {
             package: &unit.package,
             read: None,
@@ -325,7 +325,7 @@ mod tests {
             "a.step.op != b.step.op and a.step.op = b.step.op",
         ] {
             let unit = fixture(condition);
-            let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();
+            let clause = unit.package.graph().hyper_clauses()[0];
             let package = SubjectPackage::Source {
                 package: &unit.package,
                 read: None,
@@ -361,7 +361,7 @@ mod tests {
     #[trace("FR-487-AC-4")]
     fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
-        let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();
+        let clause = unit.package.graph().hyper_clauses()[0];
         let packages = fsl_model_intake::package_input([
             crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])

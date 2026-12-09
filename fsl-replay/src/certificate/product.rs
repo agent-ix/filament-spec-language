@@ -229,7 +229,7 @@ impl<'a> ProductClosureRequest<'a> {
             .ok_or(ProductClosureRefusal::Input("hyper-subject"))?;
         read(&HyperOriginals {
             clause: &clause,
-            evaluator_clause: clause.evaluator_view(),
+            evaluator_clause: clause,
             evaluator: first.simulation().input.evaluator,
             subjects: &subjects,
             meter: self.meter,
@@ -700,15 +700,15 @@ fn check(
     let copy = certificate.reduction.as_ref();
     let evaluator_copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
     if let Some(copy) = copy {
-        let generators_match = copy.generators.len() == evaluator_copy.generators().len()
-            && copy.generators.iter().zip(evaluator_copy.generators()).all(
+        let generators_match = copy.generators().len() == evaluator_copy.generators().len()
+            && copy.generators().iter().zip(evaluator_copy.generators()).all(
                 |(source, evaluator)| {
                     source.first == evaluator.first()
                         && source.second == evaluator.second()
                         && source.atoms == evaluator.atoms()
                 },
             );
-        if copy.classes != evaluator_copy.classes() || !generators_match {
+        if copy.classes() != evaluator_copy.classes() || !generators_match {
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }

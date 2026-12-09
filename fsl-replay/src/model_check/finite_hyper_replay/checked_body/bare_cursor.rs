@@ -77,10 +77,10 @@ impl<'a> Cursor<'a> for CheckedNode<'a> {
     }
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<(Self, usize)> {
         let function = graph?.function_state(function)?;
-        Some((function.body, function.slots))
+        Some((function.body(), function.slots()))
     }
     fn callee_name(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<&'a str> {
-        Some(graph?.function_state(function)?.name)
+        Some(graph?.function_state(function)?.name())
     }
 }
 

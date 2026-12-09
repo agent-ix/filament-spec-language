@@ -97,7 +97,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::StateGraphFormView;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
@@ -1075,7 +1075,7 @@ fn package_state_graph_identity(
     if own.name() != claim.name()
         || own.span() != claim.span()
         || own.over() != claim.over()
-        || std::mem::discriminant(own.form()) != std::mem::discriminant(claim.form())
+        || std::mem::discriminant(&own.form().view()) != std::mem::discriminant(&claim.form().view())
         || !same_from
         || !same_predicate(own_target, target)
     {
@@ -1212,7 +1212,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     .task_sets()
                     .claims()
                     .iter()
-                    .find(|own| own.name == claim.name && own.occurrence() == claim.occurrence())
+                    .find(|own| own.name() == claim.name() && own.occurrence() == claim.occurrence())
                     .ok_or_else(absent)?;
                 CertifiedItem::Schedulability { claim }
             }
@@ -1261,7 +1261,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .task_sets()
                 .claims()
                 .iter()
-                .find(|own| own.name == claim.name && own.occurrence() == claim.occurrence())
+                .find(|own| own.name() == claim.name() && own.occurrence() == claim.occurrence())
                 .and_then(|own| own.occurrence())
                 .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
         }
@@ -1415,7 +1415,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .as_ref()
                 .ok_or(ZoneCertificateRefusal::UnsupportedItem)?
                 as &dyn ModelLetters;
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             if !matches!(
                 clause.profile(),
                 TemporalProfile::InfiniteTrace | TemporalProfile::Timed
@@ -2200,12 +2200,12 @@ impl<O> Checker<'_, '_, O> {
         let nodes = certificate.nodes.len();
         let graph_part_ok = match (&self.state_graph, &certificate.state_graph) {
             (Some(state_graph), Some(part)) => {
-                let expected_form = match state_graph.claim.form() {
-                    StateGraphForm::Possible { .. } => StateGraphCertificateForm::Possible,
-                    StateGraphForm::AlwaysPossible { .. } => {
+                let expected_form = match state_graph.claim.form().view() {
+                    StateGraphFormView::Possible { .. } => StateGraphCertificateForm::Possible,
+                    StateGraphFormView::AlwaysPossible { .. } => {
                         StateGraphCertificateForm::AlwaysPossible
                     }
-                    StateGraphForm::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
+                    StateGraphFormView::UniquePath { .. } => StateGraphCertificateForm::UniquePath,
                 };
                 part.form == expected_form
                     && (part.form == StateGraphCertificateForm::AlwaysPossible
@@ -2214,8 +2214,8 @@ impl<O> Checker<'_, '_, O> {
                     && part.ef_nodes.windows(2).all(|pair| pair[0] < pair[1])
             }
             (Some(state_graph), None) => matches!(
-                state_graph.claim.form(),
-                StateGraphForm::Possible { .. } | StateGraphForm::UniquePath { .. }
+                state_graph.claim.form().view(),
+                StateGraphFormView::Possible { .. } | StateGraphFormView::UniquePath { .. }
             ),
             (None, None) => true,
             (None, Some(_)) => false,

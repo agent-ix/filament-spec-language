@@ -394,7 +394,7 @@ fn validate_basis(
             },
         });
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let horizon =
         super::automaton::shape::bounded_shape(&evaluator_clause).map(|(_, upper, _)| upper);
     if clause.profile() != TemporalProfile::EventPositionFalseExtension

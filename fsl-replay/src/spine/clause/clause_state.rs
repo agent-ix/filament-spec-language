@@ -639,7 +639,7 @@ impl<'a> ClauseState<'a> {
         let stream = match reading {
             Reading::Streamed | Reading::Subject => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
+                match ClauseStream::open(&clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -659,7 +659,7 @@ impl<'a> ClauseState<'a> {
             // position is read.
             Reading::Snapshot if request.kind != ClauseTraceKind::Timestamped => {
                 let mut meter = Meter::new(request.limits.accounting);
-                match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
+                match ClauseStream::open(&clause.clause(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
@@ -822,7 +822,7 @@ impl<'a> ClauseState<'a> {
             .clause()
             .aggregates()
             .values()
-            .filter_map(|aggregate| match &aggregate.window {
+            .filter_map(|aggregate| match &aggregate.window() {
                 AggregateWindow::Positions { upper, .. } => Some(*upper),
                 AggregateWindow::Duration(_) => None,
             })
@@ -1867,14 +1867,14 @@ impl<'a> ClauseState<'a> {
         };
         let mut reach: Option<Rational> = None;
         for aggregate in self.node.clause().aggregates().values() {
-            let AggregateWindow::Duration(window) = &aggregate.window else {
+            let AggregateWindow::Duration(window) = &aggregate.window() else {
                 return Ok(Vec::new());
             };
             if reach
                 .as_ref()
-                .is_none_or(|farthest| window.upper > *farthest)
+                .is_none_or(|farthest| window.upper() > *farthest)
             {
-                reach = Some(window.upper.clone());
+                reach = Some(window.upper().clone());
             }
         }
         // An activation still open reads the atoms of every position through its
@@ -2625,7 +2625,7 @@ impl<'a> ClauseState<'a> {
                 "null" => None,
                 carried => Some(
                     ClauseStream::from_state(
-                        &clause.clause().evaluator_view(),
+                        &clause.clause(),
                         carried.as_bytes(),
                         &mut meter,
                     )
@@ -2683,7 +2683,7 @@ impl<'a> ClauseState<'a> {
                 return Ok(state);
             }
             let mut stream = ClauseStream::from_state(
-                &clause.clause().evaluator_view(),
+                &clause.clause(),
                 stream_text.as_bytes(),
                 &mut meter,
             )

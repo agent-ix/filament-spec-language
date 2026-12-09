@@ -65,7 +65,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             return Err(fault("a-capture-monitor-has-a-clause").into());
         };
         let binding = binding.ok_or_else(|| fault("a-capture-monitor-has-a-binding"))?;
-        let evaluator = clause.evaluator_view();
+        let evaluator = clause;
         let by_kind = self.subject_kind == SubjectKind::Protocol;
         let automaton = if matches!(clause.activation(), Activation::Each { guarded: false }) {
             super::super::automaton::translate_per_activation(

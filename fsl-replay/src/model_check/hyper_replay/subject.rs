@@ -115,7 +115,7 @@ pub(crate) fn with_subjects<T>(
     read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
     let clause = hyper_clause(request)?;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let owned = request
         .subjects
         .iter()
@@ -146,7 +146,7 @@ fn read_instance<T>(
     read: impl FnOnce(&HyperReplay<'_, '_>) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
     let named = &request.instance;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let slot = |alias: &str| {
         clause
             .aliases()

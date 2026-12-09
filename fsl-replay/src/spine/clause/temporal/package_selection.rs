@@ -368,7 +368,7 @@ fn evaluate_snapshots(
         ..
     } = trace
     {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let timing = (
             prefix
                 .iter()
@@ -404,7 +404,7 @@ fn evaluate_snapshots(
             ),
         }
     } else {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         match context.native_join_budget.as_ref() {
             Some(shared) => evaluate_package_positions_decisive_for_use(
                 input.evaluator,
@@ -659,7 +659,7 @@ fn run_model(
         Err(_) => return fault("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let evaluated =
         match evaluate_model_trace(&system, &payload, &evaluator_clause, &letters, accounting) {
             Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,

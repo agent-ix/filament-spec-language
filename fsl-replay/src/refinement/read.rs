@@ -305,7 +305,7 @@ pub trait RefinementRead: sealed::Sealed {
     fn abstract_timed_model<'a>(
         &self,
         input: &ModelCheckInput<'a>,
-    ) -> Option<&'a fsl_semantics::check::TimedModel> {
+    ) -> Option<&'a filament_checked::model::timed::CheckedTimedModel> {
         let (_, package) = self.selected_model_packages()?;
         refinement_timed_model(input, self.abstract_model(), package)
     }
@@ -316,7 +316,7 @@ pub trait RefinementRead: sealed::Sealed {
     fn concrete_timed_model<'a>(
         &self,
         input: &ModelCheckInput<'a>,
-    ) -> Option<&'a fsl_semantics::check::TimedModel> {
+    ) -> Option<&'a filament_checked::model::timed::CheckedTimedModel> {
         let (package, _) = self.selected_model_packages()?;
         refinement_timed_model(input, self.concrete_model(), package)
     }
@@ -326,7 +326,7 @@ pub trait RefinementRead: sealed::Sealed {
     fn required_concrete_timed_model<'a>(
         &self,
         input: &ModelCheckInput<'a>,
-    ) -> Result<&'a fsl_semantics::check::TimedModel, TimedSubjectRefusal> {
+    ) -> Result<&'a filament_checked::model::timed::CheckedTimedModel, TimedSubjectRefusal> {
         let Some((package, _)) = self.selected_model_packages() else {
             return Err(TimedSubjectRefusal::NoTimedModel {
                 model: self.concrete_model().to_owned(),
@@ -445,7 +445,7 @@ fn refinement_timed_model<'a>(
     input: &ModelCheckInput<'a>,
     alias: &str,
     package: &str,
-) -> Option<&'a fsl_semantics::check::TimedModel> {
+) -> Option<&'a filament_checked::model::timed::CheckedTimedModel> {
     if let Some(model) = input.timed_model_in(alias, package) {
         return Some(model);
     }
@@ -466,7 +466,7 @@ pub(crate) fn required_refinement_timed_model<'a>(
     input: &ModelCheckInput<'a>,
     alias: &str,
     package: &str,
-) -> Result<&'a fsl_semantics::check::TimedModel, TimedSubjectRefusal> {
+) -> Result<&'a filament_checked::model::timed::CheckedTimedModel, TimedSubjectRefusal> {
     refinement_timed_model(input, alias, package).ok_or_else(|| TimedSubjectRefusal::NoTimedModel {
         model: alias.to_owned(),
     })

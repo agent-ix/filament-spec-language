@@ -301,8 +301,8 @@ impl<'p> ValueTarget<'p> {
         };
         let graph = package.graph();
         let function = graph.callable(&self.name.render_dotted())?;
-        let state = graph.function_by_identity(function.identity)?;
-        Some((graph, state.body))
+        let state = graph.function_by_identity(function.identity())?;
+        Some((graph, state.body()))
     }
 
     /// Opaque identity for an FR-1065 query bound to this exact target and
@@ -337,17 +337,17 @@ impl<'p> ValueTarget<'p> {
             .map_err(|_| fault("function-name-is-an-identifier"))?;
         let semantic = graph.semantic_graph();
         let parameters = semantic
-            .node(callable.identity.clone())
+            .node(callable.identity().clone())
             .and_then(|node| node.function_parameters())
             .ok_or_else(|| fault("callable-identity-is-a-function-node"))?;
-        if parameters.len() != callable.parameters.len() {
+        if parameters.len() != callable.parameters().len() {
             return Err(fault("function-node-parameters-match-signature"));
         }
         // FR-484 "Forms" and FSpec FR-290: a clause is a Boolean `expression`
         // node at occurrence role `claim` or `declaration`; for a `Boolean`
         // function that node is its body. Either role selects the one clause.
         let is_clause_key = semantic
-            .node(callable.identity.clone())
+            .node(callable.identity().clone())
             .and_then(|node| node.function_body())
             .is_some_and(|body| {
                 *claim.node() == body
@@ -355,7 +355,7 @@ impl<'p> ValueTarget<'p> {
                     && graph.occurrence(body, claim.origin()).is_some()
             });
         let form = if is_clause_key {
-            if *callable.result != ValueType::Boolean {
+            if *callable.result() != ValueType::Boolean {
                 return Err(ValueCheckSelection::NoForm);
             }
             ClaimForm::Clause
@@ -378,7 +378,7 @@ impl<'p> ValueTarget<'p> {
         let types = graph.scope().types();
         let parameters = parameters
             .into_iter()
-            .zip(callable.parameters)
+            .zip(callable.parameters())
             .map(|(node, (_, value_type))| TargetParameter {
                 node,
                 domain: parameter_domain(value_type, types),

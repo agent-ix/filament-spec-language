@@ -510,7 +510,7 @@ fn settle_closed(
         ClosedInputs, ClosedStop, ClosedVerdict, ParameterBinding,
     };
     let clause = request.clause()?;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let binding: Vec<ParameterBinding> = clause
         .parameters()
         .iter()

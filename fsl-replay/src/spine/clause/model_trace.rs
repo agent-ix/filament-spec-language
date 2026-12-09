@@ -282,7 +282,7 @@ pub(super) fn run_model(
         Err(_) => return faulted_run("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let evaluated = match evaluate_model_trace(
         &system,
         &payload,
@@ -465,7 +465,7 @@ pub(super) fn run_behaviours(
         Ok(letters) => letters,
         Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     match crate::model_check::trace_engine::behaviour_valuations(
         &system,
         &evaluator_clause,
@@ -570,7 +570,7 @@ pub fn run_package_behaviours(
             faulted_run("model-clause-has-letters").disposition,
         ));
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     crate::model_check::trace_engine::behaviour_valuations(
         &system,
         &evaluator_clause,

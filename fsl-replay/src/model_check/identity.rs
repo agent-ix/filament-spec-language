@@ -607,7 +607,7 @@ fn node_has_reference_literal(
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
                 if let Some(function) = graph.function_state(*function) {
-                    pending.push(function.body);
+                    pending.push(function.body());
                 }
             }
         }

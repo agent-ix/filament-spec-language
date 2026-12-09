@@ -1013,7 +1013,7 @@ fn physical(value: u64, scale: u64) -> Result<Rational, ProbabilityDocumentError
 #[implements("FR-921-AC-24")]
 #[implements("FR-921-AC-24", "FR-921-AC-31")]
 fn source_scale(
-    model: &fsl_semantics::check::TimedModel,
+    model: &filament_checked::model::timed::CheckedTimedModel,
     cx: &mut Context<'_>,
 ) -> Result<u64, ProbabilityDocumentError> {
     source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
@@ -1040,7 +1040,7 @@ impl ScaleAdmission<'_> {
 /// checker projections. General adds its original claim and Given constants.
 #[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(super) fn source_scale_with_budget(
-    model: &fsl_semantics::check::TimedModel,
+    model: &filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
@@ -1076,7 +1076,7 @@ pub(super) fn source_scale_with_budget(
 /// constructors as well as direct guards, invariants and resets.
 #[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 pub(super) fn source_clock_constants_with_budget<'m>(
-    model: &'m fsl_semantics::check::TimedModel,
+    model: &'m filament_checked::model::timed::CheckedTimedModel,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
@@ -1089,13 +1089,13 @@ pub(super) fn source_clock_constants_with_budget<'m>(
         meter,
         storage,
     };
-    let mut parts: Vec<&fsl_semantics::check::ConvexPart> = Vec::new();
+    let mut parts: Vec<&filament_checked::model::timed::CheckedClockGuardPart> = Vec::new();
     for guard in model.guards() {
         cx.reserve(
             guard
                 .parts()
                 .len()
-                .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ConvexPart>()),
+                .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockGuardPart>()),
         )?;
         parts.extend(guard.parts());
     }
@@ -1118,7 +1118,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 family
                     .parts()
                     .len()
-                    .saturating_mul(std::mem::size_of::<&fsl_semantics::check::ConvexPart>()),
+                    .saturating_mul(std::mem::size_of::<&filament_checked::model::timed::CheckedClockGuardPart>()),
             )?;
             parts.extend(family.parts());
         }
@@ -1166,31 +1166,31 @@ pub(super) fn source_clock_constants_with_budget<'m>(
         cx.work(1)?;
         next_write += 1;
         match written {
-            Written::Fresh(constants) => {
+            CheckedClockWritten::Fresh(constants) => {
                 cx.reserve(constants.len().saturating_mul(std::mem::size_of::<(
                     filament_checked::model::timed::ClockId,
                     &Rational,
                 )>()))?;
                 values.extend(constants.iter().map(|(clock, value)| (*clock, value)));
             }
-            Written::Literal { occurrences, .. } => {
+            CheckedClockWritten::Literal { occurrences, .. } => {
                 cx.reserve(
                     occurrences
                         .len()
-                        .saturating_mul(std::mem::size_of::<&Written>()),
+                        .saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
                 )?;
                 writes.extend(occurrences);
             }
-            Written::Map { source, body } => {
-                cx.reserve(2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
+            CheckedClockWritten::Map { source, body } => {
+                cx.reserve(2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()))?;
                 writes.push(source.as_ref());
                 writes.push(body.as_ref());
             }
-            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
-                cx.reserve(std::mem::size_of::<&Written>())?;
+            CheckedClockWritten::Filter(source) | CheckedClockWritten::Flatten(source) | CheckedClockWritten::Convert(source) => {
+                cx.reserve(std::mem::size_of::<&CheckedClockWritten>())?;
                 writes.push(source.as_ref());
             }
-            Written::Field { .. } | Written::Element(_) => {}
+            CheckedClockWritten::Field { .. } | CheckedClockWritten::Element(_) => {}
         }
     }
     Ok(values)
@@ -1526,8 +1526,8 @@ pub(super) fn source_clock_facts_with_budget(
             cx.work(1)?;
             if let Some(selection) = timed.model().clock_parameters().iter().find(|selection| {
                 selection.position() == *position
-                    && selection.operation().declaring == owner
-                    && selection.operation().declaration.name() == name
+                    && selection.operation().declaring() == owner
+                    && selection.operation().declaration().name() == name
             }) {
                 for clock in selection.range() {
                     cx.work(1)?;

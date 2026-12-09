@@ -59,7 +59,7 @@ pub(crate) fn clause_from_source(
     occurrence: OccurrenceKey,
     binding: Vec<ContextBinding>,
 ) -> StateContext {
-    let clause = node.clause().evaluator_view();
+    let clause = node.clause();
     clause_with_property_form(
         &clause,
         occurrence,

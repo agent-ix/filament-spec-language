@@ -482,7 +482,7 @@ impl ModelCheckItem<'_> {
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package::BarePackage::new(admitted),
-                        &clause.evaluator_view(),
+                        &clause,
                     )?,
                     (None, None) => {
                         return Err(ItemRefusal::Fault(InternalFault::new(
@@ -492,7 +492,7 @@ impl ModelCheckItem<'_> {
                     }
                 };
                 let over = &clause.over().1;
-                let evaluator_clause = clause.evaluator_view();
+                let evaluator_clause = clause;
                 // FR-125: the one derive of the claim's instances. A claim
                 // with none lists none here; the engine settles the typed
                 // empty case (`NoInitialState`, `NoInstance`) itself.

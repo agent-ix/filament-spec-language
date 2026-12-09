@@ -104,9 +104,9 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         Self::root(
             graph,
-            function.body,
-            function.slots,
-            function.formed_units,
+            function.body(),
+            function.slots(),
+            function.formed_units(),
             arguments,
             objects,
             meter,
@@ -177,7 +177,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
         let mut units = UnitScope::new(world.types().units());
         if let Some(formed) = formed {
-            formed.evaluator_view().seed(&mut units);
+            formed.seed(&mut units);
         }
         let flags = context.map_or_else(
             || vec![false; slots.max(arguments.len())],

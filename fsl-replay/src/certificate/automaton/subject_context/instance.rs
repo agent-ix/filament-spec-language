@@ -121,7 +121,7 @@ pub(crate) fn instances_for(
                 return Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause)));
             }
             let over = &clause.over().1;
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             let bindings = system
                 .claim_bindings(over)
                 .map_err(ItemRefusal::Unbounded)?

@@ -239,7 +239,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         .find(|selected| {
             selected.occurrence().as_ref() == Some(claim)
                 && matches!(
-                    selected.claim,
+                    selected.claim(),
                     filament_checked::model::task::ScheduleClaim::Schedulable(_)
                 )
         })
@@ -250,7 +250,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     let mut releases = tasks
         .releases()
         .iter()
-        .filter(|release| release.task_set() == task_set.name);
+        .filter(|release| release.task_set() == task_set.name());
     let first = releases
         .next()
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
@@ -270,7 +270,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         package_identity,
         max_clocks,
     )?;
-    let product = fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name)?;
+    let product = fsl_eval::simulation::model::TaskProductSystem::new(timed, &checked_claim.name())?;
     let mut steps = Vec::with_capacity(counterexample.prefix.len());
     for (index, step) in counterexample.prefix.iter().enumerate() {
         let Some(delay) = step.delay.clone() else {

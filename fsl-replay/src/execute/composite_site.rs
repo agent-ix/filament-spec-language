@@ -79,7 +79,7 @@ pub(super) fn locate(
             package: package_name.clone(),
         })
     })?;
-    if !in_body(graph, &callable.identity, semantic.key()) {
+    if !in_body(graph, &callable.identity(), semantic.key()) {
         return Err(mismatch(ScalarIdentityMismatch::Function {
             node: node.clone(),
             function: function.clone(),
@@ -117,9 +117,9 @@ pub(super) fn locate(
         .ok_or_else(refused)?;
     let state = package
         .graph()
-        .function_by_identity(callable.identity.clone())
+        .function_by_identity(callable.identity().clone())
         .ok_or_else(|| fault("function-identity-has-a-checked-body"))?;
-    let (left, right) = equality_operands(state.body, &location)
+    let (left, right) = equality_operands(state.body(), &location)
         .ok_or_else(|| fault("claimed-node-has-a-checked-twin"))?;
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
     let operand = |position: usize, checked: CheckedNode<'_>| -> Result<Operand, ReplayRefusal> {
@@ -131,7 +131,7 @@ pub(super) fn locate(
             })
         };
         if let NodeKind::Local(slot) = checked.kind() {
-            let (_, value_type) = callable.parameters.get(*slot).ok_or_else(refused)?;
+            let (_, value_type) = callable.parameters().get(*slot).ok_or_else(refused)?;
             let key = parameters
                 .get(*slot)
                 .ok_or_else(|| fault("parameter-slot-has-a-node"))?;
@@ -147,9 +147,9 @@ pub(super) fn locate(
         let evaluation = evaluate_closed_with_frame(
             package,
             checked,
-            state.slots,
+            state.slots(),
             Vec::new(),
-            state.formed_units,
+            state.formed_units(),
             &mut meter,
         )
         .map_err(ReplayRefusal::Fault)?;
