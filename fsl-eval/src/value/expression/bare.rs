@@ -3283,9 +3283,10 @@ mod tests {
         )
     }
 
-    /// FR-065-AC-6: a qualified name refused by the source-facing route
-    /// retains the source `::` spelling in its diagnostic.
-    #[trace("FR-065-AC-6")]
+    /// QSL-4380 source-spelling ruling: a qualified name refused by the
+    /// source-facing route retains the source `::` spelling in its
+    /// diagnostic. This rendering rule has no matching FR acceptance
+    /// criterion, so this test intentionally carries no trace tag.
     #[test]
     fn qualified_function_refusal_keeps_source_spelling() {
         let checked = package();
