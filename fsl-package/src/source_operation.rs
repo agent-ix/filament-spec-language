@@ -5,13 +5,14 @@
 //! read the operations here, and the source and bytes routes share the rule
 //! that names a clause function.
 
+use filament_checked::model::function::FunctionState;
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::CheckedPackage;
 use alloc::{format, string::String};
 use filament_checked::key::DeclarationKey;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{FunctionState, NodeTag, Owner, SemanticNode, SourceOwner};
+use fsl_semantics::check::{NodeTag, Owner, SemanticNode, SourceOwner};
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

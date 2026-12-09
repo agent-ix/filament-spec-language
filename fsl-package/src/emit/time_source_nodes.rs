@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::*;
 
 pub(super) type TimedModelsBySource<'a> =
-    BTreeMap<(String, NodeKey), Vec<&'a fsl_semantics::check::TimedModel>>;
+    BTreeMap<(String, NodeKey), Vec<TimedModelRef<'a>>>;
 
 pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) ids: &'a StructuralIds,
@@ -96,7 +96,7 @@ pub(super) fn append_time_source_nodes(
         );
         if matches!(
             &source.source,
-            fsl_semantics::check::TimeSourceKind::Tick { .. }
+            filament_checked::model::temporal::TimeSourceKind::Tick { .. }
         ) {
             push_scalar_type_indexed(
                 nodes,
@@ -155,7 +155,7 @@ pub(super) fn append_time_source_nodes(
                     owner: None,
                 };
                 let node = match urgency {
-                    fsl_semantics::check::Urgency::When { .. } => CheckedUrgency::When {
+                    filament_checked::model::timed::CheckedUrgency::When { .. } => CheckedUrgency::When {
                         metadata,
                         predicate: timed
                             .urgency_predicate_node(at)
@@ -164,7 +164,7 @@ pub(super) fn append_time_source_nodes(
                                 "an emitted `urgent when` has a lowered predicate",
                             ))?,
                     },
-                    fsl_semantics::check::Urgency::Operation { operation_name, .. } => {
+                    filament_checked::model::timed::CheckedUrgency::Operation { operation_name, .. } => {
                         CheckedUrgency::Operation {
                             metadata,
                             model: model.model.clone(),
@@ -172,7 +172,7 @@ pub(super) fn append_time_source_nodes(
                         }
                     }
                 };
-                let span = urgency.span();
+                let span = timed.urgency_facts()[at].span();
                 declared.push(((span.start as u64, span.end as u64), node));
             }
         }
@@ -235,7 +235,7 @@ pub(super) fn append_time_source_nodes(
         if let Some(clauses) = source_timed_models
             .first()
             .copied()
-            .and_then(fsl_semantics::check::TimedModel::clause_nodes)
+            .and_then(|timed| timed.clause_nodes())
         {
             let places: Vec<CheckedNodeId> = model
                 .clock_places

@@ -97,7 +97,7 @@ pub struct ModelRelationRead {
     /// Execution-binding index.
     pub execution: usize,
     /// Current/post or pre observation at this body use.
-    pub observation: fsl_semantics::model::clause_observation::Observation,
+    pub observation: filament_checked::model::observation::Observation,
 }
 
 pub(crate) fn model_relation_form(
@@ -188,7 +188,7 @@ pub(crate) fn model_relation_form(
 /// A relation's admitted reader projection and the execution slots it binds.
 pub struct BareModelRelation {
     parameters: Vec<(String, filament_exact::ValueType)>,
-    executions: Vec<(String, fsl_semantics::check::OperationKey)>,
+    executions: Vec<(String, filament_checked::model::operation::OperationKey)>,
     projection: crate::ReaderProtocolProjection,
     components:
         std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>,
@@ -200,7 +200,7 @@ impl BareModelRelation {
         &self.parameters
     }
     /// Each execution's admitted operation identity.
-    pub fn executions(&self) -> &[(String, fsl_semantics::check::OperationKey)] {
+    pub fn executions(&self) -> &[(String, filament_checked::model::operation::OperationKey)] {
         &self.executions
     }
     /// The one existing package expression projection.
@@ -281,7 +281,7 @@ impl crate::BarePackage<'_> {
             let operation = text(value).ok_or_else(malformed)?;
             executions.push((
                 execution.variable.to_string(),
-                fsl_semantics::check::OperationKey {
+                filament_checked::model::operation::OperationKey {
                     declaring: declaring.ok_or_else(malformed)?,
                     operation: Identifier::new(operation.to_owned()).map_err(|_| malformed())?,
                 },
@@ -324,7 +324,7 @@ fn model_reads(
     body: &CheckedStepRelationBody,
 ) -> Option<Vec<ModelRelationRead>> {
     use filament_contract_model::{CheckedOperationMember, CheckedTerm};
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     use std::collections::{BTreeMap, BTreeSet};
     let nodes: BTreeMap<_, _> = package
         .resolved_graph()
