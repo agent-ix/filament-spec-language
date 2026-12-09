@@ -20,6 +20,7 @@ filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
+thiserror = "2.0.20"
 cranelift-codegen = "0.137.1"
 cranelift-frontend = "0.137.1"
 cranelift-jit = "0.137.1"

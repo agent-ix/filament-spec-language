@@ -521,7 +521,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 budget: &scope,
                 max_bytes: identity.input_bytes,
             };
-            independent::key::validate(&key).map_err(ModelKeyError::Unsupported)?;
+            independent::key::validate(&key)?;
             writer::encode_admitted(
                 &independent::key::Encoding { source: &key },
                 identity.input_bytes,

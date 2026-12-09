@@ -16,10 +16,11 @@ use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
 
+use crate::invariant::JitInvariant;
 use crate::translate::{divide, NativeCharge, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
-use fsl_eval::value::composite::{construct_record, construct_tuple};
+use fsl_eval::value::composite::{construct_record, construct_tuple, CompositeFault};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -44,6 +45,12 @@ pub(crate) enum Halt {
     FamilyIncomplete(UnavailableObservation),
     /// A backend invariant broke.
     Fault(&'static str),
+}
+
+impl From<CompositeFault> for Halt {
+    fn from(fault: CompositeFault) -> Self {
+        Self::Fault(fault.invariant())
+    }
 }
 
 impl From<Stop> for Halt {
@@ -212,27 +219,27 @@ impl<'a> KernelState<'a> {
 
     /// Release every activation still open after a stop or an abnormal exit.
     #[implements("FR-1056-AC-3")]
-    pub(crate) fn unwind_calls(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn unwind_calls(&mut self) -> Result<(), JitInvariant> {
         while let Some((index, occurrences)) = self.call_frames.pop() {
             self.frame_depth = self
                 .frame_depth
                 .checked_sub(1)
-                .ok_or("jit-frame-depth-does-not-underflow")?;
+                .ok_or(JitInvariant::FrameDepthUnderflow)?;
             self.live_occurrences = self
                 .live_occurrences
                 .checked_sub(occurrences)
-                .ok_or("jit-live-occurrences-do-not-underflow")?;
+                .ok_or(JitInvariant::LiveOccurrencesUnderflow)?;
             self.call_arguments
                 .get_mut(index)
-                .ok_or("jit-call-frame-index")?
+                .ok_or(JitInvariant::CallFrameIndex)?
                 .clear();
             self.call_argument_occurrences
                 .get_mut(index)
-                .ok_or("jit-call-frame-index")?
+                .ok_or(JitInvariant::CallFrameIndex)?
                 .clear();
             self.call_slots
                 .get_mut(index)
-                .ok_or("jit-call-frame-index")?
+                .ok_or(JitInvariant::CallFrameIndex)?
                 .clear();
         }
         self.continuations.clear();
@@ -574,7 +581,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
             let arguments = std::mem::take(&mut builders[index]);
             let value =
-                construct_record(types, declaration, slots, arguments).map_err(Halt::Fault)?;
+                construct_record(types, declaration, slots, arguments).map_err(Halt::from)?;
             let value = outcome_into_stop(retain_composite(value, meter))?;
             store_value(values, value)
         }
@@ -584,7 +591,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .filter(|index| *index < builders.len())
                 .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
             let arguments = std::mem::take(&mut builders[index]);
-            let value = construct_tuple(types, declaration, arguments).map_err(Halt::Fault)?;
+            let value = construct_tuple(types, declaration, arguments).map_err(Halt::from)?;
             let value = outcome_into_stop(retain_composite(value, meter))?;
             store_value(values, value)
         }

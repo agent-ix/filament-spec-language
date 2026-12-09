@@ -759,9 +759,11 @@ fn registers(
             (Some(RegisterKind::Integer), Value::Integer(value)) => {
                 crate::translate::integer_to_i64(value).ok_or_else(broken)
             }
-            (Some(RegisterKind::ExactValue), value) => frame
-                .store_value(value.clone())
-                .map_err(|invariant| CallFailure::Fault(InternalFault::new("FR-560", invariant))),
+            (Some(RegisterKind::ExactValue), value) => {
+                frame.store_value(value.clone()).map_err(|broken| {
+                    CallFailure::Fault(InternalFault::new("FR-560", broken.invariant()))
+                })
+            }
             // The translator binds no slot for a parameter without a register
             // kind, so no translated body reads this word.
             (None, _) => Ok(0),

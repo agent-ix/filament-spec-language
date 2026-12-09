@@ -5,6 +5,7 @@ use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::key::MeasureProductKey;
 use fsl_eval::probabilistic::{Accumulator, Amount, MeasurePhase, MonitorState};
+use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::implements;
 
 pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::ModelRestoreError {
@@ -122,26 +123,53 @@ pub(super) fn validate_descriptor(
     Ok(())
 }
 
+/// A measure product key whose members do not fit each other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.message())]
+pub(in crate::probability_certificate) enum CheckedKeyDefect {
+    /// Measure control and accumulator differ.
+    ControlAccumulator,
+    /// Measure reward descriptor differs.
+    RewardDescriptor,
+}
+
+impl CheckedKeyDefect {
+    /// The defect as a fixed text.
+    #[must_use]
+    pub(in crate::probability_certificate) const fn message(self) -> &'static str {
+        match self {
+            Self::ControlAccumulator => "measure control and accumulator differ",
+            Self::RewardDescriptor => "measure reward descriptor differs",
+        }
+    }
+}
+
 #[implements("FR-196-AC-6", "FR-196-AC-7")]
 pub(in crate::probability_certificate) fn validate(
     key: &MeasureProductKey<'_, '_>,
-) -> Result<(), &'static str> {
+) -> Result<(), CheckedKeyDefect> {
     match (key.control, key.accumulator) {
         (MonitorState::Measure { .. }, Accumulator::Steps { .. } | Accumulator::Reward { .. })
         | (
             MonitorState::Fraction { .. },
             Accumulator::CountFraction { .. } | Accumulator::WeightedFraction { .. },
         ) => {}
-        _ => return Err("measure control and accumulator differ"),
+        _ => return Err(CheckedKeyDefect::ControlAccumulator),
     }
     let weighted = matches!(
         key.accumulator,
         Accumulator::Reward { .. } | Accumulator::WeightedFraction { .. }
     );
     if weighted != key.reward.is_some() {
-        return Err("measure reward descriptor differs");
+        return Err(CheckedKeyDefect::RewardDescriptor);
     }
     Ok(())
+}
+
+impl From<CheckedKeyDefect> for ModelKeyError {
+    fn from(defect: CheckedKeyDefect) -> Self {
+        Self::Unsupported(defect.message())
+    }
 }
 
 /// A borrowed view supplies the checker's Encode implementation without a
@@ -154,7 +182,7 @@ impl Encode for Encoding<'_, '_, '_> {
     #[implements("FR-196-AC-6", "FR-196-AC-7")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let key = self.source;
-        validate(key).map_err(|cause| Error::Serialize(cause.into()))?;
+        validate(key).map_err(|cause| Error::Serialize(cause.to_string().into()))?;
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match key.binding {
