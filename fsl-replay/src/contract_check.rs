@@ -399,7 +399,7 @@ pub fn select_contract(
                     ContractForm::Invariant,
                     Target::Invariant {
                         clause: node.clone(),
-                        context.clone(),
+                        context: context.clone(),
                     },
                     false,
                 ));
@@ -416,12 +416,12 @@ pub fn select_contract(
             let target = if clause.kind() == StateClauseKind::Precondition {
                 Target::Precondition {
                     clause: node.clone(),
-                    context.clone(),
+                    context: context.clone(),
                 }
             } else {
                 Target::Postcondition {
                     clause: node.clone(),
-                    context.clone(),
+                    context: context.clone(),
                     operation: (operation.declaring().clone(), name),
                 }
             };

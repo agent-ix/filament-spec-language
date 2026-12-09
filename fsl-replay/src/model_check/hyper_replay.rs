@@ -1525,7 +1525,7 @@ fn closed_undefined(
         };
         state_keys.push(key);
         variables.push((
-            quantifier.variable().clone(),
+            quantifier.variable().to_owned(),
             quantifier.model_alias().to_owned(),
         ));
     }
@@ -1754,7 +1754,7 @@ fn evaluated(
         state_keys.push(executed[*component][found.position].state_key.clone());
         let quantifier = &quantifiers[*component];
         variables.push((
-            quantifier.variable().clone(),
+            quantifier.variable().to_owned(),
             quantifier.model_alias().to_owned(),
         ));
     }
