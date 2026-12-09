@@ -18,13 +18,17 @@ use filament_contract_model::{
 };
 use fsl_semantics::check::BuiltinScalar;
 
-use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::{
+    CheckedDelay, CheckedRandomParameter, CheckedReward, DelayDistribution, ProbForm, ProbScheduler,
+};
+use filament_checked::model::task::Workload;
 use filament_exact::{NodeKey, Rational, UnitId, Value};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{
-    ClaimReadFault, Delay, ProbScheduler, ProbabilisticFeature, RandomParameter, Reward,
-    SchedulerRead, Statement, Workload,
+    claim_declaration_location, claim_reads, claim_reward_read, declaration_location,
+    delay_node_key, random_parameter_node_key, reward_node_key, workload_model_node_key,
+    workload_node_key, ClaimReadFault, ProbabilisticFeature, SchedulerRead, Statement,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -220,11 +224,11 @@ fn random_parameter_node(
     graph: &CheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    random: &RandomParameter,
+    random: &CheckedRandomParameter,
 ) -> Result<Pending, EmitRefusal> {
     let operation = random.operation();
     let name = format!("{}({})", operation.name(), random.parameter());
-    let location = random.declaration_location();
+    let location = declaration_location(random.declared());
     let unwritable = || {
         refusal(
             graph,
@@ -241,9 +245,7 @@ fn random_parameter_node(
         operation.declaring_key().ok_or_else(unwritable)?,
     )
     .ok_or_else(unwritable)?;
-    let key = random
-        .node_key(graph.package_name())
-        .ok_or_else(unwritable)?;
+    let key = random_parameter_node_key(random, graph.package_name()).ok_or_else(unwritable)?;
     let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
     let rational = scalar_type(
         ids,
@@ -255,7 +257,7 @@ fn random_parameter_node(
     )?;
     let mut rows = Vec::with_capacity(random.support().len());
     for support in random.support() {
-        let value = match support.value.0.clone() {
+        let value = match support.value().0.clone() {
             Value::Boolean(value) => {
                 let type_id = scalar_type(
                     ids,
@@ -301,7 +303,7 @@ fn random_parameter_node(
         };
         rows.push(claim_aggregate(vec![
             claim_binding("value", value),
-            claim_binding("weight", weight_literal(&rational, &support.weight)?),
+            claim_binding("weight", weight_literal(&rational, support.weight())?),
         ]));
     }
     let body = claim_aggregate(vec![
@@ -324,7 +326,7 @@ fn workload_node(
     source_map: &mut Vec<CheckedSourceMapEntry>,
     workload: &Workload,
 ) -> Result<Pending, EmitRefusal> {
-    let location = workload.declaration_location();
+    let location = declaration_location(workload.declared());
     let unwritable = || {
         refusal(
             graph,
@@ -343,18 +345,15 @@ fn workload_node(
         BuiltinScalar::Rational,
         &region,
     )?;
-    let model_key = workload
-        .model_node_key(graph.package_name())
-        .ok_or_else(unwritable)?;
+    let model_key =
+        workload_model_node_key(workload, graph.package_name()).ok_or_else(unwritable)?;
     let model = node_id(ids, model_key);
     if !nodes.iter().any(|node| node.node_id == model) {
         return Err(unwritable());
     }
-    let key = workload
-        .node_key(graph.package_name())
-        .ok_or_else(unwritable)?;
-    let mut weights = Vec::with_capacity(workload.weights().len());
-    for (operation, weight) in workload.weights() {
+    let key = workload_node_key(workload, graph.package_name()).ok_or_else(unwritable)?;
+    let mut weights = Vec::with_capacity(workload.operations().len());
+    for (operation, weight) in workload.operations() {
         let (_, declaring) = model_node(
             ids,
             graph.package_name(),
@@ -464,10 +463,10 @@ fn delay_node(
     graph: &CheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    delay: &Delay,
+    delay: &CheckedDelay,
 ) -> Result<Pending, EmitRefusal> {
     let operation = delay.operation();
-    let location = delay.declaration_location();
+    let location = declaration_location(delay.declared());
     let unwritable = || {
         refusal(
             graph,
@@ -484,9 +483,7 @@ fn delay_node(
         operation.declaring_key().ok_or_else(unwritable)?,
     )
     .ok_or_else(unwritable)?;
-    let key = delay
-        .node_key(graph.package_name())
-        .ok_or_else(unwritable)?;
+    let key = delay_node_key(delay, graph.package_name()).ok_or_else(unwritable)?;
     // IR's reader admits a delay only on a model with a timed root whose
     // source is `dense`, and types every time by that source's unit.
     let unit = dense_unit(nodes, &declaring)
@@ -568,10 +565,10 @@ fn reward_node(
     graph: &CheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    reward: &Reward,
+    reward: &CheckedReward,
 ) -> Result<Pending, EmitRefusal> {
     let operation = reward.operation();
-    let location = reward.declaration_location();
+    let location = declaration_location(reward.declared());
     let unwritable = || {
         refusal(
             graph,
@@ -582,7 +579,7 @@ fn reward_node(
     };
     let region = region_of(graph, &location)?;
     let declaring_key = reward.declaring_node().ok_or_else(unwritable)?.clone();
-    let declaring = node_id(ids, declaring_key.clone());
+    let declaring = node_id(ids, &declaring_key);
     if !nodes.iter().any(|node| node.node_id == declaring) {
         return Err(unwritable());
     }
@@ -590,9 +587,7 @@ fn reward_node(
     // function computes (keyed by that expression's content), or a literal
     // body's text, because the function's own key holds no content. Changing
     // the expression changes the identity (FSpec FR-640-AC-3).
-    let key = reward
-        .node_key(graph.package_name())
-        .ok_or_else(unwritable)?;
+    let key = reward_node_key(reward, graph.package_name()).ok_or_else(unwritable)?;
     let function_key = reward.function().ok_or_else(unwritable)?;
     let function = node_id(ids, function_key);
     let function_node = nodes
@@ -745,34 +740,38 @@ pub(super) fn write_claim_bodies(
     let rewards: Vec<Option<NodeKey>> = model
         .rewards()
         .iter()
-        .map(|reward| reward.node_key(package))
+        .map(|reward| reward_node_key(reward, package))
         .collect();
-    for claim in model.claims() {
+    for (claim, facts) in model
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+    {
         let unkeyed = || EmitRefusal::UnkeyedProbabilisticClaim {
-            claim: claim.name.clone(),
+            claim: claim.name().to_owned(),
         };
-        let claim_id = claim
+        let claim_id = facts
             .occurrence()
             .map(|occurrence| node_id(ids, super::current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
-        let reads = claim.reads(package, model, &rewards);
+        let reads = claim_reads(claim, facts, package, model, &rewards);
         match &reads.fault {
             Some(ClaimReadFault::Workload(workload)) => {
                 return Err(EmitRefusal::UnresolvedClaimWorkload {
-                    claim: claim.name.clone(),
+                    claim: claim.name().to_owned(),
                     workload: workload.clone(),
                 });
             }
             Some(ClaimReadFault::Reward(reward)) => {
                 return Err(EmitRefusal::UnresolvedClaimReward {
-                    claim: claim.name.clone(),
+                    claim: claim.name().to_owned(),
                     reward: reward.clone(),
                 });
             }
             Some(ClaimReadFault::Subject) => return Err(EmitRefusal::UnresolvedNodeReference),
             None => {}
         }
-        let region = region_of(graph, &claim.declaration_location())?;
+        let region = region_of(graph, &claim_declaration_location(facts))?;
         let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
         // Each node the claim reads is emitted before it.
         let emitted = |key: &NodeKey| {
@@ -794,8 +793,8 @@ pub(super) fn write_claim_bodies(
             Some(SchedulerRead::Workload(workload)) => {
                 let workload_id =
                     emitted(workload).ok_or_else(|| EmitRefusal::UnresolvedClaimWorkload {
-                        claim: claim.name.clone(),
-                        workload: match &claim.scheduler {
+                        claim: claim.name().to_owned(),
+                        workload: match claim.scheduler() {
                             ProbScheduler::Workload(name) => name.clone(),
                             ProbScheduler::Every => String::new(),
                         },
@@ -819,12 +818,12 @@ pub(super) fn write_claim_bodies(
         };
         let read_rewards =
             refs(&reads.rewards).ok_or_else(|| EmitRefusal::UnresolvedClaimReward {
-                claim: claim.name.clone(),
-                reward: claim.reward_read().unwrap_or_default().to_owned(),
+                claim: claim.name().to_owned(),
+                reward: claim_reward_read(claim).unwrap_or_default().to_owned(),
             })?;
         let distributions = refs(&reads.distributions).ok_or_else(missing)?;
         let delays = refs(&reads.delays).ok_or_else(missing)?;
-        let statement = claim.statement().ok_or_else(unkeyed)?;
+        let statement = facts.statement().ok_or_else(unkeyed)?;
         let CheckedTerm::Aggregate {
             members: stated, ..
         } = statement_term(ids, nodes, &text, renamed, statement).ok_or_else(missing)??
@@ -841,14 +840,15 @@ pub(super) fn write_claim_bodies(
         members.extend(stated);
         let body = CheckedTerm::Aggregate {
             members,
-            temporal_profile: matches!(
-                &claim.form,
-                fsl_semantics::check::ProbForm::LongRunFraction { .. }
-            )
-            .then(|| filament_contract_model::CheckedArtifactRef {
-                authority: claim.profile.authority().into(),
-                identity: claim.profile.identity().into(),
-            }),
+            temporal_profile: matches!(claim.form(), ProbForm::LongRunFraction { .. })
+                .then(|| {
+                    let profile = facts.profile()?;
+                    Some(filament_contract_model::CheckedArtifactRef {
+                        authority: profile.authority().into(),
+                        identity: profile.identity().into(),
+                    })
+                })
+                .flatten(),
         };
         let written = nodes
             .iter_mut()

@@ -573,8 +573,8 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
 /// `operation-contract` record is written only for a state clause or an
 /// operation frame (FSpec FR-825, FR-290).
 fn relation_owned(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
-    graph.refinements().iter().any(|refinement| {
-        refinement
+    graph.refinement_facts().iter().any(|facts| {
+        facts
             .requirement_occurrence()
             .is_some_and(|key| key.node() == claim.node())
     }) || graph.step_relations().iter().any(|relation| {

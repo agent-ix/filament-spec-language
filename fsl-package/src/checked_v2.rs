@@ -1684,7 +1684,7 @@ impl AdmittedPackageRead<'_> {
         let mut requests = Vec::new();
         let mut seen = BTreeSet::new();
         for protocol in graph.protocols() {
-            let Some(keys) = graph.protocol_node_keys(&protocol.name) else {
+            let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
                 continue;
             };
             for body in crate::emit::protocol_locations::slot_bodies(protocol) {
@@ -1699,14 +1699,14 @@ impl AdmittedPackageRead<'_> {
                     continue;
                 }
                 let binders = keys
-                    .expressions
+                    .expressions()
                     .iter()
-                    .find(|expression| expression.location == *location)
+                    .find(|expression| expression.location() == location)
                     .map(|expression| {
                         expression
-                            .binders
+                            .binders()
                             .iter()
-                            .map(|binder| binder.node.clone())
+                            .map(|binder| binder.node().clone())
                             .collect()
                     })
                     .unwrap_or_default();

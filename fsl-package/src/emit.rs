@@ -44,6 +44,8 @@ use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
 };
+use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
@@ -56,11 +58,12 @@ use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, CheckedRefinement,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
     LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Operator,
     Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
+use fsl_semantics::source::{ClaimFacts, RefinementFacts};
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
     native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
@@ -2442,9 +2445,7 @@ impl<'g> Candidate<'g> {
             Some(graph) => index
                 .and_then(|index| graph.function_check_mode(index))
                 .or_else(|| {
-                    graph
-                        .probabilistic_model()
-                        .reward_function_check_mode(&self.key)
+                    reward_function_check_mode(graph.probabilistic_model(), &self.key)
                 }),
             None => function_modes(index, &self.key),
         }
@@ -4069,24 +4070,24 @@ fn protocol_correlation_rows(
     let mut rows = Vec::new();
     for protocol in graph.protocols() {
         let mut ordinals = BTreeMap::new();
-        for clause in &protocol.slots.related {
-            let source_ordinal = ordinals.entry(clause.node).or_insert(0u64);
+        for clause in protocol.slots().related() {
+            let source_ordinal = ordinals.entry(clause.node()).or_insert(0u64);
             let key = graph
-                .protocol_node_keys(&protocol.name)
-                .and_then(|keys| keys.nodes.get(&clause.node))
+                .protocol_node_keys(protocol.name())
+                .and_then(|keys| keys.nodes().get(&clause.node()))
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let control = emitted_node_ids
                 .get(key)
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
-            let path = &protocol
-                .controls
-                .control(clause.node)
+            let path = protocol
+                .controls()
+                .control(clause.node())
                 .ok_or(EmitRefusal::SourceMapInvariant)?
-                .path;
+                .path();
             let location = Location::root(
                 filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
                     name: fsl_semantics::check::protocol_site(
-                        &protocol.name,
+                        protocol.name(),
                         fsl_semantics::check::ProtocolSite::Control(path),
                     ),
                 },
@@ -4109,11 +4110,11 @@ fn protocol_correlation_rows(
             if entries.next().is_some() || entry.regions.is_empty() {
                 return Err(EmitRefusal::SourceMapInvariant);
             }
-            let alias = &protocol
-                .relationships
-                .get(clause.relationship)
+            let alias = protocol
+                .relationships()
+                .get(clause.relationship())
                 .ok_or(EmitRefusal::SourceMapInvariant)?
-                .name;
+                .name();
             let canonical_index = clause
                 .canonical_index()
                 .and_then(|index| u64::try_from(index).ok())
@@ -4122,7 +4123,7 @@ fn protocol_correlation_rows(
                 control: control.clone(),
                 occurrence,
                 canonical_index,
-                alias: alias.as_str().into(),
+                alias: alias.into(),
                 source_ordinal: *source_ordinal,
             });
             *source_ordinal = source_ordinal
@@ -5100,20 +5101,21 @@ fn emission_composites(
             graph
                 .syntheses()
                 .iter()
-                .filter_map(|synthesis| synthesis.plan())
-                .flat_map(|plan| {
+                .filter_map(|synthesis| synthesis.plan().zip(synthesis.plan_facts()))
+                .flat_map(|(plan, facts)| {
                     let shape = plan.shape();
-                    plan.scope()
+                    facts
+                        .scope()
                         .types()
                         .composites()
                         .filter(move |declaration| {
                             let key = declaration.key();
-                            key == shape.plan
-                                || key == shape.state
-                                || key == shape.step
-                                || key == shape.arguments
-                                || shape.receiver_union.as_ref() == Some(&key)
-                                || shape.objects.values().any(|object| object == &key)
+                            key == *shape.plan()
+                                || key == *shape.state()
+                                || key == *shape.step()
+                                || key == *shape.arguments()
+                                || shape.receiver_union() == Some(&key)
+                                || shape.objects().values().any(|object| object == &key)
                         })
                 }),
         )
@@ -5865,6 +5867,19 @@ fn checked_term_data(
     .then_some(term_data))
 }
 
+/// The mode the reward function `function` was checked under; the provider
+/// model has no such lookup, so the rewards are read directly.
+fn reward_function_check_mode(
+    model: &CheckedProbabilisticModel,
+    function: &NodeKey,
+) -> Option<filament_semantic_value::checking::CheckMode> {
+    model
+        .rewards()
+        .iter()
+        .find(|reward| reward.function() == Some(function))
+        .and_then(|reward| reward.function_mode())
+}
+
 /// FR-498: one `{declaration, occurrence}` row per checked probabilistic
 /// claim, naming the node and `claim` occurrence lowering keyed it at, in
 /// ascending structural `NodeRef` order, then occurrence order. Nothing is
@@ -5875,11 +5890,15 @@ fn checked_probabilistic_claims(
 ) -> Result<Vec<filament_contract_model::CheckedProbabilisticClaim>, EmitRefusal> {
     let claims = graph.probabilistic_model().claims();
     let mut rows = Vec::with_capacity(claims.len());
-    for claim in claims {
+    for (index, claim) in claims.iter().enumerate() {
         let unkeyed = || EmitRefusal::UnkeyedProbabilisticClaim {
-            claim: claim.name.clone(),
+            claim: claim.name().to_owned(),
         };
-        let occurrence = claim.occurrence().ok_or_else(unkeyed)?;
+        let occurrence = graph
+            .probabilistic_facts()
+            .claim(index)
+            .and_then(ClaimFacts::occurrence)
+            .ok_or_else(unkeyed)?;
         let declaration = producer_node_ids
             .get(occurrence.node())
             .cloned()
@@ -6335,6 +6354,7 @@ fn refinement_node(
     ids: &StructuralIds,
     graph: &CheckedGraph,
     refinement: &CheckedRefinement,
+    facts: &RefinementFacts,
     region: &SourceRegion,
 ) -> Result<
     (
@@ -6344,7 +6364,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = refinement.v2_emission().map_err(|error| match error {
+    let emission = facts.v2_emission().map_err(|error| match error {
         fsl_semantics::check::RefinementV2EncodingError::MissingSubject
         | fsl_semantics::check::RefinementV2EncodingError::MissingRows => {
             EmitRefusal::RefinementSubjectNotEmitted
@@ -6359,10 +6379,10 @@ fn refinement_node(
     let concrete_node = node_id(
         ids,
         refinement
-            .concrete_subject_node()
+            .concrete_subject()
             .ok_or(EmitRefusal::RefinementSubjectNotEmitted)?,
     );
-    let id = node_id(ids, emission.identity);
+    let id = node_id(ids, &emission.identity);
     let wire_region = |region: &SourceRegion| CheckedSourceRegion {
         source: source_artifact(region.source()),
         start: region.start(),
@@ -6373,7 +6393,7 @@ fn refinement_node(
     let mut step_rows = Vec::with_capacity(emission.step_sources.len());
     for (ordinal, source) in emission.step_sources.iter().enumerate() {
         let row = graph
-            .refinement_step_region(refinement, *source)
+            .refinement_step_region(facts, *source)
             .filter(|row| row.start() < row.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
         let row = wire_region(&row);
@@ -6424,7 +6444,7 @@ fn refinement_node(
             semantic_type: concrete_node,
             dependencies: emission
                 .dependencies
-                .into_iter()
+                .iter()
                 .map(|key| node_id(ids, key))
                 .collect(),
             occurrences: occurrences
@@ -6434,7 +6454,7 @@ fn refinement_node(
             recursion_group: None,
             declaration: None,
             owner: None,
-            body: emission.body,
+            body: emission.body.clone(),
         },
         source_entries,
         step_rows,
@@ -6665,17 +6685,17 @@ fn emit_checked_protocol_results_impl<'a>(
             .protocol_node_keys(declaration)
             .ok_or(EmitRefusal::ProtocolResultInvariant)?;
         let clause_key = keys
-            .clause
-            .clone()
+            .clause()
+            .cloned()
             .ok_or(EmitRefusal::ProtocolResultInvariant)?;
         let mut owned_ids = Vec::new();
         for key in keys
-            .nodes
+            .nodes()
             .values()
-            .chain(keys.channels.values())
-            .chain(keys.roles.values())
-            .chain(keys.compensations.values())
-            .chain(keys.terminal.iter())
+            .chain(keys.channels().values())
+            .chain(keys.roles().values())
+            .chain(keys.compensations().values())
+            .chain(keys.terminal())
         {
             owned_ids.push(node_id(&ids, key));
         }
@@ -8928,22 +8948,22 @@ fn clock_control_profile(
     nodes: &[CheckedSemanticNodeV2],
 ) -> Option<TemporalProfile> {
     let awaits = graph.protocols().iter().flat_map(|protocol| {
-        protocol.awaits.iter().filter_map(move |awaited| {
-            let control = protocol.controls.control(awaited.node)?;
-            let mut path = vec![protocol.name.as_str(), "run"];
-            path.extend(control.path.iter().map(String::as_str));
-            Some((path, awaited.profile?))
+        protocol.awaits().iter().filter_map(move |awaited| {
+            let control = protocol.controls().control(awaited.node())?;
+            let mut path = vec![protocol.name(), "run"];
+            path.extend(control.path().iter().map(String::as_str));
+            Some((path, awaited.profile()?))
         })
     });
     let compensations = graph.protocols().iter().flat_map(|protocol| {
         protocol
-            .obligations
-            .compensations
+            .obligations()
+            .compensations()
             .iter()
             .filter_map(move |template| {
-                let profile = template.temporal_profile?;
+                let profile = template.temporal_profile()?;
                 Some((
-                    vec![protocol.name.as_str(), "compensate", template.name.as_str()],
+                    vec![protocol.name(), "compensate", template.name()],
                     profile,
                 ))
             })
@@ -8977,17 +8997,19 @@ fn select_probability_formula_profiles(
         .probabilistic_model()
         .claims()
         .iter()
-        .filter_map(|claim| {
-            (claim.bounded_measure()
+        .enumerate()
+        .filter_map(|(index, claim)| {
+            let profile = graph.probabilistic_facts().claim(index)?.profile()?;
+            (fsl_semantics::check::claim_bounded_measure(claim)
                 || matches!(
-                    &claim.form,
-                    fsl_semantics::check::ProbForm::LongRunFraction { .. }
-                        | fsl_semantics::check::ProbForm::Probability {
-                            event: fsl_semantics::check::Event::Formula { .. },
+                    claim.form(),
+                    ProbForm::LongRunFraction { .. }
+                        | ProbForm::Probability {
+                            event: Event::Formula { .. },
                             ..
                         }
                 ))
-            .then_some((claim.profile.authority(), claim.profile.identity()))
+            .then_some((profile.authority(), profile.identity()))
         })
         .collect::<std::collections::BTreeSet<_>>();
     for (authority, identity) in definitions {
@@ -9227,7 +9249,7 @@ fn emit_package_nodes(
                         candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
                             match index {
                                 Some(index) => graph.function_check_mode(index),
-                                None => graph.probabilistic_model().reward_function_check_mode(key),
+                                None => reward_function_check_mode(graph.probabilistic_model(), key),
                             }
                         })
                     }
@@ -9958,7 +9980,7 @@ fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSele
 fn lock_profile_selections(
     graph: &CheckedGraph,
     order: &[&Candidate<'_>],
-    emitted_refinements: &[&fsl_semantics::check::CheckedRefinement],
+    emitted_refinements: &[(&CheckedRefinement, &RefinementFacts)],
     nodes: &[CheckedSemanticNodeV2],
 ) -> (Vec<CheckedSelection>, Vec<DefinitionReference>) {
     let (mut profile_selections, mut laws) = split_laws(order);
@@ -9976,12 +9998,12 @@ fn lock_profile_selections(
             );
         }
     }
-    for refinement in emitted_refinements {
+    for (_, facts) in emitted_refinements {
         push_selection(
             &mut profile_selections,
             agent_ix_selection(
                 CheckedSelectionRole::TemporalProfile,
-                refinement.profile().selection.identity.as_str(),
+                facts.profile().selection.identity.as_str(),
             ),
         );
     }
@@ -10401,7 +10423,7 @@ fn write_time_source(
 
 /// The refinements written beside the graph's own nodes.
 struct EmittedRefinements<'g> {
-    refinements: Vec<&'g fsl_semantics::check::CheckedRefinement>,
+    refinements: Vec<(&'g CheckedRefinement, &'g RefinementFacts)>,
     ids: HashMap<OccurrenceKey, CheckedNodeId>,
     step_rows: Vec<filament_contract_model::CheckedRefinementStepRowRegion>,
 }
@@ -10421,16 +10443,16 @@ fn append_refinement_nodes<'g>(
     let mut emitted_refinements = Vec::new();
     let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
-    for refinement in graph.refinements() {
-        if !refinement.v2_emittable() {
+    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+        if !facts.v2_emittable() {
             return Err(EmitRefusal::RefinementNotEmitted);
         }
         let region = graph
-            .refinement_declaration_region(refinement)
+            .refinement_declaration_region(facts)
             .filter(|region| region.start() < region.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
-        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
-        let occurrence = refinement
+        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, facts, &region)?;
+        let occurrence = facts
             .requirement_occurrence()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         if emitted_refinement_ids
@@ -10445,7 +10467,7 @@ fn append_refinement_nodes<'g>(
         nodes.insert(insertion, node.clone());
         source_map.extend(entries);
         sources.insert(source_artifact(region.source()));
-        emitted_refinements.push(refinement);
+        emitted_refinements.push((refinement, facts));
     }
     // FR-322: the sidecar is ordered by owner node id, then ordinal.
     step_rows
@@ -10718,8 +10740,8 @@ pub(crate) fn source_enum_rows(
     let plan_enums = graph
         .syntheses()
         .iter()
-        .filter_map(|synthesis| synthesis.plan())
-        .map(|plan| &plan.shape().operation_enum);
+        .filter_map(|synthesis| synthesis.plan_facts())
+        .map(|facts| facts.operation_enum());
     for binding in graph.scope().enums().iter().chain(plan_enums) {
         let key = binding.declaration.key();
         let Some(structural_node) = emitted.get(&key) else {
@@ -12238,14 +12260,14 @@ fn claim_name_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?,
         ));
     }
-    for refinement in graph.refinements() {
-        let occurrence = refinement
+    for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
+        let occurrence = facts
             .requirement_occurrence()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         sites.push((
             occurrence.clone(),
             refinement.name(),
-            refinement.declaration_span(),
+            facts.declaration_span(),
         ));
     }
     for (claim, facts) in graph
@@ -12256,9 +12278,14 @@ fn claim_name_rows(
         let occurrence = claim.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
         sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
-    for claim in graph.probabilistic_model().claims() {
-        let occurrence = claim.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
-        sites.push((occurrence.clone(), claim.name.as_str(), claim.span));
+    for (claim, facts) in graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+    {
+        let occurrence = facts.occurrence().ok_or(EmitRefusal::SourceMapInvariant)?;
+        sites.push((occurrence.clone(), claim.name(), facts.span()));
     }
     for (index, claim) in graph.task_sets().claims().iter().enumerate() {
         // A claim whose task set did not convert has no node.
@@ -12808,26 +12835,28 @@ fn temporal_binding_rows(
     // FSpec FR-464: an `await` control reads a clock, so it gets one binding
     // row at its own declaration locus, alongside temporal clauses and
     // compensation templates.
-    for protocol in graph.protocols() {
+    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
-        let Some(keys) = graph.protocol_node_keys(&protocol.name) else {
+        let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
             continue;
         };
-        for awaited in &protocol.awaits {
-            let Some(profile) = awaited.profile else {
+        for (await_index, awaited) in protocol.awaits().iter().enumerate() {
+            let Some(profile) = awaited.profile() else {
                 continue;
             };
             if profile == TemporalProfile::InfiniteTrace {
                 continue;
             }
-            let span = awaited.span;
+            let span = protocol_facts
+                .await_span(await_index)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
             let key = (source.clone(), span.start, span.end, None);
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
-                    let name = format!("await {}::{}", protocol.name, awaited.name);
+                    let name = format!("await {}::{}", protocol.name(), awaited.name());
                     let node = keys
-                        .nodes
-                        .get(&awaited.node)
+                        .nodes()
+                        .get(&awaited.node())
                         .ok_or(EmitRefusal::SourceMapInvariant)?;
                     missing.push((
                         MissingClockKind::Await,
@@ -12841,14 +12870,14 @@ fn temporal_binding_rows(
             };
             check_selected_definition(&source, span, profile, selection)?;
             let clock = &selection.clock;
-            validate_temporal_clock(&source, span, awaited.clock.as_str(), clock)?;
+            validate_temporal_clock(&source, span, awaited.clock(), clock)?;
             // A `timed` protocol clock is checked and takes no row.
             if profile == TemporalProfile::Timed {
                 continue;
             }
             let node_key = keys
-                .nodes
-                .get(&awaited.node)
+                .nodes()
+                .get(&awaited.node())
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let declaration = producer_node_ids
                 .get(node_key)
@@ -12867,7 +12896,7 @@ fn temporal_binding_rows(
                 let row = filament_contract_model::TemporalBinding {
                     declaration: declaration.clone(),
                     occurrence: ordinal,
-                    clock_name: awaited.clock.as_str().into(),
+                    clock_name: awaited.clock().into(),
                     clock: clock.clone(),
                     source_unit: None,
                     trace: None,
@@ -12898,21 +12927,24 @@ fn temporal_binding_rows(
         .collect();
     let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
         emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
-    for protocol in graph.protocols() {
+    for (protocol, protocol_facts) in graph.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
-        for template in &protocol.obligations.compensations {
-            let Some(profile) = template.temporal_profile else {
+        for (template_index, template) in protocol.obligations().compensations().iter().enumerate()
+        {
+            let Some(profile) = template.temporal_profile() else {
                 continue;
             };
             if profile == TemporalProfile::InfiniteTrace {
                 continue;
             }
-            let path = [protocol.name.as_str(), "compensate", template.name.as_str()];
+            let path = [protocol.name(), "compensate", template.name()];
             let Some(declaration) = compensation_nodes.get(path.as_slice()).copied().cloned()
             else {
                 continue;
             };
-            let span = template.span;
+            let span = protocol_facts
+                .compensation_span(template_index)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
             let key = (source.clone(), span.start, span.end, None);
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
@@ -12920,7 +12952,11 @@ fn temporal_binding_rows(
                         MissingClockKind::CompensationTemplate,
                         source.clone(),
                         span,
-                        format!("compensate template `{}::{}`", protocol.name, template.name),
+                        format!(
+                            "compensate template `{}::{}`",
+                            protocol.name(),
+                            template.name()
+                        ),
                         (*key_of_id
                             .get(&declaration)
                             .ok_or(EmitRefusal::SourceMapInvariant)?)
@@ -12931,7 +12967,7 @@ fn temporal_binding_rows(
             };
             check_selected_definition(&source, span, profile, selection)?;
             let clock = &selection.clock;
-            validate_temporal_clock(&source, span, template.clock.as_str(), clock)?;
+            validate_temporal_clock(&source, span, template.clock(), clock)?;
             // A `timed` protocol clock is checked and takes no row.
             if profile == TemporalProfile::Timed {
                 continue;
@@ -12949,7 +12985,7 @@ fn temporal_binding_rows(
                     let row = filament_contract_model::TemporalBinding {
                         declaration: declaration.clone(),
                         occurrence: ordinal,
-                        clock_name: template.clock.as_str().into(),
+                        clock_name: template.clock().into(),
                         clock: clock.clone(),
                         source_unit: None,
                         trace: None,

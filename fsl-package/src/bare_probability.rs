@@ -16,9 +16,13 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
+use filament_checked::construct;
+use filament_checked::model::probabilistic::{
+    Bound, CheckedTemporalFormula, ModelSubjectRef, ProbScheduler,
+};
 use fsl_semantics::check::{
-    Bound, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler,
+    package_temporal_formula, PackageFormulaNode, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm,
 };
 use std::collections::BTreeMap;
 
@@ -87,9 +91,9 @@ impl BarePackage<'_> {
                 {
                     conditions.insert(
                         index,
-                        CheckedPredicate::of_package(
-                            claim.clone(),
-                            predicate.clone(),
+                        construct::checked_probabilistic_predicate(
+                            None,
+                            Some((claim.clone(), predicate.clone())),
                             projected.projection().frame_slots(),
                         ),
                     );
@@ -128,7 +132,7 @@ impl BarePackage<'_> {
             };
             nodes.push(node);
         }
-        CheckedTemporalFormula::of_package_form(claim, &nodes, conditions)
+        package_temporal_formula(claim, &nodes, conditions)
             .map_err(|_| pending("probabilistic-bounded-formula"))
     }
 
@@ -520,7 +524,7 @@ impl BarePackage<'_> {
                 start: usize::try_from(row.declaration_region.start).map_err(|_| malformed())?,
                 end: usize::try_from(row.declaration_region.end).map_err(|_| malformed())?,
             },
-            subject: fsl_semantics::check::ModelSubjectRef {
+            subject: ModelSubjectRef {
                 alias: subject.identity.clone(),
                 package: subject,
             },
