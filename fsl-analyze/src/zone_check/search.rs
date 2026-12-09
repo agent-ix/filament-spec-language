@@ -897,12 +897,13 @@ pub fn check_timed_model<S: Clone>(
     // FR-239's bound check ran when the timed subject was built.
     let system = request.subject.system();
     let symmetric = !reductions.symmetry.is_empty();
+    let budget = Budget::from_settings(&request.limits, system.meter_limits(), cancel);
     // The time-lock search and the liveness product read the unreduced
     // graph's edges. A time-lock item, or a TT-3 or TT-4 clause, settles
     // V-8 naming symmetry, as an unapplied reduction does, before its
     // declarations are admitted; a TT-1 or TT-2 clause under a fairness is
     // reduced to one instance per orbit.
-    if symmetric && reads_unreduced_graph(&request)? {
+    if symmetric && reads_unreduced_graph(&request, &budget)? {
         return Ok(reduced(ZoneReduction::Unsupported {
             reduction: ReductionKind::Symmetry,
         }));
@@ -980,11 +981,6 @@ pub fn check_timed_model<S: Clone>(
     };
     let mut fold = InstanceFold::new(count);
     let mut total = ZoneStats::default();
-    let budget = Budget::from_settings(
-        &request.limits,
-        request.subject.system().meter_limits(),
-        cancel,
-    );
     let mut spent = Spent::default();
     for plan in plans {
         let (judged, window, live) = match judge_plan(&request, plan.instances, cancel, &budget) {
@@ -1194,6 +1190,7 @@ fn settle_plans<S>(
 /// explored unreduced, and the product reads no canonical state.
 fn reads_unreduced_graph<S>(
     request: &ZoneCheckRequest<'_, '_, '_, S>,
+    budget: &Budget,
 ) -> Result<bool, ZoneCheckRefusal> {
     Ok(match request.item {
         ZoneCheckItem::TimeLockFreedom => true,
@@ -1216,7 +1213,7 @@ fn reads_unreduced_graph<S>(
                     clause,
                     instances,
                     request.subject.tick_period().cloned(),
-                    request.limits.max_automaton_states,
+                    budget.bound(Setting::ZoneCheckMaxAutomatonStates),
                 )?
                 .is_none()
             }
@@ -1302,18 +1299,16 @@ fn judge_plan<'r, S>(
                 // more clocks than the construction builds is no form EN-6
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
-                let automaton = position_automaton(
-                    &evaluator_clause,
-                    max_automaton_states,
-                    Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
-                        .with_cancel(cancel.clone()),
-                )
-                .map_err(|error| match error {
-                    AutomatonError::ProfileNotTranslated { .. }
-                    | AutomatonError::RepeatedPunctualInterval
-                    | AutomatonError::ClockLimit { .. } => ZoneCheckRefusal::UnsupportedForm,
-                    other => ZoneCheckRefusal::Automaton(other),
-                })?;
+                let automaton =
+                    position_automaton(&evaluator_clause, max_automaton_states, budget.meter())
+                        .map_err(|error| match error {
+                            AutomatonError::ProfileNotTranslated { .. }
+                            | AutomatonError::RepeatedPunctualInterval
+                            | AutomatonError::ClockLimit { .. } => {
+                                ZoneCheckRefusal::UnsupportedForm
+                            }
+                            other => ZoneCheckRefusal::Automaton(other),
+                        })?;
                 live = Some(automaton);
                 Judged::Liveness(Claim {
                     clause,
