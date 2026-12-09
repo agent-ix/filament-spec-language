@@ -13,11 +13,12 @@
 )]
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::probabilistic::CheckedReward;
 use filament_exact::{Integer, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::{
-    PackageDeclarations, Reward, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
+    PackageDeclarations, RewardEvaluationFailure, RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageDocument, ModelPackageInput};
@@ -30,7 +31,7 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
     fn evaluate(
         &self,
         _graph: &CheckedGraph,
-        _reward: &Reward,
+        _reward: &CheckedReward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
     ) -> Result<Value, RewardEvaluationFailure> {
