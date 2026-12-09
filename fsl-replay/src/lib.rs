@@ -287,7 +287,8 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, ReplayRunToken, RunWithReplayContext,
+    run_with_replay_context, CallReplayContext, PackageId, ReplayContextRun, ReplayRunToken,
+    RunWithReplayContext,
 };
 pub use call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
@@ -394,7 +395,7 @@ pub use execute::{
     replay_value_parity, settle_verified_shadow, value_parity_obligation, BoundEntries,
     DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
     IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
-    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal,
+    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
     ScalarIdentityMismatch, ValueParityArgument, ValueParityPreimage, ValueParityReport,
     ValueParityResult,
 };

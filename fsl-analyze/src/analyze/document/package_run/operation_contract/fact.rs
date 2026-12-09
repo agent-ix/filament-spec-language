@@ -4,7 +4,7 @@
 /// A fact an operation-contract or step-simulation item needs and the package does not give.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}", self.fact())]
-pub(crate) enum OperationContractFact {
+pub enum OperationContractFact {
     /// Relation model input owner.
     RelationModelInputOwner,
     /// Relation execution order.
@@ -90,7 +90,7 @@ pub(crate) enum OperationContractFact {
 impl OperationContractFact {
     /// The missing fact's name.
     #[must_use]
-    pub(crate) const fn fact(self) -> &'static str {
+    pub const fn fact(self) -> &'static str {
         match self {
             Self::RelationModelInputOwner => "relation model input owner",
             Self::RelationExecutionOrder => "relation execution order",

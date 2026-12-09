@@ -60,7 +60,7 @@ use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
-pub(crate) use operation_contract::OperationContractFact;
+pub use operation_contract::OperationContractFact;
 mod probability;
 mod schedule;
 

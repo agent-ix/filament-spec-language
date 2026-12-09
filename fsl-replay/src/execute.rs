@@ -1251,7 +1251,7 @@ fn replay_observed_temporal(
 
 /// Which input a [`replay`] evaluates from.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum ReplayRoute<'a> {
+pub enum ReplayRoute<'a> {
     /// Decode the request and recompile its source (FR-098).
     Source {
         /// Explicit clock configurations for checked temporal clauses.
