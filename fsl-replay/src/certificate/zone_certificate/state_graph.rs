@@ -87,12 +87,12 @@ impl<O> Checker<'_, '_, O> {
                 let instances = self
                     .timed
                     .system()
-                    .instances(&ValueType::Reference(parameter.object.clone()))
+                    .instances(&ValueType::Reference(parameter.object().clone()))
                     .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::Undecided))?;
                 let bound = instances.iter().any(|instance| {
                     self.timed
                         .system()
-                        .written_reference(parameter.object.clone(), instance)
+                        .written_reference(parameter.object().clone(), instance)
                         .is_ok_and(|candidate| candidate == *reference)
                 });
                 if !bound {

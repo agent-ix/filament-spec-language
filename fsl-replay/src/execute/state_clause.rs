@@ -442,7 +442,7 @@ pub(crate) fn prepare_state_clause(
     let source_region = graph
         .occurrences()
         .find_map(|(node, origin, location)| {
-            (node == clause.identity() && origin == *clause.claim())
+            (node == clause.identity().clone() && origin == *clause.claim())
                 .then(|| graph.region(location))
                 .flatten()
         })

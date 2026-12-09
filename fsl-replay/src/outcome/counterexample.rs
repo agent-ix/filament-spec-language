@@ -237,7 +237,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         .claims()
         .iter()
         .find(|selected| {
-            selected.occurrence().as_ref() == Some(claim)
+            fsl_semantics::source::schedule_claim_occurrence(selected).as_ref() == Some(claim)
                 && matches!(
                     selected.claim(),
                     filament_checked::model::task::ScheduleClaim::Schedulable(_)

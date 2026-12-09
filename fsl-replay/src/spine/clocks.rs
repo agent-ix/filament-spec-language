@@ -500,7 +500,7 @@ fn declarations(
     for node in graph.temporal_clauses() {
         let clause = node.clause();
         let Some(source) = graph
-            .occurrence(node.identity(), node.claim())
+            .occurrence(node.identity().clone(), node.claim())
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
         else {
@@ -529,7 +529,7 @@ fn declarations(
     // parameters bind no one type of it.
     for hyper in graph.hyper_clauses() {
         let Some(source) = hyper
-            .assembled_occurrence()
+            .occurrence()
             .and_then(|occurrence| graph.occurrence(occurrence.node().clone(), occurrence.origin()))
             .and_then(|location| graph.region(location))
             .map(|region| region.source().clone())
@@ -543,7 +543,7 @@ fn declarations(
                 let mut types = hyper
                     .parameters()
                     .iter()
-                    .filter(|parameter| parameter.alias() == quantifier.alias)
+                    .filter(|parameter| parameter.alias() == quantifier.model_alias())
                     .map(|parameter| subject_authority(parameter.object().original()))
                     .collect::<Result<Vec<_>, _>>()?;
                 types.sort();

@@ -5,9 +5,7 @@
 //! reading an accepted witness returns.
 
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{
-    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridClock, HybridHorizon,
-};
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridClock, HybridHorizon};
 
 use super::super::interval::{compare, Interval, Tri};
 use super::super::real::ExactReal;

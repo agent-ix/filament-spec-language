@@ -552,7 +552,7 @@ pub(crate) fn read_bound(
         views,
         slots,
     )
-    .boolean(clause.body())
+    .boolean(clause.body().root())
 }
 
 /// Whether `operation` applied to `receiver` may write `field` of `object`.

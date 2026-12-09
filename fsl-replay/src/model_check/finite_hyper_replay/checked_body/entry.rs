@@ -16,7 +16,8 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::{CheckedExpression, CheckedGraph};
+use filament_checked::model::expression::CheckedExpression;
+use fsl_semantics::CheckedGraph;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[implements(

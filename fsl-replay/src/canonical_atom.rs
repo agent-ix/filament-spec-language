@@ -1278,7 +1278,7 @@ pub fn source_labels(
     if let Some((trigger, _)) = clause.trigger() {
         binders.push(trigger.to_owned());
     }
-    binders.extend(clause.captures().map(|(name, _)| name.to_owned()));
+    binders.extend(clause.captures().iter().map(|(name, _)| name.to_owned()));
     let rows = CanonicalRows::from_valuation(valuation);
     valuation
         .checked_conditions
