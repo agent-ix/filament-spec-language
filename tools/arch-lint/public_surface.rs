@@ -165,11 +165,12 @@ type Unused = BTreeMap<ApiKey, &'static str>;
 
 #[implements("FR-060-AC-11")]
 fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
-    let packages = packages(workspace_root)?;
+    let workspace_root = absolute_root(workspace_root)?;
+    let packages = packages(&workspace_root)?;
     let mut items = BTreeMap::<ApiKey, ApiItem>::new();
     for package in &packages {
         if let Some(root) = &package.lib_root {
-            collect_api_items(workspace_root, package, root, &mut items)?;
+            collect_api_items(&workspace_root, package, root, &mut items)?;
         }
     }
 
@@ -198,8 +199,8 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
-        for source in source_files(workspace_root, &consumer.root.join("src"), false)? {
-            let source_uses = file_uses(workspace_root, &source, &aliases, &type_paths)?;
+        for source in source_files(&workspace_root, &consumer.root.join("src"), false)? {
+            let source_uses = file_uses(&workspace_root, &source, &aliases, &type_paths)?;
             for reference in source_uses
                 .into_iter()
                 .filter(|reference| reference.package != consumer.name)
@@ -207,8 +208,8 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
                 mark_reference(&items, &reference, &mut production_uses);
             }
         }
-        for source in source_files(workspace_root, &consumer.root.join("tests"), true)? {
-            let source_uses = file_uses(workspace_root, &source, &aliases, &type_paths)?;
+        for source in source_files(&workspace_root, &consumer.root.join("tests"), true)? {
+            let source_uses = file_uses(&workspace_root, &source, &aliases, &type_paths)?;
             for reference in source_uses
                 .into_iter()
                 .filter(|reference| reference.package != consumer.name)
@@ -258,6 +259,15 @@ fn unused_public_items(workspace_root: &Path) -> Result<Unused, String> {
             && !(items.get(key).is_some_and(|item| item.test_support) && test_uses.contains(key))
     });
     Ok(unused)
+}
+
+fn absolute_root(path: &Path) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        return Ok(path.to_owned());
+    }
+    std::env::current_dir()
+        .map(|current| current.join(path))
+        .map_err(|error| format!("public-surface: cannot resolve workspace root: {error}"))
 }
 
 fn packages(workspace_root: &Path) -> Result<Vec<Package>, String> {
