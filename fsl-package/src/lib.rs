@@ -325,7 +325,102 @@ pub use emit::{
 #[cfg(all(feature = "std", any(test, feature = "test-support")))]
 #[doc(hidden)]
 pub mod test_support {
-    pub use crate::emit::EmitProbe;
+    use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
+
+    /// One explicit observer supplied for one emission. Production entrypoints
+    /// use a no-op observer; test-support callers own accumulated state.
+    #[allow(missing_docs)]
+    pub trait EmitProbe {
+        fn repeated_operand_rewrite(&self) -> bool {
+            false
+        }
+        fn repeated_read_index_rewrite(&self) -> bool {
+            false
+        }
+        fn repeated_compile_index_rewrites(&self) -> bool {
+            false
+        }
+        fn use_location_spend(&mut self, _work: u64, _storage: u64) {}
+        fn event(&mut self, event: EmitProbeEvent<'_>);
+    }
+
+    /// The S4 emission phase reported to an observer.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[allow(missing_docs)]
+    pub enum S4Phase {
+        PreLockGraphTemporal,
+        Lock,
+        Inspection,
+        Index,
+        ProducerTemporalClaimTerm,
+        SourceRequirementOperand,
+        FinalEncode,
+        RetainedPostEncode,
+        RetainedSummary,
+        RetainedDisposition,
+        RetainedEmissionAssembly,
+        RetainedIdentitySelection,
+    }
+
+    /// Test-only write-index rewrite work report.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct WriteIndexDiagnostics {
+        /// Linear mapping build, one-pass slot visits/lookups and sidecars.
+        pub linear_work_units: usize,
+        /// Slot visits and path allowances for repeated replacement scans.
+        pub repeated_scan_work_units: usize,
+        /// ID slots visited by one pass over document nodes.
+        pub one_pass_id_slots: usize,
+        /// Number of structural ID rewrites collected.
+        pub changed_ids: usize,
+        /// Structural-key lookups in the linear mapping and sidecar passes.
+        pub structural_key_lookups: usize,
+    }
+
+    /// Test-only work report for document-node operand restoration.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct DocumentNodeDiagnostics {
+        /// Linear slot visits, path inspections, and operand-row lookups.
+        pub linear_work_units: usize,
+        /// Slot visits and path allowances for repeated replacement scans.
+        pub repeated_scan_work_units: usize,
+        /// ID slots visited by one pass over document nodes.
+        pub one_pass_id_slots: usize,
+        /// Number of structural ID replacements collected.
+        pub changed_ids: usize,
+        /// Operand-row lookups performed while restoring index segments.
+        pub operand_row_lookups: usize,
+    }
+
+    /// Retained-path counts for interpreting S4 subphase timings.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct S4RetainedCounts {
+        /// Number of nodes in the typed semantic graph before disposition.
+        pub graph_node_count: usize,
+        /// Selected exact declaration rows.
+        pub exact_declaration_count: usize,
+        /// Selected exact field rows.
+        pub exact_field_count: usize,
+        /// Whether the caller requested typed nodes to be retained.
+        pub keep_nodes: bool,
+        /// Number of document nodes produced after disposition.
+        pub document_node_count: usize,
+    }
+
+    /// One event emitted while constructing a checked package.
+    #[derive(Clone, Copy)]
+    #[allow(missing_docs)]
+    pub enum EmitProbeEvent<'a> {
+        NodeIdSlotVisited,
+        ReadIndexWork(usize),
+        WriteIndexDiagnostics(WriteIndexDiagnostics),
+        DocumentNodeDiagnostics(DocumentNodeDiagnostics),
+        PhaseStarted(S4Phase),
+        PhaseFinished(S4Phase),
+        RetainedCounts(S4RetainedCounts),
+        TypedGraph(&'a [CheckedSemanticNodeV2], &'a [CheckedSourceMapEntry]),
+        OperandNodeBuffer(usize),
+    }
 
     /// How many strict `filament.checked-package/v2` reads the calling thread
     /// has started; a test takes the difference across one operation.
@@ -360,10 +455,6 @@ pub mod test_support {
         /// Exact identity-row membership selection.
         pub retained_identity_selection_us: u128,
     }
-
-    pub use crate::emit::{
-        DocumentNodeDiagnostics, EmitProbeEvent, S4Phase, S4RetainedCounts, WriteIndexDiagnostics,
-    };
 
     /// Configuration and event forwarding for one emission. The observer
     /// closure belongs to the caller, which owns all counters and timing.

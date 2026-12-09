@@ -76,6 +76,11 @@ use crate::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
 use crate::wire_form::{OperationSuffix, WireForm};
+#[cfg(any(test, feature = "test-support"))]
+use crate::test_support::{
+    DocumentNodeDiagnostics, EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts,
+    WriteIndexDiagnostics,
+};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -90,6 +95,7 @@ const GRAPH_V2: &str = "filament.checked-semantic-graph/v2";
 /// One explicit observer supplied for one emission. Production entrypoints
 /// use `NoopEmitProbe`; test-support callers own all accumulated state.
 #[allow(missing_docs)]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) trait EmitProbe {
     fn repeated_operand_rewrite(&self) -> bool {
         false
@@ -111,6 +117,7 @@ impl EmitProbe for NoopEmitProbe {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) enum S4Phase {
     PreLockGraphTemporal,
     Lock,
@@ -128,6 +135,7 @@ pub(crate) enum S4Phase {
 
 /// Test-only write-index rewrite work report.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg(not(any(test, feature = "test-support")))]
 #[cfg_attr(
     not(any(test, feature = "test-support")),
     allow(
@@ -150,6 +158,7 @@ pub(crate) struct WriteIndexDiagnostics {
 
 /// Test-only work report for document-node operand restoration.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg(not(any(test, feature = "test-support")))]
 #[cfg_attr(
     not(any(test, feature = "test-support")),
     allow(
@@ -172,6 +181,7 @@ pub(crate) struct DocumentNodeDiagnostics {
 
 /// Retained-path counts for interpreting the S4 subphase timings.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg(not(any(test, feature = "test-support")))]
 #[cfg_attr(
     not(any(test, feature = "test-support")),
     allow(
@@ -194,6 +204,7 @@ pub(crate) struct S4RetainedCounts {
 
 #[derive(Clone, Copy)]
 #[allow(missing_docs)]
+#[cfg(not(any(test, feature = "test-support")))]
 #[cfg_attr(
     not(any(test, feature = "test-support")),
     allow(
