@@ -54,6 +54,8 @@ mod refinement_item;
 pub(crate) mod request;
 pub(crate) use request::dependency_packages;
 mod schedule_item;
+mod settle_frames;
+use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 pub(crate) mod simulation_item;
@@ -1835,7 +1837,7 @@ impl ItemDetail {
         Self {
             refinement_replay: record.refinement_replay.take(),
             request_index: record.request_index,
-            accounting: record.accounting.clone(),
+            accounting: (*record.accounting).clone(),
             recording_identity: record.recording_identity.clone(),
             recording_refusal: record.recording_refusal.clone(),
             exploration: model
@@ -1878,9 +1880,9 @@ impl ItemDetail {
                 .non_zeno
                 .or_else(|| record.zone_check.as_deref().and_then(|zone| zone.non_zeno)),
             memory_bound: protocol.and_then(|protocol| protocol.memory_bound),
-            finite_replay: record.finite_replay.take(),
+            finite_replay: record.finite_replay.take().map(|detail| *detail),
             unusable_counterexample: record.unusable_counterexample,
-            item_admission_diagnostic: record.item_admission_diagnostic.clone(),
+            item_admission_diagnostic: record.item_admission_diagnostic.as_deref().cloned(),
             hybrid_certificate: record.hybrid_certificate.clone(),
             hybrid_disagreement: record.hybrid_disagreement.clone(),
             task_search: record.task_product.as_deref().and_then(|report| {
@@ -1964,10 +1966,12 @@ pub enum AnalyzeRefusal {
     },
     /// The model's canonical retaining adapter returned its exact original record and failure.
     #[error("model terminal retention refused: {0:?}")]
-    ModelTerminalRetention(fsl_replay::ModelCheckTerminalRetentionError<ModelTransition>),
+    ModelTerminalRetention(Box<fsl_replay::ModelCheckTerminalRetentionError<ModelTransition>>),
     /// The protocol's canonical retaining adapter returned its exact original record and failure.
     #[error("protocol terminal retention refused: {0:?}")]
-    ProtocolTerminalRetention(fsl_replay::ModelCheckTerminalRetentionError<ProtocolTransition>),
+    ProtocolTerminalRetention(
+        Box<fsl_replay::ModelCheckTerminalRetentionError<ProtocolTransition>>,
+    ),
     /// The actual request owner refused retaining an original finite temporal cause.
     #[error("finite replay source retention refused: {failure:?}")]
     FiniteReplayRetention {
@@ -1985,23 +1989,25 @@ pub enum AnalyzeRefusal {
         /// Original checked scheduling subject.
         subject: fsl_replay::ScheduleSubject,
         /// Original native outcome, restored before returning denial.
-        original: fsl_replay::ClosedFormOutcome,
+        original: Box<fsl_replay::ClosedFormOutcome>,
         /// Native miss projection established before source retention.
         miss: Option<serde_json::Value>,
         /// Native accounting retained without substituting a successful record.
-        accounting: Result<
-            fsl_replay::outcome::accounting::ItemAccounting,
-            fsl_replay::outcome::accounting::AccountingError,
+        accounting: Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
         >,
         /// Original request admission failure.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
-    HybridCertificationPhase(fsl_replay::HybridSettlement),
+    HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
     /// A protocol proof was shared before unchecked-premise certification was applied.
     #[error("protocol premise certification encountered a prematurely shared proof")]
-    ProtocolCertificationPhase(ModelCheckRecord<ProtocolTransition>),
+    ProtocolCertificationPhase(Box<ModelCheckRecord<ProtocolTransition>>),
     /// The actual owner denied certification-policy retention; all original records remain in request order.
     #[error("certification policy source retention refused: {failure:?}")]
     CertificationRetention {
@@ -2021,9 +2027,11 @@ pub enum AnalyzeRefusal {
         /// The original report, including its proof and all native certificate metadata.
         report: Box<task_product_item::TaskProductReport>,
         /// The original native accounting established before retention was requested.
-        accounting: Result<
-            fsl_replay::outcome::accounting::ItemAccounting,
-            fsl_replay::outcome::accounting::AccountingError,
+        accounting: Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
         >,
     },
     /// The original typed source-key refusal and its checker-selected classification.
@@ -2073,7 +2081,7 @@ pub enum AnalyzeRefusal {
     #[error("state-graph admission refused: {refusal}")]
     StateGraphAdmission {
         /// The untouched failing native instance.
-        original: fsl_replay::StateGraphInstanceOutcome,
+        original: Box<fsl_replay::StateGraphInstanceOutcome>,
         /// The complete original provider refusal, including its retained native source.
         refusal: fsl_replay::ModelCheckSettlementError,
     },
@@ -2433,7 +2441,7 @@ impl AnalyzeRefusal {
                 fsl_replay::HyperTerminalRetentionError::OutputAdmission { failure, .. } => output_retention_document(operation, failure, self.to_string()),
                 fsl_replay::HyperTerminalRetentionError::Terminal { .. } => retention_invariant_document(operation, self.to_string()),
             },
-            Self::ModelTerminalRetention(error) => match error {
+            Self::ModelTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
                 } => output_retention_document(operation, failure, self.to_string()),
@@ -2441,7 +2449,7 @@ impl AnalyzeRefusal {
                     retention_invariant_document(operation, self.to_string())
                 }
             },
-            Self::ProtocolTerminalRetention(error) => match error {
+            Self::ProtocolTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
                 } => output_retention_document(operation, failure, self.to_string()),
@@ -2516,7 +2524,8 @@ impl AnalyzeRefusal {
                     | ModelKeyError::Unsupported(_)
                     | ModelKeyError::Encoding(_)
                     | ModelKeyError::Origins(_)
-                    | ModelKeyError::TransitionIdentity(_) => None,
+                    | ModelKeyError::TransitionIdentity(_)
+                    | ModelKeyError::Fault(_) => None,
                 };
                 if let Some(requested) = requested {
                     return OutcomeDocument::native_allocation(operation, requested, None);
@@ -2764,28 +2773,23 @@ fn analyze_document_routed_with_conformance(
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
-    let items = records
-        .iter_mut()
-        .map(|record| {
-            let item = analyze_item(record, counterexamples, output_admission)?;
-            let item = match (
-                shared_recording_outputs.get(&record.request_index()),
-                conformance.remove(&record.request_index()),
-            ) {
-                (Some(output), _) => item.with_shared_recording_output(output.clone()),
-                (None, Some(output)) => item.with_protocol_conformance(output),
-                (None, None) => item,
-            };
-            Ok::<_, OutcomeItemError>(
-                item.with_outcome_diagnostics(
-                    item_diagnostics
-                        .get(&record.request_index())
-                        .cloned()
-                        .unwrap_or_default(),
-                ),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // A loop, not an iterator chain: each adapter adds a frame holding a whole
+    // item, which the 512 KiB stack cannot hold.
+    let mut items = Vec::with_capacity(records.len());
+    for record in records.iter_mut() {
+        let item = analyze_item(record, counterexamples, output_admission)?;
+        let index = record.request_index();
+        let item = match (
+            shared_recording_outputs.get(&index),
+            conformance.remove(&index),
+        ) {
+            (Some(output), _) => item.with_shared_recording_output(output.clone()),
+            (None, Some(output)) => item.with_protocol_conformance(output),
+            (None, None) => item,
+        };
+        let diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        items.push(item.with_outcome_diagnostics(diagnostics));
+    }
     // FR-286: a cancelled request names no stage.
     let cancelled = records.iter().any(|record| {
         matches!(
@@ -4139,12 +4143,14 @@ impl RecordingSettlement {
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
-    pub(crate) recording_owner: Option<RecordingReportOwner>,
+    pub(crate) recording_owner: Option<Box<RecordingReportOwner>>,
     pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
     /// The actual route's accounting core, without a fabricated diagnostic stream.
-    pub accounting: Result<
-        fsl_replay::outcome::accounting::ItemAccounting,
-        fsl_replay::outcome::accounting::AccountingError,
+    pub accounting: Box<
+        Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
     >,
     /// The provisioned identity admitted before recording correspondence.
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
@@ -4203,7 +4209,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// counterexample with its FR-351 record (ADR-036 PA-24, PA-25).
     pub protocol_analysis: Option<Box<crate::protocol_analysis::ProtocolAnalysisArtifact>>,
     /// The FR-990 per-obligation, closure and global conformance result.
-    pub protocol_conformance: Option<fsl_replay::outcome::ProtocolConformanceOutput>,
+    pub protocol_conformance: Option<Box<fsl_replay::outcome::ProtocolConformanceOutput>>,
     /// FR-991's replayed protocol or recording counterexample spelling.
     pub protocol_conformance_counterexample: Option<serde_json::Value>,
     /// The state-graph engine's report (FR-628).
@@ -4238,19 +4244,19 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// replayed to its proof (FR-941).
     pub replayed_steps: Option<u64>,
     /// FR-941: what a `finite-replay` item reports of a protocol claim.
-    pub finite_replay: Option<FiniteReplayDetail>,
+    pub finite_replay: Option<Box<FiniteReplayDetail>>,
     /// Why an external provider's refutation had no usable counterexample
     /// (FR-290): the item is `inconclusive`/`replay-parity` and writes one
     /// item diagnostic with this reason (FR-621 `diagnostics`).
     pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
     /// The original first-admission diagnostic for a declined selected
     /// snapshot, carried beside the terminal record in FR-621 `diagnostics`.
-    pub item_admission_diagnostic: Option<OutcomeDiagnostic>,
+    pub item_admission_diagnostic: Option<Box<OutcomeDiagnostic>>,
     /// Canonical source diagnostics owned by this item, separate from the
     /// terminal record's disposition diagnostic.
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
     /// Item-associated provider diagnostic retained for the outcome document.
-    pub provider_diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+    pub provider_diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
 }
 
 /// The diagnostic storage belonging to a protocol record in its analyze parent.
@@ -4480,10 +4486,10 @@ impl AnalyzeRecord {
         Self {
             diagnostic_route: false,
             request_index,
-            accounting: fsl_replay::outcome::accounting::ItemAccounting::new(
+            accounting: Box::new(fsl_replay::outcome::accounting::ItemAccounting::new(
                 request_index,
                 settled_by,
-            ),
+            )),
             recording_owner: None,
             recording_identity: None,
             recording_refusal: None,
@@ -4880,7 +4886,7 @@ impl AnalyzeRecord {
                         if let Some(output) = &self.shared_recording_output {
                             item.with_shared_recording_output(output.clone())
                         } else if let Some(output) = self.protocol_conformance.take() {
-                            item.with_protocol_conformance(output)
+                            item.with_protocol_conformance(*output)
                         } else {
                             item
                         }
@@ -5367,7 +5373,7 @@ fn into_terminal_with_recording(
         preparation_refusal: owner.preparation_refusal,
         payload: owner.payload,
         request_index,
-        accounting: owner.accounting.record(accounting),
+        accounting: owner.accounting.record(*accounting),
         assessment: owner.assessment,
         publication: owner.publication,
     });
@@ -5665,7 +5671,7 @@ fn settle_finished_report(
             let ran = settle(index, kind, engine, report, output_admission)?;
             (
                 TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
-                Some(ran.accounting),
+                Some(*ran.accounting),
             )
         } else {
             let owner = retained_accounting(&report).cloned();
@@ -5678,7 +5684,7 @@ fn settle_finished_report(
         // (result-settled) item must not inherit.
         if let Some(Ok(owner)) = owner {
             if owner.settled_by() == fsl_replay::outcome::accounting::AccountingSettlement::Result {
-                cancelled.accounting = Ok(owner);
+                *cancelled.accounting = Ok(owner);
             }
         }
         accounting::finish(&mut cancelled, engine, output_admission);
@@ -5797,58 +5803,6 @@ fn terminal(record: TerminalRecord) -> AnalysisSettlement {
     AnalysisSettlement::Terminal(Box::new(record))
 }
 
-#[implements("FR-281-AC-11")]
-fn settle_reference_output_error(
-    index: RequestIndex,
-    backend: BackendId,
-    error: Box<fsl_replay::ReferenceOutputError>,
-) -> AnalyzeRecord {
-    use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
-
-    let code = error.catalog_code();
-    let classified = if let Some(source) = error.cancellation() {
-        TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
-    } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
-        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
-        ..
-    }) = error.as_ref()
-    {
-        TerminalRecord::incomplete(
-            index,
-            backend,
-            IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-                value: limit.configured_bound(),
-                required: None,
-            },
-        )
-    } else {
-        match fsl_foundation::Code::from_code(code.code()).map(|code| code.category()) {
-            Some(filament_semantic_value::catalog::Category::Incomplete) => {
-                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
-            }
-            Some(filament_semantic_value::catalog::Category::InternalFailure) => {
-                TerminalRecord::failed(index, backend)
-            }
-            _ => TerminalRecord::declined_with(
-                index,
-                backend,
-                ProofRefusalCause::InvalidInput,
-                DeclineCode::Fsl(
-                    fsl_foundation::Code::from_code(code.code())
-                        .unwrap_or(fsl_foundation::Code::InvalidRuntimeInput),
-                ),
-                code,
-            ),
-        }
-    }
-    .with_reference_output_error(&error);
-    let mut settled = AnalyzeRecord::of(index, terminal(classified));
-    settled.reference_output_error = Some(error);
-    settled
-}
-
 enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Metadata {
         original: Box<ModelCheckRecord<T>>,
@@ -5918,7 +5872,9 @@ fn model_retention_refusal(error: NativeModelRetention<ModelTransition>) -> Anal
         NativeModelRetention::Metadata { original, failure } => {
             AnalyzeRefusal::ModelMetadataRetention { original, failure }
         }
-        NativeModelRetention::Terminal(error) => AnalyzeRefusal::ModelTerminalRetention(error),
+        NativeModelRetention::Terminal(error) => {
+            AnalyzeRefusal::ModelTerminalRetention(Box::new(error))
+        }
     }
 }
 
@@ -5927,7 +5883,9 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
         NativeModelRetention::Metadata { original, failure } => {
             AnalyzeRefusal::ProtocolMetadataRetention { original, failure }
         }
-        NativeModelRetention::Terminal(error) => AnalyzeRefusal::ProtocolTerminalRetention(error),
+        NativeModelRetention::Terminal(error) => {
+            AnalyzeRefusal::ProtocolTerminalRetention(Box::new(error))
+        }
     }
 }
 
@@ -6108,7 +6066,7 @@ fn settle(
         )
     };
     let overlay_backend = backend.clone();
-    let mut settled = match report {
+    let mut settled: Box<AnalyzeRecord> = match report {
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
         | EngineReport::Clause(..)
@@ -6118,30 +6076,32 @@ fn settle(
         EngineReport::ConsumingUse { .. } => {
             unreachable!("consuming-use reports are unwrapped before settlement")
         }
-        EngineReport::Hyper(hyper, wire) => {
+        EngineReport::Hyper(hyper, wire) => fallible_arm(|| {
             let (terminal_record, hyper) =
                 TerminalRecord::of_hyper(index, backend, hyper, output_admission)
                     .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
-            AnalyzeRecord {
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 hyper_check: Some(hyper),
                 backend_counterexample: wire,
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
-            }
+            })
+        })?,
+        EngineReport::Model(model) => {
+            fallible_arm(|| settle_model_record(model, index, backend, output_admission))?
         }
-        EngineReport::Model(model) => settle_model_record(model, index, backend, output_admission)?,
-        EngineReport::Value(report) => {
+        EngineReport::Value(report) => boxed_arm(|| {
             let (settled_record, counterexample) = value_check::settle(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.value_check = counterexample.map(Box::new);
             settled
-        }
-        EngineReport::Provider(report) => {
+        }),
+        EngineReport::Provider(report) => boxed_arm(|| {
             let provider =
                 crate::provider::settle_report(*report, index, backend, engine.descriptor.origin());
             let mut settled = record(terminal(provider.record), None);
-            settled.provider_diagnostic = provider.diagnostic;
+            settled.provider_diagnostic = provider.diagnostic.map(Box::new);
             if let Some(accounting) = provider.accounting {
-                settled.accounting = Ok(accounting);
+                *settled.accounting = Ok(accounting);
             }
             match provider.counterexample {
                 Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
@@ -6159,8 +6119,8 @@ fn settle(
                 None => {}
             }
             settled
-        }
-        EngineReport::Contract(report) => {
+        }),
+        EngineReport::Contract(report) => boxed_arm(|| {
             let (settled_record, counterexample) = contract_check::settle(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
@@ -6168,18 +6128,18 @@ fn settle(
                 wire,
             });
             settled
-        }
-        EngineReport::Protocol(protocol, subject) => {
+        }),
+        EngineReport::Protocol(protocol, subject) => fallible_arm(|| {
             let (settled, protocol) =
                 retain_model_record(protocol, index, backend, output_admission)
                     .map_err(protocol_retention_refusal)?;
-            AnalyzeRecord {
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 protocol_check: Some(protocol),
                 protocol_subject: subject.map(|subject| *subject),
                 ..AnalyzeRecord::of(index, terminal(settled))
-            }
-        }
-        EngineReport::Statistical(statistical, output) => {
+            })
+        })?,
+        EngineReport::Statistical(statistical, output) => boxed_arm(|| {
             let mut terminal_record = statistical.into_terminal(index, backend);
             if let Some(transition) = output.transition {
                 terminal_record = terminal_record.with_backend_transition(transition);
@@ -6188,8 +6148,8 @@ fn settle(
                 terminal_record = terminal_record.with_backend_verdict(verdict);
             }
             record(terminal(terminal_record), None)
-        }
-        EngineReport::FiniteReplay(report) => {
+        }),
+        EngineReport::FiniteReplay(report) => fallible_arm(|| {
             use crate::protocol_analysis::FiniteReplayReport;
             let mut replayed = None;
             let mut protocol_check = None;
@@ -6297,45 +6257,40 @@ fn settle(
                     terminal
                 }
             };
-            AnalyzeRecord {
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 replayed_steps: replayed,
                 protocol_check,
                 protocol_subject,
-                finite_replay,
+                finite_replay: finite_replay.map(Box::new),
                 ..record(terminal(settled_record), None)
-            }
-        }
-        EngineReport::ProtocolAnalysis(report) => {
+            })
+        })?,
+        EngineReport::ProtocolAnalysis(report) => boxed_arm(|| {
             let (settled_record, artifact) =
                 crate::protocol_analysis::settle(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.protocol_analysis = Some(Box::new(artifact));
             settled
+        }),
+        EngineReport::GlobalConformance(report)
+            if report.output.is_some() && report.shared_recording_output.is_some() =>
+        {
+            let broken = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+            let failed = terminal(TerminalRecord::failed_with(index, backend, broken));
+            return Ok(record(failed, None));
         }
-        EngineReport::GlobalConformance(report) => {
-            if report.output.is_some() && report.shared_recording_output.is_some() {
-                return Ok(record(
-                    terminal(TerminalRecord::failed_with(
-                        index,
-                        backend,
-                        CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    )),
-                    None,
-                ));
-            }
-            AnalyzeRecord {
-                recording_owner: report.recording_owner,
-                shared_recording_output: report.shared_recording_output,
-                protocol_conformance: report.output,
-                protocol_conformance_counterexample: report.counterexample,
-                ..record(terminal(report.terminal), None)
-            }
-        }
-        EngineReport::FiniteHyper(report) => AnalyzeRecord {
+        EngineReport::GlobalConformance(report) => boxed_arm(|| AnalyzeRecord {
+            recording_owner: report.recording_owner.map(Box::new),
+            shared_recording_output: report.shared_recording_output,
+            protocol_conformance: report.output.map(Box::new),
+            protocol_conformance_counterexample: report.counterexample,
+            ..record(terminal(report.terminal), None)
+        }),
+        EngineReport::FiniteHyper(report) => boxed_arm(|| AnalyzeRecord {
             finite_hyper_counterexample: report.counterexample,
             ..record(terminal(report.terminal), None)
-        },
-        EngineReport::Exact(exact) => {
+        }),
+        EngineReport::Exact(exact) => fallible_arm(|| {
             let region_cause = match exact.as_ref() {
                 exact::ExactReport::Settled(stop) => stop.region_cause(),
                 _ => None,
@@ -6349,9 +6304,9 @@ fn settle(
                 settled.backend_counterexample = output;
                 Spelled { found, wire }
             });
-            settled
-        }
-        EngineReport::ClosedForm(report) => {
+            Ok::<_, AnalyzeRefusal>(settled)
+        })?,
+        EngineReport::ClosedForm(report) => boxed_arm(|| {
             let schedule_item::ClosedFormReport {
                 value,
                 outcome,
@@ -6368,8 +6323,8 @@ fn settle(
                 schedule_miss: miss.map(Box::new),
                 ..AnalyzeRecord::of(index, settlement)
             }
-        }
-        EngineReport::Hybrid(report) => {
+        }),
+        EngineReport::Hybrid(report) => boxed_arm(|| {
             let hybrid_item::HybridReport {
                 value,
                 counterexample,
@@ -6389,80 +6344,11 @@ fn settle(
                 hybrid_disagreement: disagreement,
                 ..AnalyzeRecord::of(index, settlement)
             }
-        }
+        }),
         EngineReport::TaskProduct(report, proof_value) => {
-            let settlement = if report.counterexample.is_some() {
-                TerminalRecord::of_model_settlement(
-                    index,
-                    backend.clone(),
-                    TerminalValue::Refuted,
-                    report.temporal_counterexample.as_deref(),
-                )
-                .unwrap_or_else(|_| TerminalRecord::failed(index, backend.clone()))
-            } else if let Some(value) = proof_value {
-                TerminalRecord::of_model_settlement(
-                    index,
-                    backend.clone(),
-                    value,
-                    report.temporal_counterexample.as_deref(),
-                )
-                .unwrap_or_else(|_| TerminalRecord::failed(index, backend.clone()))
-            } else {
-                // FSpec FR-235 V-7, FR-331: a work-budget stop is `limit-reached`
-                // for `max_task_product_work`; an open choice with its frontier
-                // evidence is `unresolved-dynamics`; a closed search with no
-                // accepted FR-418 certificate is `certificate-unchecked`. A stop
-                // that fits none of them is an engine fault, never a limit.
-                let cause = match &report.outcome {
-                    crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause: crate::zone_check::TaskProductSearchStop::WorkLimit(value),
-                        ..
-                    } => Some(fsl_replay::IncompleteCause::LimitReached {
-                        limit: fsl_replay::ModelCheckLimit::TaskProductWork,
-                        value: *value,
-                        required: None,
-                    }),
-                    // FSpec FR-331: unresolved dynamics with its frontier
-                    // evidence is `bounded-search-incomplete`.
-                    crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause:
-                            crate::zone_check::TaskProductSearchStop::UnresolvedChoice
-                            | crate::zone_check::TaskProductSearchStop::QueueOverflow,
-                        ..
-                    } if report.task_search.is_some() => {
-                        Some(fsl_replay::IncompleteCause::UnresolvedDynamics)
-                    }
-                    crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause: crate::zone_check::TaskProductSearchStop::RegionClosureRequired,
-                        ..
-                    } => Some(fsl_replay::IncompleteCause::CertificateUnchecked),
-                    crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause: crate::zone_check::TaskProductSearchStop::Cancelled(source),
-                        ..
-                    } => Some(fsl_replay::IncompleteCause::Cancelled { source: *source }),
-                    // Missing evidence, or a refutation whose counterexample did
-                    // not reproduce.
-                    crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause:
-                            crate::zone_check::TaskProductSearchStop::UnresolvedChoice
-                            | crate::zone_check::TaskProductSearchStop::QueueOverflow,
-                        ..
-                    }
-                    | crate::zone_check::TaskProductSearchOutcome::Refuted(_) => None,
-                };
-                cause.map_or_else(
-                    || TerminalRecord::failed(index, backend.clone()),
-                    |cause| TerminalRecord::incomplete(index, backend.clone(), cause),
-                )
-            };
-            AnalyzeRecord {
-                task_product_counterexample: report.counterexample.clone().map(Box::new),
-                backend_counterexample: report.backend_counterexample.clone(),
-                task_product: Some(report),
-                ..AnalyzeRecord::of(index, terminal(settlement))
-            }
+            boxed_arm(|| settle_frames::task_product(index, backend, report, proof_value))
         }
-        EngineReport::StateGraph(mut graph) => {
+        EngineReport::StateGraph(mut graph) => fallible_arm(|| {
             let terminal_record = match TerminalRecord::of_state_graph(
                 index,
                 backend,
@@ -6481,12 +6367,12 @@ fn settle(
                     });
                 }
             };
-            AnalyzeRecord {
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 state_graph: Some(graph),
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
-            }
-        }
-        EngineReport::Zone(mut zone, zone_over, output) => {
+            })
+        })?,
+        EngineReport::Zone(mut zone, zone_over, output) => fallible_arm(|| {
             let terminal_value = match zone.value.try_split_for_retention(output_admission) {
                 Ok((native, terminal)) => {
                     zone.value = native;
@@ -6511,335 +6397,325 @@ fn settle(
                 )
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
             );
-            AnalyzeRecord {
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 zone_check: Some(zone),
                 over_reference: zone_over,
                 backend_counterexample: output,
                 ..AnalyzeRecord::of(index, settlement)
-            }
-        }
-        EngineReport::Refused(Refusal::Declined(cause, code, diagnostic)) => record(
-            terminal(TerminalRecord::declined_with(
-                index, backend, cause, code, diagnostic,
-            )),
-            None,
-        ),
-        EngineReport::Refused(Refusal::DeclinedWithDetail(cause, code, diagnostic, detail)) => {
-            record(
-                terminal(
-                    TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
-                        .with_diagnostic_detail(*detail),
+            })
+        })?,
+        EngineReport::Refused(refusal) => fallible_arm(|| {
+            Ok::<_, AnalyzeRefusal>(match refusal {
+                Refusal::Declined(cause, code, diagnostic) => record(
+                    terminal_by(|| {
+                        TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
+                    }),
+                    None,
                 ),
-                None,
-            )
-        }
-        EngineReport::Refused(Refusal::DeclinedWithAdmissionDiagnostic(
-            cause,
-            code,
-            diagnostic,
-            detail,
-            item_admission_diagnostic,
-        )) => AnalyzeRecord {
-            item_admission_diagnostic: Some(item_admission_diagnostic),
-            ..AnalyzeRecord::of(
-                index,
-                terminal(
-                    TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
-                        .with_diagnostic_detail(*detail),
+                Refusal::DeclinedWithDetail(cause, code, diagnostic, detail) => record(
+                    terminal_by(|| {
+                        TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
+                            .with_diagnostic_detail(*detail)
+                    }),
+                    None,
                 ),
-            )
-        },
-        EngineReport::Refused(Refusal::Identity(error)) => {
-            use filament_semantic_value::catalog::CatalogCoded;
-            use fsl_eval::simulation::EncodingRefusal;
-            let terminal_record = match error {
-                EncodingRefusal::Limit(limit) => {
-                    let detail = limit
-                        .catalog_fields()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-                        .collect();
-                    TerminalRecord::incomplete(
-                        index,
-                        backend,
-                        IncompleteCause::LimitReached {
-                            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-                            value: limit.configured_bound(),
-                            required: None,
-                        },
-                    )
-                    .with_diagnostic_detail(detail)
-                }
-                EncodingRefusal::Allocation { requested } => {
-                    TerminalRecord::allocation_failed(index, backend, requested)
-                }
-                EncodingRefusal::NoEncoding(_) => TerminalRecord::failed(index, backend),
-            };
-            record(terminal(terminal_record), None)
-        }
-        EngineReport::Refused(Refusal::DeclinedWithOutcomeDiagnostic(
-            cause,
-            code,
-            catalog,
-            diagnostic,
-        )) => {
-            let mut record = record(
-                terminal(TerminalRecord::declined_with(
-                    index, backend, cause, code, catalog,
-                )),
-                None,
-            );
-            record.item_diagnostics.push(diagnostic);
-            record
-        }
-        EngineReport::Refused(Refusal::Recording(error)) => {
-            use filament_semantic_value::catalog::CatalogCoded;
-            let terminal_record = match error.native_join().and_then(|failure| failure.limit()) {
-                Some(limit) => {
-                    let detail = limit
-                        .catalog_fields()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-                        .collect();
-                    TerminalRecord::declined_with(
-                        index,
-                        backend,
-                        ProofRefusalCause::Refused,
-                        DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
-                        limit.catalog_code(),
-                    )
-                    .with_diagnostic_detail(detail)
-                }
-                None => TerminalRecord::failed_with(
-                    index,
-                    backend,
-                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                ),
-            };
-            let mut settled = record(terminal(terminal_record), None);
-            settled.recording_refusal = Some(error);
-            settled
-        }
-        EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
-            settle_reference_output_error(index, backend, error)
-        }
-        EngineReport::Refused(Refusal::ReplayMaterialization(original)) => {
-            return Err(AnalyzeRefusal::ReplayMaterialization(original))
-        }
-        EngineReport::Refused(Refusal::Incomplete(cause)) => record(
-            terminal(TerminalRecord::incomplete(index, backend, cause)),
-            None,
-        ),
-        EngineReport::Refused(Refusal::Allocation {
-            requested,
-            location,
-        }) => record(
-            terminal(TerminalRecord::allocation_failed_with_location(
-                index,
-                backend,
-                requested,
-                location.as_ref(),
-            )),
-            None,
-        ),
-        EngineReport::Refused(Refusal::NativeExactBuild(issue)) => match issue.allocation() {
-            Some((requested, location)) => record(
-                terminal(TerminalRecord::allocation_failed_with_location(
-                    index, backend, requested, location,
-                )),
-                None,
-            ),
-            None => record(
-                terminal(TerminalRecord::failed_with(index, backend, items::BROKEN)),
-                None,
-            ),
-        },
-        EngineReport::Refused(Refusal::GraphStopRetention { original, failure }) => {
-            return Err(AnalyzeRefusal::GraphStopRetention { original, failure });
-        }
-        EngineReport::Refused(Refusal::NativeGraphConstruction {
-            original: _original,
-            stop,
-        }) => settle(
-            index,
-            kind,
-            engine,
-            EngineReport::Refused(items::native_construction(stop)),
-            output_admission,
-        )?,
-        EngineReport::Refused(Refusal::NativeGraphAllocation {
-            original: _original,
-            record: allocation,
-        }) => {
-            let refusal = document::effect_decision::allocation_refusal(&allocation);
-            settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Refused(refusal),
-                output_admission,
-            )?
-        }
-        EngineReport::Refused(Refusal::NativeProduct(original)) => {
-            let refusal = match original {
-                fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
-                    items::native_construction(stop)
-                }
-                fsl_replay::ProductClosureRefusal::Admission(failure) => match failure.as_ref() {
-                    AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-                        document::effect_decision::allocation_refusal(record)
-                    }
-                    AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
-                },
-                _ => Refusal::Failed(items::BROKEN),
-            };
-            settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Refused(refusal),
-                output_admission,
-            )?
-        }
-        EngineReport::Refused(Refusal::NativeStatistical(issue)) => match issue.allocation() {
-            Some((requested, location)) => record(
-                terminal(TerminalRecord::allocation_failed_with_location(
-                    index, backend, requested, location,
-                )),
-                None,
-            ),
-            None => record(
-                terminal(TerminalRecord::failed_with(index, backend, items::BROKEN)),
-                None,
-            ),
-        },
-        EngineReport::Refused(Refusal::Failed(code)) => record(
-            terminal(TerminalRecord::failed_with(index, backend, code)),
-            None,
-        ),
-        EngineReport::Refused(Refusal::SpillStorage(cause)) => record(
-            terminal(TerminalRecord::spill_storage_failed(index, backend, cause)),
-            None,
-        ),
-        EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => record(
-            terminal(
-                TerminalRecord::failed_with(index, backend, code).with_diagnostic_detail(*detail),
-            ),
-            None,
-        ),
-        EngineReport::Refused(Refusal::UnsupportedConstruct(mut detail)) => {
-            // FSpec FR-272: the provider whose class excludes the construct
-            // stands where the profile would.
-            detail.insert("backend".to_owned(), backend.as_str().into());
-            record(
-                terminal(TerminalRecord::hybrid_unsupported_construct(
-                    index, backend, *detail,
-                )),
-                None,
-            )
-        }
-        EngineReport::Refused(Refusal::Unsupported(code)) => disposed(
-            DispositionKind::Unsupported,
-            DispositionDiagnostic::new(code),
-            backend,
-        ),
-        EngineReport::Refused(Refusal::InvalidRequest(code)) => disposed(
-            DispositionKind::InvalidRequest,
-            DispositionDiagnostic::new(code),
-            backend,
-        ),
-        EngineReport::Refused(Refusal::UnsupportedWithDetail(code, mut detail)) => {
-            // FSL FR-281 "Engine refusals": the record names the engine that
-            // decided the refusal, as the detail-less `Unsupported` does.
-            // An engine-set `backend` member (FSpec FR-272 names the provider that
-            // excludes the construct) is kept; the record field names the engine.
-            detail
-                .entry("backend".to_owned())
-                .or_insert_with(|| backend.as_str().into());
-            record(
-                terminal(TerminalRecord::disposition_unsupported_by(
-                    index,
-                    Some(backend),
+                Refusal::DeclinedWithAdmissionDiagnostic(
+                    cause,
                     code,
-                    *detail,
-                )),
-                None,
-            )
-        }
-        EngineReport::Refused(Refusal::NotEmitted) => {
-            let diagnostic = DispositionDiagnostic {
-                code: CatalogCode::new(
-                    "unsupported_projection",
-                    "unsupported-requested-capability",
+                    diagnostic,
+                    detail,
+                    item_admission_diagnostic,
+                ) => AnalyzeRecord {
+                    item_admission_diagnostic: Some(Box::new(item_admission_diagnostic)),
+                    ..AnalyzeRecord::of(
+                        index,
+                        terminal_by(|| {
+                            TerminalRecord::declined_with(index, backend, cause, code, diagnostic)
+                                .with_diagnostic_detail(*detail)
+                        }),
+                    )
+                },
+                Refusal::Identity(error) => settle_frames::identity_refusal(index, backend, error),
+                Refusal::DeclinedWithOutcomeDiagnostic(cause, code, catalog, diagnostic) => {
+                    let mut record = record(
+                        terminal_by(|| {
+                            TerminalRecord::declined_with(index, backend, cause, code, catalog)
+                        }),
+                        None,
+                    );
+                    record.item_diagnostics.push(diagnostic);
+                    record
+                }
+                Refusal::Recording(error) => *boxed_arm(|| {
+                    use filament_semantic_value::catalog::CatalogCoded;
+                    let terminal_record = match error
+                        .native_join()
+                        .and_then(|failure| failure.limit())
+                    {
+                        Some(limit) => {
+                            let detail = limit
+                                .catalog_fields()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                                .collect();
+                            TerminalRecord::declined_with(
+                                index,
+                                backend,
+                                ProofRefusalCause::Refused,
+                                DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
+                                limit.catalog_code(),
+                            )
+                            .with_diagnostic_detail(detail)
+                        }
+                        None => TerminalRecord::failed_with(
+                            index,
+                            backend,
+                            CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                        ),
+                    };
+                    let mut settled = record(terminal(terminal_record), None);
+                    settled.recording_refusal = Some(error);
+                    settled
+                }),
+                Refusal::ReferenceOutput(error) => {
+                    settle_reference_output_error(index, backend, error)
+                }
+                Refusal::ReplayMaterialization(original) => {
+                    return Err(AnalyzeRefusal::ReplayMaterialization(original))
+                }
+                Refusal::Incomplete(cause) => record(
+                    terminal_by(|| TerminalRecord::incomplete(index, backend, cause)),
+                    None,
                 ),
-                payload: Payload::NotEmitted {
+                Refusal::Allocation {
+                    requested,
+                    location,
+                } => record(
+                    terminal_by(|| {
+                        TerminalRecord::allocation_failed_with_location(
+                            index,
+                            backend,
+                            requested,
+                            location.as_ref(),
+                        )
+                    }),
+                    None,
+                ),
+                Refusal::NativeExactBuild(issue) => match issue.allocation() {
+                    Some((requested, location)) => record(
+                        terminal_by(|| {
+                            TerminalRecord::allocation_failed_with_location(
+                                index, backend, requested, location,
+                            )
+                        }),
+                        None,
+                    ),
+                    None => record(
+                        terminal_by(|| TerminalRecord::failed_with(index, backend, items::BROKEN)),
+                        None,
+                    ),
+                },
+                Refusal::GraphStopRetention { original, failure } => {
+                    return Err(AnalyzeRefusal::GraphStopRetention { original, failure });
+                }
+                Refusal::NativeGraphConstruction {
+                    original: _original,
+                    stop,
+                } => settle(
+                    index,
                     kind,
-                    backend: backend.clone(),
+                    engine,
+                    EngineReport::Refused(items::native_construction(stop)),
+                    output_admission,
+                )?,
+                Refusal::NativeGraphAllocation {
+                    original: _original,
+                    record: allocation,
+                } => {
+                    let refusal = document::effect_decision::allocation_refusal(&allocation);
+                    settle(
+                        index,
+                        kind,
+                        engine,
+                        EngineReport::Refused(refusal),
+                        output_admission,
+                    )?
+                }
+                Refusal::NativeProduct(original) => {
+                    let refusal = match original {
+                        fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
+                            items::native_construction(stop)
+                        }
+                        fsl_replay::ProductClosureRefusal::Admission(failure) => match failure
+                            .as_ref()
+                        {
+                            AdmissionFailure::Refused(record)
+                            | AdmissionFailure::Incomplete(record) => {
+                                document::effect_decision::allocation_refusal(record)
+                            }
+                            AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+                        },
+                        _ => Refusal::Failed(items::BROKEN),
+                    };
+                    settle(
+                        index,
+                        kind,
+                        engine,
+                        EngineReport::Refused(refusal),
+                        output_admission,
+                    )?
+                }
+                Refusal::NativeStatistical(issue) => match issue.allocation() {
+                    Some((requested, location)) => record(
+                        terminal_by(|| {
+                            TerminalRecord::allocation_failed_with_location(
+                                index, backend, requested, location,
+                            )
+                        }),
+                        None,
+                    ),
+                    None => record(
+                        terminal_by(|| TerminalRecord::failed_with(index, backend, items::BROKEN)),
+                        None,
+                    ),
                 },
-            };
-            disposed(DispositionKind::Unsupported, diagnostic, backend)
-        }
-        EngineReport::Refused(Refusal::InvalidOptionValue { option, value }) => disposed(
-            DispositionKind::InvalidRequest,
-            DispositionDiagnostic {
-                code: CatalogCode::new("invalid_capability", "invalid-option-value"),
-                payload: Payload::OptionValue {
-                    request_index: index,
-                    backend: backend.clone(),
-                    option,
-                    value,
-                },
-            },
-            backend,
-        ),
-        EngineReport::Refused(Refusal::NotStatistical) => disposed(
-            DispositionKind::InvalidRequest,
-            DispositionDiagnostic::new(CatalogCode::new("invalid_capability", "not-statistical")),
-            backend,
-        ),
-        EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities)) => disposed(
-            DispositionKind::RequiresBound,
-            DispositionDiagnostic {
-                code: CatalogCode::new("requires_bound", "requires-bound"),
-                payload: Payload::UnboundProtocolCapacities(capacities),
-            },
-            backend,
-        ),
-        EngineReport::Refused(Refusal::RequiresBound)
-        | EngineReport::Refused(Refusal::OperationContractRequiresBound {
-            finite_bound_available: false,
-        }) => {
-            let diagnostic = DispositionDiagnostic {
-                code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
-                payload: Payload::Unbounded {
-                    kind,
-                    candidate: backend.clone(),
-                    modes: engine.modes(kind),
-                },
-            };
-            disposed(DispositionKind::Unsupported, diagnostic, backend)
-        }
-        EngineReport::Refused(Refusal::OperationContractRequiresBound {
-            finite_bound_available: true,
-        }) => disposed(
-            DispositionKind::RequiresBound,
-            DispositionDiagnostic::new(CatalogCode::new("requires_bound", "requires-bound")),
-            backend,
-        ),
-        EngineReport::Refused(Refusal::RequiresFiniteHyperBound { bound, found }) => disposed(
-            DispositionKind::RequiresBound,
-            DispositionDiagnostic {
-                code: CatalogCode::new("requires_bound", "requires-bound"),
-                payload: Payload::FiniteHyperBound { bound, found },
-            },
-            backend,
-        ),
+                Refusal::Failed(code) => record(
+                    terminal_by(|| TerminalRecord::failed_with(index, backend, code)),
+                    None,
+                ),
+                Refusal::SpillStorage(cause) => record(
+                    terminal_by(|| TerminalRecord::spill_storage_failed(index, backend, cause)),
+                    None,
+                ),
+                Refusal::FailedWithDetail(code, detail) => record(
+                    terminal_by(|| {
+                        TerminalRecord::failed_with(index, backend, code)
+                            .with_diagnostic_detail(*detail)
+                    }),
+                    None,
+                ),
+                Refusal::UnsupportedConstruct(mut detail) => {
+                    // FSpec FR-272: the provider whose class excludes the construct
+                    // stands where the profile would.
+                    detail.insert("backend".to_owned(), backend.as_str().into());
+                    record(
+                        terminal_by(|| {
+                            TerminalRecord::hybrid_unsupported_construct(index, backend, *detail)
+                        }),
+                        None,
+                    )
+                }
+                Refusal::Unsupported(code) => disposed(
+                    DispositionKind::Unsupported,
+                    DispositionDiagnostic::new(code),
+                    backend,
+                ),
+                Refusal::InvalidRequest(code) => disposed(
+                    DispositionKind::InvalidRequest,
+                    DispositionDiagnostic::new(code),
+                    backend,
+                ),
+                Refusal::UnsupportedWithDetail(code, mut detail) => {
+                    // FSL FR-281 "Engine refusals": the record names the engine that
+                    // decided the refusal, as the detail-less `Unsupported` does.
+                    // An engine-set `backend` member (FSpec FR-272 names the provider that
+                    // excludes the construct) is kept; the record field names the engine.
+                    detail
+                        .entry("backend".to_owned())
+                        .or_insert_with(|| backend.as_str().into());
+                    record(
+                        terminal_by(|| {
+                            TerminalRecord::disposition_unsupported_by(
+                                index,
+                                Some(backend),
+                                code,
+                                *detail,
+                            )
+                        }),
+                        None,
+                    )
+                }
+                Refusal::NotEmitted => {
+                    let diagnostic = DispositionDiagnostic {
+                        code: CatalogCode::new(
+                            "unsupported_projection",
+                            "unsupported-requested-capability",
+                        ),
+                        payload: Payload::NotEmitted {
+                            kind,
+                            backend: backend.clone(),
+                        },
+                    };
+                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                }
+                Refusal::InvalidOptionValue { option, value } => disposed(
+                    DispositionKind::InvalidRequest,
+                    DispositionDiagnostic {
+                        code: CatalogCode::new("invalid_capability", "invalid-option-value"),
+                        payload: Payload::OptionValue {
+                            request_index: index,
+                            backend: backend.clone(),
+                            option,
+                            value,
+                        },
+                    },
+                    backend,
+                ),
+                Refusal::NotStatistical => disposed(
+                    DispositionKind::InvalidRequest,
+                    DispositionDiagnostic::new(CatalogCode::new(
+                        "invalid_capability",
+                        "not-statistical",
+                    )),
+                    backend,
+                ),
+                Refusal::UnboundProtocolCapacities(capacities) => disposed(
+                    DispositionKind::RequiresBound,
+                    DispositionDiagnostic {
+                        code: CatalogCode::new("requires_bound", "requires-bound"),
+                        payload: Payload::UnboundProtocolCapacities(capacities),
+                    },
+                    backend,
+                ),
+                Refusal::RequiresBound
+                | Refusal::OperationContractRequiresBound {
+                    finite_bound_available: false,
+                } => {
+                    let diagnostic = DispositionDiagnostic {
+                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
+                        payload: Payload::Unbounded {
+                            kind,
+                            candidate: backend.clone(),
+                            modes: engine.modes(kind),
+                        },
+                    };
+                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                }
+                Refusal::OperationContractRequiresBound {
+                    finite_bound_available: true,
+                } => disposed(
+                    DispositionKind::RequiresBound,
+                    DispositionDiagnostic::new(CatalogCode::new(
+                        "requires_bound",
+                        "requires-bound",
+                    )),
+                    backend,
+                ),
+                Refusal::RequiresFiniteHyperBound { bound, found } => disposed(
+                    DispositionKind::RequiresBound,
+                    DispositionDiagnostic {
+                        code: CatalogCode::new("requires_bound", "requires-bound"),
+                        payload: Payload::FiniteHyperBound { bound, found },
+                    },
+                    backend,
+                ),
+            })
+        })?,
     };
     for overlay in overlays.into_iter().rev() {
         match overlay {
-            Overlay::Accounting(accounting) => settled.accounting = *accounting,
+            Overlay::Accounting(accounting) => settled.accounting = accounting,
             Overlay::RecordingIdentity(identity) => {
                 if !matches!(&settled.settlement, AnalysisSettlement::Disposed(_)) {
                     settled.recording_identity = Some(identity);
@@ -6847,7 +6723,8 @@ fn settle(
             }
             Overlay::ConsumingUse(failure, claim) => {
                 let error = Box::new(fsl_replay::ReferenceOutputError::UseSource(failure));
-                let refusal = settle_reference_output_error(index, overlay_backend.clone(), error);
+                let backend = overlay_backend.clone();
+                let refusal = boxed_arm(|| settle_reference_output_error(index, backend, error));
                 settled.settlement = refusal.settlement;
                 settled.reference_output_error = refusal.reference_output_error;
                 settled.backend_counterexample = None;
@@ -6865,7 +6742,7 @@ fn settle(
             }
         }
     }
-    Ok(settled)
+    Ok(*settled)
 }
 
 include!("analyze_tests.rs");

@@ -280,18 +280,18 @@ fn intake_maps_an_unresolved_unit_target_to_missing_name() {
 /// `agent-ix/filament-core-data` checkout), via `cargo metadata`'s
 /// `manifest_path` for that package -- the same shell-out-and-parse pattern
 /// `tools/arch-lint/metadata.rs` already uses. Memoized: every test below that needs it calls this, and
-
+///
 /// FR-260-AC-1 (TC-730 step 2), on a 512 KiB stack: every corpus domain
 /// package FR-056's tests admit also admits when selected by the
 /// identity its document declares. The architecture document is the one
 /// FCD's real lift produces.
-
+///
 /// TC-145 / FR-056-AC-4 / FR-056-AC-44: exercise the merged FCD member-name
 /// and artifact-id contract through the real lift and FSL read paths. The
 /// assertions inspect FCD's emitted identities before passing those exact
 /// bytes to FSL, so a hand-authored Semantic IR document cannot satisfy this
 /// coverage.
-
+///
 /// FR-056 requires `UUID` among the native value types a field may name, so
 /// the architecture golden of the pinned `agent-ix-extraction-frontend`
 /// (12 types, no `populations[]`, asserted below) reads clean: `Pump.id`,
@@ -302,7 +302,7 @@ fn intake_maps_an_unresolved_unit_target_to_missing_name() {
 /// so this whole-document read is the proof that no node of the golden
 /// refuses. `reads_pump_out_as_a_real_endpoint_record` below asserts content
 /// for one type by isolating it.
-
+///
 /// The golden's `pump_out` type (`filament.meaning.systems.port/v1`) is one of
 /// the 7 clean-reading types the whole-document test above cannot assert
 /// content for (`read_records` discards already-read records when any
@@ -319,7 +319,7 @@ fn intake_maps_an_unresolved_unit_target_to_missing_name() {
 /// [`fsl_semantics::model::domain_package::EndpointRecord`], not
 /// merely "no refusal": owner `sys_pump`, direction `Out`, value type
 /// `Flow`, multiplicity exactly `1..=1`.
-
+///
 fn multiplicity_one(lower: u64, upper: Option<u64>) -> serde_json::Value {
     serde_json::json!({
         "lower": lower,
@@ -1703,13 +1703,6 @@ fn on_a_small_stack(body: impl FnOnce() + Send + 'static) {
         .expect("the body does not overflow the stack");
 }
 
-/// No byte limit: the tests below feed documents of many megabytes.
-fn unbounded() -> fsl_foundation::IntakeLimits {
-    fsl_foundation::IntakeLimits::default()
-        .with_input_bytes(u64::MAX)
-        .with_sequence_maximum(u32::MAX)
-}
-
 /// FR-260-AC-1 (TC-730 step 1): on a 512 KiB stack, the FSL reader refuses a
 /// neutral document whose `fields` member contains a 100,000-deep array,
 /// using its own malformed-declaration cause without a depth-based refusal.
@@ -2001,13 +1994,13 @@ fn a_systems_part_carrying_an_operation_with_a_broken_frame_refuses() {
 }
 
 /// Write `contents` (a `(relative path, bytes)` list) under a fresh tempdir
-
+///
 /// (L2) `lift_document`'s `LiftFailure::Refused` branch: FCD's real `lift`
 /// refuses a bundle outright, before extraction, when `spec.md` carries no
 /// `org` (FCD's own `BUNDLE_UNIDENTIFIED` negative, `crates/extraction-frontend/
 /// fixtures/negatives/BUNDLE_UNIDENTIFIED` at the pinned rev): FCD cannot
 /// mint even the bundle's own identity, so no document is written at all.
-
+///
 /// (L2) `lift_document`'s `LiftFailure::Blocked` branch: FCD's real `lift`
 /// loads and extracts the bundle, then blocks on a rules-layer diagnostic.
 ///
@@ -2026,7 +2019,7 @@ fn a_systems_part_carrying_an_operation_with_a_broken_frame_refuses() {
 /// The expected diagnostic is read verbatim from FCD's own committed
 /// `crates/extraction-frontend/fixtures/negatives/DUPLICATE_IDENTITY/expected/diagnostics.json`
 /// at this crate's pinned rev, not invented here.
-
+///
 /// A bare-string core kind refuses at the member `kind` of the declaration,
 /// through the package read as well as the record read.
 #[test]
@@ -2441,7 +2434,7 @@ mod float_members {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::CompositeShape;
     use fsl_foundation::Code;
-    use fsl_semantics::check::{AssemblyRefusal, CheckCause, PackageDeclarations};
+    use fsl_semantics::check::{CheckCause, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::{admit_unit, meaning};
     use fsl_semantics::CheckedGraph;

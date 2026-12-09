@@ -36,6 +36,7 @@ mod key;
 mod key_build;
 mod mismatch;
 mod request;
+mod result_pair;
 mod settle;
 mod step_for_step;
 mod transfer;
@@ -90,6 +91,7 @@ pub use request::{
     ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
     DEFAULT_MAX_WORK, FORMAT,
 };
+pub use result_pair::{PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT};
 pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,

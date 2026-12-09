@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The pre-funded header members of a recording diagnostic.
+
+use ix_trace_rs::implements;
+use serde::Serialize;
+
+use super::RecordingHeaderStorage;
+
+/// The members are held on the heap: an item diagnostic is moved by value
+/// through the public analyze entry, which has a 512 KiB stack.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RecordingHeaderDetail {
+    pub(super) values: Vec<RecordingHeaderValue>,
+    pub(super) used: u32,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RecordingHeaderValue {
+    pub(super) text: String,
+    pub(super) scalar: RecordingHeaderScalar,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RecordingHeaderScalar {
+    Text,
+    Unsigned(u128),
+    Signed(i128),
+    Bool(bool),
+    Null,
+    Static(&'static str),
+}
+impl Serialize for RecordingHeaderScalar {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Unsigned(value) => serializer.serialize_u128(*value),
+            Self::Signed(value) => serializer.serialize_i128(*value),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Null => serializer.serialize_none(),
+            Self::Static(value) => serializer.serialize_str(value),
+            Self::Text => Err(serde::ser::Error::custom(
+                "recording text uses its funded buffer",
+            )),
+        }
+    }
+}
+impl Serialize for RecordingHeaderDetail {
+    #[implements("FR-621-AC-42")]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
+        for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+            if self.used & (1 << at) == 0 {
+                continue;
+            }
+            let value = &self.values[at];
+            match value.scalar {
+                RecordingHeaderScalar::Text => map.serialize_entry(field, &value.text)?,
+                _ => map.serialize_entry(field, &value.scalar)?,
+            }
+        }
+        map.end()
+    }
+}

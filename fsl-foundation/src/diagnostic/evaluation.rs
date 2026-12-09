@@ -35,6 +35,9 @@ pub struct ProtocolFrame<Origins> {
 /// This is native data, with no private wire encoding or evaluator-owned field.
 #[derive(Debug)]
 #[implements("FR-226-AC-16")]
+// `Stopped` carries the original public typed cause inline; boxing it would
+// change every producer and consumer of this evaluator result.
+#[allow(clippy::large_enum_variant)]
 pub enum DiagnosticEvaluation<Origins> {
     /// The actual value and the origins propagated by that same evaluation.
     Completed {

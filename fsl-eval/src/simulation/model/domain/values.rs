@@ -1590,7 +1590,7 @@ impl Values<'_> {
                         configured_limit: fsl_foundation::budget::diagnostic_configured_limit(
                             self.meter, &record,
                         ),
-                        record,
+                        record: Box::new(record),
                     },
                 };
                 self.scalar_stop(cause);
@@ -1817,7 +1817,7 @@ impl crate::simulation::model::ModelKeyBudget for Values<'_> {
                         configured_limit: fsl_foundation::budget::diagnostic_configured_limit(
                             self.meter, &record,
                         ),
-                        record,
+                        record: Box::new(record),
                     },
                 };
                 self.scalar_stop(cause);

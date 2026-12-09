@@ -328,3 +328,59 @@ fn source_and_package_missing_origin_selection_refuses_before_retaining_recordin
         }
     });
 }
+
+/// FR-620-AC-17, FSpec FR-071-AC-34: on the source and the package route, a
+/// protocol function-target item without its caller-selected invocation or
+/// source observation is refused at that member before any item runs.
+#[test]
+#[trace("FR-620-AC-17", "FSpec-FR-071-AC-34")]
+fn source_and_package_function_target_item_without_identities_is_refused_before_any_item_runs() {
+    with_fixture_routes(|route, ws, _, _, _, _| {
+        for member in ["invocation", "source_observation"] {
+            let request_name = if route == "source" {
+                "analyze.json"
+            } else {
+                "package-analyze.json"
+            };
+            let mut request: Value = serde_json::from_slice(
+                &std::fs::read(ws.path(request_name)).expect("the genuine route owns its request"),
+            )
+            .unwrap();
+            request["request"]["items"] = json!([{"claim": "Pay", "kind": "finite-replay",
+                "trace": {"authority": "test", "identity": "trace"}}]);
+            ws.write("function-target-trace.json", b"{}");
+            request["request"]["documents"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "file": "function-target-trace.json",
+                    "identity": {"authority": "test", "identity": "trace"}
+                }));
+            assert!(
+                member != "invocation" || request["request"][member].is_object(),
+                "{route}: the fixture selects {member}"
+            );
+            request["request"].as_object_mut().unwrap().remove(member);
+            let path = ws.write(
+                &format!("function-target-without-{member}.json"),
+                &serde_json::to_vec(&request).unwrap(),
+            );
+            let run = analyze(&path);
+            let outcome = run.document();
+            assert_eq!(run.exit, 20, "{route}/{member}: {outcome}");
+            assert_eq!(outcome["items"], json!([]), "{route}/{member}: {outcome}");
+            assert_eq!(
+                outcome["diagnostics"][0]["code"], "invalid-request",
+                "{route}/{member}: {outcome}"
+            );
+            let message = outcome["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap_or_default();
+            let spelled = member.replace('_', " ");
+            assert!(
+                message.contains(member) || message.contains(&spelled),
+                "{route}/{member}: {outcome}"
+            );
+        }
+    });
+}

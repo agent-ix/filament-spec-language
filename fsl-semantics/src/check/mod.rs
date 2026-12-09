@@ -196,13 +196,8 @@ pub mod test_support {
     use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
 
     /// Test-only signature index used by downstream family contract tests.
+    #[derive(Default)]
     pub struct Signatures(super::Signatures);
-
-    impl Default for Signatures {
-        fn default() -> Self {
-            Self(super::Signatures::default())
-        }
-    }
 
     impl Signatures {
         pub(crate) fn inner(&self) -> &super::Signatures {
@@ -376,7 +371,7 @@ pub use type_invariant::{
 };
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use check::FormedUnits;
 pub(crate) use check::NamedScope;
@@ -418,9 +413,6 @@ pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use profile::{
     integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
 };
-// Named only by `fixtures::measure_resolved`'s return type.
-#[cfg(any(test, feature = "test-support"))]
-use family::DeclarationMetrics;
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,
@@ -649,7 +641,7 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    admitted_source, declaration, empty_scope, fixture_source, json_depth, measure_resolved,
+    admitted_source, declaration, empty_scope, fixture_source, json_depth,
     received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
@@ -4932,6 +4924,10 @@ impl FslCheckedGraph {
     /// Transform unit refusals before any retained source handle escapes.
     ///
     /// A shared source returns the unchanged graph without invoking `map`.
+    #[expect(
+        clippy::result_large_err,
+        reason = "return the unchanged graph when shared ownership prevents in-place mapping"
+    )]
     #[implements("FR-356-AC-14")]
     pub fn try_map_unit_refusals(
         mut self,

@@ -5,35 +5,24 @@ use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
-use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, FamilyOutcome, FamilyResult, SessionLimits,
 };
-use filament_exact::{
-    CollectionKind, EffectiveId, FieldValue, IllTypedCause, Meter, ObjectId, ObjectReference,
-    Outcome, Value, ValueType,
-};
+use filament_exact::{CollectionKind, IllTypedCause, Meter, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
-use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, SuppliedBackends};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::category_of;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    checked_dispatch_operation, CheckCause, DispatchRoot, DispatchTable, OperationClauses,
-    PackageDeclarations,
-};
+use fsl_semantics::check::{CheckCause, PackageDeclarations};
 use fsl_semantics::family::FamilyKind;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::SelectedModel;
-use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::normalize::EffectiveView;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef};
 use fsl_semantics::model::population::{
     admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
@@ -42,246 +31,15 @@ use fsl_semantics::model::population::{
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
-const A: &str = "ix://test/orders/A";
-const C: &str = "ix://test/orders/C";
-const READY: &str = "ix://test/orders/A/ready";
-const POPULATION: &str = "ix://test/orders/pop";
-
-fn key(name: &str) -> DeclarationKey {
-    DeclarationKey::fixture(name)
-}
-
-pub(crate) fn model_document() -> Vec<u8> {
-    model_document_over(false)
-}
-
-/// The dispatch model's document; with `wobble`, `A` also declares an
-/// operation `wobble()` that writes `flag` and has no contract.
-fn model_document_over(wobble: bool) -> Vec<u8> {
-    let source = include_str!("../../../examples/config-version/model.semantic-ir.json")
-        .replace("example/config-version", "test/orders")
-        .replace("ConfigVersion", "A")
-        .replace("config_history", "pop")
-        .replace("attemptUpdate", "ready")
-        .replace("versionNumber", "flag")
-        .replace("parent", "next");
-    let mut document: serde_json::Value = serde_json::from_str(&source).unwrap();
-    document["constructs"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|node| node["kind"]["name"] != "value_type");
-    document["types"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|node| node["kind"]["name"] == "object_type");
-    let a = &mut document["types"][0];
-    a["fields"][0]["typeRef"] = serde_json::json!("ix://filament/native/Boolean");
-    a["fields"][1]["presence"] = serde_json::json!("required");
-    a["operations"][0]["frame"]["modifies"] = serde_json::json!([]);
-    let mut c = a.clone();
-    c["fields"] = serde_json::json!([]);
-    c["operations"] = serde_json::json!([]);
-    let c: serde_json::Value = serde_json::from_str(&c.to_string().replace(A, C)).unwrap();
-    document["types"].as_array_mut().unwrap().push(c);
-    if wobble {
-        let ready = document["types"][0]["operations"][0].clone();
-        let mut wobble = ready;
-        wobble["identity"] = serde_json::json!(format!("{A}/wobble"));
-        wobble["name"] = serde_json::json!("wobble");
-        wobble.as_object_mut().unwrap().remove("returns");
-        wobble["frame"]["modifies"] = serde_json::json!([format!("{A}/flag")]);
-        document["types"][0]["operations"]
-            .as_array_mut()
-            .unwrap()
-            .push(wobble);
-    }
-    document["populations"][0]["members"] = serde_json::json!([A]);
-    serde_json::to_vec(&document).unwrap()
-}
-
-pub(crate) fn view() -> EffectiveView {
-    view_over(false)
-}
-
-fn view_over(wobble: bool) -> EffectiveView {
-    let bytes = model_document_over(wobble);
-    let document = fsl_model_intake::parse_document(
-        &bytes,
-        fsl_foundation::IntakeLimits::default()
-            .with_input_bytes(u64::MAX)
-            .with_sequence_maximum(u32::MAX),
-    )
-    .expect("the existing Semantic IR fixture parses");
-    let selection = DomainPackageRef {
-        identity: "test/orders".to_owned(),
-    };
-    let mut records = fsl_semantics::model::intake::read_records(&selection.identity, &document)
-        .expect("the actual model document is admitted");
-    // Main's published bridge consumes a supplied source body. Intake
-    // intentionally does not parse operation bodies; this fixture attaches
-    // the source Body declaration below, without automatic AR1 linking.
-    for record in &mut records {
-        if let DomainPackageRecord::OperationMember(operation) = record {
-            operation.has_body = true;
-        }
-    }
-    match normalize(
-        &DomainPackage::new(selection, records),
-        ModelNormalizationLimits::default(),
-    ) {
-        NormalizeOutcome::Completed(view) => view,
-        other => panic!("normalization must succeed: {other:?}"),
-    }
-}
-
-fn object_type(view: &EffectiveView) -> EffectiveId {
-    view.type_identities()[&key(A)].clone()
-}
+#[path = "../support/state_model_fixtures.rs"]
+mod fixtures;
+pub(crate) use fixtures::*;
 
 /// Compile real source into declarations against an existing admitted model
 /// interface. Supplying a linked dispatch table is the published bridge path;
 /// linking dispatch automatically during unit compilation belongs to FR-302.
 fn declarations(body: &str, guard: bool) -> (PackageDeclarations, EffectiveView, String) {
     declarations_over(body, guard, false)
-}
-
-fn declarations_over(
-    body: &str,
-    guard: bool,
-    wobble: bool,
-) -> (PackageDeclarations, EffectiveView, String) {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let view = view_over(wobble);
-    let selection = view.model_selection();
-    let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile p = \"filament.protocol.finite-global/v1\";\nmodel M = {:?};\nfunction Guard using v(): Boolean pure {{ {guard} }}\nfunction Body using v(): Boolean pure {{ true }}\n{body}\n", selection.identity);
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        fsl_foundation::SourceIdentity::new("test", "sm1"),
-        "sm1.native",
-        source.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses source");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds source");
-    let model_span = unit.selections().models[0].span;
-    let mut declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        unit,
-        vec![SelectedModel {
-            alias: "M".to_owned(),
-            span: model_span,
-            view: view.clone(),
-            operation_clauses: Vec::new(),
-            type_invariants: Vec::new(),
-        }],
-        vec![],
-    )
-    .expect("assembly succeeds before any S3 assertion");
-    let a = object_type(&view);
-    let mut clauses = OperationClauses::default();
-    clauses.member.insert(key(READY), "ready".to_owned());
-    clauses.parameters.insert(
-        key(READY),
-        vec![("self".to_owned(), ValueType::Reference(a.clone()))],
-    );
-    clauses.result.insert(key(READY), ValueType::Boolean);
-    clauses.own_body.insert(
-        key(READY),
-        declarations
-            .functions
-            .iter()
-            .find(|function| function.name == "Body")
-            .unwrap()
-            .body
-            .clone(),
-    );
-    clauses.own_precondition.insert(
-        key(READY),
-        declarations
-            .functions
-            .iter()
-            .find(|function| function.name == "Guard")
-            .unwrap()
-            .body
-            .clone(),
-    );
-    let bridge = checked_dispatch_operation(
-        &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
-        &DispatchRoot {
-            key: key(READY),
-            closure: GeneralizationClosure::Closed,
-        },
-        &clauses,
-        declarations.source.clone(),
-        "fixture".to_owned(),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-    )
-    .expect("main's dispatch bridge links the declared query");
-    let offset = declarations.functions.len();
-    for mut function in bridge.functions {
-        // The bridge normally supplies opaque forms plus resolved signatures.
-        // These fixture declarations instead use the actual source model name.
-        function.parameters = vec![(
-            "self".to_owned(),
-            fsl_forms::TypeForm::name("M::A", model_span),
-        )];
-        function.result = fsl_forms::TypeForm::builtin(fsl_forms::BuiltinType::Boolean, model_span);
-        declarations.functions.push(function);
-    }
-    declarations.model_clauses.extend(
-        bridge
-            .model_clauses
-            .into_iter()
-            .map(|(index, clause)| (index + offset, clause)),
-    );
-    declarations.dispatch_operations = bridge.dispatch_operations;
-    declarations.dispatch_tables = bridge
-        .dispatch_tables
-        .into_iter()
-        .map(|table| {
-            let mut candidate = table
-                .linked_for(&a)
-                .expect("one concrete model type")
-                .clone();
-            candidate.body += offset;
-            candidate.precondition = candidate.precondition.map(|index| index + offset);
-            for index in &mut candidate.precondition_clauses {
-                *index += offset;
-            }
-            DispatchTable::new(vec![(a.clone(), candidate)], table.candidate_count())
-        })
-        .collect();
-    (declarations, view, source)
-}
-
-/// FR-120-AC-9's fixture: the checked package of `body` over this dispatch
-/// model, and the domain package bytes it was checked against.
-/// With `wobble`, as [`model_document_over`] takes it.
-pub(crate) fn simulation_package_over(
-    body: &str,
-    guard: bool,
-    wobble: bool,
-) -> (
-    fsl_package::CheckedPackage,
-    fsl_semantics::model::intake::ModelPackageInput,
-) {
-    let (declarations, _, _) = declarations_over(body, guard, wobble);
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("S3 checks source");
-    let document = model_document_over(wobble);
-    (
-        fsl_package::CheckedPackage::link(graph),
-        fsl_model_intake::package_input([document.as_slice()]).unwrap(),
-    )
 }
 
 fn graph(body: &str, guard: bool) -> (CheckedGraph, EffectiveView) {
@@ -615,38 +373,6 @@ fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
     assert_eq!(error.cause.catalog_code().cause(), "missing-name");
     let authored = &source[error.span.start..error.span.end];
     assert_eq!(authored, "M::Missing");
-}
-
-pub(crate) fn objects(
-    graph: &CheckedGraph,
-    view: &EffectiveView,
-) -> (ObjectEnvironment, ObjectReference, ObjectReference) {
-    let a = object_type(view);
-    let universe = view
-        .object_universe_of(&key(A))
-        .unwrap()
-        .identity()
-        .expect("the universe has an identity");
-    let present = ObjectReference::new(
-        universe.clone(),
-        a.clone(),
-        ObjectId::new("present").unwrap(),
-    );
-    let absent = ObjectReference::new(universe, a, ObjectId::new("absent").unwrap());
-    let world = [present.clone(), absent.clone()]
-        .into_iter()
-        .map(|reference| {
-            (
-                reference.clone(),
-                vec![
-                    ("flag", FieldValue::Present(Value::Boolean(true))),
-                    ("next", FieldValue::Present(Value::Reference(reference))),
-                ],
-            )
-        });
-    let objects =
-        ObjectEnvironment::new(ObjectClosure::new(graph.scope().types(), world, &[]).unwrap());
-    (objects, present, absent)
 }
 
 /// TC-1121 FR-403-AC-11: raise an absent-key state-model result through the

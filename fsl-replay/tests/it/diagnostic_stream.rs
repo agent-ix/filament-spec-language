@@ -108,7 +108,7 @@ fn accounting_projection_preserves_original_denial_and_actual_configured_cap() {
     };
     let cause: RecordedDiagnosticCause = DiagnosticCause::from_native(
         DiagnosticStop::KernelAccounting {
-            record: original.clone(),
+            record: Box::new(original.clone()),
             configured_limit: u64::MAX,
         },
         None,
@@ -116,7 +116,7 @@ fn accounting_projection_preserves_original_denial_and_actual_configured_cap() {
     )
     .unwrap();
     assert!(
-        matches!(cause.native_stop(), Some(DiagnosticStop::KernelAccounting { record, configured_limit }) if record == &original && *configured_limit == u64::MAX)
+        matches!(cause.native_stop(), Some(DiagnosticStop::KernelAccounting { record, configured_limit }) if record.as_ref() == &original && *configured_limit == u64::MAX)
     );
     let written = serde_json::to_value(&cause).unwrap();
     assert_eq!(
@@ -132,7 +132,7 @@ fn accounting_projection_preserves_original_denial_and_actual_configured_cap() {
     else {
         panic!("the original accounting stop remains native");
     };
-    assert_eq!(record, &original);
+    assert_eq!(record.as_ref(), &original);
     assert_eq!(*configured_limit, u64::MAX);
 }
 
@@ -156,7 +156,7 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
         }),
     };
     let native = [
-        DiagnosticStop::AdmissionIncomplete(admission),
+        DiagnosticStop::AdmissionIncomplete(Box::new(admission)),
         DiagnosticStop::Fault(
             InternalFault::from_kernel(
                 "evaluate",
@@ -245,7 +245,7 @@ fn live_occurrence_stop_uses_the_native_session_policy_without_a_new_grant_count
     };
     let cause: RecordedDiagnosticCause = DiagnosticCause::from_native(
         DiagnosticStop::KernelAccounting {
-            record: original,
+            record: Box::new(original),
             configured_limit: 13,
         },
         None,

@@ -38,12 +38,12 @@ pub enum DiagnosticStop {
     /// A kernel denial with the actual active cap, including injected denials.
     KernelAccounting {
         /// The original native record, without rewriting its `limit` member.
-        record: Incomplete,
+        record: Box<Incomplete>,
         /// The actual configured cap of the meter/session that denied the charge.
         configured_limit: u64,
     },
     /// A catalogued refusal with its original named fields and source locus.
-    Refused(RefusalRecord),
+    Refused(Box<RefusalRecord>),
     /// A kernel refusal with its original structured target and reason.
     KernelRefused(Refusal),
     /// A family refusal, including whether its catalog provides named fields.
@@ -59,27 +59,27 @@ pub enum DiagnosticStop {
         /// The original family's allocation-free catalog pair.
         code: CatalogCode,
         /// The original native controlled projection, moved without copying.
-        fields: Option<filament_semantic_value::catalog::projection::ProjectedFields>,
+        fields: Option<Box<filament_semantic_value::catalog::projection::ProjectedFields>>,
     },
     /// Owner-funded fields for an original semantic-incomplete cause.
     ProjectedFamilyIncomplete {
         /// The original source location prepared under this owner.
-        location: crate::expression_location_wire::ExpressionLocationWire,
+        location: Box<crate::expression_location_wire::ExpressionLocationWire>,
         /// The complete original path prepared under this owner.
-        value_path: crate::runtime_value_path_wire::RuntimeValuePathWire,
+        value_path: Box<crate::runtime_value_path_wire::RuntimeValuePathWire>,
         /// The original family's allocation-free catalog pair.
         code: CatalogCode,
         /// The original native controlled projection, borrowed by consumers.
-        fields: Option<filament_semantic_value::catalog::projection::ProjectedFields>,
+        fields: Option<Box<filament_semantic_value::catalog::projection::ProjectedFields>>,
         /// The original unavailable source occurrence, if present.
-        occurrence_index: Option<usize>,
+        occurrence_index: Option<Box<usize>>,
         /// Original source retained for typed value-path access.
         source: Box<dyn filament_semantic_value::incomplete::IncompleteCoded>,
     },
     /// A refused admission with its original ordered path and kernel cause.
-    AdmissionRefused(AdmissionRecord),
+    AdmissionRefused(Box<AdmissionRecord>),
     /// Admission lacked required evidence; this is not a refusal or a fault.
-    AdmissionIncomplete(AdmissionRecord),
+    AdmissionIncomplete(Box<AdmissionRecord>),
     /// An original native allocator refusal, without a configured limit.
     Allocation {
         /// The exact requested reservation, retained without formatting it.
@@ -105,7 +105,7 @@ pub enum DiagnosticStop {
     Transition(filament_semantic_value::model_transition::InvalidModelTransition),
     /// The original transition-identity refusal. This native carrier has no
     /// constructor site, so projection must not invent one.
-    TransitionIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
+    TransitionIdentity(Box<filament_semantic_value::semantic_node::IdentityRefusal>),
     /// A native invariant fault, retaining stage, invariant and typed payloads.
     Fault(InternalFault),
     /// A kernel undefined value, retaining the original closed reason.
@@ -123,6 +123,7 @@ pub enum DiagnosticStop {
     /// A required context is unavailable, rather than exhaustively empty.
     ContextUnavailable(DiagnosticContextUnavailable),
 }
+
 
 impl From<BudgetStop> for DiagnosticStop {
     #[implements("FR-226-AC-13")]

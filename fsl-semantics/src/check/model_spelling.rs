@@ -229,35 +229,6 @@ impl ModelSpellings {
             .collect()
     }
 
-    /// Whether `unit` selects more than one distinct package unit with the
-    /// bare member name `name`. Bare quantity names cannot choose between
-    /// those linked unit identities (FSpec FR-142-AC-13).
-    #[implements("FR-091-AC-44")]
-    pub(crate) fn has_ambiguous_unit_member(
-        &self,
-        unit: Option<&RawSourceRef>,
-        name: &str,
-    ) -> bool {
-        let Some(packages) = unit
-            .or(self.primary.as_ref())
-            .and_then(|unit| self.units.get(unit))
-        else {
-            return false;
-        };
-        let mut candidates = Vec::new();
-        for package in packages
-            .values()
-            .filter_map(|index| self.packages.get(*index))
-        {
-            if let Some(candidate) = package.units.get(name) {
-                if !candidates.contains(candidate) {
-                    candidates.push(candidate.clone());
-                }
-            }
-        }
-        candidates.len() > 1
-    }
-
     /// The package `unit` (the primary unit when `None`) binds its model
     /// alias `alias` to; `None` when the unit binds no admitted model alias
     /// `alias`.

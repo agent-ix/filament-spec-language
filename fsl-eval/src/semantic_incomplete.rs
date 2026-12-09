@@ -132,11 +132,11 @@ mod qsl4250_transport_probe {
         .expect("the actual semantic location is funded");
         DiagnosticCause::from_native(
             DiagnosticStop::ProjectedFamilyIncomplete {
-                value_path,
-                location,
+                value_path: Box::new(value_path),
+                location: Box::new(location),
                 code: original.catalog_code(),
-                fields,
-                occurrence_index: Some(index),
+                fields: fields.map(Box::new),
+                occurrence_index: Some(Box::new(index)),
                 source: Box::new(original),
             },
             Some(json!({"native":"independent-diagnostic-point"})),

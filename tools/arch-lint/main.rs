@@ -52,6 +52,7 @@ fn usage() -> Error {
          arch-lint size-ratchet --fsl <path>\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
+         arch-lint discarded-error-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
          arch-lint limit-literals --fsl <path>\n\
@@ -524,6 +525,15 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 .map(|report| (report, true))
                 .map_err(|message| Error::new(Code::PanicRatchet, message))
         }
+        "discarded-error-ratchet" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::discarded_error_ratchet::run(&root)
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         _ => Err(usage()),
     }
 }
@@ -650,6 +660,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["discarded-error-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["trace-ids", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -688,11 +702,12 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         );
     }
 
-    const SLOW_GUARDS: [&str; 4] = [
+    const SLOW_GUARDS: [&str; 5] = [
         "api-surface",
         "trusted-base",
         "size-ratchet",
         "public-surface",
+        "discarded-error-ratchet",
     ];
     commands.retain(|command| {
         let is_slow = command

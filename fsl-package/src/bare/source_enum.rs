@@ -82,10 +82,10 @@ impl SourceEnumJson {
                             .collect(),
                         case: member.case.to_string(),
                         member_key: OriginalNodeKey::of(&member.member_key)
-                            .map_err(|error| malformed(IdentityMember::SourceEnums))?,
+                            .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                         variant: VariantJson {
                             owner: OriginalNodeKey::of(member.variant.owner())
-                                .map_err(|error| malformed(IdentityMember::SourceEnums))?,
+                                .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                             case: member.variant.case().to_owned(),
                         },
                     })
@@ -138,16 +138,16 @@ impl SourceEnumJson {
                         member
                             .member_key
                             .key()
-                            .map_err(|error| malformed(IdentityMember::SourceEnums))?,
+                            .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                         VariantId::new(
                             member
                                 .variant
                                 .owner
                                 .key()
-                                .map_err(|error| malformed(IdentityMember::SourceEnums))?,
+                                .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                             member.variant.case,
                         )
-                        .map_err(|error| malformed(IdentityMember::SourceEnums))?,
+                        .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                     ))
                 })
                 .collect::<Result<_, IdentityFileRefusal>>()?,

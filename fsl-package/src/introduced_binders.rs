@@ -388,7 +388,7 @@ impl BinderProvision<'_> {
         while low < high {
             self.work(1)?;
             let mid = low + (high - low) / 2;
-            match self.compare_ids(&ids[mid], id)? {
+            match self.compare_ids(ids[mid], id)? {
                 std::cmp::Ordering::Less => low = mid + 1,
                 std::cmp::Ordering::Equal => return Ok(Ok(mid)),
                 std::cmp::Ordering::Greater => high = mid,
@@ -414,7 +414,7 @@ impl BinderProvision<'_> {
                 ids.insert(id);
             }
             NodeSet::Caller(ids) => {
-                if let Err(at) = self.position(ids, &id)? {
+                if let Err(at) = self.position(ids, id)? {
                     self.room(ids)?;
                     // Actual initialized entries moved by Vec::insert.
                     self.work(ids.len() - at)?;
@@ -472,7 +472,7 @@ impl BinderProvision<'_> {
             Seen::Caller(seen) => {
                 for (held_id, held_shadow) in seen.iter() {
                     self.work(1)?;
-                    if self.compare_ids(held_id, &id)?.is_eq()
+                    if self.compare_ids(held_id, id)?.is_eq()
                         && self.shadows_equal(held_shadow, &shadow)?
                     {
                         return Ok(false);
@@ -885,6 +885,7 @@ where
     }
 }
 
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 

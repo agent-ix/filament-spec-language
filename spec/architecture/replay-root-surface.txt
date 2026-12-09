@@ -1305,7 +1305,6 @@ use settle_refinement_refusal
 use settle_refinement_safety
 use settle_refinement_safety_with_assumption_replay
 use settle_refinement_with_assumption_replay
-use settle_retaining
 use settle_smt_proof
 use settle_smt_proof_with_evidence
 use settle_state_graph

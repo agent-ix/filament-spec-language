@@ -135,9 +135,10 @@ pub struct ExactProbabilityEvidence {
     pub side: ProbabilityBoundSide,
 }
 
+test_support_public!(pub(super),
 /// Work phases exposed to the probabilistic integration tests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExactWorkPhase {
+enum ExactWorkPhase {
     /// The first product construction.
     Product,
     /// The proof-only product used to discover an undefined path.
@@ -159,6 +160,7 @@ pub enum ExactWorkPhase {
     /// Independently replaying an undefined witness.
     UndefinedReplay,
 }
+);
 
 /// A cumulative item-work boundary around one exact phase.
 #[cfg(feature = "test-support")]

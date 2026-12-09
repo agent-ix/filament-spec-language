@@ -28,7 +28,7 @@ impl Recording {
     fn section(&mut self, name: &str, lines: &[String]) {
         let mut digest: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
         for line in lines {
-            for byte in line.bytes().chain([b'\n']) {
+            for byte in line.bytes().chain(*b"\n") {
                 digest ^= u128::from(byte);
                 digest = digest.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
             }
@@ -170,8 +170,7 @@ fn record() -> Recording {
         .expect("the compensation unit checks");
     recording.emission("Compensation", &compensation);
     let refused = super::super::protocol_compensation::emitted_unit("", "missing", "unknown")
-        .err()
-        .expect("the unreadable names refuse");
+        .expect_err("the unreadable names refuse");
     recording.refusals("Compensation", &refused);
 
     recording.refusals(

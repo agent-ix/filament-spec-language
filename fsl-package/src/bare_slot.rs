@@ -27,8 +27,7 @@ use crate::checked_v2::wire_graph;
 use crate::equality_file::EqualityWitnessRefusal;
 use crate::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 use crate::protocol_view::{
-    argument, control_operation, control_site_path, group_member, integer, reference, text,
-    ControlOperation, ViewRefusal,
+    argument, control_operation, control_site_path, group_member, reference, text, ControlOperation,
 };
 use crate::reader_protocol_projection::{
     declared_value_type, node_value_type, BareWalker, FunctionSelector, PreparationCaller,
@@ -530,19 +529,6 @@ struct Resolved<'p> {
 /// The slots of one control that a span-named origin may be shared by, in the
 /// rank order of FR-533 rule 4: the `visible` entries, then a `repeat`'s
 /// guard.
-#[ix_trace_rs::string_edge]
-#[implements("FR-1048-AC-4")]
-#[implements("FR-226-AC-13")]
-fn tied_order<'n>(
-    node: &'n Node,
-    op: ControlOperation,
-    key: &NodeKey,
-    package: &'n CheckedPackageV2,
-) -> Vec<ProtocolSlotDescriptor> {
-    tied_order_using(node, op, key, package, &preparation::SlotAdmission(None))
-        .unwrap_or_else(|_| unreachable!("ordinary sibling ordering has no caller admission"))
-}
-
 #[implements("FR-226-AC-13")]
 fn tied_order_using<'n>(
     node: &'n Node,
@@ -941,7 +927,12 @@ impl<'p> BarePackage<'p> {
         )
         .map_err(SlotSelectionFailure::Fault)?;
         match self.select_protocol_slot_for_node_using(
-            descriptor, &walker, &graph, &admission, node, operation, checker,
+            descriptor,
+            &walker,
+            &graph,
+            &admission,
+            (node, operation),
+            checker,
         ) {
             Ok(slot) => Ok(slot),
             Err(preparation::SlotFailure::Selection(original)) => Err(original),
@@ -1025,7 +1016,12 @@ impl<'p> BarePackage<'p> {
         let graph = walker.graph();
         let (node, operation) = self.select_protocol_node_using(descriptor, graph, admission)?;
         self.select_protocol_slot_for_node_using(
-            descriptor, walker, graph, admission, node, operation, false,
+            descriptor,
+            walker,
+            graph,
+            admission,
+            (node, operation),
+            false,
         )
     }
 
@@ -1092,10 +1088,10 @@ impl<'p> BarePackage<'p> {
         walker: &BareWalker<'_>,
         graph: &fsl_semantics::check::wire_id::WireGraph,
         admission: &preparation::SlotAdmission<'_>,
-        node: &Node,
-        op: ControlOperation,
+        slot: (&Node, ControlOperation),
         checker: bool,
     ) -> Result<BareSlot, preparation::SlotFailure> {
+        let (node, op) = slot;
         let package = self.package();
         let (_, identities) = self
             .witness()
@@ -1138,7 +1134,7 @@ impl<'p> BarePackage<'p> {
             }
             match admission.0 {
                 Some(caller) => {
-                    admission.from_projection(walker.visits_with(root, &binders, caller))
+                    admission.map_projection_result(walker.visits_with(root, &binders, caller))
                 }
                 None => walker
                     .visits(root, &binders)
@@ -1165,7 +1161,7 @@ impl<'p> BarePackage<'p> {
                 } else {
                     let rows = match admission.0 {
                         Some(caller) => {
-                            admission.from_projection(walker.origin_rows_with(caller))?
+                            admission.map_projection_result(walker.origin_rows_with(caller))?
                         }
                         None => walker
                             .origin_rows()
@@ -1306,7 +1302,7 @@ impl<'p> BarePackage<'p> {
                 found.push(*nodes.get(id).ok_or_else(|| fault("bare-binder-is-held"))?);
             }
         }
-        self.check_slot_equality_using(root, &nodes, admission)?;
+        self.check_slot_equality_using(root, nodes, admission)?;
         let mut sources: Vec<BareSource> = Vec::new();
         for binder in found {
             let id = &binder.node_id;
@@ -1334,7 +1330,7 @@ impl<'p> BarePackage<'p> {
             let (Some(name), Some(level)) = (name, level) else {
                 return Err(fault("bare-binder-has-a-name-and-a-level").into());
             };
-            let value_type = match node_value_type(&reader, id) {
+            let value_type = match node_value_type(reader, id) {
                 Ok(value) => value,
                 Err(TypeError::Unsupported) => {
                     if let Some(caller) = admission.0 {
@@ -1720,6 +1716,7 @@ const ROWS_POINTER_BYTES: usize = "/checked_term_data/protocol_locations".len();
 /// both as decimal integers and not comparing the names' bytes (FR-533
 /// rule 4).
 #[implements("FR-226-AC-13")]
+#[cfg(test)]
 fn ordered_candidates<'a>(names: impl Iterator<Item = &'a str>, prefix: &str) -> Vec<&'a str> {
     ordered_candidates_using(names, prefix, &preparation::SlotAdmission(None))
         .unwrap_or_else(|_| unreachable!("ordinary span ordering has no caller admission"))

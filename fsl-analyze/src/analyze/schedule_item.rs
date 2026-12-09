@@ -117,9 +117,9 @@ pub(super) fn subject_item<'a>(
                 Err((original, failure)) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
                         subject,
-                        original,
+                        original: Box::new(original),
                         miss,
-                        accounting,
+                        accounting: Box::new(accounting),
                         failure,
                     })
                 }

@@ -80,7 +80,7 @@ fn controlled_native_fields_move_into_shared_wire_without_legacy_projection() {
         let projected: DiagnosticCause<()> = DiagnosticCause::from_native(
             DiagnosticStop::ProjectedFamilyRefused {
                 code: original.catalog_code(),
-                fields,
+                fields: fields.map(Box::new),
             },
             None,
             &grant(),
@@ -177,7 +177,7 @@ fn controlled_native_field_owner_shares_closed_transition_guard_with_old_maps() 
     let error = DiagnosticCause::<()>::from_native_preserving(
         DiagnosticStop::ProjectedFamilyRefused {
             code: CatalogCode::new("invalid_model_transition", "noncanonical-identity"),
-            fields,
+            fields: fields.map(Box::new),
         },
         None,
         &grant(),

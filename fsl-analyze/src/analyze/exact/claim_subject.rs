@@ -27,6 +27,7 @@ pub(super) fn value_schema<'a>(
     }
 }
 
+test_support_public!(pub(crate),
 /// The claim's request-item identity: its occurrence node, no model, and its
 /// occurrence ordinal, which must fit a `u32`.
 ///
@@ -34,7 +35,7 @@ pub(super) fn value_schema<'a>(
 /// `ClaimNotBound` for an unassembled claim; `ClaimIdentity` with
 /// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
 #[implements("FR-201-AC-87")]
-pub fn claim_identity(
+fn claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
@@ -52,7 +53,9 @@ pub fn claim_identity(
         ordinal,
     ))
 }
+);
 
+test_support_public!(pub(crate),
 /// The one instance a claim's `over` parameter binds in `system`, or `None`
 /// for a claim with no `over`.
 ///
@@ -63,7 +66,7 @@ pub fn claim_identity(
 /// `RequiresBound`, `ExtentLimit` or `ExpansionRefused` when the instances
 /// cannot be listed or referenced.
 #[implements("FR-125-AC-9")]
-pub fn claim_binding(
+fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
@@ -74,6 +77,7 @@ pub fn claim_binding(
         _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
     }
 }
+);
 
 /// Every admitted instance for unconditional exact product graph routes.
 /// Conditional quantile routes keep using [`claim_binding`] and its
@@ -154,6 +158,7 @@ pub(super) fn evaluator_workload<'a>(
         .filter(|workload| workload.model() == source.model())
 }
 
+test_support_public!(pub(super),
 /// FR-338's monitor context for the claim read under `binding`: the claim
 /// occurrence as root, its temporal profile, origin activation, and the
 /// `over` parameter bound to the instance's key.
@@ -161,7 +166,7 @@ pub(super) fn evaluator_workload<'a>(
 /// # Errors
 /// `ClaimNotBound` for a claim with no occurrence, temporal profile or
 /// parameter node; `UnsupportedBinding` when `binding` and `over` disagree.
-pub fn monitor_context(
+fn monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
@@ -191,6 +196,7 @@ pub fn monitor_context(
         binding,
     })
 }
+);
 
 #[cfg(test)]
 mod tests {

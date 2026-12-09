@@ -456,7 +456,7 @@ fn refusals(source: &str) -> Vec<AssemblyCause> {
     assemble(&document(&[]), source)
         .expect_err("the unit does not assemble")
         .errors()
-        .into_iter()
+        .iter()
         .map(|error| error.cause.clone())
         .collect()
 }

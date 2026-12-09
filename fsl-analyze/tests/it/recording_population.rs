@@ -108,9 +108,8 @@ fn workflow_bindings(recording: &Value, activations: &Value) -> Value {
 }
 
 fn label(item: &Value) -> &str {
-    item["result"]
+    item["record"]["result"]
         .as_str()
-        .or_else(|| item["record"]["result"].as_str())
         .unwrap_or_else(|| panic!("an item with a result label: {item}"))
 }
 

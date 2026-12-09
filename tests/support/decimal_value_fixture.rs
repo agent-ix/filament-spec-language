@@ -93,7 +93,8 @@ pub(super) fn cash_value_type(document: &mut Value) -> Value {
 }
 
 /// An alias and member with their authored Decimal policy removed.
-pub(super) fn policy_less_cash_alias_document() -> Value {
+#[expect(dead_code, reason = "used by formatter identity integration coverage")]
+pub(crate) fn policy_less_cash_alias_document() -> Value {
     let mut document = golden();
     let cash_identity = "ix://test/decimal/Cash";
     let mut cash = type_mut(&mut document, "Rate").clone();
@@ -116,7 +117,6 @@ pub(super) fn policy_less_cash_alias_document() -> Value {
 
     document
 }
-
 /// The existing independently authored producer and semantic defect rows.
 pub(super) fn policy_defects() -> Vec<(&'static str, Value, &'static str, &'static str, bool)> {
     let mut cases: Vec<(&str, Value, &str, &str, bool)> = Vec::new();

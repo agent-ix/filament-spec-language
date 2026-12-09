@@ -493,11 +493,11 @@ fn native_frame_raw_stops_retain_actual_cause_point_session_and_charges() {
             .expect("the existing wrapper delegates");
             assert!(matches!(adapted, DiagnosticEvaluation::Stopped {
                 cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
-            } if record == records[1]));
+            } if record.as_ref() == &records[1]));
             let source_adapted = super::diagnostic::evaluation(Ok(source_raw), &source_meter);
             assert!(matches!(source_adapted, DiagnosticEvaluation::Stopped {
                 cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
-            } if record == records[0]));
+            } if record.as_ref() == &records[0]));
         }
     });
 }

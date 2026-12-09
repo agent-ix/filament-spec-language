@@ -1163,6 +1163,7 @@ fn elapsed_measure_monitor(phase: Option<&str>) -> Option<serde_json::Value> {
     phase.map(|phase| serde_json::json!(["measure", null, phase]))
 }
 
+#[implements("FR-202-AC-24")]
 fn elapsed_truths(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -1171,9 +1172,10 @@ fn elapsed_truths(
     binding: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
 ) -> Result<Option<(bool, bool)>, ProbabilityWitnessError> {
-    let readings = system
-        .state_predicates_with_cancel(state, &[(from, binding), (until, binding)], cancel)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+    let readings = elapsed_readings(
+        system.state_predicates_with_cancel(state, &[(from, binding), (until, binding)], cancel),
+        cancel,
+    )?;
     match readings.as_slice() {
         [PredicateReading::True, PredicateReading::True] => Ok(Some((true, true))),
         [PredicateReading::True, PredicateReading::False] => Ok(Some((true, false))),
@@ -1187,6 +1189,14 @@ fn elapsed_truths(
         }
         _ => Err(ProbabilityWitnessError::Refused),
     }
+}
+
+#[implements("FR-202-AC-24")]
+fn elapsed_readings(
+    readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionStop>,
+    cancel: &Cancel,
+) -> Result<Vec<PredicateReading>, ProbabilityWitnessError> {
+    readings.map_err(|stop| cancelled_expansion(stop, cancel))
 }
 
 #[ix_trace_rs::string_edge]
@@ -1683,6 +1693,33 @@ mod tests {
 
     fn division() -> UndefinedCause {
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    }
+
+    #[trace("FR-202-AC-24")]
+    #[test]
+    fn state_predicate_expansion_stops_remain_build_stops() {
+        let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
+        let error = ProbabilityWitnessError::from(stop);
+        assert!(matches!(
+            error,
+            ProbabilityWitnessError::Build(issue)
+                if matches!(*issue, crate::ExactProbBuildIssue::Expansion(actual) if actual == stop)
+        ));
+    }
+
+    #[trace("FR-202-AC-24")]
+    #[test]
+    fn cancelled_elapsed_predicate_read_is_a_cancellation_stop() {
+        let cancel = Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let readings = Err(fsl_eval::simulation::ExpansionStop::allocation(17));
+
+        assert!(matches!(
+            elapsed_readings(readings, &cancel),
+            Err(ProbabilityWitnessError::Graph(
+                ExactProbabilityGraphError::Cancelled(filament_exact::CancelCause::Requested)
+            ))
+        ));
     }
 
     fn undefined() -> PredicateReading {

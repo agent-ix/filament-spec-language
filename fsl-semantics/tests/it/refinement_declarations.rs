@@ -897,11 +897,6 @@ fn each_malformed_header_and_row_refuses_at_its_span() {
     let base = cas_refines_counter();
     let population_row = "population Spec::counters from Impl::counters;";
     let object_row = "object Spec::Counter from Impl::Counter { value = self.value; }";
-    let missing = |class, name: &str| RefinementCause::MissingRow {
-        class,
-        name: name.to_owned(),
-    };
-
     // An abstract alias that names no model.
     let found = refused_counter(&mutated(&base, "abstract Spec", "abstract Nope"));
     let nope = only(&found);
@@ -2173,7 +2168,7 @@ fn a_fairness_row_names_an_operation_of_its_own_model() {
     ));
     let nope = only(&found);
     assert!(
-        matches!(&(nope.refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("Impl::Counter::nope".to_owned()) && found_held_by == &(None))
+        matches!(&(nope.refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("Impl::Counter::nope".to_owned()) && found_held_by.is_none())
     );
 
     // A `weak` and a `strong` row on one operation are different constraints.
@@ -2264,7 +2259,7 @@ fn protocol_step_rows_refuse_over_a_model_subject() {
         &format!("{begin}\nstep memory flush -> stutter;"),
     ));
     assert!(
-        matches!(&(only(&found).refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("flush".to_owned()) && found_held_by == &(None))
+        matches!(&(only(&found).refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("flush".to_owned()) && found_held_by.is_none())
     );
 
     let commit = "step Impl::Counter::commitA -> Spec::Counter::inc(self);";

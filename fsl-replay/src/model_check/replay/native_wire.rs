@@ -1509,7 +1509,7 @@ impl NativeProtocolPrefixScope<'_> {
 
 // Built-in codecs write through the same original prefix admission. The
 // shared wire owner subsequently applies its original identity respelling.
-struct NativeProtocolPrefixOutput<'s, 'a> {
+pub(crate) struct NativeProtocolPrefixOutput<'s, 'a> {
     scope: &'s NativeProtocolPrefixScope<'a>,
     bytes: Vec<u8>,
 }
@@ -2175,12 +2175,21 @@ pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
 /// This only owns wire data; recording coverage and closed absence remain with
 /// the actual native assessment and original-session validator.
 #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
+pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel, W>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
     cancel: &filament_exact::Cancel,
     record: &crate::SeparatingWitnessRecord,
     locus: filament_contract_model::NativeJoinLocus,
+    build: impl FnOnce(
+        String,
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire,
+        Option<String>,
+    ) -> W,
+    encode: impl for<'a, 'b, 'c> FnOnce(
+        &W,
+        &mut filament_canonical::Writer<'a, NativeProtocolPrefixOutput<'b, 'c>>,
+    ) -> Result<(), filament_canonical::Error>,
 ) -> Result<Json, NativeProtocolPrefixRefusal> {
     let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
     let scope = NativeProtocolPrefixScope {
@@ -2191,8 +2200,8 @@ pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
         source: locus.source,
         refused: std::cell::RefCell::new(None),
     };
-    let wire = recording_protocol_witness_wire(record, system, &scope)?;
-    let bytes = scope.encoded(|writer| wire.encode_recording_into(writer))?;
+    let wire = recording_protocol_witness_wire(record, system, &scope, build)?;
+    let bytes = scope.encoded(|writer| encode(&wire, writer))?;
     scope.key(crate::reference_codec::written_native_json_with_budget(
         &bytes,
         &mut NativeProtocolPrefixModelBudget(&scope),
@@ -2201,11 +2210,16 @@ pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
 }
 
 #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-fn recording_protocol_witness_wire<M: MemoryModel>(
+fn recording_protocol_witness_wire<M: MemoryModel, W>(
     record: &crate::SeparatingWitnessRecord,
     system: &ProtocolSystem<'_, M>,
     scope: &NativeProtocolPrefixScope<'_>,
-) -> Result<crate::result::ProtocolWitnessWire, NativeProtocolPrefixRefusal> {
+    build: impl FnOnce(
+        String,
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire,
+        Option<String>,
+    ) -> W,
+) -> Result<W, NativeProtocolPrefixRefusal> {
     use crate::NativeProtocolPrefixRefusal as P;
 
     scope.work(1)?;
@@ -2314,9 +2328,5 @@ fn recording_protocol_witness_wire<M: MemoryModel>(
         .as_ref()
         .map(|position| copy(position.as_str()))
         .transpose()?;
-    Ok(crate::result::ProtocolWitnessWire::recording(
-        deciding_element,
-        value_path,
-        trace_position,
-    ))
+    Ok(build(deciding_element, value_path, trace_position))
 }
