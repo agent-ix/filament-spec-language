@@ -2511,7 +2511,7 @@ fn run_temporal_meter(
     let mut admitted = AdmissionUsage::default();
     let mut environments: Vec<ObjectEnvironment> = Vec::new();
     let mut samples: Vec<Value> = Vec::new();
-    let named = node.named_populations();
+    let named = crate::source_facts::named_populations(node);
 
     // FR-641: a clause over a declared record trace subject reads record
     // samples, a clause over a model object reads snapshots.
@@ -4049,11 +4049,18 @@ pub(super) fn step_interval(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
 ) -> Option<filament_semantic_value::bound::TemporalInterval> {
     clause
-        .operators()
+        .formula()
+        .nodes()
         .iter()
-        .find_map(|operator| match operator.interval.as_ref() {
-            Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                Some(*interval)
+        .find_map(|node| match node {
+            filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
+            | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => {
+                match interval {
+                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
+                        Some(*interval)
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         })
@@ -4199,7 +4206,7 @@ pub(super) fn clause_source_ref(
 fn guard_location(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<filament_semantic_value::location::ExpressionLocation> {
-    node.guard().map(|(guard, _)| guard.location().clone())
+    node.guard().map(|(guard, _)| guard.root().location().clone())
 }
 
 /// The spine's own form of the evaluator's result report (FR-100-AC-8).

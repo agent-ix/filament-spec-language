@@ -392,7 +392,7 @@ pub(crate) fn derive_separating_witness(
     else {
         return Ok(None);
     };
-    let (stop, comparison) = decision_end(graph, clause.body(), evaluation)?;
+    let (stop, comparison) = decision_end(graph, clause.body().root(), evaluation)?;
     Ok(Some(match (stop, comparison) {
         (Some(report), _) => Derived {
             basis: SettlementBasis::decisive(*truth),
