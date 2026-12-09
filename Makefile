@@ -97,9 +97,12 @@ trace-ids:
 
 # QSL-4399: workspace function (300 lines) and Rust source-file (3,000 lines)
 # limits; current overages are recorded in the shrink-only baseline.
-# In CI_CHECKS and covered by the arch-lint size_ratchet test.
+# In CI_CHECKS and covered by the arch-lint size_ratchet test. The same lane
+# holds every integration test binary to 60,000 lines and gives each root test
+# module its reason (NFR-145, QSL-4402).
 function-size:
 	cargo run --package arch-lint -- size-ratchet --fsl .
+	cargo run --package arch-lint -- test-binary-size --fsl .
 
 # FR-270 (ADR-032 CK-1 to CK-5): fails when an execution, routing or replay
 # stage entry takes a pre-check representation, or a stage crate calls a
@@ -360,7 +363,7 @@ check-test-support-off:
 # too, so the first line builds the library as a consumer does.
 check-root-features:
 	cargo check --locked -p filament-spec-language --lib --features population-fixtures
-	cargo check --locked -p filament-spec-language --features checked-handoff --test it
+	cargo check --locked -p filament-spec-language --features checked-handoff --test it --test it_request --test it_handoff
 
 ci-all-features:
 	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -627,7 +630,7 @@ examples-check:
 examples-acceptance:
 	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples
 	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
-	cargo test --locked -j 4 --package filament-spec-language --test it -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
+	cargo test --locked -j 4 --package fsl-command --test it_run -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
 
 # Timing probe: wall time of the termination check over 5k to 40k self-recursive
 # members; asserts only the refusal count, so it runs by exact name in release.

@@ -23,7 +23,7 @@ each `results` row's arm and settlement, and that its text form renders one
 2. Render the outcome as text.
 3. Replay FR-862-AC-1's refused request and render it.
 
-Test: `tests/it/replay_request_file.rs`.
+Test: `fsl-command/tests/it/replay_request_file.rs`.
 
 ## Expected Results
 

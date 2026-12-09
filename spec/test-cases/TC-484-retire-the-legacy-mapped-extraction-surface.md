@@ -26,7 +26,7 @@ cases.
    `fsl-replay` declares its own `filament-extraction` feature.
 3. Inspect the extraction tests now owned by `fsl-replay` and `fsl-source`.
    These replace the retired root integration modules
-   `tests/it/config_version_spine.rs` and `tests/it/spine_run.rs`.
+   `tests/it/config_version_spine.rs` and `fsl-command/tests/it/spine_run.rs`.
    In the owning-crate test sources, locate passing tests whose
    trace tags include each of `FR-030-AC-1`, `FR-030-AC-2` and
    `FR-031-AC-2`. Confirm the existing `fsl-source` tests tagged

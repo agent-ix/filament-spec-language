@@ -22,4 +22,4 @@ Verify that the `filament-outcome/1` `monitor` document of a `function` claim ru
 - Step 1: category `refusal`; one item with `clause` `seven`, `result` `declined`, `cause` `{"kind": "type-mismatch", "code": "ill_typed"}` and `diagnostic` `{"code": "ill_typed", "cause": "type-mismatch", "detail": {"function": "seven", "expected": "Boolean", "actual": "Integer"}}`.
 - Step 2: `boundedValue` gives `detail.actual` `Int[0, 3]`; `nope` gives `diagnostic` `{"code": "missing_declaration", "cause": "missing-name", "detail": {"name": "nope"}}`; `yes` gives an item `tested` with `cause` null and no `diagnostic`.
 
-Test: `tests/it/function_claim_selection.rs`.
+Test: `fsl-command/tests/it/function_claim_selection.rs`.

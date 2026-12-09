@@ -7,7 +7,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-const MODEL: &[u8] = include_bytes!("../../examples/config-version/model.semantic-ir.json");
+const MODEL: &[u8] = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
 
 fn source(file: &str, identity: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": identity,

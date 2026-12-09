@@ -763,7 +763,10 @@ fn a_collection_over_a_population_refuses_at_check_and_every_other_type_has_a_fo
 
 /// The package fixture whose `gives` result and `takes` parameter are a
 /// collection over a population, as an IR producer can write them.
-const POPULATION_COLLECTION: &str = "tests/fixtures/population-collection.checked-package.json";
+const POPULATION_COLLECTION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/population-collection.checked-package.json"
+);
 
 #[test]
 #[trace("TC-1705", "FR-650-AC-6")]

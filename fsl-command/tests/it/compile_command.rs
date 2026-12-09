@@ -14,7 +14,10 @@ fn compile_in_process(directory: &Path) -> Result<Vec<u8>, Box<fsl_command::comm
 }
 
 /// The complete-V1 compile fixture (FR-027-AC-5).
-const SPINE_FIXTURE: &str = "tests/fixtures/spine-compile.native";
+const SPINE_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/spine-compile.native"
+);
 
 /// The fixture's header and profile selection, which every stage-refusal
 /// body below follows.

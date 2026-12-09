@@ -69,7 +69,7 @@ fn relationship(
 
 pub(super) fn workflow_model() -> Value {
     let mut model: Value = serde_json::from_str(include_str!(
-        "../../examples/config-version/model.semantic-ir.json"
+        "../../../examples/config-version/model.semantic-ir.json"
     ))
     .expect("the example Semantic IR package parses");
     rename(&mut model, "example/config-version", PACKAGE);

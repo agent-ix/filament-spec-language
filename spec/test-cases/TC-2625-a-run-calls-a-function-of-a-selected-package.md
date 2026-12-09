@@ -19,7 +19,7 @@ FR-945-AC-2.
 1. Compile the spine unit, select its bytes as `package`, and call `same` over the healthy current snapshot; repeat with `program` added and with a `{}` package file.
 2. Select `tests/fixtures/population-collection.checked-package.json` and call `gives`, `takes` and `missing`.
 
-Test: `tests/it/run_value_spellings.rs`.
+Test: `fsl-command/tests/it/run_value_spellings.rs`.
 
 ## Expected Results
 

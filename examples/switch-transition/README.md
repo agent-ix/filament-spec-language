@@ -27,5 +27,5 @@ The emitted bytes embed the path of the source exactly as given, so a caller
 that needs stable bytes passes the canonical repository-relative path above
 from the repository root every time.
 
-Tests (`tests/it/emit_checked_v2.rs`) emit both sources against the model
+Tests (`fsl-command/tests/it/emit_checked_v2.rs`) emit both sources against the model
 file and read the packages back.

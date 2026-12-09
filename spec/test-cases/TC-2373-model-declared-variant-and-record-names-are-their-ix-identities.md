@@ -16,7 +16,7 @@ Scope: FR-650-AC-12.
 
 ## Test Procedure
 
-Extend the ConfigVersion model with `Tier` and `Stamp`; call `id_tier` and `id_stamp` with their `ix://` names, then `id_tier` with `Tier` and with the case identity. Test: `tests/it/run_value_spellings.rs` `model_declared_names_are_ix_identities`.
+Extend the ConfigVersion model with `Tier` and `Stamp`; call `id_tier` and `id_stamp` with their `ix://` names, then `id_tier` with `Tier` and with the case identity. Test: `fsl-command/tests/it/run_value_spellings.rs` `model_declared_names_are_ix_identities`.
 
 Tag the tests `#[trace("TC-2373", "FR-650-AC-12")]`.
 

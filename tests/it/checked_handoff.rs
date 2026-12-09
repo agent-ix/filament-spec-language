@@ -143,27 +143,7 @@ pub(super) fn integer_model() -> Value {
 
 pub(super) const KINDS: [&str; 3] = ["event_position", "fixed_sample", "timestamped_event"];
 
-/// Every regular file below `root`, keyed by its root-relative path.
-pub(super) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, directory: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-        for entry in std::fs::read_dir(directory).expect("read directory") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                walk(root, &path, files);
-            } else {
-                let name = path
-                    .strip_prefix(root)
-                    .expect("below root")
-                    .display()
-                    .to_string();
-                files.insert(name, std::fs::read(&path).expect("read file"));
-            }
-        }
-    }
-    let mut files = BTreeMap::new();
-    walk(root, root, &mut files);
-    files
-}
+pub(super) use super::bare_equality::tree;
 
 /// The refusal a reader double gives a package that is not the base.
 fn other_refusal() -> CheckedPackageRefusal {

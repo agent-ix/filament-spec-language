@@ -18,7 +18,7 @@ Scope: FR-652-AC-3.
 
 Run FR-652-AC-3's `value_invariants` selection over TC-1051's K2 fixture, then with a `pre` snapshot.
 
-Tag the tests `#[trace("TC-1716", "FR-652-AC-3")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1716", "FR-652-AC-3")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

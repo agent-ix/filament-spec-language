@@ -35,7 +35,7 @@ from FR-650's internal run-value spellings used by the existing `call`
 coverage.
 
 Tag the tests `#[trace("TC-1706", "FR-650-AC-7", "FR-312-AC-11")]`; they
-live in `tests/it/run_items.rs`.
+live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 
