@@ -43,7 +43,7 @@ impl LocatedAssemblyRefusal {
     }
 
     /// Returns every error and its associated region.
-    pub(crate) fn pairs(&self) -> &NonEmptyVec<PairedItem<AssemblyError, Option<SourceRegion>>> {
+    pub fn pairs(&self) -> &NonEmptyVec<PairedItem<AssemblyError, Option<SourceRegion>>> {
         &self.pairs
     }
 
