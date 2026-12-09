@@ -462,17 +462,16 @@ fn a_protocol_refinement_has_one_row_per_step_class() {
     let node = |name: &str| {
         let protocol = graph.protocol("Fill").expect("the checked Fill");
         protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.name == name)
-            .map(|control| control.node)
+            .find(|control| control.name() == name)
+            .map(|control| control.node())
             .or_else(|| {
                 protocol
-                    .finish
-                    .as_ref()
-                    .filter(|(_, finish)| finish == name)
-                    .map(|(node, _)| *node)
+                    .finish()
+                    .filter(|(_, finish)| *finish == name)
+                    .map(|(node, _)| node)
             })
             .unwrap_or_else(|| panic!("a node {name}"))
     };

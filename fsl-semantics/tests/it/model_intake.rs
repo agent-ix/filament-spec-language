@@ -2207,17 +2207,17 @@ fn a_port_role_on_a_shared_alias_is_its_own_units_packages_port() {
         let checked = checked
             .protocols()
             .iter()
-            .find(|checked| checked.name == protocol)
+            .find(|checked| checked.name() == protocol)
             .unwrap_or_else(|| panic!("{protocol} is checked"));
-        let [role] = checked.roles.as_slice() else {
-            panic!("{protocol} has one role: {:?}", checked.roles);
+        let [role] = checked.roles() else {
+            panic!("{protocol} has one role: {:?}", checked.roles());
         };
         assert_eq!(
-            role.model_member,
-            Some(key(package, &format!("ix://{package}/PumpOut"))),
+            role.model_member(),
+            Some(&key(package, &format!("ix://{package}/PumpOut"))),
             "{protocol}"
         );
-        assert_eq!(role.model_selection.as_deref(), Some(package), "{protocol}");
+        assert_eq!(role.model_selection(), Some(package), "{protocol}");
     }
 }
 
@@ -2332,13 +2332,13 @@ fn systems_part_port_allocation_records() {
     let protocol = checked
         .protocols()
         .iter()
-        .find(|checked| checked.name == "P")
+        .find(|checked| checked.name() == "P")
         .expect("P is checked");
-    let [role] = protocol.roles.as_slice() else {
-        panic!("P has one role: {:?}", protocol.roles);
+    let [role] = protocol.roles() else {
+        panic!("P has one role: {:?}", protocol.roles());
     };
-    assert_eq!(role.model_member, Some(key(PACKAGE, &id("PumpOut"))));
-    assert_eq!(role.model_selection.as_deref(), Some(PACKAGE));
+    assert_eq!(role.model_member(), Some(&key(PACKAGE, &id("PumpOut"))));
+    assert_eq!(role.model_selection(), Some(PACKAGE));
 }
 
 /// FSpec FR-144-AC-33's domain-package key case: `M::Ratio` with `scalar`

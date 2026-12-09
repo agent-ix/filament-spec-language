@@ -1089,7 +1089,7 @@ mod tests {
         &graph
             .protocol("Pipeline")
             .expect("the checked protocol")
-            .channels
+            .channels()
     }
 
     /// FR-218-AC-27 (TC-1056 row 51): a second protocol `Billing` that also
@@ -1109,9 +1109,9 @@ mod tests {
             .iter()
             .flat_map(|protocol| {
                 protocol
-                    .channels
+                    .channels()
                     .iter()
-                    .map(|channel| (protocol.name.as_str(), channel.name.as_str()))
+                    .map(|channel| (protocol.name(), channel.name()))
             })
             .collect();
         assert_eq!(held, [("Pipeline", "Pay"), ("Billing", "Pay")]);
@@ -1146,7 +1146,7 @@ mod tests {
         let graph = checks(&pipeline(&channels.join("\n"), RUN));
         let overflows: Vec<ChannelOverflow> = recorded(&graph)
             .iter()
-            .map(|checked| checked.overflow)
+            .map(|checked| checked.overflow())
             .collect();
         assert_eq!(
             overflows,
@@ -1183,24 +1183,35 @@ mod tests {
         let [base, delivery, tail, new] = recorded(&graph) else {
             panic!("four channels: {:?}", recorded(&graph));
         };
-        assert_eq!(base.ordering, super::CheckedOrdering::Unordered);
-        assert_eq!(base.delivery, ChannelDelivery::ExactlyOncePremise);
-        assert_eq!(base.capacity, ChannelCapacity::Symbolic("Bound".to_owned()));
-        assert_eq!(base.overflow, ChannelOverflow::Loss(LossSelector::Head));
-        assert_eq!((base.from.as_str(), base.to.as_str()), ("Seller", "Buyer"));
+        assert_eq!(base.ordering(), &super::CheckedOrdering::Unordered);
+        assert_eq!(base.delivery(), ChannelDelivery::ExactlyOncePremise);
+        assert_eq!(
+            base.capacity(),
+            &ChannelCapacity::Symbolic("Bound".to_owned())
+        );
+        assert_eq!(base.overflow(), ChannelOverflow::Loss(LossSelector::Head));
+        assert_eq!((base.from(), base.to()), ("Seller", "Buyer"));
 
         // Each variant differs from the base in its one premise alone.
-        assert_eq!(delivery.delivery, ChannelDelivery::AtMostOnce);
-        assert_eq!(delivery.overflow, base.overflow);
-        assert_eq!(delivery.capacity, base.capacity);
-        assert_eq!(tail.overflow, ChannelOverflow::Loss(LossSelector::Tail));
-        assert_eq!(tail.delivery, base.delivery);
-        assert_eq!(new.overflow, ChannelOverflow::Loss(LossSelector::New));
-        assert_eq!(new.delivery, base.delivery);
-        let same_but_place = |other: &CheckedChannel| CheckedChannel {
-            name: base.name.clone(),
-            span: base.span,
-            ..other.clone()
+        assert_eq!(delivery.delivery(), ChannelDelivery::AtMostOnce);
+        assert_eq!(delivery.overflow(), base.overflow());
+        assert_eq!(delivery.capacity(), base.capacity());
+        assert_eq!(tail.overflow(), ChannelOverflow::Loss(LossSelector::Tail));
+        assert_eq!(tail.delivery(), base.delivery());
+        assert_eq!(new.overflow(), ChannelOverflow::Loss(LossSelector::New));
+        assert_eq!(new.delivery(), base.delivery());
+        let same_but_place = |other: &CheckedChannel| {
+            filament_checked::construct::checked_channel(
+                base.name().to_owned(),
+                other.from().to_owned(),
+                other.to().to_owned(),
+                other.carries().clone(),
+                other.connection().cloned(),
+                other.ordering().clone(),
+                other.delivery(),
+                other.capacity().clone(),
+                other.overflow(),
+            )
         };
         assert_ne!(*base, same_but_place(delivery));
         assert_ne!(*base, same_but_place(tail));
@@ -1226,9 +1237,12 @@ mod tests {
             let [checked] = recorded(&graph) else {
                 panic!("one checked channel: {:?}", recorded(&graph));
             };
-            assert_eq!(checked.delivery, ChannelDelivery::Between { lower, upper });
-            assert_eq!(checked.capacity, ChannelCapacity::Literal(2));
-            assert_eq!(checked.overflow, ChannelOverflow::Block);
+            assert_eq!(
+                checked.delivery(),
+                ChannelDelivery::Between { lower, upper }
+            );
+            assert_eq!(checked.capacity(), &ChannelCapacity::Literal(2));
+            assert_eq!(checked.overflow(), ChannelOverflow::Block);
         }
 
         let source = pipeline(&channel("Pay", ENDS, "Plain", "[4,3]", "2", "block"), RUN);
@@ -1547,7 +1561,7 @@ mod tests {
     #[trace("TC-657")]
     #[test]
     fn the_scheduling_member_is_part_of_the_checked_protocol() {
-        use super::super::CheckedScheduling;
+        use filament_checked::model::protocol::CheckedScheduling;
         for (members, expected) in [
             ("", CheckedScheduling::Fair),
             ("terminal any;", CheckedScheduling::Fair),
@@ -1555,7 +1569,7 @@ mod tests {
         ] {
             let graph = checks(&pipeline(members, RUN));
             let checked = graph.protocol("Pipeline").expect("the checked protocol");
-            assert_eq!(checked.slots.scheduling, expected, "{members}");
+            assert_eq!(checked.scheduling(), expected, "{members}");
         }
     }
 
@@ -1575,13 +1589,15 @@ mod tests {
         );
         let graph = checks(&declarations);
         let checked = graph.protocol("Pipeline").expect("checked protocol");
-        let [parallel] = &checked.parallels[..] else {
-            panic!("one checked parallel: {:?}", checked.parallels);
+        let [parallel] = &checked.parallels()[..] else {
+            panic!("one checked parallel: {:?}", checked.parallels());
         };
-        let crate::check::CheckedJoinPolicy::Predicate { function } = &parallel.policy else {
+        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } =
+            &parallel.policy()
+        else {
             panic!(
                 "predicate join holds a checked function key: {:?}",
-                parallel.policy
+                parallel.policy()
             );
         };
         assert_eq!(
@@ -1658,7 +1674,7 @@ mod tests {
         assert!(graph
             .protocol("Flow")
             .expect("the checked protocol")
-            .channels
+            .channels()
             .is_empty());
 
         let with_channel = flow.replacen(
@@ -1672,11 +1688,14 @@ mod tests {
         let [recorded] = &graph
             .protocol("Flow")
             .expect("the checked protocol")
-            .channels[..]
+            .channels()[..]
         else {
             panic!("one channel");
         };
-        assert_eq!(recorded.overflow, ChannelOverflow::Loss(LossSelector::New));
-        assert_eq!(recorded.delivery, ChannelDelivery::Unknown);
+        assert_eq!(
+            recorded.overflow(),
+            ChannelOverflow::Loss(LossSelector::New)
+        );
+        assert_eq!(recorded.delivery(), ChannelDelivery::Unknown);
     }
 }

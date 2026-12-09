@@ -226,16 +226,16 @@ fn a_static_role_can_bind_to_a_whole_model_alias() {
             found.iter().map(|item| &item.refusal).collect::<Vec<_>>()
         )
     });
-    let roles = &graph.protocol("Whole").expect("checked protocol").roles;
-    let [w, u] = roles.as_slice() else {
+    let roles = graph.protocol("Whole").expect("checked protocol").roles();
+    let [w, u] = roles else {
         panic!("the protocol has two roles: {roles:?}");
     };
-    assert_eq!(w.name, "w");
-    assert_eq!(w.context, None);
-    assert_eq!(u.name, "u");
-    assert_eq!(u.context, None);
-    assert_eq!(w.model_selection.as_deref(), Some(SPEC));
-    assert_eq!(u.model_selection.as_deref(), Some(CAS));
+    assert_eq!(w.name(), "w");
+    assert_eq!(w.context(), None);
+    assert_eq!(u.name(), "u");
+    assert_eq!(u.context(), None);
+    assert_eq!(w.model_selection(), Some(SPEC));
+    assert_eq!(u.model_selection(), Some(CAS));
 }
 
 /// A replicated role cannot bind to the whole-model alias, and its
@@ -1642,8 +1642,8 @@ fn a_node_row_argument_of_the_wrong_type_is_refused_at_the_argument() {
     let base = checked(&cas_twice(), None);
     let counter = base
         .protocol("Twice")
-        .and_then(|twice| twice.roles.first())
-        .and_then(|role| role.context.clone())
+        .and_then(|twice| twice.roles().first())
+        .and_then(|role| role.context().cloned())
         .expect("the role w acts on Spec::Counter");
     assert_eq!(**expected, filament_exact::ValueType::Reference(counter));
     assert_eq!(**actual, filament_exact::ValueType::Boolean);

@@ -12,13 +12,11 @@ use super::{
     ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
     obligation_causes, only, other, refusals, BASE,
 };
-use crate::check::{
-    CheckCause, CheckedActivation, CheckedCommit, FslCheckedGraph, ObligationCause,
-    ProtocolAnchorCause,
-};
+use crate::check::{CheckCause, FslCheckedGraph, ObligationCause, ProtocolAnchorCause};
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::protocol::{CheckedActivation, CheckedCommit};
 
 /// The protocol profile FR-381-AC-11's refusal names.
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
@@ -45,16 +43,16 @@ fn node(declarations: &str, name: &str, kind: ProtocolNodeKind) -> ProtocolNodeI
 fn the_refund_template_checks_and_records_every_stage() {
     let graph = checked(BASE);
     let protocol = &graph.protocols()[0];
-    let obligations = &protocol.obligations;
-    let CheckedActivation::OnEach { binder, guard, .. } = &obligations.activation else {
-        panic!("an OnEach activation: {:?}", obligations.activation);
+    let obligations = &protocol.obligations();
+    let CheckedActivation::OnEach { binder, guard, .. } = &obligations.activation() else {
+        panic!("an OnEach activation: {:?}", obligations.activation());
     };
     assert_eq!(binder, "opened");
     assert!(guard.is_some());
     let stages: Vec<(&str, CaptureStage, CaptureOwner)> = obligations
-        .captures
+        .captures()
         .iter()
-        .map(|capture| (capture.name.as_str(), capture.stage, capture.owner))
+        .map(|capture| (capture.name(), capture.stage(), capture.owner()))
         .collect();
     assert_eq!(
         stages,
@@ -72,16 +70,16 @@ fn the_refund_template_checks_and_records_every_stage() {
             ),
         ]
     );
-    let [compensation] = obligations.compensations.as_slice() else {
-        panic!("one compensation: {:?}", obligations.compensations);
+    let [compensation] = obligations.compensations() else {
+        panic!("one compensation: {:?}", obligations.compensations());
     };
-    assert_eq!(compensation.name, "Refund");
-    assert_eq!(compensation.registration_captures, [1]);
-    assert_eq!(compensation.activation_captures, [2]);
-    assert_eq!(compensation.trigger.name, "trigger");
-    assert_eq!(compensation.retry.earlier.name, "earlier");
-    assert_eq!(compensation.retry.later.name, "later");
-    assert_eq!(compensation.recover.binder.name, "recovered");
+    assert_eq!(compensation.name(), "Refund");
+    assert_eq!(compensation.registration_captures(), [1]);
+    assert_eq!(compensation.activation_captures(), [2]);
+    assert_eq!(compensation.trigger().name(), "trigger");
+    assert_eq!(compensation.retry().earlier().name(), "earlier");
+    assert_eq!(compensation.retry().later().name(), "later");
+    assert_eq!(compensation.recover().binder().name(), "recovered");
 }
 
 /// The frame records keyed at `frame` in `graph`.
@@ -103,27 +101,27 @@ fn frame_records(graph: &FslCheckedGraph, frame: &filament_exact::NodeKey) -> us
 fn a_template_shares_the_operations_anchor_and_frame() {
     let graph = checked(BASE);
     let protocol = &graph.protocols()[0];
-    let [compensation] = protocol.obligations.compensations.as_slice() else {
+    let [compensation] = protocol.obligations().compensations() else {
         panic!("one compensation");
     };
     assert_eq!(
-        compensation.effect,
+        compensation.effect(),
         node(BASE, "Applied", ProtocolNodeKind::Effect)
     );
-    assert_eq!(compensation.operation.declaration().name(), "step");
-    let [attempt] = protocol.attempts.as_slice() else {
+    assert_eq!(compensation.operation().declaration().name(), "step");
+    let [attempt] = protocol.attempts() else {
         panic!("one attempt");
     };
-    let [bound] = protocol.compensation_operations.as_slice() else {
+    let [bound] = protocol.compensation_operations() else {
         panic!(
             "one template binding: {:?}",
-            protocol.compensation_operations
+            protocol.compensation_operations()
         );
     };
-    assert_eq!(bound.anchor, attempt.anchor);
-    assert_eq!(bound.frame, attempt.frame);
-    assert_ne!(bound.anchor, bound.frame);
-    assert_eq!(frame_records(&graph, &bound.frame), 1);
+    assert_eq!(bound.anchor(), attempt.anchor());
+    assert_eq!(bound.frame(), attempt.frame());
+    assert_ne!(bound.anchor(), bound.frame());
+    assert_eq!(frame_records(&graph, &bound.frame()), 1);
 
     // The same template on another operation than the attempt's: its own
     // anchor and frame, each with its one frame record.
@@ -133,16 +131,16 @@ fn a_template_shares_the_operations_anchor_and_frame() {
     );
     let graph = checked(&source);
     let protocol = &graph.protocols()[0];
-    let [attempt] = protocol.attempts.as_slice() else {
+    let [attempt] = protocol.attempts() else {
         panic!("one attempt");
     };
-    let [bound] = protocol.compensation_operations.as_slice() else {
+    let [bound] = protocol.compensation_operations() else {
         panic!("one template binding");
     };
-    assert_ne!(bound.anchor, attempt.anchor);
-    assert_ne!(bound.frame, attempt.frame);
-    assert_eq!(frame_records(&graph, &bound.frame), 1);
-    assert_eq!(frame_records(&graph, &attempt.frame), 1);
+    assert_ne!(bound.anchor(), attempt.anchor());
+    assert_ne!(bound.frame(), attempt.frame());
+    assert_eq!(frame_records(&graph, &bound.frame()), 1);
+    assert_eq!(frame_records(&graph, &attempt.frame()), 1);
 }
 
 /// FR-381-AC-6: two templates for one effect check and give two
@@ -157,11 +155,11 @@ fn two_templates_register_twice_and_a_wrong_target_refuses() {
         &format!("{}run sequence Main", other("")),
     );
     let graph = checked(&two);
-    let compensations = &graph.protocols()[0].obligations.compensations;
+    let compensations = &graph.protocols()[0].obligations().compensations();
     let effect = node(&two, "Applied", ProtocolNodeKind::Effect);
     let names: Vec<(&str, ProtocolNodeId)> = compensations
         .iter()
-        .map(|compensation| (compensation.name.as_str(), compensation.effect))
+        .map(|compensation| (compensation.name(), compensation.effect()))
         .collect();
     assert_eq!(names, [("Refund", effect), ("Other", effect)]);
 
@@ -284,10 +282,10 @@ fn a_template_for_a_send_refuses_at_its_target() {
 fn the_attempt_count_is_recorded_exactly() {
     for count in [1, u64::MAX] {
         let graph = checked(&changed("attempts 3 of", &format!("attempts {count} of")));
-        let [compensation] = graph.protocols()[0].obligations.compensations.as_slice() else {
+        let [compensation] = graph.protocols()[0].obligations().compensations() else {
             panic!("one compensation");
         };
-        assert_eq!(compensation.maximum_attempts, count);
+        assert_eq!(compensation.maximum_attempts(), count);
     }
 }
 
@@ -337,17 +335,17 @@ fn joined(join: &str) -> String {
 #[test]
 fn a_commit_that_dominates_its_effect_refuses() {
     let graph = checked(BASE);
-    let [compensation] = graph.protocols()[0].obligations.compensations.as_slice() else {
+    let [compensation] = graph.protocols()[0].obligations().compensations() else {
         panic!("one compensation");
     };
     assert_eq!(
-        compensation.commit,
+        compensation.commit(),
         CheckedCommit::Node(node(BASE, "Committed", ProtocolNodeKind::Commit))
     );
     let never = changed("commit Main::Committed;", "commit never;");
     let graph = checked(&never);
     assert_eq!(
-        graph.protocols()[0].obligations.compensations[0].commit,
+        graph.protocols()[0].obligations().compensations()[0].commit(),
         CheckedCommit::Never
     );
 
@@ -499,7 +497,7 @@ fn a_commit_ordered_across_branches_is_admitted() {
     );
     let graph = checked(&source);
     assert_eq!(
-        graph.protocols()[0].obligations.compensations[0].commit,
+        graph.protocols()[0].obligations().compensations()[0].commit(),
         CheckedCommit::Node(node(&source, "C", ProtocolNodeKind::Commit))
     );
 }
@@ -524,17 +522,17 @@ fn a_full_and_a_partial_recovery_are_two_compensations() {
         &format!("{partial}run sequence Main"),
     );
     let graph = checked(&source);
-    let obligations = &graph.protocols()[0].obligations;
+    let obligations = &graph.protocols()[0].obligations();
     let committed = node(&source, "Committed", ProtocolNodeKind::Commit);
     let summary: Vec<(&str, u64, CheckedCommit, usize)> = obligations
-        .compensations
+        .compensations()
         .iter()
         .map(|compensation| {
             (
-                compensation.name.as_str(),
-                compensation.maximum_attempts,
-                compensation.commit,
-                compensation.registration_captures.len(),
+                compensation.name(),
+                compensation.maximum_attempts(),
+                compensation.commit(),
+                compensation.registration_captures().len(),
             )
         })
         .collect();
@@ -546,9 +544,9 @@ fn a_full_and_a_partial_recovery_are_two_compensations() {
         ]
     );
     let owners: Vec<(&str, CaptureOwner)> = obligations
-        .captures
+        .captures()
         .iter()
-        .map(|capture| (capture.name.as_str(), capture.owner))
+        .map(|capture| (capture.name(), capture.owner()))
         .collect();
     assert_eq!(
         owners,
