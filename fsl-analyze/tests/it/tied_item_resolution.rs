@@ -201,7 +201,7 @@ fn advertising(
 #[test]
 fn a_provider_registers_for_the_kinds_it_advertises() {
     use fsl_route::Mode;
-    use fsl_semantics::check::Capability::{
+    use filament_checked::model::capability::Capability::{
         OperationContract, Schedulability, TemporalSatisfaction, ValueValidity,
     };
     #[derive(Debug)]
@@ -409,7 +409,7 @@ type ContractProvider = (
 );
 
 fn contract_provider(verdict: fsl_analyze::provider::ProviderVerdict) -> ContractProvider {
-    use fsl_semantics::check::Capability::OperationContract;
+    use filament_checked::model::capability::Capability::OperationContract;
     let sent = std::sync::Arc::new(Mutex::new(Vec::new()));
     let targets = std::sync::Arc::new(Mutex::new(Vec::new()));
     let engine = fsl_analyze::analyze::Engine::external(

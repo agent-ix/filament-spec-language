@@ -228,7 +228,7 @@ mod tests {
                     .expect("original function identity"),
             )
             .expect("the original checked function");
-        let point = function.body.evaluator_node().location().clone();
+        let point = function.body.location().clone();
         let path = serde_json::to_value(point.path()).expect("native point path");
         let engine = Engine::model_check().expect("the original EN-1 manifest registers");
         for atom in [false, true] {
@@ -999,8 +999,10 @@ mod tests {
                 panic!("inapplicable pair has its typed family diagnostic");
             };
             assert_eq!(*request_index, record.request_index);
-            assert!(!capability
-                .applies_to_declaration(family.expect("this matrix row has a known family")));
+            assert!(!capability_applies_to_declaration(
+                *capability,
+                family.expect("this matrix row has a known family")
+            ));
             assert_eq!(code.cause(), "inapplicable-kind");
         }
     }
