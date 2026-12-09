@@ -958,12 +958,11 @@ impl Letters {
         let reads = holds
             .iter()
             .map(|atom| {
-                let source_atom =
-                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
-                        atom.index(),
-                    );
-                let (condition, _) = node.condition(source_atom).expect("a `holds` atom");
-                system.atom_reads(clause.over(), condition)
+                let (condition, _) = node
+                    .conditions()
+                    .get(&atom.index())
+                    .expect("a `holds` atom");
+                system.atom_reads(clause.over(), condition.root())
             })
             .collect();
         Self {

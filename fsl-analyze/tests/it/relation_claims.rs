@@ -66,7 +66,7 @@ fn a_holding_relation_is_checked_over_reachable_transition_tuples() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
@@ -98,7 +98,7 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits,
@@ -121,7 +121,7 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
@@ -154,7 +154,7 @@ fn state_budget_exhaustion_does_not_settle_holds() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits,
@@ -184,7 +184,7 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
@@ -233,7 +233,7 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
@@ -289,7 +289,7 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),
@@ -339,7 +339,7 @@ fn source_relation_route_preserves_spill_and_fingerprint_settlement() {
             ModelRelationCheckRequest {
                 fingerprint,
                 spill_memory_ceiling_bytes,
-                relation: &relation,
+                relation: &relation.0,
                 package: &package,
                 subjects: subjects(&package, &packages, &snapshots, &initial),
                 limits: ModelCheckLimits::default(),
@@ -413,7 +413,7 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
             ModelRelationCheckRequest {
                 fingerprint: Some(selected),
                 spill_memory_ceiling_bytes: Some(1024),
-                relation: &relation,
+                relation: &relation.0,
                 package: &package,
                 subjects: selected_subjects,
                 limits: ModelCheckLimits::default(),
@@ -470,7 +470,7 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
 fn admitted_relation_route_preserves_spill_fingerprint_and_storage_refusal() {
     let (package, checked_relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&document);
-    let descriptor = ModelRelationDescriptor::of_source(&package, &checked_relation)
+    let descriptor = ModelRelationDescriptor::of_source(&package, &checked_relation.0, &checked_relation.1)
         .expect("checked relation has an admitted descriptor");
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         let selected_subjects = subjects(&package, &packages, &snapshots, &initial);
@@ -557,7 +557,7 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
             )
         };
         let (package, checked_relation, document) = package_and_relation(vault, text);
-        let descriptor = ModelRelationDescriptor::of_source(&package, &checked_relation)
+        let descriptor = ModelRelationDescriptor::of_source(&package, &checked_relation.0, &checked_relation.1)
             .expect("checked relation has an admitted descriptor");
         let (packages, snapshots, initial) = initial_world(&document);
         let outcome = check_model_relation_input(
@@ -626,7 +626,7 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &relation,
+            relation: &relation.0,
             package: &package,
             subjects: subjects(&package, &packages, &snapshots, &initial),
             limits: ModelCheckLimits::default(),

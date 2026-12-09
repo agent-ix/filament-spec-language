@@ -932,7 +932,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
                 && matches!(
                     &identity.target,
                     fsl_replay::AssumptionTarget::RequiredTemporal { clause, constraint, .. }
-                        if clause == &left_key
+                        if clause == left_key
                             && constraint == &left.clause().fairness()[0]
                             && constraint.operation().name() == "inc"
                 )
@@ -945,7 +945,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
             matches!(
                 &identity.target,
                 fsl_replay::AssumptionTarget::RequiredTemporal { clause, .. }
-                    if clause == &right_key
+                    if clause == right_key
             )
         }),
         "the unrelated Right clause contributes no assumption: {:?}",
@@ -1174,7 +1174,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             && matches!(
                 &identity.target,
                 fsl_replay::AssumptionTarget::RequiredTemporal { clause, .. }
-                    if clause == &left_key
+                    if clause == left_key
             )
     }));
     assert!(witness.identities.iter().any(|identity| {

@@ -517,7 +517,7 @@ fn per_step_records_exclude_en1_and_an_invariant_keeps_it() {
         .iter()
         .find(|clause| clause.name() == "AtMostThree")
         .expect("the invariant is checked");
-    let claim = OccurrenceKey::new(clause.identity(), clause.claim().clone());
+    let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let matched = |model_subject: bool| {
         candidate_ids(&fsl_analyze::tie_rule::resolve_tie(
             &package,

@@ -22,7 +22,7 @@ use crate::relation_claims_support as relation_claims;
 fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     let declaration = "relation SameInput using v over \
         (x: V::Vault::step, y: V::Vault::step) { x.i = y.i }";
-    let (package, relation, document) =
+    let (package, (relation, _), document) =
         relation_claims::package_and_relation(Vault::Secure, declaration);
     let documents = [document.as_slice()];
     let packages = fsl_model_intake::package_input(documents).expect("the package input admits");
@@ -73,7 +73,7 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
     };
 
     let mut arguments = Vec::new();
-    let (_, receiver_type) = &relation.body_parameters()[0];
+    let (_, receiver_type) = &relation.parameters()[0];
     let filament_exact::ValueType::Reference(receiver_type) = receiver_type else {
         panic!("the relation's receiver parameter is a reference");
     };
@@ -82,12 +82,13 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
         receiver_type.clone(),
         ObjectId::new("v").expect("nonempty object identity"),
     );
-    for (trace, (variable, _)) in counterexample.traces.iter().zip(relation.executions()) {
+    for (trace, execution) in counterexample.traces.iter().zip(relation.executions()) {
+        let variable = execution.alias();
         let Some(fsl_replay::HyperStep::Model(step)) = trace.steps.last() else {
             panic!("each relation trace ends with a transition");
         };
         arguments.push(Value::Reference(receiver.clone()));
-        let (_, argument_type) = &relation.body_parameters()[arguments.len()];
+        let (_, argument_type) = &relation.parameters()[arguments.len()];
         let value: serde_json::Value = serde_json::from_str(&step.transition.arguments()[0])
             .expect("the canonical integer argument parses");
         let integer = value["value"]

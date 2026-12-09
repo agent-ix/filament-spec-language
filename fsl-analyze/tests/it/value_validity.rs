@@ -372,7 +372,7 @@ fn wire_of(package: &CheckedPackage, function: &str) -> filament_exact::NodeKey 
     package
         .graph()
         .semantic_graph()
-        .node(callable.identity.clone())
+        .node(callable.identity().clone())
         .and_then(|node| node.function_body())
         .expect("the function node holds its body expression")
 }

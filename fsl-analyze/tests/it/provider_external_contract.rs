@@ -94,9 +94,9 @@ impl Fixture {
             .callable("q")
             .expect("the checked function is callable");
         let body = graph
-            .function_by_identity(callable.identity)
+            .function_by_identity(callable.identity().clone())
             .expect("the checked callable has an admitted body")
-            .body;
+            .body();
         let mut pending = vec![body];
         let mut division_nodes = Vec::new();
         while let Some(node) = pending.pop() {

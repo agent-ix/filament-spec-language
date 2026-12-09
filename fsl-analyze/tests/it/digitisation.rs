@@ -504,6 +504,8 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         &DigitalRequest {
             subject: &timed,
             clause: node.clause(),
+            facts: crate::fill::temporal_facts(world.package.graph(), node),
+            model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,
@@ -694,6 +696,8 @@ fn a_capture_read_is_refused_by_the_digital_route() {
         &DigitalRequest {
             subject: &timed,
             clause: node.clause(),
+            facts: crate::fill::temporal_facts(world.package.graph(), node),
+            model_facts: crate::fill::timed_facts(world.package.graph(), timed.model()),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,

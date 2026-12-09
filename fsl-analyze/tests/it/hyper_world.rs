@@ -791,7 +791,7 @@ impl World {
             panic!("{declaration}: one checked hyper clause");
         };
         let clause = clause.clone();
-        let evaluator_clause = clause;
+        let evaluator_clause = clause.clone();
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -875,7 +875,7 @@ impl World {
             systems: self
                 .extra
                 .clause
-                .aliases()
+                .identity().aliases()
                 .iter()
                 .enumerate()
                 .map(|(index, alias)| {
@@ -921,7 +921,13 @@ impl World {
                 spill_memory_ceiling_bytes,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                subjects: (0..self.extra.clause.aliases().len())
+                facts: self
+                    .package
+                    .graph()
+                    .hyper_clause_facts()
+                    .first()
+                    .expect("the clause has facts"),
+                subjects: (0..self.extra.clause.identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
                 letters: &seams,
@@ -949,7 +955,13 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
-                subjects: (0..self.extra.clause.aliases().len())
+                facts: self
+                    .package
+                    .graph()
+                    .hyper_clause_facts()
+                    .first()
+                    .expect("the clause has facts"),
+                subjects: (0..self.extra.clause.identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
                 letters: &seams,
@@ -988,7 +1000,7 @@ impl World {
         let mut output_owner =
             crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
-        let evaluator_clause = self.extra.clause;
+        let evaluator_clause = &self.extra.clause;
         check_single_existential(
             SingleExistentialRequest {
                 fingerprint: None,
@@ -1031,7 +1043,7 @@ impl World {
         let mut output_owner =
             crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
-        let evaluator_clause = self.extra.clause;
+        let evaluator_clause = &self.extra.clause;
         check_single_existential(
             SingleExistentialRequest {
                 fingerprint,
@@ -1062,6 +1074,12 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
+                facts: self
+                    .package
+                    .graph()
+                    .hyper_clause_facts()
+                    .first()
+                    .expect("the clause has facts"),
                 subjects: vec![self.subject()],
                 letters: &seams,
                 matcher: &seams,
@@ -1090,6 +1108,12 @@ impl World {
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
                 evaluator_clause: &self.extra.evaluator_clause,
+                facts: self
+                    .package
+                    .graph()
+                    .hyper_clause_facts()
+                    .first()
+                    .expect("the clause has facts"),
                 subjects: vec![self.subject()],
                 letters,
                 matcher,
@@ -1105,13 +1129,40 @@ impl World {
 
     /// The source text of the body atom `atom`.
     pub(crate) fn atom_text(&self, atom: FormulaNodeId) -> &str {
-        let source_atom = FormulaNodeId::from_arena_index(atom.index());
-        let Some(FormulaNode::Holds { span }) =
-            self.extra.clause.body().nodes().get(source_atom.index())
-        else {
-            panic!("the letter reads only holds atoms");
-        };
-        &self.extra.text[span.start..span.end]
+        // The checked hyper clause and its facts keep no atom span, so the
+        // n-th `holds` leaf is read as the n-th `holds(...)` call of the
+        // clause text (leaves keep source order in the arena).
+        let nodes = self.extra.clause.formula().nodes();
+        assert!(
+            matches!(nodes.get(atom.index()), Some(FormulaNode::Holds)),
+            "the letter reads only holds atoms"
+        );
+        let ordinal = nodes[..atom.index()]
+            .iter()
+            .filter(|node| matches!(node, FormulaNode::Holds))
+            .count();
+        let text = &self.extra.text;
+        let start = text
+            .match_indices("holds(")
+            .map(|(start, _)| start)
+            .nth(ordinal)
+            .expect("the clause text has the holds call");
+        let mut depth = 0usize;
+        let mut end = start;
+        for (offset, character) in text[start..].char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + offset + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        &text[start..end]
     }
 }
 
@@ -1142,9 +1193,9 @@ pub(crate) fn per_trace<'s, 'w>(
         .iter()
         .map(|quantifier| {
             let slot = clause
-                .aliases()
+                .identity().aliases()
                 .iter()
-                .position(|alias| alias.as_str() == quantifier.alias.as_str())
+                .position(|alias| alias.as_str() == quantifier.model_alias())
                 .expect("a quantifier names an alias of the clause");
             &systems[slot]
         })
@@ -1325,14 +1376,14 @@ impl World {
             .clause
             .parameters()
             .iter()
-            .map(|parameter| (parameter.name.clone(), KEY.to_owned()))
+            .map(|parameter| (parameter.name().to_owned(), KEY.to_owned()))
             .collect();
         HyperReplayRequest {
             subject: fsl_replay::CheckedProductSubject {
                 subjects: self
                     .extra
                     .clause
-                    .aliases()
+                    .identity().aliases()
                     .iter()
                     .map(|_| {
                         let subject = self.subject();
@@ -1343,7 +1394,7 @@ impl World {
                 claim: self
                     .extra
                     .clause
-                    .assembled_occurrence()
+                    .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
                 position_limit: u64::MAX,
@@ -1449,7 +1500,7 @@ impl World {
         let instance = instance();
         let mut product = WitnessProduct::new(WitnessInputs {
             systems: vec![&system; self.extra.clause.quantifiers().len()],
-            universal: self.extra.clause.universals(),
+            universal: fsl_semantics::source::hyper_universals(&self.extra.clause),
             instance: &instance,
             body: self.extra.evaluator_clause.formula(),
             profile: self.extra.evaluator_clause.profile(),
