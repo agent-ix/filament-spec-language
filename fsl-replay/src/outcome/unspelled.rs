@@ -11,8 +11,15 @@ pub struct UnspelledMember {
     pub at: String,
 }
 
-impl From<String> for UnspelledMember {
-    fn from(at: String) -> Self {
-        Self { at }
+impl UnspelledMember {
+    /// The member at `at`.
+    pub(super) fn new(at: impl Into<String>) -> Self {
+        Self { at: at.into() }
+    }
+
+    /// The same member, as the document holding it under `prefix` points at
+    /// it.
+    pub(super) fn under(self, prefix: &str) -> Self {
+        Self::new(format!("{prefix}{}", self.at))
     }
 }

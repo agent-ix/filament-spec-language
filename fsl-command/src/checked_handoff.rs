@@ -262,8 +262,10 @@ pub enum Error {
     Sidecar(#[from] SelectionReadError),
 }
 
-impl From<fsl_semantics::check::wire_id::WireGraphError> for Error {
-    fn from(error: fsl_semantics::check::wire_id::WireGraphError) -> Self {
+impl Error {
+    /// The emitted package's wire graph does not read, so nothing in it has
+    /// a name.
+    fn unreadable_graph(error: fsl_semantics::check::wire_id::WireGraphError) -> Self {
         Self::Unnameable {
             what: error.to_string(),
         }

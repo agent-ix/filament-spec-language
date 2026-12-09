@@ -1901,7 +1901,8 @@ fn sampled_step_wire(
 ) -> Result<Json, super::UnspelledMember> {
     use fsl_eval::simulation::model::TransitionId;
     use fsl_eval::simulation::DrawValue;
-    let post_state = state(&step.post_state).map_err(|_| "/post_state".to_owned())?;
+    let post_state =
+        state(&step.post_state).map_err(|_| super::UnspelledMember::new("/post_state"))?;
     let TransitionId::Operation(transition) = &step.transition else {
         return Ok(json!({
             "transition": {"type": "stutter"},
@@ -1914,15 +1915,15 @@ fn sampled_step_wire(
     };
     let identity = declarations
         .transition(transition)
-        .ok_or_else(|| "/transition".to_owned())?;
-    let scheduled =
-        scheduled_wire(transition, declarations).ok_or_else(|| "/scheduled".to_owned())?;
+        .ok_or_else(|| super::UnspelledMember::new("/transition".to_owned()))?;
+    let scheduled = scheduled_wire(transition, declarations)
+        .ok_or_else(|| super::UnspelledMember::new("/scheduled".to_owned()))?;
     let mut random = Vec::with_capacity(step.random.len());
     for (index, value) in step.random.iter().enumerate() {
         random.push(
             declarations
                 .typed_value(value)
-                .ok_or_else(|| format!("/random/{index}"))?,
+                .ok_or_else(|| super::UnspelledMember::new(format!("/random/{index}")))?,
         );
     }
     let mut draws = Vec::with_capacity(step.draws.len());
@@ -1932,12 +1933,12 @@ fn sampled_step_wire(
                 "choice": draw.choice,
                 "delay": {
                     "identity": scheduled_wire(identity, declarations)
-                        .ok_or_else(|| format!("/draws/{index}/delay/identity"))?,
+                        .ok_or_else(|| super::UnspelledMember::new(format!("/draws/{index}/delay/identity")))?,
                     "delay": rational(delay),
                 },
             }),
             DrawValue::Item { selected } => json!({
-                "choice": draw.choice.ok_or_else(|| format!("/draws/{index}/choice"))?,
+                "choice": draw.choice.ok_or_else(|| super::UnspelledMember::new(format!("/draws/{index}/choice")))?,
                 "item": selected,
             }),
         });
@@ -1948,7 +1949,7 @@ fn sampled_step_wire(
             "name": name.as_str(),
             "value": declarations
                 .typed_value(value)
-                .ok_or_else(|| format!("/rewards/{index}/value"))?,
+                .ok_or_else(|| super::UnspelledMember::new(format!("/rewards/{index}/value")))?,
         }));
     }
     let mut written = json!({
@@ -1977,13 +1978,13 @@ fn sampled_end_wire(
     Ok(match end {
         SampleEnd::Crossing(step) => json!({
             "type": "crossing",
-            "step": sampled_step_wire(step, declarations).map_err(|member| format!("/step{}", member.at))?,
+            "step": sampled_step_wire(step, declarations).map_err(|member| member.under("/step"))?,
         }),
         SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
         SampleEnd::Complete => json!({"type": "complete"}),
         SampleEnd::TimeLock { state: key, stamp } => json!({
             "type": "time-lock",
-            "state": state(key).map_err(|_| "/state".to_owned())?,
+            "state": state(key).map_err(|_| super::UnspelledMember::new("/state"))?,
             "stamp": rational(stamp),
         }),
     })
