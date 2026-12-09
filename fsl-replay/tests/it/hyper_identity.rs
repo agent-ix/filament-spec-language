@@ -328,7 +328,7 @@ fn two_clauses_of_one_package_differ_in_the_clause_member() {
 #[test]
 fn a_parameter_with_an_unknown_alias_is_a_fault() {
     let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
-    let altered = world.clause().clone().with_parameter_alias_after_s3("Z"); // gap: the provider record has no after-S3 mutator
+    let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
     let subjects = [world.subject()];
     let mut meter = Meter::new(UNLIMITED);
     let result = HyperProductIdentity::of(&HyperQueryRequest {

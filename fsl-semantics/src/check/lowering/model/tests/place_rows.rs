@@ -138,7 +138,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
     use super::{key, object, one, DomainPackage, DomainPackageRecord};
     use super::{FieldMemberRecord, NativeValueType, ValueTypeRef};
     use crate::check::family::fixtures::{fixture_source, scope_with};
-    use crate::check::family::OccurrenceMap;
+    use crate::check::family::DeclarationOccurrences;
     use crate::check::lowering::model::AdmittedModel;
     use crate::check::lowering::{generated_location, Lowering};
     use crate::check::timed_model::clock_fields;
@@ -211,7 +211,7 @@ fn a_map_slot_selector_is_the_key_node_of_the_map_type() {
     assert_eq!(fields.len(), 3);
 
     let owner = crate::check::SourceOwner::from(&fixture_source());
-    let mut occurrences = OccurrenceMap::default();
+    let mut occurrences = DeclarationOccurrences::default();
     let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
     let models = [model];
     let location = generated_location();

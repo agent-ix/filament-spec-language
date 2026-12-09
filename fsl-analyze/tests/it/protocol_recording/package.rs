@@ -26,10 +26,10 @@ fn both_case(
         .graph()
         .protocol(name)
         .unwrap()
-        .roles
+        .roles()
         .iter()
         .map(|role| fsl_eval::model_subject::RoleBinding {
-            role: role.name.clone(),
+            role: role.name().to_owned(),
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
@@ -37,15 +37,15 @@ fn both_case(
     let clocks = graph
         .protocols()
         .iter()
-        .flat_map(|protocol| {
-            protocol
-                .obligations
-                .compensations
-                .iter()
-                .map(|template| template.span)
-                .chain(protocol.awaits.iter().map(|awaited| awaited.span))
+        .zip(graph.protocol_facts())
+        .flat_map(|(protocol, facts)| {
+            let compensations = (0..protocol.obligations().compensations().len())
+                .map(|index| facts.compensation_span(index));
+            let awaits = (0..protocol.awaits().len()).map(|index| facts.await_span(index));
+            compensations.chain(awaits)
         })
         .map(|span| {
+            let span = span.expect("the checker keeps the span of each template and await");
             fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
                 span,

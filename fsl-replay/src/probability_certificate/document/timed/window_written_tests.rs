@@ -122,15 +122,15 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
         .map(|(index, _)| {
             (
                 index,
-                CheckedPredicate::of_package(
-                    owner.clone(),
-                    crate::fixture_node(index as u8),
+                filament_checked::construct::checked_probabilistic_predicate(
+                    None,
+                    Some((owner.clone(), crate::fixture_node(index as u8))),
                     index,
                 ),
             )
         })
         .collect();
-    CheckedTemporalFormula::of_package_form(&owner, nodes, predicates)
+    fsl_semantics::check::package_temporal_formula(&owner, nodes, predicates)
         .unwrap()
         .0
 }
@@ -264,7 +264,7 @@ fn window_written_reads_a_valid_deep_checked_arena() {
             }
             nodes.push(PackageFormulaNode::Constant(true));
             let (formula, step_horizon) =
-                CheckedTemporalFormula::of_package_form(&owner(), &nodes, BTreeMap::new()).unwrap();
+                fsl_semantics::check::package_temporal_formula(&owner(), &nodes, BTreeMap::new()).unwrap();
             assert_eq!(step_horizon, 0);
             let mut predicates = vec![];
             let written = window_written(&formula, 0, 1, &mut predicates).unwrap();

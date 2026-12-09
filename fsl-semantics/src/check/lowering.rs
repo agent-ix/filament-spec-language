@@ -52,7 +52,7 @@ use filament_exact::{
 
 use super::check::{EnumBinding, Scope};
 use super::claims::BinderSite;
-use super::family::{OccurrenceMap, OccurrenceRole};
+use super::family::{DeclarationOccurrences, OccurrenceRole};
 use super::identity::ModelCorrespondence;
 use super::ir::DispatchProducerDecision;
 use super::ir::EqualityProducerData;
@@ -1156,7 +1156,7 @@ pub(crate) struct Lowering<'a> {
     /// The `protocol_profile` the unit's header selected (FR-110).
     protocol_profile: Option<&'a DefinitionReference>,
     graph: SemanticGraph,
-    occurrences: &'a mut OccurrenceMap<Location>,
+    occurrences: &'a mut DeclarationOccurrences<Location>,
     /// Each lowered function's node, by function index.
     functions: Vec<Option<NodeRef>>,
     /// Each declared composite's node, by its declaration key.
@@ -2366,7 +2366,7 @@ impl<'a> Lowering<'a> {
         units: UnitTable,
         protocol_profile: Option<&'a DefinitionReference>,
         function_count: usize,
-        occurrences: &'a mut OccurrenceMap<Location>,
+        occurrences: &'a mut DeclarationOccurrences<Location>,
         meter: &'a mut Meter,
         package_name: &str,
     ) -> Self {
@@ -2730,7 +2730,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Record one occurrence of an admitted `key` at exactly `ordinal`
-    /// ([`OccurrenceMap::record_at`]); `key` holding one there already is an
+    /// ([`DeclarationOccurrences::record_at`]); `key` holding one there already is an
     /// internal fault.
     fn record_at(
         &mut self,
@@ -9649,7 +9649,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 /// no declaration reaches has no entry.
 fn enclosing_declarations(
     graph: &SemanticGraph,
-    occurrences: &OccurrenceMap<Location>,
+    occurrences: &DeclarationOccurrences<Location>,
 ) -> HashMap<NodeKey, Location> {
     let members = enum_members(graph);
     // Only a function body or measure, a state clause body (FR-104), or a
@@ -9686,7 +9686,7 @@ fn enclosing_declarations(
 /// For each node with an occurrence `admits`, the least root of those
 /// occurrences' declarations.
 fn roots(
-    occurrences: &OccurrenceMap<Location>,
+    occurrences: &DeclarationOccurrences<Location>,
     admits: impl Fn(&Location) -> bool,
 ) -> HashMap<NodeKey, Location> {
     let mut roots: HashMap<NodeKey, Location> = HashMap::new();
@@ -10343,7 +10343,7 @@ mod stack_safe {
     /// Run `body` over a fresh lowering of `scope`.
     fn with_lowering<T>(scope: &Scope, body: impl FnOnce(&mut Lowering<'_>) -> T) -> T {
         let owner = SourceOwner::from(&fixture_source());
-        let mut occurrences = OccurrenceMap::default();
+        let mut occurrences = DeclarationOccurrences::default();
         let mut meter = filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
         let mut lowering = Lowering::new_with_source_owners(
             scope,

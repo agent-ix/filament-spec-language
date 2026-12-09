@@ -275,7 +275,7 @@ fn model_system<'a>(
     claim_name: &str,
 ) -> (
     ModelSystem<'a>,
-    &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    fsl_replay::ClaimRef<'a>,
 ) {
     let request = world.request(claim_name, ModelCheckLimits::default());
     let claim = world.claim(claim_name);

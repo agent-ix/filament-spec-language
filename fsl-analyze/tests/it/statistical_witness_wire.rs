@@ -57,12 +57,7 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
 }
 
 fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses: u32) -> Value {
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(claim_name)
-        .expect("the timed claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), claim_name);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );

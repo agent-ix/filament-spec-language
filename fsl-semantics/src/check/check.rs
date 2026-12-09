@@ -80,6 +80,7 @@ use crate::model::state::{CompositeBounds, MemberBound};
 use crate::value::definition::{admit_ieee_profile, AdmittedIeeeProfile, DefinitionRole};
 use crate::value::enumeration::{mint_variant_id, AdmittedEnumDeclaration};
 use filament_checked::key::DeclarationKey;
+pub use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::operation::OperationTable;
 use filament_checked::node::NodeId;
@@ -582,16 +583,16 @@ pub struct PackageDeclarations {
     /// each as S2 built it, for the `TemporalTrace` family's `check`.
     pub temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// FR-304: the unit's `abstraction` declarations in declaration order,
-    /// each as S2 built it, for `FslCheckedGraph::abstraction`.
+    /// each as S2 built it, for `CheckedGraph::abstraction`.
     pub abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
-    /// order, each as S2 built it, for `FslCheckedGraph::implementation_guarantees`.
+    /// order, each as S2 built it, for `CheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
     /// FR-1064: the unit's `induction` declarations in declaration order,
-    /// each as S2 built it, for `FslCheckedGraph::inductions`.
+    /// each as S2 built it, for `CheckedGraph::inductions`.
     pub inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
-    /// each as S2 built it, for `FslCheckedGraph::compositions`.
+    /// each as S2 built it, for `CheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// FR-311, FR-392: the unit's `random`, `reward`, `workload` and
     /// `probabilistic` declarations in declaration order, each as S2 built
@@ -707,7 +708,7 @@ pub struct PackageDeclarations {
 impl PackageDeclarations {
     /// These declarations, to be checked without refusing a timed model's
     /// clocks, time invariants or urgency as not emitted, so the S3 value
-    /// (`FslCheckedGraph::timed_models`) stays testable until S4 writes it
+    /// (`CheckedGraph::timed_models`) stays testable until S4 writes it
     /// (FR-230).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -718,7 +719,7 @@ impl PackageDeclarations {
 
     /// These declarations, to be checked without refusing a `refinement`
     /// declaration as not emitted, so the S3 value
-    /// (`FslCheckedGraph::refinements`) stays testable until S4 writes it
+    /// (`CheckedGraph::refinements`) stays testable until S4 writes it
     /// (FR-135).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -953,32 +954,6 @@ impl PackageDeclarations {
     pub fn owner(&self) -> super::node_key::SourceOwner {
         super::node_key::SourceOwner::from(&self.source)
     }
-}
-
-/// One FR-151 dispatch-eligible operation: a `receiver.member(args)` call
-/// whose receiver's static type is `receiver_type` and whose member name is
-/// `member` resolves to this signature, checked against `parameters` and
-/// `result`, and its call site becomes a `NodeKind::Dispatch`
-/// naming `table` (an index into the package's `dispatch_tables`).
-#[derive(Clone, Debug)]
-pub struct DispatchOperation {
-    /// The receiver's required static type, by its effective identity
-    /// (ADR-013 O-05).
-    pub receiver_type: EffectiveId,
-    /// The unqualified member name a dispatch call site names.
-    pub member: String,
-    /// The declared parameter types, in order.
-    pub parameters: Vec<ValueType>,
-    /// Minimum number of positional arguments accepted by this signature.
-    pub required_arity: usize,
-    /// The declared result type.
-    pub result: ValueType,
-    /// The declaring model type selected for this operation family.
-    pub selected_operation_owner: EffectiveId,
-    /// The producer-selected operation member name.
-    pub selected_operation: String,
-    /// The dispatch table this operation's call sites resolve to.
-    pub table: usize,
 }
 
 /// What the checker knows of a model's record value types and event types
@@ -1270,7 +1245,7 @@ impl<'a> SourceScope<'a> {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let mut pending: Vec<Arc<super::FslCheckedGraph>> = std::mem::take(&mut self.imports)
+        let mut pending: Vec<Arc<super::CheckedGraph>> = std::mem::take(&mut self.imports)
             .into_values()
             .map(|import| import.graph)
             .collect();
@@ -2099,7 +2074,7 @@ impl Scope {
     pub fn imported_graph(
         &self,
         callee: &filament_exact::NodeKey,
-    ) -> Option<&super::FslCheckedGraph> {
+    ) -> Option<&super::CheckedGraph> {
         self.imports
             .values()
             .find(|import| import.view.exports().any(|(_, node)| node == callee))
@@ -2502,7 +2477,6 @@ impl Scope {
     #[implements("FR-359-AC-2")]
     pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
         use filament_checked::construct;
-        use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
 
         let enums = self
             .enums
@@ -2571,20 +2545,7 @@ impl Scope {
                 pending.extend(read_type.supertypes().iter().cloned());
             }
         }
-        let dispatch_operations = self
-            .dispatch_operations
-            .iter()
-            .map(|operation| EvaluatorDispatchOperation {
-                receiver_type: operation.receiver_type.clone(),
-                member: operation.member.clone(),
-                parameters: operation.parameters.clone(),
-                required_arity: operation.required_arity,
-                result: operation.result.clone(),
-                selected_operation_owner: operation.selected_operation_owner.clone(),
-                selected_operation: operation.selected_operation.clone(),
-                table: operation.table,
-            })
-            .collect();
+        let dispatch_operations = self.dispatch_operations.clone();
         construct::checked_scope_view(
             self.types.clone(),
             variant_types,
@@ -3004,11 +2965,7 @@ impl NamedScope {
                 name: super::source_model::qualified(alias, record.name),
                 key: record.key.clone(),
                 members: record.members,
-                domain: super::state_clause::PopulationDomain {
-                    object: record.canonical,
-                    ordinal: record.ordinal,
-                    maximum: record.bound.map(|bound| bound.maximum),
-                },
+                domain: filament_checked::construct::population_domain(record.canonical, record.ordinal, record.bound.map(|bound| bound.maximum)),
                 bound: record.bound.cloned(),
             }));
         }

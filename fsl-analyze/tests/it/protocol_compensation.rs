@@ -1042,12 +1042,21 @@ fn a_prefix_through_a_compensation_replays() {
         .expect("a source-route subject")
         .graph();
     let pay = graph.protocol("Pay").expect("the checked protocol");
-    let [refund] = pay.obligations.compensations.as_slice() else {
+    let [_refund] = pay.obligations().compensations() else {
         panic!("one Refund template");
     };
+    let pay_facts = graph
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+        .find(|(protocol, _)| protocol.name() == "Pay")
+        .map(|(_, facts)| facts)
+        .expect("the checked protocol has facts");
     let selection = TemporalClockSelection::new(
         graph.source().clone(),
-        refund.span,
+        pay_facts
+            .compensation_span(0)
+            .expect("the checker keeps the span of the Refund template"),
         ClockConfiguration::EventPosition {
             sequence_authority: "compensation-events".into(),
         },
@@ -1926,31 +1935,31 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
     let checked = package_with(PROTOCOL_PROFILE, &body);
     let protocol = checked.graph().protocol("Pay").expect("the Pay protocol");
     let declared: Vec<&str> = protocol
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
-        .map(|template| template.name.as_str())
+        .map(|template| template.name())
         .collect();
     assert_eq!(declared, ["Zeta", "Alpha"], "source declaration order");
     let alpha = checked
         .graph()
         .protocol_node_keys("Pay")
-        .and_then(|keys| keys.compensations.get(&1))
+        .and_then(|keys| keys.compensations().get(&1))
         .expect("Alpha's compensation node")
         .clone();
     let zeta = checked
         .graph()
         .protocol_node_keys("Pay")
-        .and_then(|keys| keys.compensations.get(&0))
+        .and_then(|keys| keys.compensations().get(&0))
         .expect("Zeta's compensation node")
         .clone();
     assert_ne!(
-        protocol.obligations.compensations[0].attempt_type,
-        protocol.obligations.compensations[1].attempt_type
+        protocol.obligations().compensations()[0].attempt_type(),
+        protocol.obligations().compensations()[1].attempt_type()
     );
     let domains = protocol_domains(protocol, &checked);
     for (node, template) in [(&zeta, 0), (&alpha, 1)] {
-        let attempt_type = &protocol.obligations.compensations[template].attempt_type;
+        let attempt_type = protocol.obligations().compensations()[template].attempt_type();
         assert!(
             domains
                 .iter()

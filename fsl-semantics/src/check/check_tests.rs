@@ -450,7 +450,7 @@ mod tests {
 
     /// PR #300 review finding 7: TC-249's own identity/occurrence-key
     /// mechanism, demonstrated through a real `check()` run rather than
-    /// only a hand-built `OccurrenceMap` (`identity`'s own unit test keeps
+    /// only a hand-built `DeclarationOccurrences` (`identity`'s own unit test keeps
     /// that mechanism coverage; this is the real-checker, adverse
     /// companion FR-088-AC-3 also names). This crate has no `claim`/
     /// `temporal`/`protocol` clause syntax yet (FR-088-CON-1 scopes clause
@@ -462,7 +462,7 @@ mod tests {
     /// alone, never a resolved index or the caller's own identity, so both
     /// call sites share one node -- the same
     /// "structurally identical content shares one id" premise ADR-013 O-04
-    /// states for clause identity -- while `check`'s own `OccurrenceMap`
+    /// states for clause identity -- while `check`'s own `DeclarationOccurrences`
     /// still gives each call site its own (role, ordinal), exactly O-07's
     /// shape.
     #[trace("TC-249", "FR-088-AC-3")]

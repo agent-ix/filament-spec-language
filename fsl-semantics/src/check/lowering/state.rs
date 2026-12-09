@@ -464,7 +464,7 @@ impl Lowering<'_> {
         let population_object = input
             .frame_population
             .as_ref()
-            .map(|domain| self.object_node(domain.object.clone(), input.location))
+            .map(|domain| self.object_node(domain.object().clone(), input.location))
             .transpose()?;
         if let Some(ref object) = population_object {
             self.record(object.clone(), OccurrenceRole::Type, input.location.clone());

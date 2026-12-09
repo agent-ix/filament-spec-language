@@ -175,7 +175,7 @@ pub(crate) fn declare(
                     Some(construct::plan_population(
                         field,
                         population.key.clone(),
-                        population.domain.object.clone(),
+                        population.domain.object().clone(),
                     ))
                 })
                 .collect()

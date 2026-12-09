@@ -2639,18 +2639,13 @@ mod tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Lower")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("the original delay fraction");
         };
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -3149,18 +3144,13 @@ mod tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Lower")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("the original delay fraction");
         };
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -3474,13 +3464,8 @@ mod tests {
                 selected: selected.clone(),
                 draws: Vec::new(),
             }];
-            let claim = world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim("Q")
-                .unwrap();
-            let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
                 panic!("the original long-run predicate");
             };
             let positions = (0..2)
@@ -3803,19 +3788,11 @@ mod tests {
         );
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("original source admits");
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let instance = system
             .claim_bindings(
                 &claim
-                    .over
-                    .as_ref()
-                    .expect("the original over binding")
-                    .value_type,
+                    .over().expect("the original over binding").1,
             )
             .expect("the original population admits")
             .into_instances()
@@ -3994,15 +3971,10 @@ mod tests {
         );
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("native timed source");
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -4336,16 +4308,11 @@ mod potential_law_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("long-run predicate");
         };
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::exact_probabilistic::ExactProbLimits::default(),
             system.meter_limits(),
@@ -4913,15 +4880,10 @@ mod potential_law_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Upper")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Upper");
         let reference = world.reference("c");
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()
@@ -5436,18 +5398,13 @@ mod planner_buffer_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Lower")
-            .unwrap();
-        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

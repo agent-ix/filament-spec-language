@@ -1616,7 +1616,7 @@ impl StateModel {
         let member_type = self.views.iter().find_map(|view| {
             crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
         })?;
-        let ordinal = u32::try_from(population.ordinal).ok()?;
+        let ordinal = u32::try_from(population.ordinal()).ok()?;
         Some(filament_semantic_value::bound::DomainKey::Population {
             member_type,
             ordinal,

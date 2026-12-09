@@ -1191,12 +1191,7 @@ mod mask_retention_tests {
                 long_run_fraction holds(c.x <= rational(1,2) ms) weighted by delay >= rational(1,2) }}\n",
                 crate::timed_world::DENSE),
         );
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let base = world.system();
         let work_limit = base.meter_limits().work_units;
         let work = WorkScope::new(base.meter_limits());
@@ -1204,14 +1199,14 @@ mod mask_retention_tests {
         let system = base
             .scoped_probability_worker(work.clone(), &cancel)
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = ExactProbLimits::default();
         let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
         let mut candidate = CandidateBudget::new(document, &work, &cancel);
         let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
             .unwrap();
         let instance = system
-            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .claim_bindings(&claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

@@ -1000,11 +1000,11 @@ impl World {
     }
 
     /// The unit's one refinement.
-    pub fn refinement(&self) -> &CheckedRefinement {
+    pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
         let [refinement] = self.package.graph().refinements() else {
             panic!("one refinement");
         };
-        refinement
+        fsl_replay::SourceRefinement::new(refinement, &self.package.graph().refinement_facts()[0])
     }
 
     /// The abstract subject's system, evaluating each clause under `meter`.

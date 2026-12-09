@@ -1007,6 +1007,7 @@ fn a_protocol_subject_over_a_timed_model_gains_no_time_lock_freedom_item() {
             occurrence: &clause,
             subject: &"P",
             protocol,
+            facts: crate::claims::protocol_facts(graph, protocol),
             models: &[],
             non_atomic_access: false,
         },

@@ -1463,12 +1463,7 @@ mod source_admission_tests {
     fn source_constructor_preserves_consumed_storage_before_graph_allocation() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let work = WorkScope::new(system.meter_limits());
         let cancel = Cancel::new();
         let limits = limits();
@@ -1501,12 +1496,7 @@ mod source_admission_tests {
     fn source_constructor_cannot_reset_spent_original_work() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let mut accounting = system.meter_limits();
         accounting.work_units = 5;
         let work = WorkScope::new(accounting);
@@ -1545,12 +1535,7 @@ mod source_admission_tests {
         let world =
             world_with_given("pre ScalarBudget using v on M::Call::pulse { self.phase + 8 > 0 }");
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let mut accounting = system.meter_limits();
         accounting.integer_bits = 3;
         let work = WorkScope::new(accounting);
@@ -1588,12 +1573,7 @@ mod source_admission_tests {
     fn source_constructor_keeps_both_stricter_storage_ceilings() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let work = WorkScope::new(system.meter_limits());
         let cancel = Cancel::new();
         for (caller_bound, operation_bound) in [(1, 1 << 26), (1 << 26, 1)] {
@@ -1630,12 +1610,7 @@ mod source_admission_tests {
     fn source_constructor_preserves_original_cancellation_before_allocation() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let work = WorkScope::new(system.meter_limits());
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
@@ -1691,13 +1666,8 @@ mod source_admission_tests {
             (collection(false), false),
         ] {
             let system = world.system();
-            let claim = world
-                .package
-                .graph()
-                .probabilistic_model()
-                .claim("Q")
-                .unwrap();
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             assert_eq!(timed.carries_clocks(), carries);
             let work = WorkScope::new(system.meter_limits());
             let cancel = Cancel::new();
@@ -1726,16 +1696,11 @@ mod source_admission_tests {
     fn admitted_source_constructor_preserves_actual_legacy_source_keys_and_divergence() {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let work = WorkScope::new(system.meter_limits());
         let cancel = Cancel::new();
         let limits = limits();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
         let mut legacy =
             SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
@@ -1839,13 +1804,8 @@ mod source_admission_tests {
             1,
         );
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Refuted")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Refuted");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = limits();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
@@ -1897,13 +1857,8 @@ mod source_admission_tests {
     fn a_fresh_native_source_lock_still_offers_its_idle_summary_without_pending_due() {
         let world = world_with_given("delay M::Call::pulse ~ discrete { 2 ms: 1 };\n");
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = limits();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();

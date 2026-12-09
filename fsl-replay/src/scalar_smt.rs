@@ -481,7 +481,7 @@ fn validate_fragment(
 
 fn encode_term(
     node: CheckedNode<'_>,
-    graph: &fsl_semantics::check::FslCheckedGraph,
+    graph: &fsl_semantics::check::CheckedGraph,
     parameters: &[crate::value_check::TargetParameter],
     target: &ValueTarget<'_>,
     locals: &mut Vec<(usize, ScalarTerm)>,

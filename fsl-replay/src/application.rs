@@ -366,6 +366,7 @@ impl CheckedClosureHandle {
             node: checked_node,
             declaration: key,
             form,
+            ..
         } = checked
         else {
             return Err(NominalDeclarationRefusal::WrongKind);
@@ -569,6 +570,7 @@ fn reachable_composites(
                     node,
                     declaration,
                     form,
+                    ..
                 } = checked
                 else {
                     return Err(());
@@ -631,7 +633,12 @@ fn nominal_declaration_form(
     form: fsl_semantics::check::CompositeForm,
     shape: &CompositeShape,
 ) -> Result<NominalDeclarationForm, NominalDeclarationRefusal> {
-    if fsl_semantics::check::CompositeForm::from(shape) != form {
+    let shape_form = match shape {
+        CompositeShape::Record(_) => fsl_semantics::check::CompositeForm::Record,
+        CompositeShape::Tuple(_) => fsl_semantics::check::CompositeForm::Tuple,
+        CompositeShape::Union(_) => fsl_semantics::check::CompositeForm::Union,
+    };
+    if shape_form != form {
         return Err(NominalDeclarationRefusal::Inconsistent);
     }
     Ok(match form {

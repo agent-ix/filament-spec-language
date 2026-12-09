@@ -137,11 +137,7 @@ fn stack_safe_window_deep() {
             },
             meter: METER,
         };
-        let claim = package
-            .graph()
-            .probabilistic_model()
-            .claim("Probe")
-            .expect("the claim checks");
+        let claim = crate::claims::claim_ref(package.graph(), "Probe");
         let outcome = check_statistical(
             StatisticalRequest {
                 workers: 1,

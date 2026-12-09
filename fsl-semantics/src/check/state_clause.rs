@@ -261,13 +261,13 @@ enum FunctionGraph<'a> {
         functions: &'a [&'a CheckedBody],
     },
     Imported {
-        graph: &'a super::FslCheckedGraph,
+        graph: &'a super::CheckedGraph,
         package: &'a str,
     },
 }
 
 impl<'a> FunctionGraph<'a> {
-    fn imported(self, callee: &NodeKey) -> Option<&'a super::FslCheckedGraph> {
+    fn imported(self, callee: &NodeKey) -> Option<&'a super::CheckedGraph> {
         match self {
             Self::Local { scope, .. } => scope.imported_graph(callee),
             Self::Imported { graph, .. } => graph.scope.imported_graph(callee),
@@ -282,7 +282,7 @@ enum FunctionTarget<'a> {
         index: usize,
     },
     Imported {
-        graph: &'a super::FslCheckedGraph,
+        graph: &'a super::CheckedGraph,
         package: &'a str,
         index: usize,
     },
@@ -502,57 +502,9 @@ impl<'a> ClauseDeclarations<'a> {
     }
 }
 
-/// One population domain of a requested item (FR-104 "Requirements"): the
-/// population's own declared member object type (never the clause's
-/// context, which may be one of its proper subtypes, SR-736 FND-010) and
-/// its ordinal among its package's population declarations in ascending
-/// `DeclarationKey` order.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct PopulationDomain {
-    pub(crate) object: EffectiveId,
-    pub(crate) ordinal: usize,
-    /// The maximum of the unit's authored bound on this population
-    /// (FR-380), which makes it a `Population(Some(N))` domain; `None` is
-    /// the unbounded `Population(None)` domain.
-    pub(crate) maximum: Option<u64>,
-}
-
-impl PopulationDomain {
-    /// The provider's population domain of this domain (FR-400): protocol
-    /// compensation records are provider records, and this domain type still
-    /// has its own definition here.
-    pub(crate) fn to_provider(&self) -> filament_checked::model::population::PopulationDomain {
-        filament_checked::construct::population_domain(
-            self.object.clone(),
-            self.ordinal,
-            self.maximum,
-        )
-    }
-
-    /// The domain of the provider's population domain `domain`.
-    pub(crate) fn of_provider(
-        domain: &filament_checked::model::population::PopulationDomain,
-    ) -> Self {
-        Self {
-            object: domain.object(),
-            ordinal: domain.ordinal(),
-            maximum: domain.maximum(),
-        }
-    }
-
-    /// The population's own declared member object type: the type of an
-    /// object parameter bound to it, whose instances a model check lists
-    /// from the subject's universe (FR-125 Instancing).
-    pub fn object(&self) -> EffectiveId {
-        self.object.clone()
-    }
-
-    /// The authored maximum that makes this population domain bounded.
-    #[implements("FR-940-AC-54")]
-    pub fn maximum(&self) -> Option<u64> {
-        self.maximum
-    }
-}
+/// A population domain of a requested item (FR-104 "Requirements") is the
+/// provider's.
+pub use filament_checked::model::population::PopulationDomain;
 
 /// What an `operation-contract` claim is about.
 ///
@@ -637,11 +589,7 @@ pub(crate) fn population_of(
         // The domain names the population's own covering member type, not
         // `object` (SR-736 FND-010): `Sub` and `ConfigVersion` clauses over
         // `config_history` key the same `PopulationDomain`.
-        [(ordinal, _, member, bound)] => Ok(Some(PopulationDomain {
-            object: member.clone(),
-            ordinal: *ordinal,
-            maximum: bound.map(|bound| bound.maximum),
-        })),
+        [(ordinal, _, member, bound)] => Ok(Some(filament_checked::construct::population_domain(member.clone(), *ordinal, bound.map(|bound| bound.maximum)))),
         many => {
             let mut keys: Vec<DeclarationKey> =
                 many.iter().map(|(_, key, _, _)| (*key).clone()).collect();
@@ -670,11 +618,7 @@ pub(crate) fn populations_overlapping(
         .map(|(ordinal, key, member, bound)| {
             (
                 key,
-                PopulationDomain {
-                    object: member,
-                    ordinal,
-                    maximum: bound.map(|bound| bound.maximum),
-                },
+                filament_checked::construct::population_domain(member, ordinal, bound.map(|bound| bound.maximum)),
             )
         })
         .collect();
@@ -1054,7 +998,7 @@ fn check_clause_typed(
             )?;
             if walked
                 .clone()
-                .is_some_and(|domain| domain.maximum.is_some())
+                .is_some_and(|domain| domain.maximum().is_some())
             {
                 let bound = walked_bound(input.models, object, input.scope.types());
                 linked.extend(bound.map(|bound| (node.id(), bound)));
@@ -1088,15 +1032,15 @@ fn check_clause_typed(
     let mut bounds: Vec<AuthoredBound> = claims
         .iter()
         .flat_map(|claim| &claim.populations)
-        .filter(|domain| domain.maximum.is_some() && !named_only.contains(*domain))
-        .filter_map(|domain| walked_bound(input.models, domain.object.clone(), input.scope.types()))
+        .filter(|domain| domain.maximum().is_some() && !named_only.contains(*domain))
+        .filter_map(|domain| walked_bound(input.models, domain.object().clone(), input.scope.types()))
         .chain(named_bounds)
         .collect();
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
     let population_types = claims
         .iter()
-        .flat_map(|claim| claim.populations.iter().map(|domain| domain.object.clone()))
+        .flat_map(|claim| claim.populations.iter().map(|domain| domain.object().clone()))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1206,7 +1150,7 @@ pub(crate) fn record(
     for (domain, object) in populations {
         // An authored bound makes the population a `Population(Some(N))`
         // domain, which is not an unbounded domain (FR-380, ADR-014 §4).
-        if domain.maximum.is_some() {
+        if domain.maximum().is_some() {
             continue;
         }
         domains.insert(
@@ -1236,13 +1180,13 @@ pub(crate) fn operation_reference(operation: &ClauseOperation) -> (EffectiveId, 
 
 /// `domain`'s ADR-012 §15.7 key, `object` being its member type's
 /// `model`/`object_type` node: the one place a population's key is built,
-/// for a requirement record and for `FslCheckedGraph::population_domain`
+/// for a requirement record and for `CheckedGraph::population_domain`
 /// alike.
 pub(crate) fn population_key(
     domain: &PopulationDomain,
     object: NodeKey,
 ) -> Result<DomainKey, filament_semantic_value::catalog::InternalFault> {
-    let ordinal = u32::try_from(domain.ordinal).map_err(|_| {
+    let ordinal = u32::try_from(domain.ordinal()).map_err(|_| {
         filament_semantic_value::catalog::InternalFault::new(
             "check.requirements",
             "population-ordinal-past-u32",
@@ -1371,7 +1315,7 @@ pub(crate) fn clause_records(
         let populations: Vec<(PopulationDomain, NodeKey)> = entry
             .populations
             .iter()
-            .map(|domain| object_of(domain.object.clone()).map(|object| (domain.clone(), object)))
+            .map(|domain| object_of(domain.object().clone()).map(|object| (domain.clone(), object)))
             .collect::<Option<_>>()
             .ok_or_else(unkeyable)?;
         match entry.subject {

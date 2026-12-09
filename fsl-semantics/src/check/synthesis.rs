@@ -398,7 +398,7 @@ pub(crate) fn check_forms(
                         (name.clone(), super::node_key::SourceOwner::from(source))
                     })
                     .collect();
-                let mut occurrences = super::family::OccurrenceMap::default();
+                let mut occurrences = super::family::DeclarationOccurrences::default();
                 let mut sealing = super::lowering::Lowering::new_with_source_owners(
                     &facts.scope,
                     &owner,

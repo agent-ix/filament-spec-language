@@ -323,7 +323,7 @@ fn package_clause_over(
         !bounded,
         form.populations
             .iter()
-            .filter(|domain| domain.maximum.is_none())
+            .filter(|domain| domain.maximum().is_none())
             .map(view::provider_population)
             .collect(),
         form.fairness.iter().map(FairnessConstraint::kind).collect(),

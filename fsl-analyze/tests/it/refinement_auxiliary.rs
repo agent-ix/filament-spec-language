@@ -31,7 +31,7 @@ fn run(world: &World<'_>) -> SafetyOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -69,7 +69,7 @@ fn replay(
                     Vec::new(),
                 )
                 .expect("the native concrete subject"),
-                refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+                refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: vec![world.abstract_initial()].into(),
             },
             abstract_protocol_binding: None,
@@ -87,7 +87,7 @@ fn settle(world: &World<'_>, outcome: SafetyOutcome) -> ModelCheckRecord {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -385,7 +385,7 @@ fn the_product_key_holds_the_candidate_set() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -424,7 +424,7 @@ fn a_certificate_position_carries_its_history() {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
     let check = |certificate: &fsl_replay::SimulationCertificate| {
@@ -483,7 +483,7 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
     let unit = Unit::coin(1);
     let hidden = unit.world(&coin_refines(""));
     let systems = open_systems(
-        hidden.refinement(),
+        &hidden.refinement(),
         &hidden.concrete_request(UNLIMITED),
         hidden.package(),
         fsl_replay::AbstractInitial::Mapped,
@@ -501,7 +501,7 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: hidden.refinement(),
+            refinement: &hidden.refinement(),
             concrete: ModelSubject {
                 simulation: hidden.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -535,7 +535,7 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete,
                 proof_bounds: Vec::new(),

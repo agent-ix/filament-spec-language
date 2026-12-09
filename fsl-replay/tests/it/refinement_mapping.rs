@@ -23,7 +23,7 @@ use crate::refinement_fixture::{
 fn mapped_key(world: &World, concrete: &ModelState) -> Vec<u8> {
     let abstract_system = world.abstract_system(UNLIMITED);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &abstract_system,
         concrete,
@@ -39,7 +39,7 @@ fn mapped_key(world: &World, concrete: &ModelState) -> Vec<u8> {
 
 fn failure(world: &World, meter: ScalarLimits, concrete: &ModelState) -> MappingFailure {
     map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(meter),
         &world.abstract_system(UNLIMITED),
         concrete,
@@ -76,7 +76,7 @@ fn a_concrete_state_maps_to_the_abstract_state_with_its_value() {
 fn the_image_object_keeps_its_key_and_takes_the_mapped_type() {
     let world = World::new(&cas_refines_counter());
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         &cas_state(2, 1, true, 0, false),
@@ -128,7 +128,7 @@ fn a_field_with_no_row_is_listed_as_hidden() {
     let refinement = mutated(&cas_refines_counter(), "{ value = self.value; }", "{ }");
     let world = World::new(&refinement);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         &cas_state(1, 0, false, 0, true),
@@ -258,7 +258,7 @@ fn a_system_over_another_model_than_the_refinements_is_a_wrong_system() {
         (&third, &abstracted),
     ] {
         let Err(MappingFailure::WrongSystem(code)) = map_state(
-            refinement,
+            &refinement,
             concrete,
             abstracted,
             &state,

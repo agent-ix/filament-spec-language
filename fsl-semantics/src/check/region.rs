@@ -27,7 +27,7 @@ use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use super::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -294,7 +294,7 @@ pub struct DeclarationRegions {
     /// Each protocol's own attempts' declared name spans,
     /// index-aligned with the package's own `protocols`/`protocol_attempts`.
     /// `pub(super)`: `check::mod`'s own pipeline copies it onto the final
-    /// `FslCheckedGraph`, which needs the same table `Self::region` reads.
+    /// `CheckedGraph`, which needs the same table `Self::region` reads.
     pub(super) attempt_spans: Vec<Vec<Option<Span>>>,
 }
 
@@ -580,7 +580,7 @@ impl PackageDeclarations {
     }
 }
 
-impl FslCheckedGraph {
+impl CheckedGraph {
     /// Original source authenticated by this primary body's native embedding.
     /// This does not add another declared source unit or infer ownership from
     /// any caller-supplied emitted region.

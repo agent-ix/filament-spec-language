@@ -302,7 +302,7 @@ fn an_untimed_refinement_record_routes_to_explicit_state_alone() {
     let world = Cas::new(&cas_refines_counter());
     let occurrence = world
         .refinement()
-        .requirement_occurrence()
+        .facts().requirement_occurrence()
         .expect("the refinement has a record");
     let records = world.package().graph().requirements();
     assert!(!records
@@ -377,8 +377,13 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
             .iter()
             .find(|refinement| refinement.name() == name)
             .unwrap_or_else(|| panic!("the refinement {name}"));
+        let index = graph
+            .refinements()
+            .iter()
+            .position(|candidate| candidate.name() == refinement.name())
+            .expect("the refinement is in the graph");
         route(
-            refinement
+            graph.refinement_facts()[index]
                 .requirement_occurrence()
                 .expect("the refinement has a record"),
         )

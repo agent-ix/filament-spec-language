@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 use crate::check::refusal::{
     ProtocolAnchorCause, ProtocolConstruct, ProtocolReferenceCause, RelatedEnd,
 };
-use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 use crate::model::domain_package::{
     ComponentRecord, DomainPackageRecord, EndpointRecord, FieldMemberRecord, Multiplicity,
     NativeValueType, ObjectTypeRecord, PortDirection, RecordValueTypeRecord, RelationshipDirection,
@@ -195,7 +195,7 @@ fn connection_protocol(channel: &str) -> String {
     )
 }
 
-fn check_connection_protocol(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check_connection_protocol(text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
@@ -363,7 +363,7 @@ fn pipeline(members: &str, related: &str) -> String {
     )
 }
 
-fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
@@ -389,7 +389,7 @@ fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
     )
 }
 
-fn checks(text: &str) -> FslCheckedGraph {
+fn checks(text: &str) -> CheckedGraph {
     check(text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"))
 }
 
@@ -417,7 +417,7 @@ fn refused(text: &str) -> Vec<Refused<'_>> {
         .collect()
 }
 
-fn reference(graph: &FslCheckedGraph, name: &str) -> ValueType {
+fn reference(graph: &CheckedGraph, name: &str) -> ValueType {
     ValueType::Reference(
         graph
             .scope()

@@ -1383,12 +1383,12 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
         .graph()
         .protocol("Charge")
         .expect("the protocol checks")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
         .expect("the Paid effect node checks")
-        .node;
+        .node();
     let mut state = system
         .try_initial()
         .expect("initial states settle")
@@ -1543,12 +1543,12 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
         .graph()
         .protocol("Charge")
         .expect("the protocol checks")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
         .expect("the Paid effect node checks")
-        .node;
+        .node();
 
     // The states at `Pay` before the first, second and third effect.
     let walker = crate::fill::concrete_sc_system(&subject);
@@ -2811,12 +2811,12 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
         .graph()
         .protocol("Charge")
         .expect("the protocol checks")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
         .expect("the Paid effect node checks")
-        .node;
+        .node();
     let check = |reads: CycleReads| {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 2000;
@@ -2929,12 +2929,12 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
         .graph()
         .protocol("Charge")
         .expect("the protocol checks")
-        .controls
-        .controls
+        .controls()
+        .controls()
         .iter()
-        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
         .expect("the Paid effect node checks")
-        .node;
+        .node();
     let reads = fsl_semantics::source::clause_step_reads(&reading.checked.graph().temporal_clauses()[0]);
     assert_eq!(reads.effect, std::collections::BTreeSet::from([paid]));
     assert!(reads.message.is_empty() && reads.delivery.is_empty());
@@ -3095,14 +3095,14 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
             .graph()
             .protocol("Charge")
             .expect("the protocol checks")
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
             .find(|control| {
-                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+                control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect
             })
             .expect("the Paid effect node checks")
-            .node;
+            .node();
         let reads = fsl_semantics::source::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
         assert_eq!(
             reads,
@@ -3112,7 +3112,7 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
                     .graph()
                     .protocols()
                     .iter()
-                    .position(|protocol| protocol.name == "Charge")
+                    .position(|protocol| protocol.name() == "Charge")
                     .expect("the Charge protocol has a declaration index")]),
                 effect: std::collections::BTreeSet::from([paid]),
                 ..Default::default()
@@ -3394,12 +3394,12 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
             .graph()
             .protocol("P")
             .expect("the protocol checks")
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
-            .find(|control| control.kind == kind)
+            .find(|control| control.kind() == kind)
             .expect("the node checks")
-            .node
+            .node()
             .index()
     };
     let send = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Send);

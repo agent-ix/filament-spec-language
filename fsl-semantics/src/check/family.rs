@@ -1024,17 +1024,17 @@ impl<'a> TargetTypes<'a> {
 ///
 /// **An application inside a clause expression is not (PR #303 review,
 /// finding N4; type name corrected, round 3 finding F5).**
-/// `FslCheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
+/// `CheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
 /// every precondition, postcondition and operation body clause checks
 /// through -- builds its own `Typer` directly, with its own declaration-local
 /// `nodes` counter and one enclosing shared `CheckContext`; it is a
-/// standalone public entry point on `FslCheckedGraph`, not something
+/// standalone public entry point on `CheckedGraph`, not something
 /// `ValueFunctionFamily::check` (or anything else reached from it) calls. An
 /// `Expression::Call` inside such a clause still reaches this same
 /// application check, through that `Typer`'s own dispatch -- the
 /// algorithm is identical either way -- but that call is not, today, reached
 /// "through the contract" the way a declaration body's own application is;
-/// only the `FslCheckedGraph` caller that invoked `check_clause_expression`
+/// only the `CheckedGraph` caller that invoked `check_clause_expression`
 /// knows it happened at all.
 ///
 /// The shared context reaches nested model checks through the typer.
@@ -1734,7 +1734,7 @@ pub(crate) fn check_declaration_body(
 /// nesting depth never multiplies their cost. The ascending iterations rank
 /// the keys once per call (`super::key_order`).
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct OccurrenceMap<S> {
+pub(crate) struct DeclarationOccurrences<S> {
     spans: HashMap<NodeKey, Roles<S>>,
 }
 
@@ -1743,7 +1743,7 @@ type Roles<S> = BTreeMap<OccurrenceRole, Spans<S>>;
 
 /// One role's occurrences of one node, ascending by ordinal. The ordinals
 /// are the repeat counts `0..n` unless an occurrence was placed at its own
-/// ordinal ([`OccurrenceMap::record_at`]), so a placed ordinal costs one
+/// ordinal ([`DeclarationOccurrences::record_at`]), so a placed ordinal costs one
 /// entry however large it is.
 #[derive(Clone, Eq, PartialEq)]
 struct Spans<S>(Vec<(u64, S)>);
@@ -1790,7 +1790,7 @@ pub(crate) struct OrdinalTaken;
 
 /// Each occurrence's node is written through [`NodeKeyDebug`], so under a
 /// [`scoped`] call no node's text repeats.
-impl<S: fmt::Debug> DebugWith for OccurrenceMap<S> {
+impl<S: fmt::Debug> DebugWith for DeclarationOccurrences<S> {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         f.debug_list()
             .entries(
@@ -1801,7 +1801,7 @@ impl<S: fmt::Debug> DebugWith for OccurrenceMap<S> {
     }
 }
 
-impl<S: fmt::Debug> std::fmt::Debug for OccurrenceMap<S> {
+impl<S: fmt::Debug> std::fmt::Debug for DeclarationOccurrences<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         standalone(f, self)
     }
@@ -1871,7 +1871,7 @@ impl OccurrenceRole {
 // A hand-written `Default`, not `#[derive(Default)]`: the derive macro adds
 // an `S: Default` bound even though `HashMap::default()` needs none -- a
 // known derive-macro imprecision, not a real requirement on the span type.
-impl<S> Default for OccurrenceMap<S> {
+impl<S> Default for DeclarationOccurrences<S> {
     fn default() -> Self {
         Self {
             spans: HashMap::new(),
@@ -1879,7 +1879,7 @@ impl<S> Default for OccurrenceMap<S> {
     }
 }
 
-impl<S> OccurrenceMap<S> {
+impl<S> DeclarationOccurrences<S> {
     /// Take out the latest occurrence of `identity` under `role`, undoing
     /// one [`Self::record`]; every other occurrence stays.
     pub(crate) fn retract_last(&mut self, identity: &NodeKey, role: OccurrenceRole) {
@@ -2441,7 +2441,7 @@ mod tests {
             0,
         )
         .expect("a structural key");
-        let mut map = OccurrenceMap::default();
+        let mut map = DeclarationOccurrences::default();
         map.record(node.clone(), OccurrenceRole::Anchor, "anchor");
         map.record(node.clone(), OccurrenceRole::Declaration, "earlier");
         map.record(node.clone(), OccurrenceRole::Declaration, "added");
@@ -4143,7 +4143,7 @@ pub(crate) mod checking_tests {
     #[trace("TC-160", "FR-062-AC-2")]
     #[test]
     fn occurrence_ordinals_are_per_identity_and_role() {
-        let mut map = OccurrenceMap::default();
+        let mut map = DeclarationOccurrences::default();
         let a = fill_key(1);
         let b = fill_key(2);
         let first = map.record(a.clone(), OccurrenceRole::Expression, (0, 3));
@@ -4171,7 +4171,7 @@ pub(crate) mod checking_tests {
             OccurrenceRole::Expression,
             OccurrenceRole::Generated,
         ];
-        let mut map = OccurrenceMap::default();
+        let mut map = DeclarationOccurrences::default();
         let mut recorded: Vec<(NodeKey, OccurrenceRole, Origin)> = Vec::new();
         // A fixed linear congruential sequence: deterministic, and it
         // interleaves every (identity, role) pair many times.

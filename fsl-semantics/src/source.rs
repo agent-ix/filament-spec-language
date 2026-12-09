@@ -114,7 +114,7 @@ pub fn hyper_clause_metadata(
 
 /// Resolve a step relation by its admitted claim occurrence, with its facts.
 pub fn step_relation<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
+    graph: &'a crate::check::CheckedGraph,
     occurrence: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Option<(
     &'a filament_checked::model::hyper::CheckedModelRelation,
@@ -129,7 +129,7 @@ pub fn step_relation<'a>(
 
 /// Resolve one source hyper atom's condition.
 pub fn hyper_condition<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
+    graph: &'a crate::check::CheckedGraph,
     clause_name: &str,
     formula_index: usize,
 ) -> Option<(CheckedNode<'a>, usize)> {
@@ -147,7 +147,7 @@ pub fn hyper_condition<'a>(
 /// Source-bearing formula nodes for a hyper clause, used only to retain its
 /// location and region table alongside the provider evaluator view.
 pub fn hyper_formula_nodes<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
+    graph: &'a crate::check::CheckedGraph,
     clause_name: &str,
 ) -> Option<&'a [filament_checked::model::temporal::FormulaNode]> {
     graph
@@ -158,7 +158,7 @@ pub fn hyper_formula_nodes<'a>(
 }
 
 /// Whether the source-checked hyper formula belongs to the safety fragment.
-pub fn hyper_is_safety(graph: &crate::check::FslCheckedGraph, clause_name: &str) -> Option<bool> {
+pub fn hyper_is_safety(graph: &crate::check::CheckedGraph, clause_name: &str) -> Option<bool> {
     graph
         .hyper_clauses()
         .iter()
@@ -168,7 +168,7 @@ pub fn hyper_is_safety(graph: &crate::check::FslCheckedGraph, clause_name: &str)
 
 /// The source location label for a checked universal match conjunct.
 pub fn hyper_match_site(
-    graph: &crate::check::FslCheckedGraph,
+    graph: &crate::check::CheckedGraph,
     clause_name: &str,
     conjunct: usize,
 ) -> Option<String> {

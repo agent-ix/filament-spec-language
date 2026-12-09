@@ -36,14 +36,14 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
                 .protocol_node_keys("R")
                 .expect("actual checked key owner");
             let work = protocol
-                .controls
-                .controls
+                .controls()
+                .controls()
                 .iter()
-                .find(|control| control.name == "Work")
+                .find(|control| control.name() == "Work")
                 .expect("authored Work declaration")
-                .node;
-            let work = keys.nodes[&work].clone();
-            let finish = keys.nodes[&protocol.finish.as_ref().expect("declared Finish").0].clone();
+                .node();
+            let work = keys.nodes()[&work].clone();
+            let finish = keys.nodes()[&protocol.finish().as_ref().expect("declared Finish").0].clone();
             let execution = fsl_foundation::WorkflowInstanceKey::try_new(
                 "raw-replay".to_owned(),
                 vec![0, 255, 128],
@@ -131,7 +131,7 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
                 .graph()
                 .protocol_node_keys("R")
                 .expect("original checked keys")
-                .nodes[&protocol.finish.as_ref().expect("declared Finish").0]
+                .nodes()[&protocol.finish().as_ref().expect("declared Finish").0]
                 .clone();
             let execution = fsl_foundation::WorkflowInstanceKey::try_new(
                 "raw-replay".to_owned(),
@@ -264,7 +264,7 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                 .graph()
                 .protocol_node_keys("Pay")
                 .expect("actual checked key owner")
-                .nodes[&protocol.finish.as_ref().expect("declared Finish").0]
+                .nodes()[&protocol.finish().as_ref().expect("declared Finish").0]
                 .clone();
             let execution = fsl_foundation::WorkflowInstanceKey::try_new(
                 "test/workflow".into(),
@@ -331,7 +331,7 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                     );
                     let finish_name = format!(
                         "Pay::{}",
-                        protocol.finish.as_ref().expect("actual declared Finish").1
+                        protocol.finish().as_ref().expect("actual declared Finish").1
                     );
                     let missing_finish: Vec<_> = assessed
                         .obligations

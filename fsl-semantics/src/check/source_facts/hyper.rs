@@ -6,7 +6,7 @@
 //! source span, no source expression, no model population list and no
 //! operator table. Each record's facts are kept here, by its position in the
 //! unit's declaration-ordered list: the entry at `i` of the graph's facts
-//! belongs to the record at `i` of `FslCheckedGraph::hyper_clauses` (or
+//! belongs to the record at `i` of `CheckedGraph::hyper_clauses` (or
 //! `step_relations`). An object parameter's populations are keyed by the
 //! parameter's index and a `match` conjunct's facts by its index in its
 //! part.

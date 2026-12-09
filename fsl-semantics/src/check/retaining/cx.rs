@@ -326,7 +326,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) function_edges: Late<Vec<(Vec<usize>, Vec<usize>)>>,
     pub(in crate::check) function_formed: Late<Vec<FormedUnits>>,
     pub(in crate::check) locations: Late<Vec<Location>>,
-    pub(in crate::check) occurrences: Late<family::OccurrenceMap<Location>>,
+    pub(in crate::check) occurrences: Late<family::DeclarationOccurrences<Location>>,
     pub(in crate::check) units: Late<filament_semantic_value::quantity::UnitTable>,
     pub(in crate::check) checked_extension_forms:
         Late<Vec<Option<extension::CheckedExtensionForm>>>,

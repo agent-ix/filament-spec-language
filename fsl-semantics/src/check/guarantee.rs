@@ -3,7 +3,7 @@
 //! guarantee declaration, a `Relation` family declaration beside the
 //! abstraction relation (ADR-012 §3, ADR-017 AR-1).
 //!
-//! [`FslCheckedGraph::check_declared_guarantees`] applies FSpec FR-490 "Static
+//! [`CheckedGraph::check_declared_guarantees`] applies FSpec FR-490 "Static
 //! checks" 2 to 6 in order and produces one [`CheckedImplementationGuarantee`]
 //! per declaration, or the first refusal of each declaration that is
 //! refused. The guarantee's constructor is private to this module, so the
@@ -44,7 +44,7 @@ use super::node_key::{
 };
 use super::rust_syntax::path_defect;
 use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
-use super::FslCheckedGraph;
+use super::CheckedGraph;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
@@ -1022,7 +1022,7 @@ pub(crate) fn declaration_origin(name: &str) -> String {
     format!("guarantee {name}")
 }
 
-impl FslCheckedGraph {
+impl CheckedGraph {
     /// FSpec FR-490: the unit's checked `guarantee` declarations, in
     /// declaration order.
     pub fn implementation_guarantees(&self) -> &[CheckedImplementationGuarantee] {
@@ -1512,7 +1512,7 @@ pub struct ReadGuarantee {
     pub spans: GuaranteeSpans,
 }
 
-impl FslCheckedGraph {
+impl CheckedGraph {
     /// FSpec FR-490 "Checked-package node", the reader's steps after the
     /// shape, identity, term and canonical-order checks: each target is a
     /// node of the package of the kind its member needs, then static checks 4

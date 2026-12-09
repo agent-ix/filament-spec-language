@@ -14,7 +14,7 @@ use crate::check::stratum::is_stratified_body;
 
 /// Every node body of `graph` that is not in the stratified v2 body
 /// grammar.
-fn unstratified_bodies(graph: &FslCheckedGraph) -> Vec<Json> {
+fn unstratified_bodies(graph: &CheckedGraph) -> Vec<Json> {
     graph
         .semantic_graph()
         .nodes()

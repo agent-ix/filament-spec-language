@@ -12,7 +12,7 @@
 //! makes `map` no function of the concrete step.
 //!
 //! A record's members are the refinement node, the obligation and the
-//! hypotheses. Each record is written into `FslCheckedGraph::requirements()` as
+//! hypotheses. Each record is written into `CheckedGraph::requirements()` as
 //! an `operation-contract` record keyed by its occurrence (ADR-013 O-07):
 //! the refinement node, role `generated`, and ordinal 0 for `Initial` or row
 //! position + 1 for a `Step`. The hypotheses are sorted ascending by node
@@ -225,7 +225,7 @@ fn extent_record(
     let populations: Vec<(PopulationDomain, NodeKey)> = populations
         .iter()
         .map(|domain| {
-            (inputs.object_node)(domain.object.clone()).map(|object| (domain.clone(), object))
+            (inputs.object_node)(domain.object().clone()).map(|object| (domain.clone(), object))
         })
         .collect::<Option<_>>()
         .ok_or_else(|| build_fault(location, KeyFault::UnkeyableRequirements))?;

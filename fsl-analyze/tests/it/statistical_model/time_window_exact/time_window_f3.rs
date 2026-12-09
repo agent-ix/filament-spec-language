@@ -182,13 +182,14 @@ fn proof_document(world: &crate::timed_world::World) -> Json {
 
 /// The separate checker's verdict on `document` as `world`'s claim `Probe`, as text.
 fn check_document(world: &crate::timed_world::World, document: &Json) -> String {
-    let model = world.package.graph().probabilistic_model();
-    let identity =
-        fsl_analyze::analyze::claim_identity(model.claim("Probe").expect("the claim checks"))
-            .expect("identity");
+    let identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
+        world.package.graph(),
+        "Probe",
+    ))
+    .expect("identity");
     let bytes = fsl_foundation::canonical_json::encode(document).expect("canonical document");
     let verdict = world.checker().check_document(
-        model.claims(),
+        world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,
         fsl_replay::ProbabilityDocumentLimits {

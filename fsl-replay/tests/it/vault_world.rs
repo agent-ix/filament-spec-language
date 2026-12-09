@@ -2364,9 +2364,10 @@ mod tp4 {
             .temporal_clause
             .as_ref()
             .expect("the TP-1 clause is checked");
-        let altered = original
-            .clone()
-            .with_profile_after_s3(TemporalProfile::EventPositionFalseExtension); // gap: the provider record has no after-S3 mutator
+        let altered = crate::altered_clause::with_profile(
+            original,
+            TemporalProfile::EventPositionFalseExtension,
+        );
         let rebuilt = fsl_eval::smt::encode_smt_query(
             &world.subject(),
             fsl_eval::smt::SmtItem::Clause(&altered),

@@ -30,11 +30,10 @@ pub(crate) fn replay(
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let cancel = Cancel::new();
     let checked = world.claim(claim);
-    let ProbScheduler::Workload(name) = &checked.scheduler else {
+    let ProbScheduler::Workload(name) = &checked.scheduler() else {
         panic!("a workload claim");
     };
-    let evaluator_model =
-        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let evaluator_model = world.package.graph().probabilistic_model();
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");

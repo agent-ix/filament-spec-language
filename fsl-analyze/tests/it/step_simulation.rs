@@ -62,7 +62,7 @@ fn a_verified_certificate_settles_every_record_certified() {
     let backend = BackendId::new("smt");
     // The hypothesis items are the invariant clauses the records list, each
     // proved and certified.
-    let entries = world.refinement().step_simulations();
+    let entries = world.refinement().facts().step_simulations();
     assert_eq!(entries.len(), 8);
     with_request(&world, |request| {
         let valid = certificate(request, 7);
@@ -229,7 +229,7 @@ const CAS_INV: &str = "invariant CasInv using inf on Impl::Counter at current { 
 #[test]
 fn the_hypothesis_items_decide_the_half() {
     let world = World::new(&format!("{}\n{CAS_INV}", cas_refines_counter()));
-    let clauses = world.refinement().step_simulations()[0]
+    let clauses = world.refinement().facts().step_simulations()[0]
         .record()
         .hypotheses
         .clone();

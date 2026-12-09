@@ -3,7 +3,7 @@
 
 use ix_trace_rs::implements;
 
-impl filament_semantic_value::relationship_extent::TypeEnvironmentOwner for super::FslCheckedGraph {
+impl filament_semantic_value::relationship_extent::TypeEnvironmentOwner for super::CheckedGraph {
     #[implements("FR-226-AC-13")]
     fn type_environment(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         self.scope().types()

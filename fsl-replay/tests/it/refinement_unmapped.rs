@@ -70,7 +70,7 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
         &[],
     );
     let Err(MappingFailure::Undetermined(undetermined)) = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state,
@@ -103,7 +103,7 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
         &[],
     );
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state,
@@ -179,7 +179,7 @@ fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
 
     let mapped = |state| {
         map_state(
-            world.refinement(),
+            &world.refinement(),
             &concrete,
             &abstracted,
             state,
@@ -208,7 +208,7 @@ fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
     );
 
     let verdict = check_step(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &RefinementPosition {
@@ -283,7 +283,7 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
         let concrete = world.concrete_system(UNLIMITED);
         let abstracted = world.abstract_system(UNLIMITED);
         let mapped = map_state(
-            world.refinement(),
+            &world.refinement(),
             &concrete,
             &abstracted,
             &ring_state(&concrete, 0, 0, [0, 0]),
@@ -337,7 +337,7 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
         .expect("put takes the ring from empty to one item");
     let mapped = |state| {
         map_state(
-            world.refinement(),
+            &world.refinement(),
             &concrete,
             &abstracted,
             state,
@@ -347,7 +347,7 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
         .visible
     };
     let verdict = check_step(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &RefinementPosition {
@@ -431,7 +431,7 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
     // The position's abstract state is the image of the same ring without
     // the `SubRing`, which maps.
     let clean = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state(0, 0, false),
@@ -440,7 +440,7 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
     .expect("the clean state maps")
     .visible;
     let verdict = check_step(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &RefinementPosition {
@@ -499,7 +499,7 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
         &[],
     );
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state,
@@ -538,7 +538,7 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
         &[],
     );
     let Err(MappingFailure::Undetermined(undetermined)) = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state,
@@ -589,7 +589,7 @@ fn an_undefined_row_outranks_an_unmapped_type_that_sorts_first() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let Err(MappingFailure::Undefined { row, object, cause }) = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state(&concrete),
@@ -614,7 +614,7 @@ fn an_undefined_row_outranks_an_unmapped_type_that_sorts_first() {
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
     let Err(MappingFailure::Undetermined(undetermined)) = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state(&concrete),
@@ -644,7 +644,7 @@ fn a_population_reference_row_maps_element_by_element() {
     let abstracted = world.abstract_system();
     let state = crate::ring_world::ring_state(&concrete, 1, 2, [0, 1]);
     let mapped = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &state,
@@ -691,7 +691,7 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
 
     let empty = ring_state(&concrete, 1, 0, [0, 0]);
     let mapped_empty = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &empty,
@@ -714,7 +714,7 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
 
     let full = ring_state(&concrete, 1, 2, [0, 1]);
     let mapped_full = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &full,
@@ -749,7 +749,7 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
 
     let empty = ring_state(&concrete, 0, 0, [0, 0]);
     let mapped_empty = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &empty,
@@ -775,7 +775,7 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
 
     let full = ring_state(&concrete, 1, 2, [0, 1]);
     let mapped_full = map_state(
-        world.refinement(),
+        &world.refinement(),
         &concrete,
         &abstracted,
         &full,
@@ -857,7 +857,7 @@ fn the_reported_failure_does_not_depend_on_the_source_order_of_the_rows() {
                 ],
             );
             let Err(MappingFailure::Undefined { row, object, .. }) = map_state(
-                world.refinement(),
+                &world.refinement(),
                 &concrete,
                 &abstracted,
                 &state,
@@ -881,7 +881,7 @@ fn the_reported_failure_does_not_depend_on_the_source_order_of_the_rows() {
 /// The failure of mapping `state` in `world`.
 fn map_failure(world: &MapWorld, state: &ModelState) -> MappingFailure {
     map_state(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(),
         &world.abstract_system(),
         state,
@@ -1027,7 +1027,7 @@ fn the_most_specific_admitted_row_maps_the_object_whatever_the_row_order() {
         let abstracted = world.abstract_system(UNLIMITED);
         let state = ring_state(&concrete, 0, 0, [0, 0]);
         let mapped = map_state(
-            world.refinement(),
+            &world.refinement(),
             &concrete,
             &abstracted,
             &state,

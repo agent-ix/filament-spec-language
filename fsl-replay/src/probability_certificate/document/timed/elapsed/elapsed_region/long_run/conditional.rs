@@ -1391,9 +1391,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Each")
+            .find(|claim| claim.name() == "Each")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         enumerate_every_free(&timed, claim, 1, &[1], budget).unwrap()
     }
 
@@ -1409,9 +1409,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -1513,9 +1513,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -1735,9 +1735,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -1987,9 +1987,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -2417,9 +2417,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Each")
+            .find(|claim| claim.name() == "Each")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),

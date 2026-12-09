@@ -3110,7 +3110,7 @@ mod tests {
     fn the_replay_candidate_graph_applies_no_failed_compensation_attempt() {
         let world = failing_compensation();
         let systems = open_protocol_systems(
-            world.refinement(),
+            &world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
             vec![world.abstract_initial()],
@@ -3128,7 +3128,7 @@ mod tests {
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -3149,7 +3149,7 @@ mod tests {
             .next()
             .expect("bump is enabled");
         let StepVerdict::Passes { post: after, taken } = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -3228,7 +3228,7 @@ mod tests {
     fn replay_keeps_the_first_internal_transition_of_an_empty_any_seed() {
         let world = failing_compensation();
         let systems = open_protocol_systems(
-            world.refinement(),
+            &world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
             vec![world.abstract_initial()],
@@ -3246,7 +3246,7 @@ mod tests {
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,
@@ -3269,7 +3269,7 @@ mod tests {
             })
             .expect("bump is enabled");
         let StepVerdict::Passes { post, taken } = check_protocol_step(
-            world.refinement(),
+            &world.refinement(),
             &systems.concrete,
             &systems.abstract_system,
             protocol,

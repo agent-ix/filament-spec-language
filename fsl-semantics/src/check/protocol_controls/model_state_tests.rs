@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 
 use super::CheckedOrdering;
 use crate::check::refusal::ProtocolAnchorCause;
-use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 
 mod fixture {
     use crate as semantics;
@@ -36,14 +36,14 @@ fn with_channel(carries: &str, ordering: &str) -> String {
     )
 }
 
-fn check(text: &str) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     check_with_limits(text, CheckingLimits::default())
 }
 
 fn check_with_limits(
     text: &str,
     limits: CheckingLimits,
-) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
+) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let assembled = || {
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
