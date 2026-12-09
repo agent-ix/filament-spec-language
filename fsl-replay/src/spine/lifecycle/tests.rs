@@ -2038,7 +2038,7 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
     // FR-091-AC-47: a unit-graph cycle is a topology refusal retaining its
     // edges from the least unit by source position.
     assert_eq!(
-        assembly_refusal.errors[0].cause,
+        assembly_refusal.pairs()[0].first().cause,
         fsl_semantics::check::AssemblyCause::UnitGraphTopology {
             fault: fsl_semantics::check::TopologyFault::TargetCycle,
             retained: vec![fsl_semantics::check::TopologyRetained::Edge {
@@ -2075,7 +2075,7 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
         panic!("quantity cycles are assembler refusals");
     };
     assert_eq!(
-        assembly_refusal.errors[0].cause,
+        assembly_refusal.pairs()[0].first().cause,
         fsl_semantics::check::AssemblyCause::UnitGraphTopology {
             fault: fsl_semantics::check::TopologyFault::TargetCycle,
             retained: vec![
@@ -2112,7 +2112,7 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
         panic!("dimension cycles are assembler refusals");
     };
     assert!(matches!(
-        &assembly_refusal.errors[0].cause,
+        &assembly_refusal.pairs()[0].first().cause,
         fsl_semantics::check::AssemblyCause::QuantityCycle { edges }
             if edges == &[("A".to_owned(), "B".to_owned()), ("B".to_owned(), "A".to_owned())]
     ));

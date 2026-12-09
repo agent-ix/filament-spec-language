@@ -168,8 +168,7 @@ impl CompileRefusal {
             ),
             Self::Assembly { refusal, .. } => or_invariant(
                 refusal
-                    .errors
-                    .iter()
+                    .errors()
                     .map(|error| {
                         RefusalCause::new(
                             error.cause.code(),

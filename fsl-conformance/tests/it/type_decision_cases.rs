@@ -52,7 +52,7 @@ fn assert_pair(accepted: (&str, &[u8]), refused: (&str, &[u8]), code: Code, caus
     // A type written in a signature is refused when the assembler resolves it.
     let assembled = match assemble(refused.0, refused.1) {
         Err(refusal) => {
-            let [error] = refusal.errors.as_slice() else {
+            let [error] = refusal.errors() else {
                 panic!("{}: one typed assembly error: {refusal:?}", refused.0);
             };
             assert_eq!(error.cause.code(), code, "{error:?}");

@@ -18,11 +18,12 @@ fn the_documented_rules_object_parses() {
     assert_eq!(
         rules,
         EdgeRules {
-            allow_list: vec![AllowListEntry {
-                file: "src/display.rs".to_owned(),
-                item: "display".to_owned(),
-                reason: "Display-only comparison of supplied text".to_owned(),
-            }]
+            allow_list: vec![AllowListEntry::new(
+                "src/display.rs".to_owned(),
+                "display".to_owned(),
+                "Display-only comparison of supplied text".to_owned(),
+            )
+            .expect("non-empty reason")]
         }
     );
     assert_eq!(
@@ -91,22 +92,25 @@ fn malformed_rules_are_typed_errors() {
 #[trace("TC-162", "FR-064-AC-9")]
 #[test]
 fn an_empty_reason_is_a_rule_error() {
-    let tree = Tree::new();
-    tree.write("src/lib.rs", CLEAN);
     for reason in ["", "  \t"] {
-        let mut request = request(tree.path(), &["src"]);
-        request.rules = EdgeRules {
-            allow_list: vec![AllowListEntry {
-                file: "src/lib.rs".to_owned(),
-                item: "f".to_owned(),
-                reason: reason.to_owned(),
-            }],
-        };
         assert!(
-            matches!(scan(&request), Err(Error::RuleReasonEmpty { file, item })
+            matches!(AllowListEntry::new(
+                "src/lib.rs".to_owned(),
+                "f".to_owned(),
+                reason.to_owned(),
+            ), Err(Error::RuleReasonEmpty { file, item })
                 if file == "src/lib.rs" && item == "f"),
             "{reason:?}"
         );
+        let text = format!(
+            r#"{{"allow_list": [{{"file": "src/lib.rs", "item": "f", "reason": {}}}]}}"#,
+            serde_json::to_string(reason).expect("JSON string")
+        );
+        assert!(matches!(
+            EdgeRules::from_json(&text),
+            Err(Error::RuleReasonEmpty { file, item })
+                if file == "src/lib.rs" && item == "f"
+        ));
     }
 }
 
@@ -120,11 +124,10 @@ fn an_entry_path_outside_the_base_is_a_rule_error() {
     for file in ["../other.rs", "src/../../other.rs", "/etc/passwd", ".", ""] {
         let mut request = request(tree.path(), &["src"]);
         request.rules = EdgeRules {
-            allow_list: vec![AllowListEntry {
-                file: file.to_owned(),
-                item: "f".to_owned(),
-                reason: "r".to_owned(),
-            }],
+            allow_list: vec![
+                AllowListEntry::new(file.to_owned(), "f".to_owned(), "r".to_owned())
+                    .expect("non-empty reason"),
+            ],
         };
         assert!(
             matches!(scan(&request), Err(Error::RulePathOutsideBase { file: named }) if named == file),

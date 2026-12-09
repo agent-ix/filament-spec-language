@@ -3762,7 +3762,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
         Vec::new(),
     )
     .expect_err("M::Nope refuses");
-    let [error] = &refusal.errors[..] else {
+    let [error] = &refusal.errors()[..] else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(
@@ -3825,7 +3825,7 @@ fn a_model_declaration_with_no_admitted_package_refuses_at_the_assembler() {
         Vec::new(),
     )
     .expect_err("no package is admitted for M");
-    let first = &refusal.errors[0];
+    let first = &refusal.errors()[0];
     assert_eq!(
         first.cause,
         fsl_semantics::check::AssemblyCause::UnadmittedModel {

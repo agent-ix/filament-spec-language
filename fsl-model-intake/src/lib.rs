@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
 use std::collections::BTreeMap;

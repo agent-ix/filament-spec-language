@@ -48,7 +48,10 @@ fn assemble(
     body: &str,
 ) -> (String, Result<PackageDeclarations, Vec<AssemblyError>>) {
     let (text, assembled) = assemble_selected_as(owner, &packages(), body);
-    (text, assembled.map_err(|refusal| refusal.errors))
+    (
+        text,
+        assembled.map_err(|refusal| refusal.into_errors().into_vec()),
+    )
 }
 
 fn admitted(body: &str) -> Vec<DimensionEquivalence> {
@@ -176,7 +179,7 @@ fn refused_over_quantities(body: &str) -> (AssemblyCause, String, String) {
         assemble_selected_as(("agent-ix", "example"), &quantity_packages(), body);
     let errors = match assembled {
         Ok(_) => panic!("{body}: refused"),
-        Err(refusal) => refusal.errors,
+        Err(refusal) => refusal.errors().to_vec(),
     };
     let [error] = errors.as_slice() else {
         panic!("{body}: exactly one error: {errors:?}");
@@ -437,7 +440,7 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
     );
     assert_eq!(
         assembled
-            .unwrap_or_else(|refusal| panic!("{:?}", refusal.errors))
+            .unwrap_or_else(|refusal| panic!("{:?}", refusal.errors()))
             .dimension_equivalences
             .len(),
         3
@@ -751,7 +754,7 @@ fn two_units_writing_one_spelling_resolve_each_through_its_own_bindings() {
     .expect_err("unit a's `R::s` is unresolved");
     assert!(
         refusal
-            .errors
+            .errors()
             .iter()
             .any(|error| matches!(&error.cause, AssemblyCause::UnresolvedQuantityName { .. })),
         "{refusal:?}"
@@ -801,7 +804,8 @@ fn package_units_and_dimensions_resolve_in_source_unit_graphs() {
         let (_, assembled) = assemble_selected_as(("agent-ix", "example"), &packages, body);
         assembled
             .expect_err("this package-unit form is refused")
-            .errors
+            .into_errors()
+            .into_vec()
     };
     let errors = refusal("unit bad : M::Rate = rational(1, 2) * s;");
     let [error] = errors.as_slice() else {
@@ -918,7 +922,7 @@ fn refused_over(packages: &[Package], body: &str) -> (AssemblyCause, String) {
     let (text, assembled) = assemble_selected_as(("agent-ix", "example"), packages, body);
     let errors = match assembled {
         Ok(_) => panic!("{body}: refused"),
-        Err(refusal) => refusal.errors,
+        Err(refusal) => refusal.errors().to_vec(),
     };
     let [error] = errors.as_slice() else {
         panic!("{body}: exactly one error: {errors:?}");
@@ -1273,8 +1277,8 @@ fn an_empty_unit_list_breaks_the_assemblers_invariant() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("an empty unit list is refused");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("exactly one error: {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!("exactly one error: {:?}", refusal.errors());
     };
     assert_eq!(error.cause, AssemblyCause::EmptyUnitList);
     assert_eq!(

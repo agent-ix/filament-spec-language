@@ -7,6 +7,7 @@ use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
+use fsl_foundation::NonEmptyVec;
 use ix_trace_rs::implements;
 
 /// One expanded state's successors and findings, as a `TransitionSystem`
@@ -92,5 +93,5 @@ pub struct StateFindings<F> {
     /// in a sampled trace.
     pub depth: usize,
     /// The findings, in the order the system returned them; never empty.
-    pub findings: Vec<F>,
+    pub findings: NonEmptyVec<F>,
 }

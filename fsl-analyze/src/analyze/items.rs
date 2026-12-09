@@ -2343,7 +2343,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
         ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
             Refusal::Failed(
                 refusal
-                    .errors
+                    .errors()
                     .first()
                     .map(|error| error.cause.catalog_code())
                     .unwrap_or(BROKEN),

@@ -74,7 +74,7 @@ fn check(source: &str) -> Result<CheckedGraph, Vec<(Code, Option<&'static str>)>
     )
     .map_err(|refusal| {
         refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| (error.cause.code(), Some(error.cause.catalog_code().cause())))
             .collect::<Vec<_>>()

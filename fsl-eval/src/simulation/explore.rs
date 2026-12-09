@@ -671,7 +671,8 @@ pub(crate) fn explore<S: TransitionSystem>(
             findings.push(StateFindings {
                 state: key,
                 depth,
-                findings: state_findings,
+                findings: fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                    .expect("state findings are guarded by a non-empty check"),
             });
         }
     };

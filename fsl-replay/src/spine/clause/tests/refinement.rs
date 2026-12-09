@@ -662,17 +662,20 @@ fn a_compile_refusal_classifies_as_fr_341_does() {
 #[test]
 fn an_assembly_type_limit_is_incomplete_naming_the_limit() {
     let refusal = CompileRefusal::Assembly {
-        regions: vec![None],
-        refusal: AssemblyRefusal {
-            errors: vec![AssemblyError {
-                cause: AssemblyCause::TypeLimit(LimitExceeded::new(
-                    Setting::EnvironmentWorkUnits,
-                    1,
-                    2,
-                )),
-                span: fsl_foundation::Span { start: 0, end: 1 },
-            }],
-        },
+        refusal: super::super::super::LocatedAssemblyRefusal::new(
+            AssemblyRefusal::new(fsl_foundation::NonEmptyVec::new(
+                AssemblyError {
+                    cause: AssemblyCause::TypeLimit(LimitExceeded::new(
+                        Setting::EnvironmentWorkUnits,
+                        1,
+                        2,
+                    )),
+                    span: fsl_foundation::Span { start: 0, end: 1 },
+                },
+                [],
+            )),
+            |_| None,
+        ),
     };
     let classified = classify_refusal(&refusal);
     assert_eq!(classified.class, RefinementClass::Incomplete);
@@ -710,13 +713,16 @@ fn a_population_bound_refusal_is_a_typed_refusal_of_the_content() {
         ),
     ] {
         let refusal = CompileRefusal::Assembly {
-            regions: vec![None],
-            refusal: AssemblyRefusal {
-                errors: vec![AssemblyError {
-                    cause: assembly_cause,
-                    span,
-                }],
-            },
+            refusal: super::super::super::LocatedAssemblyRefusal::new(
+                AssemblyRefusal::new(fsl_foundation::NonEmptyVec::new(
+                    AssemblyError {
+                        cause: assembly_cause,
+                        span,
+                    },
+                    [],
+                )),
+                |_| None,
+            ),
         };
         let classified = classify_refusal(&refusal);
         assert_eq!(classified.class, RefinementClass::Refused);

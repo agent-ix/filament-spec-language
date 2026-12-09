@@ -731,7 +731,7 @@ fn package_input_refusal(
         }
         PendingPackageForm::Operations(failure) => {
             let catalog = failure
-                .errors
+                .errors()
                 .first()
                 .map(|error| error.cause.catalog_code());
             RunCause::AnalyzePackage {
@@ -873,12 +873,19 @@ mod package_intake_tests {
                 "invalid_model_binding",
             ),
             (
-                PendingPackageForm::Operations(AssemblyRefusal {
-                    errors: vec![AssemblyError {
-                        cause: AssemblyCause::TypeLimit(LimitExceeded::new(Setting::S3Nodes, 7, 8)),
-                        span: Span { start: 0, end: 0 },
-                    }],
-                }),
+                PendingPackageForm::Operations(AssemblyRefusal::new(
+                    fsl_foundation::NonEmptyVec::new(
+                        AssemblyError {
+                            cause: AssemblyCause::TypeLimit(LimitExceeded::new(
+                                Setting::S3Nodes,
+                                7,
+                                8,
+                            )),
+                            span: Span { start: 0, end: 0 },
+                        },
+                        [],
+                    ),
+                )),
                 "stage_limit_exceeded",
             ),
             (

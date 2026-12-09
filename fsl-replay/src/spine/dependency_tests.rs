@@ -652,14 +652,14 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         }],
     )
     .expect_err("test/other is not admitted");
-    assert_eq!(refusal.errors.len(), 1, "{refusal:?}");
+    assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
     assert_eq!(
-        refusal.errors[0].cause,
+        refusal.errors()[0].cause,
         AssemblyCause::UnsuppliedImport {
             identity: "test/other".to_owned()
         }
     );
-    let start = refusal.errors[0].span.start;
+    let start = refusal.errors()[0].span.start;
     assert!(source[start..].starts_with("import \"test/other\""));
 }
 
@@ -773,8 +773,8 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
         let cause = match &*refusal {
             CompileRefusal::Check { refusals } => refusals[0].cause.cause(),
             // A type position is the assembler's.
-            CompileRefusal::Assembly { refusal, .. } => {
-                Some(refusal.errors[0].cause.catalog_code().cause())
+            CompileRefusal::Assembly { refusal } => {
+                Some(refusal.pairs()[0].first().cause.catalog_code().cause())
             }
             other => panic!("{callee}: expected a check refusal, got {other:?}"),
         };
@@ -1032,7 +1032,7 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
         panic!("an assembly refusal, not {refusal:?}");
     };
     assert_eq!(
-        assembly.errors[0].cause.catalog_code().to_string(),
+        assembly.pairs()[0].first().cause.catalog_code().to_string(),
         "ambiguous_declaration/ambiguous-name"
     );
 
