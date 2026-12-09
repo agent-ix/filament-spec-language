@@ -248,9 +248,12 @@ impl Env {
             .formula()
             .nodes()
             .iter()
-            .position(|node| {
-                matches!(node, FormulaNode::Holds { span }
-                    if self.fixture.text[span.start..span.end] == want)
+            .enumerate()
+            .position(|(index, node)| {
+                matches!(node, FormulaNode::Holds)
+                    && self.fixture.facts.atom_span(index).is_some_and(|span| {
+                        self.fixture.text[span.start..span.end] == want
+                    })
             })
             .map(|index| index as u64)
             .expect("the clause reads the atom")

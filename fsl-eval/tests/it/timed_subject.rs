@@ -1921,7 +1921,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
 
     // The clause's own profile chooses the idle tail.
     let node = &world.package.graph().temporal_clauses()[0];
-    let clause = node.clause().evaluator_view();
+    let clause = node.clause();
     let BehaviourReading::Timed(trace) = behaviour
         .clause_reading(&timed, node.clause().profile())
         .expect("a timed lasso")
@@ -2035,7 +2035,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     let at = |clause: usize, position: u64| {
         let node = &world.package.graph().temporal_clauses()[clause];
-        let evaluator_clause = node.clause().evaluator_view();
+        let evaluator_clause = node.clause();
         let letters = system.clause_letters(node).expect("the clause has letters");
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
         let BehaviourReading::Untimed(trace) = reading(clause) else {
@@ -2209,7 +2209,7 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
             .advance(&timed, &exact(5, 2), &reply)
             .expect("reply");
         let node = &world.package.graph().temporal_clauses()[0];
-        let evaluator_clause = node.clause().evaluator_view();
+        let evaluator_clause = node.clause();
         let letters = system.clause_letters(node).expect("letters");
         let stamped = behaviour.timed_trace(&timed, true).expect("a timed lasso");
         (0..3)

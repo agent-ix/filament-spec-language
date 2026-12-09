@@ -122,7 +122,7 @@ fn package(functions: Vec<FunctionDeclaration>) -> CheckedPackage {
 }
 
 fn identity(package: &CheckedPackage, name: &str) -> NodeKey {
-    package.graph().callable(name).expect("declared").identity
+    package.graph().callable(name).expect("declared").identity().clone()
 }
 
 fn completed(evaluation: &Evaluation) -> Option<&Value> {

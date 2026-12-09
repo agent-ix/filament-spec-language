@@ -68,7 +68,7 @@ fn quantity(package: &CheckedPackage, name: &str) -> ExactQuantity {
 /// The Boolean function `name` over `d: Quantity<ms>` = `magnitude` ms.
 fn truth_at(package: &CheckedPackage, name: &str, magnitude: i64) -> bool {
     let callable = package.graph().callable(name).expect("a callable");
-    let ValueType::Quantity(unit) = &callable.parameters[0].1 else {
+    let ValueType::Quantity(unit) = &callable.parameters()[0].1 else {
         panic!("{name} takes a quantity");
     };
     let evaluation = package

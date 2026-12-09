@@ -130,7 +130,7 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     let table = &dispatch.dispatch_tables()[*table];
     assert_eq!(table.candidate_count(), 1);
     let candidate = table.linked_for(&object_type(&view)).unwrap();
-    assert_eq!(dispatch.function_state(candidate.body()).unwrap().name, READY);
+    assert_eq!(dispatch.function_state(candidate.body()).unwrap().name(), READY);
 }
 
 #[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
@@ -996,15 +996,15 @@ fn observations_for(
         .state_clause(name)
         .unwrap_or_else(|| panic!("the graph declares {name}"));
     let facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: clause.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: Default::default(),
-        named_populations: clause.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(clause),
     };
     let selection = ClauseSelection {
         name: name.to_owned(),

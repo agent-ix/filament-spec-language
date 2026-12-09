@@ -409,15 +409,15 @@ pub(crate) fn lifecycle_selection_with(
 ) -> Result<AdmittedObservations, AdmissionFailure> {
     let checked = package.graph().state_clause(clause).expect("M15 clause");
     let facts = ClauseFacts {
-        identity: checked.identity(),
+        identity: checked.identity().clone(),
         kind: checked.kind(),
-        context: checked.context(),
+        context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: package.graph().scope().operations().clone(),
-        named_populations: checked.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
         package.graph().model_selections(),
@@ -1518,7 +1518,8 @@ fn process_observations(
             .graph()
             .state_clause(clause)
             .expect("the unit declares the clause")
-            .identity(),
+            .identity()
+            .clone(),
         current,
         pre,
         post,
@@ -2042,15 +2043,15 @@ fn lifecycle_pre_call(
 ) -> AdmittedObservations {
     let checked = package.graph().state_clause(clause).expect("clause");
     let facts = ClauseFacts {
-        identity: checked.identity(),
+        identity: checked.identity().clone(),
         kind: checked.kind(),
-        context: checked.context(),
+        context: checked.context().clone(),
         operation: checked.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: Default::default(),
-        named_populations: checked.named_reads(),
+        named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
         package.graph().model_selections(),

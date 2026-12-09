@@ -94,10 +94,10 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_charges() {
         let mut closed_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let closed = evaluate_closed_with_frame(
             &package,
-            expression.root(),
-            expression.slots(),
+            expression.term().body().root(),
+            expression.term().slots(),
             arguments.clone(),
-            expression.formed_units(),
+            expression.term().formed_units(),
             &mut closed_meter,
         )
         .expect("the checked closed body runs");
@@ -105,7 +105,7 @@ fn closed_and_protocol_bodies_observe_arguments_and_kernel_charges() {
         let mut protocol_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let protocol = evaluate_protocol_slot(
             &package,
-            expression.body(),
+            expression.term().body(),
             arguments.into_iter().map(Some).collect(),
             &ObjectEnvironment::default(),
             &mut protocol_meter,
