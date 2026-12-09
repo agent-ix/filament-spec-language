@@ -27,9 +27,7 @@
 //! bounded extent, and a default `pre` or `post` item (a request with no
 //! `items`) routed to the check over a bounded extent.
 
-use fsl_semantics::check::{
-    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
-};
+use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
 use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;

@@ -29,7 +29,8 @@ use fsl_replay::{
     RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
-use fsl_semantics::check::{AbstractSide, CheckedRefinement};
+use fsl_semantics::check::{AbstractSide};
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
 

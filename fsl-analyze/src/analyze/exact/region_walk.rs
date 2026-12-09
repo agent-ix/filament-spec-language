@@ -11,7 +11,7 @@ use crate::exact_probabilistic::ProductAction;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, ModelSimState, ModelSystem, TimedSystem};
 use fsl_replay::ClockPlace;
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -79,7 +79,7 @@ pub(super) fn region_key_places(
     }
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }
@@ -170,7 +170,7 @@ fn holds_claim_clock(
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<bool> {
-    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject()).ok()?;
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
@@ -182,7 +182,7 @@ pub(super) fn initial_walk(
     key: &fsl_replay::ProbabilityProductKey,
     selected: &ModelSimState,
 ) -> Result<Option<Walk>, fsl_eval::simulation::ExpansionStop> {
-    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject) else {
+    let Ok(timed) = TimedSystem::for_subject(system, &claim.subject()) else {
         return Ok(None);
     };
     let limits = filament_semantic_value::identity_limits::IdentityLimits::default();

@@ -14,11 +14,11 @@ use crate::exact_probabilistic::fair_elapsed::{admits, Root};
 use crate::exact_probabilistic::reset_long_run::{self as kernel, BuildError};
 use filament_exact::{Charge, ChargePoint, Integer, Rational};
 use fsl_eval::simulation::model::PredicateReading;
-use fsl_semantics::check::ClaimActivation;
+use filament_checked::model::probabilistic::ClaimActivation;
 
 /// Whether the claim has the shape the profile covers at all.
-pub(super) fn candidate(claim: &fsl_semantics::check::CheckedProbabilisticClaim) -> bool {
-    matches!(claim.form, ProbForm::MeanTime { .. })
+pub(super) fn candidate(claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim) -> bool {
+    matches!(claim.form(), ProbForm::MeanTime { .. })
 }
 
 /// `Ok` when every premise holds; otherwise the report to settle.
@@ -38,12 +38,12 @@ pub(super) fn admit(
             subject,
         ))
     };
-    let ProbForm::MeanTime { until, .. } = &claim.form else {
+    let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Err(premise());
     };
-    if !matches!(claim.activation, ClaimActivation::Origin)
-        || !matches!(claim.scheduler, ProbScheduler::Every)
-        || claim.reads_clock()
+    if claim.activation().is_each()
+        || !matches!(claim.scheduler(), ProbScheduler::Every)
+        || fsl_semantics::check::claim_reads_clock(claim)
         || fairness_records::admit_fair_profile(claim).is_err()
     {
         return Err(premise());
@@ -51,7 +51,7 @@ pub(super) fn admit(
     let limits = &request.limits;
     let work = WorkScope::new(request.subject.simulation.meter);
     let mut meter = work.meter().with_cancel(cancel.clone());
-    let source = match kernel::source(system, timed, &claim.subject, limits, cancel, &mut meter) {
+    let source = match kernel::source(system, timed, &claim.subject(), limits, cancel, &mut meter) {
         Ok(source) => source,
         Err(BuildError::OutsideStage) => return Err(premise()),
         Err(error) => return Err(Box::new(build_error(error, subject))),

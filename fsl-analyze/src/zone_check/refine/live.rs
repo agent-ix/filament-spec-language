@@ -322,7 +322,7 @@ impl Product<'_, '_> {
             .refinement
             .objects()
             .iter()
-            .any(|object| !object.hidden.is_empty());
+            .any(|object| !object.hidden().is_empty());
         let mut not_concretised = false;
         // With a hidden field the model does not depend on the class, so one
         // pass decides every class together (FR-899).
@@ -1382,7 +1382,7 @@ impl Product<'_, '_> {
             .refinement
             .objects()
             .iter()
-            .any(|object| !object.hidden.is_empty());
+            .any(|object| !object.hidden().is_empty());
         let mut transitions: Vec<ModelTransition> = Vec::new();
         let mut number = |transition: &ModelTransition| -> Identity {
             let index = match transitions.iter().position(|held| held == transition) {
@@ -1523,7 +1523,7 @@ impl Product<'_, '_> {
             .refinement
             .objects()
             .iter()
-            .any(|object| !object.hidden.is_empty());
+            .any(|object| !object.hidden().is_empty());
         let failure = if hidden {
             RefinementFailure::HiddenUnfair {
                 constraint: constraint.clone(),

@@ -12,9 +12,7 @@
 //! FR-331 request item ([`ClaimItem::request_item_wire`]) so it can be
 //! requested again exactly.
 
-use fsl_semantics::check::{
-    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
-};
+use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -2015,7 +2013,7 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .probabilistic_model()
             .claims()
             .iter()
-            .filter_map(|claim| Some((claim.name.clone(), claim.occurrence()?.node().clone()))),
+            .filter_map(|claim| Some((claim.name().clone(), claim.occurrence()?.node().clone()))),
     );
     // FR-1044: a component composition is named by its declared name.
     names.extend(
@@ -2296,8 +2294,8 @@ pub fn resolve_items(
                 let on_each = selection.claim.as_deref().and_then(|name| {
                     package.graph().protocol(name).map(|protocol| {
                         matches!(
-                            protocol.obligations.activation,
-                            fsl_semantics::check::CheckedActivation::OnEach { .. }
+                            protocol.obligations().activation(),
+                            filament_checked::model::protocol::CheckedActivation::OnEach { .. }
                         )
                     })
                 });
@@ -2846,8 +2844,8 @@ fn resolve_one_at_occurrence(
         };
         let long_run = checked.is_some_and(|checked| {
             matches!(
-                checked.form,
-                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                checked.form(),
+                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
             )
         });
         match probabilistic_item(value, default_evidence, long_run) {
@@ -2868,8 +2866,8 @@ fn resolve_one_at_occurrence(
     let protocol_claim = package.graph().protocols().iter().any(|protocol| {
         package
             .graph()
-            .protocol_node_keys(&protocol.name)
-            .and_then(|keys| keys.clause.as_ref())
+            .protocol_node_keys(&protocol.name())
+            .and_then(|keys| keys.clause().as_ref())
             == Some(claim.node())
     });
     let protocol_deadlock = protocol_claim
@@ -3041,12 +3039,12 @@ fn resolve_one_at_occurrence(
         let owner = package.graph().protocols().iter().find(|protocol| {
             package
                 .graph()
-                .protocol_node_keys(&protocol.name)
-                .and_then(|keys| keys.clause.as_ref())
+                .protocol_node_keys(&protocol.name())
+                .and_then(|keys| keys.clause().as_ref())
                 == Some(claim.node())
         });
         match (owner, own_subject.protocol.as_ref()) {
-            (Some(owner), Some(selected)) if selected.protocol == owner.name => {
+            (Some(owner), Some(selected)) if selected.protocol == owner.name() => {
                 match selected.binding(package, &own_subject.memory) {
                     Ok(binding) => Some(binding),
                     Err(refusal) => return refusal.settled(index, name),
@@ -3157,12 +3155,12 @@ fn resolve_one_at_occurrence(
                         return invalid_member(index, name, "temporal.abstract_subject.protocol");
                     };
                     if selection.protocol != *clause
-                        || selection.roles.len() != protocol.roles.len()
-                        || protocol.roles.iter().any(|role| {
-                            selection.roles.get(&role.name).is_none_or(|selected| {
+                        || selection.roles.len() != protocol.roles().len()
+                        || protocol.roles().iter().any(|role| {
+                            selection.roles.get(&role.name()).is_none_or(|selected| {
                                 selected.kind != "model-binding"
-                                    || role.model_selection.as_deref().or_else(|| {
-                                        role.context
+                                    || role.model_selection().as_deref().or_else(|| {
+                                        role.context()
                                             .as_ref()
                                             .map(|context| context.original().package())
                                     }) != Some(selected.selection.as_str())
@@ -3821,19 +3819,19 @@ fn resolve_protocol_freedom(
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             let (_, path) = name.split_once("::")?;
             let path = path.split("::").collect::<Vec<_>>();
-            let control = checked.controls.at_path(&path)?;
+            let control = checked.controls().at_path(&path)?;
             let repeat = checked
-                .slots
-                .repeats
+                .slots()
+                .repeats()
                 .iter()
-                .find(|repeat| repeat.node == control.node && repeat.loop_proof.is_some())?;
+                .find(|repeat| repeat.node() == control.node && repeat.loop_proof().is_some())?;
             if kind == ItemKind::LoopTermination && repeat.max.is_some() {
                 return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
             }
             if temporal.max_depth.is_some() {
                 return Some(invalid_value(index, name, "temporal.max_depth"));
             }
-            Some(repeat.node)
+            Some(repeat.node())
         }
         ItemKind::Formula
         | ItemKind::DeadlockFreedom
@@ -3886,7 +3884,7 @@ fn resolve_protocol_freedom(
             let repeat_node = package
                 .graph()
                 .protocol_node_keys(owner)?
-                .nodes
+                .nodes()
                 .get(&repeat)?;
             OccurrenceKey::declaration(repeat_node.clone())
         }
@@ -4686,7 +4684,7 @@ fn protocol_derived_items(
                         .and_then(|repeat| {
                             graph
                                 .protocol_node_keys(&binding.protocol)?
-                                .nodes
+                                .nodes()
                                 .get(&repeat)
                         })
                         .expect("checked protocol loop proof has a keyed repeat node");
@@ -7346,7 +7344,7 @@ fn refuse_clock_claim_items(
     if items.iter().filter_map(named).any(|name| {
         claims
             .claim(name)
-            .is_some_and(fsl_semantics::check::CheckedProbabilisticClaim::reads_clock)
+            .is_some_and(filament_checked::model::probabilistic::CheckedProbabilisticClaim::reads_clock)
     }) {
         return Err(held_identity::HeldIdentityError::NoGraph(
             super::GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),

@@ -787,8 +787,8 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
     assert!(
         matches!(
             &claim.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: Some(_),
                     ..
                 },

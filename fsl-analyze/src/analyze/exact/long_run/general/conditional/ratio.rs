@@ -140,7 +140,7 @@ pub(super) fn prepare(
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
-    let objective = match &claim.form {
+    let objective = match &claim.form() {
         ProbForm::LongRunFraction {
             bound: Bound::AtLeast(_),
             ..

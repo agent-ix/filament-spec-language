@@ -20,9 +20,11 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityObjective, ProbabilityProductKey,
 };
-use fsl_semantics::check::{
-    Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
@@ -67,7 +69,7 @@ pub(super) fn construct(
     fair: bool,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     let mode = Mode {
-        reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
+        reward: matches!(claim.form(), ProbForm::ExpectedReward { .. }),
         fair,
     };
     let found = subject(system, claim, cx, mode, None)?;
@@ -193,8 +195,8 @@ pub(super) fn partial_lower(
     cx: &mut Cx<'_>,
 ) -> Result<fsl_replay::ProbabilityProofDocument, ProbabilityDocumentError> {
     let mode = Mode {
-        reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
-        fair: !claim.fairness.is_empty(),
+        reward: matches!(claim.form(), ProbForm::ExpectedReward { .. }),
+        fair: !claim.fairness().is_empty(),
     };
     let mut named = BTreeSet::new();
     for row in &certificate.values {
@@ -277,9 +279,9 @@ fn subject(
     expand: Option<&BTreeSet<Vec<u8>>>,
 ) -> Result<Found, ProbabilityDocumentError> {
     poll(cx.cancel)?;
-    if let ProbForm::ExpectedReward { bound, .. } = &claim.form {
-        if !matches!(claim.scheduler, ProbScheduler::Every)
-            || !claim.fairness.is_empty()
+    if let ProbForm::ExpectedReward { bound, .. } = &claim.form() {
+        if !matches!(claim.scheduler(), ProbScheduler::Every)
+            || !claim.fairness().is_empty()
             || !infinite_trace(claim)
             || !untimed(system, claim)
         {
@@ -301,7 +303,7 @@ fn subject(
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         return Ok(Found {
             graph: found.graph,
-            optimization: claim_optimization(&claim.scheduler, bound),
+            optimization: claim_optimization(&claim.scheduler(), bound),
             reward: Some(objective),
             costs: found.costs,
             event: false,
@@ -325,12 +327,12 @@ fn subject(
     let ProbForm::Reach {
         bound,
         target: ReachTarget::Eventually(predicate),
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    if !matches!(claim.scheduler, ProbScheduler::Every)
-        || !claim.fairness.is_empty() && !mode.fair
+    if !matches!(claim.scheduler(), ProbScheduler::Every)
+        || !claim.fairness().is_empty() && !mode.fair
         || !infinite_trace(claim)
         || !untimed(system, claim)
     {
@@ -389,14 +391,14 @@ fn subject(
             // Only a fair minimum reads the captured states (its zero
             // states); a fair maximum stores none.
             capture: mode.fair
-                && claim_optimization(&claim.scheduler, bound) == ProbabilityObjective::Minimum,
+                && claim_optimization(&claim.scheduler(), bound) == ProbabilityObjective::Minimum,
             expand,
         },
         cx,
     )?;
     Ok(Found {
         graph,
-        optimization: claim_optimization(&claim.scheduler, bound),
+        optimization: claim_optimization(&claim.scheduler(), bound),
         reward: None,
         costs: None,
         event: false,
@@ -918,7 +920,7 @@ fn fair_zero_states(
         });
     }
     let mut obligations = Vec::new();
-    for constraint in &claim.fairness {
+    for constraint in claim.fairness() {
         let operation = constraint.operation();
         let text = system
             .operation_text(operation.declaring_type(), operation.name())

@@ -28,7 +28,8 @@ use fsl_eval::temporal::{
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
-use fsl_semantics::check::{CheckedPredicate, CheckedTemporalFormula};
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
@@ -203,7 +204,7 @@ impl<'c> Shared<'_, '_, 'c> {
                 })
             }
             Reading::Fraction { fraction, .. } => {
-                fraction.timed_window.as_ref().map(|within| TimedWindow {
+                fraction.timed_window().as_ref().map(|within| TimedWindow {
                     within: within.clone(),
                     starts: None,
                 })
@@ -722,7 +723,7 @@ impl Shared<'_, '_, '_> {
         let locked = matches!(run.end, SampleEnd::TimeLock { .. });
         let reads = [(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-            &fraction.predicate,
+            &fraction.predicate(),
         )];
         let mut holds = Vec::with_capacity(run.run.positions().len());
         for position in 0..run.run.positions().len() {
@@ -749,8 +750,8 @@ impl Shared<'_, '_, '_> {
                 reason: IdleTailReason::ClockPredicate,
             }))
         };
-        let clocked = fraction.predicate.reads_clock() && run.end == SampleEnd::DenseIdleTail;
-        let reading = match &fraction.weight {
+        let clocked = fraction.predicate().reads_clock() && run.end == SampleEnd::DenseIdleTail;
+        let reading = match &fraction.weight() {
             // A locked run counts 0 in numerator and denominator under every
             // weighting (FR-420-AC-19).
             _ if locked => Ok(MeasureReading::Value(zero())),
@@ -846,12 +847,12 @@ impl Shared<'_, '_, '_> {
         let Reading::Fraction { fraction, .. } = &self.reading else {
             return Err(broken());
         };
-        if !fraction.predicate.reads_clock() {
+        if !fraction.predicate().reads_clock() {
             return holds.last().copied().map(Some).ok_or_else(broken);
         }
         let last = run.run.last();
         let window = horizon.sub(last.stamp());
-        let readings = self.readings_at(last.state(), binding, &[&fraction.predicate])?;
+        let readings = self.readings_at(last.state(), binding, &[&fraction.predicate()])?;
         Ok(readings
             .first()
             .ok_or_else(broken)?

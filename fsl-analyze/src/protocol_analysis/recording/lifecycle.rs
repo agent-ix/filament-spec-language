@@ -1996,8 +1996,8 @@ fn inspect_origin<'p, M: MemoryModel>(
                     "original checked template slot",
                 ))?;
             let closes = match compensation.commit() {
-                fsl_semantics::check::CheckedCommit::Never => false,
-                fsl_semantics::check::CheckedCommit::Node(node) => {
+                filament_checked::model::protocol::CheckedCommit::Never => false,
+                filament_checked::model::protocol::CheckedCommit::Node(node) => {
                     native_control_node(system, prefix, protocol, step)? == Some(node)
                 }
             };
@@ -2515,7 +2515,7 @@ fn record_matches<M: MemoryModel>(
     // The public metadata getter scans original controls/templates. Their held
     // checked-table counts and the actual sought text bound that scan, including
     // fixed-key binder lookup; no supplied label creates a declaration identity.
-    let visits = protocol.controls.controls.len() as u128
+    let visits = protocol.controls.controls().len() as u128
         + protocol.obligations.compensations.len() as u128
         + 2;
     let text = transition.node().map_or(0, str::len) as u128
@@ -2645,10 +2645,10 @@ fn node_matches<M: MemoryModel>(
     }
     // The original checked by-role table is retained on both facades.
     prefix.admit_work(protocol.owners.len() as u128)?;
-    if let Some(owner) = protocol.owners.iter().find(|owner| owner.node == expected) {
+    if let Some(owner) = protocol.owners.iter().find(|owner| owner.node() == expected) {
         let role = protocol
             .roles
-            .get(owner.role)
+            .get(owner.role())
             .ok_or(NativeProtocolPrefixRefusal::Fault(
                 "original checked role slot",
             ))?;
@@ -2690,7 +2690,7 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         return Ok(false);
     }
     prefix.admit_work(
-        (protocol.controls.controls.len() + protocol.owners.len() + closure.premises.len()) as u128
+        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len()) as u128
             + 1,
     )?;
     prefix.admit_work(
@@ -2704,16 +2704,16 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
             + 1,
     )?;
     let mut matched = false;
-    for control in &protocol.controls.controls {
+    for control in protocol.controls.controls() {
         prefix.admit_work(1)?;
         if !matches!(
-            control.kind,
+            control.kind(),
             filament_semantic_value::protocol::ProtocolNodeKind::Case
                 | filament_semantic_value::protocol::ProtocolNodeKind::Branch
         ) {
             continue;
         }
-        let node = super::protocol_node_name(protocol, control.node.index());
+        let node = super::protocol_node_name(protocol, control.node().index());
         if !observation.node.starts_with(&format!("{node}::"))
             || !super::fanout_roles_under(protocol, &node).contains(observation.role.as_str())
         {
@@ -3216,10 +3216,10 @@ fn inspect_effect_sources<M: MemoryModel>(
             .edges
             .iter()
             .find(|edge| {
-                edge.kind == fsl_semantics::check::EdgeKind::Effect
-                    && Some(edge.to.node) == observation.checked_node
+                edge.kind() == filament_checked::model::protocol::EdgeKind::Effect
+                    && Some(edge.to().node()) == observation.checked_node
             })
-            .map(|edge| edge.from.node)
+            .map(|edge| edge.from().node())
         else {
             return Ok(Some(incomplete()));
         };
@@ -4265,7 +4265,7 @@ fn timeout_covered<M: MemoryModel>(
     let controls = protocol
         .package_control_nodes
         .as_ref()
-        .map_or(protocol.controls.controls.len(), BTreeMap::len);
+        .map_or(protocol.controls.controls().len(), BTreeMap::len);
     let lookup = (controls as u128 + 1)
         .checked_mul(text.len() as u128 + 1)
         .ok_or(NativeProtocolPrefixRefusal::Key(

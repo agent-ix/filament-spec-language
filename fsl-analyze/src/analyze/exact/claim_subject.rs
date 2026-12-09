@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
 /// Preserve the active source or package value owners when writing evidence.
@@ -87,7 +87,7 @@ pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
-    let Some(over) = &claim.over else {
+    let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
@@ -133,14 +133,14 @@ pub(super) fn claim_bindings(
 pub(super) fn claim_workload<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
-) -> Result<Option<&'a fsl_semantics::check::Workload>, ExactProbabilityGraphError> {
-    match &claim.scheduler {
-        fsl_semantics::check::ProbScheduler::Every => Ok(None),
-        fsl_semantics::check::ProbScheduler::Workload(name) => system
+) -> Result<Option<&'a filament_checked::model::task::Workload>, ExactProbabilityGraphError> {
+    match &claim.scheduler() {
+        filament_checked::model::probabilistic::ProbScheduler::Every => Ok(None),
+        filament_checked::model::probabilistic::ProbScheduler::Workload(name) => system
             .input()
             .source_probabilistic
             .and_then(|model| model.workload(name))
-            .filter(|workload| claim.subject.owns_workload(workload))
+            .filter(|workload| claim.subject().owns_workload(workload))
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
     }
@@ -149,7 +149,7 @@ pub(super) fn claim_workload<'a>(
 /// Resolve a source workload to its field-for-field evaluator projection.
 pub(super) fn evaluator_workload<'a>(
     system: &ModelSystem<'a>,
-    source: &fsl_semantics::check::Workload,
+    source: &filament_checked::model::task::Workload,
 ) -> Option<&'a filament_checked::model::task::Workload> {
     system
         .input()
@@ -170,12 +170,12 @@ fn monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
-    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let binding = match (&claim.over, binding) {
+    let binding = match (&claim.over(), binding) {
         (None, None) => Vec::new(),
         (Some(over), Some(reference)) => {
             let parameter = over

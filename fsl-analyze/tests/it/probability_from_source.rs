@@ -1299,7 +1299,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         .expect("initial model key");
     let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the initial model key forms a product key");
-    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } =
+    let filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. } =
         &world.claim("E").activation
     else {
         panic!("E is an on-each claim");
@@ -1900,13 +1900,13 @@ fn exact_fair_scheduler_from_source() {
         .probabilistic_model()
         .claim("DeliverFair")
         .expect("the source claim checks");
-    assert_eq!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every);
+    assert_eq!(claim.scheduler, filament_checked::model::probabilistic::ProbScheduler::Every);
     assert!(!claim.fairness.is_empty(), "the fairness set is checked");
     assert!(
         matches!(
             &claim.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: None,
                     ..
                 },

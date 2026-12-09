@@ -22,7 +22,17 @@ use fsl_eval::simulation::model::{
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
-use fsl_semantics::check::{Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
@@ -188,7 +198,7 @@ pub(crate) fn conditions(
         return Ok(None);
     };
     let (form, takes_event_maximum) = claim_form(claim);
-    let read_from = match &claim.activation {
+    let read_from = match &claim.activation() {
         ClaimActivation::Origin => match elapsed_from(claim) {
             Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
@@ -202,7 +212,7 @@ pub(crate) fn conditions(
         .probabilistic
         .claims()
         .iter()
-        .find(|candidate| candidate.name() == claim.name)
+        .find(|candidate| candidate.name() == claim.name())
     else {
         return Ok(None);
     };
@@ -212,14 +222,14 @@ pub(crate) fn conditions(
         // process alone reads is named by `form`.
         closed: !digital::strict_reading(timed, claim),
         delays,
-        fairness: !claim.fairness.is_empty(),
+        fairness: !claim.fairness().is_empty(),
         form,
         read_from,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(evaluator_claim),
-        workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
+        workload: matches!(claim.scheduler(), ProbScheduler::Workload(_)),
         elapsed_quantile: matches!(
-            claim.form,
+            claim.form(),
             ProbForm::Quantile {
                 measure: BoundedMeasure::Elapsed { .. },
                 ..
@@ -287,7 +297,7 @@ fn delay_class_in(
         }
         let operation = delay.operation();
         if !claim
-            .subject
+            .subject()
             .owns_operation(operation.model(), operation.key())
         {
             continue;
@@ -384,7 +394,7 @@ fn delay_class_in(
 /// until or deadline event (the minimum of the matching `always`).
 fn claim_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
     let at_most = |bound: &Bound| matches!(bound, Bound::AtMost(_));
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Reach { bound, target } => {
             let always = matches!(target, ReachTarget::Always(_));
             (ClaimForm::Reachability, at_most(bound) != always)
@@ -438,7 +448,7 @@ fn measure_form(measure: &BoundedMeasure, compared: &Bound) -> ClaimForm {
 }
 
 fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
-    match (&fraction.weight, fraction.timed_window.is_some()) {
+    match (&fraction.weight(), fraction.timed_window().is_some()) {
         (Some(Weighting::Delay), _) => ClaimForm::DelayWeightedFraction,
         (Some(Weighting::Reward(_)), true) => ClaimForm::TimeHorizonMeasure,
         (None, true) => ClaimForm::UnweightedTimeFraction,
@@ -606,7 +616,7 @@ fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
 
 /// `A` of an elapsed measure, whose first position the measure starts at.
 fn elapsed_from(claim: &CheckedProbabilisticClaim) -> Option<&CheckedPredicate> {
-    match &claim.form {
+    match &claim.form() {
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { from, .. },
             ..
@@ -634,7 +644,7 @@ fn holds_at_every_initial(
     from: &CheckedPredicate,
     cancel: &Cancel,
 ) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
-    let bindings = match &claim.over {
+    let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
             let ValueType::Reference(object) = &over.value_type else {

@@ -38,7 +38,7 @@ struct Evidence {
 pub(super) fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
     start: ProbStateId,
@@ -68,7 +68,7 @@ pub(super) fn refute(
             .all(|edge| matches!(edge.choice, ProductAction::TerminalStutter))
     };
     let count = product.states.len();
-    let (role, threshold) = match &claim.form {
+    let (role, threshold) = match &claim.form() {
         ProbForm::Reach { bound, target } => {
             let (accepting, threshold) = match bound {
                 Bound::AtLeast(threshold) => (false, threshold),
@@ -152,7 +152,7 @@ pub(super) fn refute(
         Role::Avoidance(boundary) => boundary.stop.clone(),
         Role::RewardLower | Role::RewardUpper => target.clone(),
     };
-    let every = matches!(claim.scheduler, ProbScheduler::Every);
+    let every = matches!(claim.scheduler(), ProbScheduler::Every);
     // Where the optimum is already extreme the solver's choice may be any
     // value-preserving action; keep the witness inside that region so the
     // undecided bottom component it reaches realizes the extreme. Under a
@@ -172,7 +172,7 @@ pub(super) fn refute(
     let selected = match &role {
         Role::Avoidance(boundary)
             if every
-                && claim.fairness.is_empty()
+                && claim.fairness().is_empty()
                 && boundary.accepting == boundary.undecided_accepts =>
         {
             avoiding_policy(
@@ -202,7 +202,7 @@ pub(super) fn refute(
             &chain, start, boundary, &reached, threshold, limits, cancel, budget,
         ),
         Role::RewardLower | Role::RewardUpper => {
-            let ProbForm::ExpectedReward { reward, .. } = &claim.form else {
+            let ProbForm::ExpectedReward { reward, .. } = &claim.form() else {
                 return broken();
             };
             reward_bound(
@@ -457,7 +457,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 #[implements("FR-940-AC-39")]
 fn subsystem_base(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     item: &fsl_package::ObligationIdentity,
     start: ProbStateId,
@@ -472,7 +472,7 @@ fn subsystem_base(
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     let reached = reached(product, start, stop, budget)?;
-    let (bound, event) = match &claim.form {
+    let (bound, event) = match &claim.form() {
         ProbForm::Reach {
             bound,
             target: ReachTarget::Until(..),
@@ -515,7 +515,7 @@ fn subsystem_base(
     targets.dedup();
     sort(&mut failures, |key| key, &mut budget.meter, budget.cancel)?;
     failures.dedup();
-    let reward = match &claim.form {
+    let reward = match &claim.form() {
         ProbForm::ExpectedReward { reward, .. } => {
             let mut storage = 0;
             let objective = super::reward_admission::reward_objective(
@@ -530,7 +530,7 @@ fn subsystem_base(
         }
         _ => None,
     };
-    let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
+    let workload = matches!(claim.scheduler(), ProbScheduler::Workload(_));
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: workload && event.is_none(),
         identity: item.clone(),
@@ -538,7 +538,7 @@ fn subsystem_base(
         event,
         failures,
         reward,
-        optimization: claim_objective(&claim.scheduler, bound),
+        optimization: claim_objective(&claim.scheduler(), bound),
         timed: None,
         values: Vec::new(),
         ranking: Vec::new(),

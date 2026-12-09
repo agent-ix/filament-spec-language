@@ -16,7 +16,7 @@ use fsl_replay::{
     ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
     ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
 };
-use fsl_semantics::check::ClaimActivation;
+use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
@@ -36,7 +36,7 @@ pub(super) fn run(
     let claim = request.claim;
     let ProbForm::LongRunFraction {
         predicate, bound, ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return broken();
     };
@@ -47,9 +47,9 @@ pub(super) fn run(
         meter: &simulation.meter,
     };
     let limits = request.limits;
-    if !matches!(claim.activation, ClaimActivation::Origin)
-        || !matches!(claim.scheduler, ProbScheduler::Every)
-        || !claim.fairness.is_empty()
+    if claim.activation().is_each()
+        || !matches!(claim.scheduler(), ProbScheduler::Every)
+        || !claim.fairness().is_empty()
         || predicate.clock_parts().is_some()
     {
         return outside_stage(
@@ -66,7 +66,7 @@ pub(super) fn run(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject) {
+    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(subject),
     };
@@ -86,7 +86,7 @@ pub(super) fn run(
     let source = match kernel::source(
         &system,
         &timed,
-        &claim.subject,
+        &claim.subject(),
         accounting::timed_model(accounting, &limits),
         cancel,
         &mut candidate.meter,
@@ -372,9 +372,9 @@ type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 
 pub(super) fn bindings(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
-    let Some(over) = &claim.over else {
+    let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
     };
     let ValueType::Reference(object) = &over.value_type else {
@@ -419,10 +419,10 @@ pub(super) fn outside_stage(
     let limits = request.limits;
     // This lane reads actual timed positions and the full constructor grid.
     // The legacy undefined-only product is not its admission prerequisite.
-    let native_origin = matches!(claim.activation, ClaimActivation::Origin)
+    let native_origin = !claim.activation().is_each()
         && simulation.input.time_sources.iter().any(|source| {
             claim
-                .subject
+                .subject()
                 .owns(&source.model, source.model_node.package())
                 && matches!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense)
         });

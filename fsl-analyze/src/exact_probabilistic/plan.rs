@@ -10,10 +10,13 @@ use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
-    ReachTarget,
-};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 
 use crate::model_check::false_extension::false_extension_rejects;
 
@@ -79,13 +82,13 @@ impl<'c> Plan<'c> {
     ) -> Result<(Self, Reads<'c>), PlanFault> {
         let role =
             |role, predicate: &'c CheckedPredicate| (UndefinedRead::Predicate(role), predicate);
-        Ok(match &claim.form {
+        Ok(match &claim.form() {
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
                 ..
             } => {
                 let profile =
-                    fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                    fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
                         .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
                 let evaluator_formula = formula.formula();
                 let evaluator_profile = profile;
@@ -131,10 +134,10 @@ impl<'c> Plan<'c> {
             } => Self::of_measure(measure, threshold(bound), claim.span)?,
             ProbForm::MeanOfFraction { fraction, .. } => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
-                    window: fraction.window,
-                    weight: reward_weight(fraction.weight.as_ref(), claim.span)?,
+                    window: fraction.window(),
+                    weight: reward_weight(fraction.weight().as_ref(), claim.span)?,
                 }),
-                vec![role(PredicateRole::Target, &fraction.predicate)],
+                vec![role(PredicateRole::Target, &fraction.predicate())],
             ),
             ProbForm::LongRunFraction { predicate, .. } => {
                 (Self::Labels, vec![role(PredicateRole::Target, predicate)])
@@ -206,10 +209,10 @@ impl<'c> Plan<'c> {
             }
             BoundedMeasure::Fraction(fraction) => (
                 Self::Bounded(fsl_eval::probabilistic::MeasurePlan::Fraction {
-                    window: fraction.window,
-                    weight: reward_weight(fraction.weight.as_ref(), span)?,
+                    window: fraction.window(),
+                    weight: reward_weight(fraction.weight().as_ref(), span)?,
                 }),
-                vec![role(PredicateRole::Target, &fraction.predicate)],
+                vec![role(PredicateRole::Target, &fraction.predicate())],
             ),
         })
     }

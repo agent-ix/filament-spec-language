@@ -141,8 +141,8 @@ impl<'a> AbstractProtocolSystem<'a> {
                 ),
             ))?;
         let mut required_temporal_fairness = Vec::new();
-        for requirement in &checked_protocol.requirements {
-            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal) else {
+        for requirement in checked_protocol.requirements() {
+            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal()) else {
                 return Err(ProtocolRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "protocol-refinement",

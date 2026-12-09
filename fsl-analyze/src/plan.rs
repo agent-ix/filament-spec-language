@@ -841,8 +841,8 @@ impl Execution<'_> {
                     .any(|claim| {
                         claim.occurrence() == Some(&key)
                             && matches!(
-                                claim.form,
-                                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+                                claim.form(),
+                                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
                             )
                     })
             {

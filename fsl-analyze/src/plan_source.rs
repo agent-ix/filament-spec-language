@@ -32,7 +32,9 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedPlan, CheckedSynthesis, PlanOperation};
+use fsl_semantics::check::{CheckedSynthesis};
+use filament_checked::model::plan::CheckedPlan;
+use filament_checked::model::plan::PlanOperation;
 use filament_checked::CheckedNode;
 use fsl_semantics::model::state::StateObject;
 use filament_checked::CheckedBody;
@@ -231,26 +233,26 @@ impl<'a> SourcePlan<'a> {
         let mut operations = BTreeMap::new();
         for (declaring, name, text) in system.operations() {
             let index = shape
-                .operations
+                .operations()
                 .iter()
-                .position(|operation| operation.declaring == declaring && operation.name == name)
+                .position(|operation| operation.declaring() == declaring && operation.name() == name)
                 .ok_or_else(|| PlanSourceError::UnknownOperation(name.to_owned()))?;
             operations.insert(text.to_owned(), index);
         }
-        for operation in &shape.operations {
+        for operation in shape.operations() {
             let declaration = plan
                 .scope()
                 .operations()
-                .declared_by(operation.declaring.clone())
+                .declared_by(operation.declaring().clone())
                 .iter()
-                .find(|declaration| declaration.name() == operation.name)
-                .ok_or_else(|| PlanSourceError::UnknownOperation(operation.name.clone()))?;
+                .find(|declaration| declaration.name() == operation.name())
+                .ok_or_else(|| PlanSourceError::UnknownOperation(operation.name().to_owned()))?;
             if let Some(result) = declaration.result() {
                 if !system
                     .has_complete_native_result_domain(
                         package,
-                        &operation.declaring,
-                        &operation.name,
+                        &operation.declaring(),
+                        &operation.name(),
                         result,
                     )
                     .map_err(PlanSourceError::Native)?
@@ -262,7 +264,7 @@ impl<'a> SourcePlan<'a> {
                         })?
                         .to_owned();
                     return Err(PlanSourceError::UnsupportedResultDomain {
-                        operation: operation.name.clone(),
+                        operation: operation.name().to_owned(),
                         result_type: fsl_semantics::model::spelling::fsl_spelling(
                             &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
                                 Box::new(result.clone()),
@@ -274,8 +276,8 @@ impl<'a> SourcePlan<'a> {
                             system
                                 .native_result_contract_locus(
                                     package,
-                                    &operation.declaring,
-                                    &operation.name,
+                                    &operation.declaring(),
+                                    &operation.name(),
                                 )
                                 .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
                         ),
@@ -286,16 +288,16 @@ impl<'a> SourcePlan<'a> {
             }
         }
         let native_operations = shape
-            .operations
+            .operations()
             .iter()
-            .map(|operation| (operation.declaring.clone(), operation.name.clone()))
+            .map(|operation| (operation.declaring().clone(), operation.name().clone()))
             .collect::<Vec<_>>()
             .into();
         let direction = match synthesis.objective_direction() {
             Some("maximize") => Direction::Maximize,
             _ => Direction::Minimize,
         };
-        let plan_key = shape.plan.clone();
+        let plan_key = shape.plan().clone();
         let objective_reads_elapsed = plan.shape().time_source.is_some()
             && synthesis
                 .objective()
@@ -316,9 +318,9 @@ impl<'a> SourcePlan<'a> {
                     .is_none_or(|body| !reads_field(body, &plan_key, "steps")));
         let attributes = |body: &CheckedBody| {
             shape
-                .inline
+                .inline()
                 .iter()
-                .any(|name| reads_field(body, &shape.state, name))
+                .any(|name| reads_field(body, &shape.state(), name))
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
@@ -343,18 +345,18 @@ impl<'a> SourcePlan<'a> {
                                 .is_some_and(|identity| {
                                     plan.scope()
                                         .types()
-                                        .conforms(identity, shape.grammar.clone())
+                                        .conforms(identity, shape.grammar().clone())
                                 })
                         })
                         .count()
                         == 1
                 });
-            let deletes = shape.operations.iter().any(|operation| {
+            let deletes = shape.operations().iter().any(|operation| {
                 plan.scope()
                     .operations()
-                    .declared_by(operation.declaring.clone())
+                    .declared_by(operation.declaring().clone())
                     .iter()
-                    .find(|declaration| declaration.name() == operation.name)
+                    .find(|declaration| declaration.name() == operation.name())
                     .is_some_and(|declaration| {
                         let effect = declaration.effect();
                         !effect.deletes.is_empty()
@@ -453,13 +455,13 @@ impl<'a> SourcePlan<'a> {
     pub fn operation(&self, step: &ModelTransition) -> Option<&PlanOperation> {
         self.operations
             .get(step.operation())
-            .and_then(|index| self.plan.shape().operations.get(*index))
+            .and_then(|index| self.plan.shape().operations().get(*index))
     }
 
     /// The name of the operation `step` invokes.
     pub fn operation_name(&self, step: &ModelTransition) -> Option<&str> {
         self.operation(step)
-            .map(|operation| operation.name.as_str())
+            .map(|operation| operation.name().as_str())
     }
 
     /// The timed value-form delay carried by a plan step, when the grammar is
@@ -679,7 +681,7 @@ impl<'a> SourcePlan<'a> {
         let steps = from_admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::Composite(shape.step.clone()),
+                ValueType::Composite(shape.step().clone()),
                 None,
             ),
             steps,
@@ -708,7 +710,7 @@ impl<'a> SourcePlan<'a> {
             )));
         }
         Some(from_admitted_slots(
-            shape.plan.clone(),
+            shape.plan().clone(),
             fields.into_boxed_slice(),
         ))
     }
@@ -751,14 +753,14 @@ impl<'a> SourcePlan<'a> {
             .operation_enum
             .members
             .iter()
-            .find(|member| member.case() == operation.name)?;
+            .find(|member| member.case() == operation.name())?;
         let rank = u32::try_from(member.position()).ok()?;
         let carried = shape.argument_fields();
         let slots = carried
             .iter()
             .map(|(name, _)| {
                 match operation
-                    .parameters
+                    .parameters()
                     .iter()
                     .position(|(parameter, _)| parameter == name)
                 {
@@ -772,23 +774,23 @@ impl<'a> SourcePlan<'a> {
                 }
             })
             .collect::<Option<Vec<_>>>()?;
-        let arguments = from_admitted_slots(shape.arguments.clone(), slots.into_boxed_slice());
-        let receiver = if shape.receiver_type.is_some() {
+        let arguments = from_admitted_slots(shape.arguments().clone(), slots.into_boxed_slice());
+        let receiver = if shape.receiver_type().is_some() {
             let reference = native_receiver;
             if !self
                 .plan
                 .scope()
                 .types()
-                .conforms(reference.object_type().clone(), operation.declaring.clone())
+                .conforms(reference.object_type().clone(), operation.declaring().clone())
             {
                 return None;
             }
             let value = Value::Reference(reference.clone());
-            if let Some(handle) = &shape.receiver_union {
+            if let Some(handle) = &shape.receiver_union() {
                 let (_, case) = shape
-                    .receiver_cases
+                    .receiver_cases()
                     .iter()
-                    .find(|(ty, _)| ty == &operation.declaring)?;
+                    .find(|(ty, _)| ty == &operation.declaring())?;
                 let CompositeShape::Union(members) =
                     self.plan.scope().types().composite(handle.clone())?.shape()
                 else {
@@ -832,7 +834,7 @@ impl<'a> SourcePlan<'a> {
             )));
         }
         Some(from_admitted_slots(
-            shape.step.clone(),
+            shape.step().clone(),
             step_slots.into_boxed_slice(),
         ))
     }
@@ -843,7 +845,7 @@ impl<'a> SourcePlan<'a> {
     fn state_value(&self, state: &ModelSimState) -> Option<Value> {
         let shape = self.plan.shape();
         let types = self.plan.scope().types();
-        let declaration = types.composite(shape.state.clone())?;
+        let declaration = types.composite(shape.state().clone())?;
         let CompositeShape::Record(fields) = declaration.shape() else {
             return None;
         };
@@ -851,7 +853,7 @@ impl<'a> SourcePlan<'a> {
         for objects in state.state().populations.values() {
             for object in objects.values() {
                 let identity = self.system.type_identity(&object.type_identity)?;
-                if types.conforms(identity, shape.grammar.clone()) {
+                if types.conforms(identity, shape.grammar().clone()) {
                     grammar_objects.push(object);
                 }
             }
@@ -863,16 +865,16 @@ impl<'a> SourcePlan<'a> {
         let mut slots = Vec::with_capacity(fields.len());
         for field in fields {
             let population = shape
-                .populations
+                .populations()
                 .iter()
-                .find(|population| population.field == field.name());
+                .find(|population| population.field() == field.name());
             let slot = match population {
                 Some(population) => {
-                    let record = shape.objects.get(&population.object)?;
+                    let record = shape.objects().get(&population.object())?;
                     let elements = state
                         .state()
                         .populations
-                        .get(&population.key)
+                        .get(&population.key())
                         .map(|objects| {
                             objects
                                 .values()
@@ -896,7 +898,7 @@ impl<'a> SourcePlan<'a> {
             slots.push(slot);
         }
         Some(from_admitted_slots(
-            shape.state.clone(),
+            shape.state().clone(),
             slots.into_boxed_slice(),
         ))
     }
@@ -1400,10 +1402,10 @@ impl<'a> SourcePlan<'a> {
         let operation = self.operation(step)?;
         let (receiver, arguments) = step.native_values()?;
         let types = self.plan.scope().types();
-        if !types.conforms(receiver.object_type().clone(), operation.declaring.clone())
-            || arguments.len() != operation.parameters.len()
+        if !types.conforms(receiver.object_type().clone(), operation.declaring().clone())
+            || arguments.len() != operation.parameters().len()
             || !operation
-                .parameters
+                .parameters()
                 .iter()
                 .zip(arguments)
                 .all(|((_, declared), value)| match (declared, value) {
@@ -1425,7 +1427,7 @@ impl<'a> SourcePlan<'a> {
             return true;
         }
         let types = self.plan.scope().types();
-        let grammar = self.plan.shape().grammar.clone();
+        let grammar = self.plan.shape().grammar().clone();
         view.states.iter().all(|state| {
             let mut count = 0_usize;
             for objects in state.state().populations.values() {

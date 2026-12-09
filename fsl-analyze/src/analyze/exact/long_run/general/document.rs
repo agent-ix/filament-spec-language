@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 /// Authenticated claim identity and original timed document metadata.
 pub(super) struct Subject<'a> {
     pub(super) identity: fsl_package::ObligationIdentity,
-    pub(super) claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    pub(super) claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     pub(super) unit: filament_exact::NodeKey,
     pub(super) scale: u64,
     pub(super) residual_choice: bool,
@@ -77,7 +77,7 @@ pub(super) fn document(
         scale,
         residual_choice,
     } = subject;
-    let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
+    let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
     let mut values = Vec::new();
@@ -240,7 +240,7 @@ pub(super) fn document(
     Ok(GeneralLongRunDocument {
         certificate: LongRunProbabilityDocument {
             identity,
-            optimization: match (&claim.scheduler, bound) {
+            optimization: match (&claim.scheduler(), bound) {
                 (ProbScheduler::Every, Bound::AtLeast(_)) => LongRunOptimization::Minimum,
                 (ProbScheduler::Every, Bound::AtMost(_)) => LongRunOptimization::Maximum,
                 (ProbScheduler::Workload(_), _) if !residual_choice => {

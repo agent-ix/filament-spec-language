@@ -213,7 +213,7 @@ pub(crate) fn timed_error(error: TimedStop) -> BuildError {
 pub(crate) fn source(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    subject: &fsl_semantics::check::ModelSubjectRef,
+    subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,

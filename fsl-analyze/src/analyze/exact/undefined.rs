@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 #[implements("FR-621-AC-37")]
 pub(super) fn run(
     simulation: ModelSimulationRequest<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     path: UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -37,7 +37,7 @@ pub(super) fn run(
     // The checked-subject undefined entry is independent of the numerical
     // threshold and covers each supported product-predicate read.
     if !matches!(
-        claim.form,
+        claim.form(),
         ProbForm::Reach { .. }
             | ProbForm::Probability { .. }
             | ProbForm::MeanOfFraction { .. }
@@ -48,9 +48,9 @@ pub(super) fn run(
     ) {
         return not_yet(NOT_YET);
     }
-    let refusal_claim = match &claim.activation {
-        fsl_semantics::check::ClaimActivation::Origin => Some(claim),
-        fsl_semantics::check::ClaimActivation::Each { .. } => None,
+    let refusal_claim = match &claim.activation() {
+        filament_checked::model::probabilistic::ClaimActivation::Origin => Some(claim),
+        filament_checked::model::probabilistic::ClaimActivation::Each { .. } => None,
     };
     let checker = check_subject(&simulation, cancel);
     let system = match admit_in_scope(simulation, work.clone(), cancel) {
@@ -94,7 +94,7 @@ pub(super) fn run(
     );
     match replay {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
-            let bound = match &claim.form {
+            let bound = match &claim.form() {
                 ProbForm::MeanTime { bound, .. } => {
                     fsl_replay::shared_wire::ProbabilisticBound::expected_elapsed(bound)
                 }
@@ -140,7 +140,7 @@ pub(super) fn failure(
     error: ProbabilityWitnessError,
     subject: SubjectLimits<'_>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
-    claim: Option<&fsl_semantics::check::CheckedProbabilisticClaim>,
+    claim: Option<&filament_checked::model::probabilistic::CheckedProbabilisticClaim>,
 ) -> EngineReport {
     match error {
         ProbabilityWitnessError::Subject(error) => {
@@ -192,7 +192,7 @@ fn retain_scheduler_choice(
 #[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -207,7 +207,7 @@ fn materialize(
 #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     path: &UndefinedPath,
     monitor: Option<Monitor<PropertyAutomaton>>,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -224,7 +224,7 @@ fn materialize_inner(
     {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let binding = match (&claim.over, &path.binding) {
+    let binding = match (&claim.over(), &path.binding) {
         (None, None) => None,
         (Some(_), Some(selected)) => Some(
             claim_subject::claim_bindings(system, claim)?
@@ -235,9 +235,9 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let instance = match (&claim.activation, &path.key.activation_binding) {
-        (fsl_semantics::check::ClaimActivation::Origin, None) => None,
-        (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
+    let instance = match (&claim.activation(), &path.key.activation_binding) {
+        (filament_checked::model::probabilistic::ClaimActivation::Origin, None) => None,
+        (filament_checked::model::probabilistic::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
             let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
                 return Err(ProbabilityWitnessError::Refused);
             };
@@ -256,12 +256,12 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let timed = path.key.certificate_state.is_some();
-    let measured = claim.bounded_measure() && !timed;
+    let measured = fsl_semantics::check::claim_bounded_measure(claim) && !timed;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut measure_meter = work.meter().with_cancel(cancel.clone());
     let mut measure_storage = 0;
     let reward = if measured {
-        let kind = match claim.form {
+        let kind = match claim.form() {
             ProbForm::Quantile { .. } => fsl_replay::MeasurePayoffKind::Satisfied,
             ProbForm::MeanOfFraction { .. } => fsl_replay::MeasurePayoffKind::Fraction,
             _ => fsl_replay::MeasurePayoffKind::Event,
@@ -282,7 +282,7 @@ fn materialize_inner(
         None
     };
     let measure_scope = std::cell::RefCell::new((measure_meter, measure_storage));
-    let monitor = match (&claim.form, monitor) {
+    let monitor = match (&claim.form(), monitor) {
         (
             ProbForm::Probability {
                 event: Event::Formula { formula, .. },
@@ -366,7 +366,7 @@ fn materialize_inner(
         let ProbForm::Probability {
             event: Event::Formula { formula, .. },
             ..
-        } = &claim.form
+        } = &claim.form()
         else {
             return Err(ProbabilityWitnessError::Refused);
         };
@@ -487,7 +487,7 @@ fn materialize_inner(
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::for_subject(system, &claim.subject)
+            TimedSystem::for_subject(system, &claim.subject())
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -519,7 +519,7 @@ fn materialize_inner(
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::for_subject(system, &claim.subject).ok())
+        .and_then(|_| TimedSystem::for_subject(system, &claim.subject()).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),
@@ -646,7 +646,7 @@ fn materialize_inner(
         };
         let scheduler_source = match step.choice_source.as_deref() {
             Some(source) => Some(key(source)?),
-            None if !timed && matches!(claim.scheduler, ProbScheduler::Every) => {
+            None if !timed && matches!(claim.scheduler(), ProbScheduler::Every) => {
                 Some(source_key.clone())
             }
             None => None,
@@ -743,7 +743,7 @@ fn materialize_inner(
         if measured
             && timed_system.is_none()
             && step.resolved.is_some()
-            && matches!(claim.scheduler, ProbScheduler::Every)
+            && matches!(claim.scheduler(), ProbScheduler::Every)
         {
             let (control, sums) = measure_source
                 .as_ref()

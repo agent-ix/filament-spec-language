@@ -27,7 +27,7 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping};
-use fsl_semantics::check::StepClass;
+use filament_checked::model::refinement::CheckedStepClass;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -1989,7 +1989,7 @@ pub(crate) fn step_row<'r>(
 ) -> Option<&'r dyn StepMapping> {
     super::read::step_mappings(refinement).find(|row| {
         // A protocol step row maps no operation transition.
-        let StepClass::Operation(operation) = row.class() else {
+        let CheckedStepClass::Operation(operation) = row.class() else {
             return false;
         };
         operation_identity_text(operation).is_ok_and(|text| text == transition.operation())
@@ -2317,7 +2317,7 @@ fn evaluate_arguments(
     step: &ConcreteStep<'_>,
     (row, resolved): (&dyn StepMapping, &ResolvedStep),
 ) -> Result<(Option<Arguments>, Soft), StepVerdict> {
-    let StepClass::Operation(concrete_operation) = row.class() else {
+    let CheckedStepClass::Operation(concrete_operation) = row.class() else {
         return Err(fault("an-abstract-row-names-an-operation"));
     };
     let StepTarget::Abstract {
@@ -2545,7 +2545,7 @@ fn evaluate_node_arguments(
     declared: &[filament_exact::ValueType],
 ) -> Result<NodeArgumentValues, StepVerdict> {
     let (concrete_system, abstract_system) = systems;
-    let StepClass::Operation(concrete_operation) = row.class() else {
+    let CheckedStepClass::Operation(concrete_operation) = row.class() else {
         return Err(fault("a-protocol-node-row-is-a-concrete-operation-row"));
     };
     let StepTarget::Node { arguments, .. } = super::read::step_target(row) else {

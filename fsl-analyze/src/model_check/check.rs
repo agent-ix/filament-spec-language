@@ -331,10 +331,10 @@ fn unavailable_protocol_step_read(
         StepReads::Source(reads) => {
             let controls = match input.protocol_definition(protocol)? {
                 fsl_eval::simulation::model::ProtocolDefinition::Source(definition) => definition
-                    .controls
-                    .controls
+                    .controls()
+                    .controls()
                     .iter()
-                    .map(|control| control.node)
+                    .map(|control| control.node())
                     .collect::<BTreeSet<_>>(),
                 fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
                     return Some(format!("{reads:?}"))
@@ -345,7 +345,7 @@ fn unavailable_protocol_step_read(
                 .graph()
                 .protocols()
                 .iter()
-                .position(|candidate| candidate.name == protocol)?;
+                .position(|candidate| candidate.name() == protocol)?;
             reads
                 .protocols
                 .iter()

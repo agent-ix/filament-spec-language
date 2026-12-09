@@ -8,7 +8,7 @@ use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use fsl_semantics::check::ProbScheduler;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
@@ -299,7 +299,7 @@ where
             return Ok(Vec::new());
         }
         let model = std::rc::Rc::clone(&self.source.positions[ready].model);
-        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+        if matches!(self.claim.scheduler(), ProbScheduler::Workload(_)) {
             self.potential_laws_in(
                 &model,
                 geometry,
@@ -490,7 +490,7 @@ where
                 continue;
             }
             let system = self.system;
-            if let ProbScheduler::Workload(name) = &self.claim.scheduler {
+            if let ProbScheduler::Workload(name) = &self.claim.scheduler() {
                 let workload = system
                     .input()
                     .probabilistic

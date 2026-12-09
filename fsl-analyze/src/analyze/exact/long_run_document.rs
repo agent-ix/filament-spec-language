@@ -18,7 +18,10 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, WeightedLongRunProbabilityDocument,
 };
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::long_run_subject::{long_run_subject, LongRunSubject};
@@ -116,7 +119,7 @@ fn document(
 > {
     let ProbForm::LongRunFraction {
         bound, predicate, ..
-    } = &claim.form
+    } = &claim.form()
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -159,7 +162,7 @@ fn document(
     Ok((
         LongRunProbabilityDocument {
             identity: item.clone(),
-            optimization: optimization(&claim.scheduler, bound),
+            optimization: optimization(&claim.scheduler(), bound),
             fairness,
             predicate_states,
             values,

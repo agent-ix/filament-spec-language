@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 struct Refutation<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
-    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &'a filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
     at_least: bool,
@@ -29,7 +29,7 @@ struct Refutation<'a> {
 
 #[implements("FR-877-AC-19", "FR-920-AC-4")]
 fn objective(
-    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
     product: &ProbProduct,
     at_least: bool,
 ) -> ProbabilityObjective {
@@ -39,7 +39,7 @@ fn objective(
             .first()
             .is_some_and(|first| edges.iter().any(|edge| edge.choice != first.choice))
     });
-    match (&claim.scheduler, residual, at_least) {
+    match (&claim.scheduler(), residual, at_least) {
         (ProbScheduler::Workload(_), false, _) => ProbabilityObjective::Workload,
         (ProbScheduler::Workload(_), true, true) => ProbabilityObjective::WorkloadMaximum,
         (ProbScheduler::Workload(_), true, false) => ProbabilityObjective::WorkloadMinimum,
@@ -144,7 +144,7 @@ fn refute_symbolic(
     targets.dedup();
     let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
-        &request.claim.subject,
+        &request.claim.subject(),
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -290,13 +290,13 @@ pub(super) fn run(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
-    let ProbForm::Quantile { q, threshold, .. } = &claim.form else {
+    let ProbForm::Quantile { q, threshold, .. } = &claim.form() else {
         return not_yet(NOT_YET);
     };
     // The closed comparison uses the transform's minimum and the strict
     // comparison its maximum; route admission is established separately.
     let at_least = matches!(threshold, Bound::AtLeast(_));
-    if !claim.fairness.is_empty() {
+    if !claim.fairness().is_empty() {
         return not_yet(NOT_YET);
     }
     let simulation = request.subject.simulation.clone();
@@ -334,7 +334,7 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject)
+    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
     {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -394,7 +394,7 @@ pub(super) fn run(
     };
     let (built, monitor, region_analysis) = if exact_kernel {
         let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject) {
+            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
                 Ok(timed) => timed,
                 Err(error) => return EngineReport::Refused(subject_refusal(&error)),
             };

@@ -8,7 +8,8 @@
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
-use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -33,10 +34,10 @@ pub(super) fn claim_parameters<'a, 'm>(
     claim: &'a CheckedProbabilisticClaim,
 ) -> Vec<ParameterRequest<'a, 'm>> {
     let over = claim
-        .over
+        .over()
         .as_ref()
         .map(|over| (over.name.as_str(), &over.value_type));
-    let each = match &claim.activation {
+    let each = match &claim.activation() {
         ClaimActivation::Each {
             binder, value_type, ..
         } => Some((binder.as_str(), &**value_type)),
@@ -63,7 +64,7 @@ pub(super) fn instancing(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    if !matches!(claim.activation, ClaimActivation::Each { .. }) {
+    if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     match parameter_instances(&[system], &claim_parameters(system, claim)) {

@@ -7,9 +7,9 @@ use fsl_replay::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, StepMapping,
 };
-use fsl_semantics::check::{
-    AbstractSide, AbstractStepClass, HistoryRow, RefinementFairness, StepTarget,
-};
+use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedStepTarget;
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]
@@ -32,7 +32,7 @@ pub(crate) fn step_simulation_occurrences(
     }
 }
 
-pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[HistoryRow] {
+pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[CheckedHistoryRow] {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.history(),
         RefinementMemberView::Package(_) => &[],
@@ -157,7 +157,7 @@ pub(super) fn field_mappings(
 ) -> Box<dyn Iterator<Item = &dyn FieldMapping> + '_> {
     match object.member_view() {
         ObjectMappingView::Source(owner) => {
-            Box::new(owner.fields.iter().map(|row| row as &dyn FieldMapping))
+            Box::new(owner.fields().iter().map(|row| row as &dyn FieldMapping))
         }
         ObjectMappingView::Package(owner) => {
             Box::new(owner.fields.iter().map(|row| row as &dyn FieldMapping))
@@ -168,8 +168,8 @@ pub(super) fn field_mappings(
 #[implements("FR-940-AC-54")]
 pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
     match row.member_view() {
-        StepMappingView::Source(owner) => match &owner.target {
-            StepTarget::Abstract {
+        StepMappingView::Source(owner) => match &owner.target() {
+            CheckedStepTarget::Abstract {
                 operation,
                 target_type,
                 receiver,
@@ -185,7 +185,7 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
                     .collect(),
                 binds_result: *binds_result,
             },
-            StepTarget::Node {
+            CheckedStepTarget::Node {
                 protocol,
                 node,
                 arguments,
@@ -197,8 +197,8 @@ pub(super) fn step_target(row: &dyn StepMapping) -> MappingTarget<'_> {
                     .map(|row| row.as_ref().map(|row| row as &dyn MappingExpression))
                     .collect(),
             },
-            StepTarget::Stutter => MappingTarget::Stutter,
-            StepTarget::Any => MappingTarget::Any,
+            CheckedStepTarget::Stutter => MappingTarget::Stutter,
+            CheckedStepTarget::Any => MappingTarget::Any,
         },
         StepMappingView::Package(owner) => match &owner.target {
             fsl_replay::refinement_data::PackageTarget::Operation(operation) => {

@@ -23,7 +23,11 @@ use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler, ReachTarget};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -40,9 +44,9 @@ test_support_public!(pub(super),
 fn admit_fair_profile(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProbabilityDocumentError> {
-    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity());
-    let fair = !claim.fairness.is_empty() && matches!(claim.scheduler, ProbScheduler::Every);
-    let admitted = match &claim.form {
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity());
+    let fair = !claim.fairness().is_empty() && matches!(claim.scheduler(), ProbScheduler::Every);
+    let admitted = match &claim.form() {
         ProbForm::MeanTime { .. }
         | ProbForm::Reach {
             target: ReachTarget::Eventually(_),
@@ -151,7 +155,7 @@ fn rows(
         storage,
     };
     let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
-    for constraint in &claim.fairness {
+    for constraint in claim.fairness() {
         cx.work(1)?;
         poll(cancel)?;
         let operation = constraint.operation();
@@ -245,7 +249,7 @@ fn write_timed_fair_document(
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
         Some(fsl_replay::TimedProbabilityForm::ExpectedElapsed)
-    ) || claim.fairness.is_empty()
+    ) || claim.fairness().is_empty()
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }

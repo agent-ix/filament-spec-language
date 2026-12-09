@@ -8,7 +8,8 @@ use filament_exact::Rational;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Confidence, MeasureValue, StatisticalRefusal, VerdictBound,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbScheduler};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbScheduler;
 
 use super::bounds::int;
 
@@ -273,7 +274,7 @@ pub fn require_statistical(claim: &CheckedProbabilisticClaim) -> Result<(), Stat
     if !claim.exact_only() {
         return Ok(());
     }
-    Err(if claim.scheduler == ProbScheduler::Every {
+    Err(if claim.scheduler() == ProbScheduler::Every {
         StatisticalRefusal::EveryScheduler
     } else if claim.exact_only_form() {
         StatisticalRefusal::ExactOnlyForm

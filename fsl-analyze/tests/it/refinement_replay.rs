@@ -25,7 +25,7 @@ use fsl_replay::{
     SafetyUndecided, SettlementBasis, SimulationCertificateRequest, StepSite,
     TemporalCounterexample, TerminalValue, UnavailabilityCause, UndecidedCause,
 };
-use fsl_semantics::check::CheckedRefinement;
+use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 

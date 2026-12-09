@@ -197,8 +197,8 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
         .expect("the bounded timed claim checks");
     assert!(matches!(
         &checked_claim.form,
-        fsl_semantics::check::ProbForm::Probability {
-            event: fsl_semantics::check::Event::Formula {
+        filament_checked::model::probabilistic::ProbForm::Probability {
+            event: filament_checked::model::probabilistic::Event::Formula {
                 timed_horizon: Some(_),
                 ..
             },
@@ -295,7 +295,7 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     );
     let exact = fsl_analyze::exact_probabilistic::decide_bounded_event(
         &product,
-        &fsl_semantics::check::Bound::AtMost(ratio(1, 2)),
+        &filament_checked::model::probabilistic::Bound::AtMost(ratio(1, 2)),
         &ExactProbLimits::default(),
         &Cancel::new(),
     )
@@ -1032,7 +1032,7 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
         };
         let decided = decide_bounded_event(
             &product,
-            &fsl_semantics::check::Bound::AtLeast(ratio(99, 100)),
+            &filament_checked::model::probabilistic::Bound::AtLeast(ratio(99, 100)),
             &ExactProbLimits::default(),
             &Cancel::new(),
         );
@@ -1553,8 +1553,8 @@ fn nested_timed_window_checks_with_horizon_110() {
     assert!(
         matches!(
             &checked.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
+            filament_checked::model::probabilistic::ProbForm::Probability {
+                event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: Some(horizon),
                     ..
                 },

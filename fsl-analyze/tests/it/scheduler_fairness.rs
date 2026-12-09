@@ -41,10 +41,9 @@ use fsl_replay::{
     ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 
-use fsl_semantics::check::{
-    CheckCause, CheckedProtocolTarget, PackageDeclarations, ProtocolAnchorCause, // 4e
-    SemanticCheckRefusal, TemporalCause,
-};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, ProtocolAnchorCause, // 4e
+    SemanticCheckRefusal, TemporalCause};
+use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentRef;
@@ -309,7 +308,7 @@ impl Chatter {
 /// Read one authored fairness list through the strict emitted-package form.
 fn package_clause_fairness(
     chatter: &Chatter,
-) -> Vec<fsl_semantics::check::CheckedProtocolFairness> { // 4e
+) -> Vec<filament_checked::model::protocol::CheckedProtocolFairness> { // 4e
     use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
 
     let selections = tcb_01_event_position_selection(&chatter.checked);
