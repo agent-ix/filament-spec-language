@@ -150,21 +150,6 @@ pub enum PlanModelError {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
 }
 
-/// A policy name or policy model that cannot be used by plan search.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PlanPolicyRefusal {
-    /// The policy's position in the request.
-    pub position: usize,
-    /// The policy's authored name.
-    pub name: String,
-    /// The stable refusal code.
-    pub code: fsl_foundation::Code,
-    /// The refusal cause.
-    pub cause: &'static str,
-    /// The human-readable refusal reason.
-    pub reason: String,
-}
-
 /// Admit the selected plan model and verify its initial population bounds.
 #[implements("FR-1012-AC-12")]
 pub fn admit_plan_model<'a>(
@@ -226,16 +211,11 @@ pub fn select_plan_policies<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-) -> Result<Vec<&'a TemporalClauseNode>, PlanPolicyRefusal> {
+) -> Result<Vec<&'a TemporalClauseNode>, (usize, String, fsl_foundation::Code, &'static str, String)>
+{
     let mut policies = Vec::with_capacity(names.len());
     for (position, name) in names.iter().enumerate() {
-        let refuse = |code, cause: &'static str, reason: String| PlanPolicyRefusal {
-            position,
-            name: name.clone(),
-            code,
-            cause,
-            reason,
-        };
+        let refuse = |code, cause, reason| (position, name.clone(), code, cause, reason);
         let node = package
             .graph()
             .temporal_clauses()
@@ -411,32 +391,66 @@ pub enum PlanAdapterError {
 /// Inputs the command edge has admitted before asking for a plan search.
 pub struct PlanAdapterInput<'a> {
     /// The checked package carrying the declaration.
-    pub package: &'a CheckedPackage,
+    package: &'a CheckedPackage,
     /// The selected declaration.
-    pub synthesis: &'a CheckedSynthesis,
+    synthesis: &'a CheckedSynthesis,
     /// The admitted initial model and snapshots.
-    pub system: &'a ModelSystem<'a>,
+    system: &'a ModelSystem<'a>,
     /// Temporal policies selected by the request.
-    pub policies: Vec<&'a TemporalClauseNode>,
+    policies: Vec<&'a TemporalClauseNode>,
     /// The plan length range.
-    pub lengths: PlanLengths,
+    lengths: PlanLengths,
     /// Evaluation meter limits for source expressions.
-    pub scalar_limits: ScalarLimits,
+    scalar_limits: ScalarLimits,
     /// Plan search limits from the request.
-    pub search_limits: PlanSearchLimits,
+    search_limits: PlanSearchLimits,
     /// Cancellation and deadline signal for this run.
-    pub cancel: &'a filament_exact::Cancel,
+    cancel: &'a filament_exact::Cancel,
     /// Test-only search fault injection.
-    pub fault: Option<&'a plan_search::PlanFault>,
+    fault: Option<&'a plan_search::PlanFault>,
+}
+
+impl<'a> PlanAdapterInput<'a> {
+    /// Assemble the admitted package, request limits, and cancellation state for plan search.
+    pub fn new(
+        package: &'a CheckedPackage,
+        synthesis: &'a CheckedSynthesis,
+        system: &'a ModelSystem<'a>,
+        policies: Vec<&'a TemporalClauseNode>,
+        lengths: PlanLengths,
+        scalar_limits: ScalarLimits,
+        search_limits: PlanSearchLimits,
+        cancel: &'a filament_exact::Cancel,
+        fault: Option<&'a plan_search::PlanFault>,
+    ) -> Self {
+        Self {
+            package,
+            synthesis,
+            system,
+            policies,
+            lengths,
+            scalar_limits,
+            search_limits,
+            cancel,
+            fault,
+        }
+    }
 }
 
 /// The search result and the source rules the command renderer needs to
 /// name each reported operation.
 pub struct PlanAdapterOutput<'a> {
     /// The rules evaluated during search, retained for result rendering.
-    pub rules: SourcePlan<'a>,
+    rules: SourcePlan<'a>,
     /// The typed plan result.
-    pub result: PlanResult,
+    result: PlanResult,
+}
+
+impl<'a> PlanAdapterOutput<'a> {
+    /// Return the rules and typed result for command-side outcome rendering.
+    pub fn into_parts(self) -> (SourcePlan<'a>, PlanResult) {
+        (self.rules, self.result)
+    }
 }
 
 /// Build the checked source rules and run native plan search.

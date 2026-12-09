@@ -4,6 +4,7 @@
 pub mod artifact;
 mod derivation;
 mod lean;
+pub mod outcome;
 pub mod replay;
 pub mod tlc;
 

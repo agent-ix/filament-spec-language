@@ -337,13 +337,15 @@ pub(super) fn run(
     })?;
     let policies =
         fsl_analyze::plan_adapter::select_plan_policies(package, checked, lengths, &request.policy)
-            .map_err(|refusal| RunCause::SynthesisRequest {
-                last_stage: None,
-                path: format!("{NATIVE_RUN_POINTER}/policy/{}", refusal.position),
-                code: refusal.code,
-                cause: refusal.cause,
-                reason: refusal.reason,
-            })?;
+            .map_err(
+                |(position, _name, code, cause, reason)| RunCause::SynthesisRequest {
+                    last_stage: None,
+                    path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
+                    code,
+                    cause,
+                    reason,
+                },
+            )?;
     fsl_analyze::plan_adapter::check_plan_policy_populations(&system, &policies).map_err(
         |identity| RunCause::SynthesisSnapshot {
             file: initial.to_owned(),
@@ -364,20 +366,20 @@ pub(super) fn run(
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
     let searched = with_deadline(&cancel, deadline, || {
-        fsl_analyze::plan_adapter::search_plan(fsl_analyze::plan_adapter::PlanAdapterInput {
+        fsl_analyze::plan_adapter::search_plan(fsl_analyze::plan_adapter::PlanAdapterInput::new(
             package,
-            synthesis: checked,
-            system: &system,
+            checked,
+            &system,
             policies,
             lengths,
-            scalar_limits: limits,
-            search_limits: request.limits,
-            cancel: &cancel,
+            limits,
+            request.limits,
+            &cancel,
             #[cfg(feature = "test-support")]
-            fault: plan_fault,
+            plan_fault,
             #[cfg(not(feature = "test-support"))]
-            fault: None,
-        })
+            None,
+        ))
     })
     .map_err(|error| match error {
         fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
@@ -394,7 +396,7 @@ pub(super) fn run(
         }
         fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
     })?;
-    let fsl_analyze::plan_adapter::PlanAdapterOutput { rules, mut result } = searched;
+    let (rules, mut result) = searched.into_parts();
 
     let objective = objective(package, package_name, checked)?;
     let rendered = render(package, &system, &rules, &result)?;
