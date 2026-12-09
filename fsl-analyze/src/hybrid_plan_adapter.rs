@@ -3,8 +3,10 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_forms::{BinaryOperator, ExprNode, ExpressionForm, HybridForm};
-use fsl_semantics::check::HybridPlanGoal;
+use fsl_semantics::check::{CheckedHybridModel, CheckedHybridSynthesis, HybridPlanGoal};
 use ix_trace_rs::implements;
+
+use crate::plan_search::{PlanLimit, PlanSearchLimits};
 
 /// Why an emitted hybrid candidate did not pass checked-package admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -38,6 +40,300 @@ pub enum FinalModeCandidateValidation {
     Rejected,
     /// The generated model does not represent this final-mode goal.
     NotApplicable,
+}
+
+/// Resource use by source-derived hybrid plan candidate search.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HybridCandidateCounts {
+    /// Candidate paths admitted to the search frontier.
+    pub states: u64,
+    /// Transitions and dwell assignments examined.
+    pub work: u64,
+}
+
+/// Why source-derived hybrid plan search stopped before exhausting its space.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HybridCandidateStop {
+    /// A caller limit was exhausted.
+    Limit { limit: &'static str, value: u64 },
+    /// The caller's deadline elapsed.
+    Deadline,
+    /// The caller cancelled the operation.
+    Cancelled(filament_exact::CancelCause),
+    /// No finite dwell grid covers the remaining hybrid state space.
+    GridExhausted(filament_exact::Rational),
+}
+
+/// Result of enumerating hybrid candidates and asking the caller to settle them.
+#[derive(Clone, Debug)]
+pub enum HybridCandidateSearch<T> {
+    /// A settled candidate proves a feasible plan.
+    Feasible {
+        /// The caller's proof result.
+        value: T,
+        /// The scheduled transitions that produced it.
+        schedule: Vec<crate::hybrid_plan_rendering::ScheduledTransition>,
+        /// Work charged by search.
+        counts: HybridCandidateCounts,
+    },
+    /// The complete candidate space was searched without a proof.
+    Exhausted { counts: HybridCandidateCounts },
+    /// Search stopped at a finite bound.
+    Stopped {
+        counts: HybridCandidateCounts,
+        cause: HybridCandidateStop,
+    },
+}
+
+struct CandidateMeter {
+    counts: HybridCandidateCounts,
+    max_states: u64,
+    max_work: u64,
+    deadline_ms: Option<u64>,
+    started: std::time::Instant,
+}
+
+impl CandidateMeter {
+    fn new(limits: &PlanSearchLimits, deadline_ms: Option<u64>) -> Self {
+        Self {
+            counts: HybridCandidateCounts::default(),
+            max_states: limits.get(PlanLimit::MaxStates),
+            max_work: limits.get(PlanLimit::MaxWork),
+            deadline_ms,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    fn check_deadline(&self) -> Result<(), HybridCandidateStop> {
+        if self.deadline_ms.is_some_and(|limit| {
+            u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) >= limit
+        }) {
+            Err(HybridCandidateStop::Deadline)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn charge_work(&mut self) -> Result<(), HybridCandidateStop> {
+        self.check_deadline()?;
+        if self.counts.work >= self.max_work {
+            return Err(HybridCandidateStop::Limit {
+                limit: "max_work",
+                value: self.max_work,
+            });
+        }
+        self.counts.work += 1;
+        Ok(())
+    }
+
+    fn admit_state(&mut self) -> Result<(), HybridCandidateStop> {
+        self.check_deadline()?;
+        if self.counts.states >= self.max_states {
+            return Err(HybridCandidateStop::Limit {
+                limit: "max_states",
+                value: self.max_states,
+            });
+        }
+        self.counts.states += 1;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct CandidatePathState {
+    path: Vec<(usize, usize)>,
+    mode: usize,
+}
+
+/// Enumerate source-derived paths and dwell assignments, returning the first
+/// candidate the command callback proves. Request decoding, candidate
+/// compilation and settlement remain owned by the command edge.
+#[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FR-1011-AC-1")]
+pub fn search_candidates<T, E>(
+    source: &str,
+    model: &HybridForm,
+    checked_model: &CheckedHybridModel,
+    checked_graph: &fsl_semantics::CheckedGraph,
+    synthesis: &CheckedHybridSynthesis,
+    minimum: u64,
+    maximum: u64,
+    grid: &filament_exact::Rational,
+    limits: &PlanSearchLimits,
+    deadline_ms: Option<u64>,
+    cancel: &filament_exact::Cancel,
+    mut settle: impl FnMut(
+        &str,
+        &str,
+        &[crate::hybrid_plan_rendering::ScheduledTransition],
+    ) -> Result<Option<T>, E>,
+) -> Result<HybridCandidateSearch<T>, E> {
+    let mut meter = CandidateMeter::new(limits, deadline_ms);
+    let Some(initial) = initial_entries(source, model).and_then(|entries| {
+        let [(mode, _)] = entries.as_slice() else {
+            return None;
+        };
+        Some(*mode)
+    }) else {
+        return Ok(HybridCandidateSearch::Stopped {
+            counts: meter.counts,
+            cause: HybridCandidateStop::Limit {
+                limit: "max_work",
+                value: limits.get(PlanLimit::MaxWork),
+            },
+        });
+    };
+    if let Err(cause) = meter.admit_state() {
+        return Ok(HybridCandidateSearch::Stopped {
+            counts: meter.counts,
+            cause,
+        });
+    }
+    let mut paths = vec![CandidatePathState {
+        path: Vec::new(),
+        mode: initial,
+    }];
+    for length in 0..=maximum {
+        if paths.is_empty() {
+            break;
+        }
+        if length >= minimum {
+            for state in &paths {
+                if let Err(cause) = meter.check_deadline() {
+                    return Ok(HybridCandidateSearch::Stopped {
+                        counts: meter.counts,
+                        cause,
+                    });
+                }
+                let path = &state.path;
+                let dwell_horizon = path_dwell_horizon(source, model, initial, path);
+                let mut total = 0_u64;
+                loop {
+                    if let Err(cause) = meter.check_deadline() {
+                        return Ok(HybridCandidateSearch::Stopped {
+                            counts: meter.counts,
+                            cause,
+                        });
+                    }
+                    let total_dwell = grid.mul(&filament_exact::Rational::from_integer(
+                        filament_exact::Integer::from(total),
+                    ));
+                    if dwell_horizon
+                        .as_ref()
+                        .is_some_and(|maximum| total_dwell > *maximum)
+                    {
+                        break;
+                    }
+                    let mut dwell_vectors = DwellVectors::new(path.len(), total);
+                    while dwell_vectors.has_next() {
+                        if let Err(cause) = meter.charge_work() {
+                            return Ok(HybridCandidateSearch::Stopped {
+                                counts: meter.counts,
+                                cause,
+                            });
+                        }
+                        let Some(dwell_values) = dwell_vectors.next() else {
+                            break;
+                        };
+                        let schedule = path
+                            .iter()
+                            .zip(&dwell_values)
+                            .map(|(&(source_mode, transition), multiplier)| {
+                                crate::hybrid_plan_rendering::ScheduledTransition {
+                                    source_mode,
+                                    transition,
+                                    operation: model.modes[source_mode].transitions[transition]
+                                        .target
+                                        .name
+                                        .clone(),
+                                    dwell: grid.mul(&filament_exact::Rational::from_integer(
+                                        filament_exact::Integer::from(*multiplier),
+                                    )),
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        let Some(candidate) = crate::hybrid_plan_rendering::candidate_source(
+                            source,
+                            model,
+                            checked_model,
+                            checked_graph,
+                            synthesis.form(),
+                            &schedule,
+                            synthesis.goal(),
+                        ) else {
+                            continue;
+                        };
+                        let claim = fresh_claim_name(source, synthesis.name());
+                        let value = settle(&candidate, &claim, &schedule)?;
+                        if let Err(cause) = meter.check_deadline() {
+                            return Ok(HybridCandidateSearch::Stopped {
+                                counts: meter.counts,
+                                cause,
+                            });
+                        }
+                        if let Some(value) = value {
+                            return Ok(HybridCandidateSearch::Feasible {
+                                value,
+                                schedule,
+                                counts: meter.counts,
+                            });
+                        }
+                    }
+                    if path.is_empty() || total == u64::MAX {
+                        break;
+                    }
+                    total += 1;
+                }
+            }
+        }
+        if length < maximum {
+            match expand_candidate_paths(model, &paths, &mut meter) {
+                Ok(next) => paths = next,
+                Err(cause) => {
+                    return Ok(HybridCandidateSearch::Stopped {
+                        counts: meter.counts,
+                        cause,
+                    })
+                }
+            }
+        }
+    }
+    if let Some(cause) = cancel.cause() {
+        return Ok(HybridCandidateSearch::Stopped {
+            counts: meter.counts,
+            cause: HybridCandidateStop::Cancelled(cause),
+        });
+    }
+    Ok(HybridCandidateSearch::Exhausted {
+        counts: meter.counts,
+    })
+}
+
+fn expand_candidate_paths(
+    model: &HybridForm,
+    paths: &[CandidatePathState],
+    meter: &mut CandidateMeter,
+) -> Result<Vec<CandidatePathState>, HybridCandidateStop> {
+    meter.check_deadline()?;
+    let mut output = Vec::new();
+    for state in paths {
+        let Some(current) = model.modes.get(state.mode) else {
+            continue;
+        };
+        for (index, transition) in current.transitions.iter().enumerate() {
+            meter.charge_work()?;
+            let Some(target) = mode_index(model, &transition.target.name) else {
+                continue;
+            };
+            meter.admit_state()?;
+            let mut next = state.path.clone();
+            next.push((state.mode, index));
+            output.push(CandidatePathState {
+                path: next,
+                mode: target,
+            });
+        }
+    }
+    Ok(output)
 }
 
 /// Independently admit an emitted hybrid-plan candidate against its model

@@ -15,11 +15,10 @@ use fsl_analyze::analyze::document::{
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, SourceProvision};
 use fsl_foundation::Code;
 use fsl_replay::planner::{
-    read_premise_item, read_result_entry, EntryOrigin, ItemKey, TransferFacts,
-    TransferPremiseValue, TransferSettlement,
+    read_premise_item, ItemKey, TransferFacts, TransferPremiseValue, TransferSettlement,
 };
 use fsl_replay::spine::CheckedUnit;
-use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
+use fsl_replay::{CallerLimits, CertificationPolicy};
 use fsl_semantics::check::AbstractSide;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -837,94 +836,32 @@ fn require_selected_model(
 /// The slot value an analyze item `record` settled: its result label, and
 /// for `proved` its certification.
 fn analyze_record(value: &Value) -> Result<TransferPremiseValue> {
-    let label: ItemLabel = value
-        .pointer("/record/result")
-        .cloned()
-        .and_then(|result| serde_json::from_value(result).ok())
-        .ok_or(RunCause::AnalyzeFault)?;
-    if label != ItemLabel::Proved {
-        return Ok(TransferPremiseValue::Other(label));
-    }
-    let certification = value
-        .pointer("/record/certification")
-        .cloned()
-        .and_then(|certification| serde_json::from_value(certification).ok())
-        .unwrap_or(Certification::Uncertified);
-    Ok(TransferPremiseValue::Proved(certification))
+    fsl_analyze::transfer_adapter::analyze_record_value(value).map_err(|_| RunCause::AnalyzeFault)
 }
 
 /// A supplied premise, admitted: its slot value and whether its item was
 /// checked over the stutter closure, which FSpec FR-820 reads from the
 /// supplied result.
-struct Supplied {
-    value: TransferPremiseValue,
-    stutter_closure: bool,
-}
+type Supplied = fsl_analyze::transfer_adapter::SuppliedPremise;
 
 /// Admit the supplied premise result `value` for `expected`'s slot under
 /// FSpec FR-820 "Admission": its item is the slot's, over the slot's subject.
 /// The slot key does not fix `stutter_closure`, which the planner reads from
 /// the result.
 fn supplied_premise(value: &Value, expected: &Premise, pointer: &str) -> Result<Supplied> {
-    let refused = |member: String, message: &str| {
-        admission(member, "invalid_runtime_input", "invalid-value", message)
-    };
-    let request = value.get("request").ok_or_else(|| {
-        refused(
-            pointer.to_owned(),
-            "premise result is missing its request item",
-        )
-    })?;
-    let item = read_premise_item(request).map_err(|fault| {
+    fsl_analyze::transfer_adapter::admit_supplied_premise(
+        value,
+        &expected.key,
+        &expected.wire,
+        pointer,
+    )
+    .map_err(|refusal| {
         admission(
-            format!("{pointer}/request{}", fault.pointer),
-            fault.cause.code(),
-            fault.cause.as_str(),
-            &fault.to_string(),
+            refusal.member,
+            refusal.code,
+            refusal.cause,
+            &refusal.message,
         )
-    })?;
-    let stutter_closure = item
-        .key
-        .temporal
-        .as_ref()
-        .is_some_and(|temporal| temporal.stutter_closure);
-    let slot_key = |mut key: ItemKey| {
-        if let Some(temporal) = key.temporal.as_mut() {
-            temporal.stutter_closure = false;
-        }
-        key
-    };
-    if slot_key(item.key) != slot_key(expected.key.clone()) {
-        return Err(refused(
-            pointer.to_owned(),
-            "premise item identity does not match its slot",
-        ));
-    }
-    if request.pointer("/temporal/subject") != expected.wire.pointer("/temporal/subject") {
-        return Err(refused(
-            pointer.to_owned(),
-            "premise item subject does not match the selected subject",
-        ));
-    }
-    let result = value.get("result").ok_or_else(|| {
-        refused(
-            pointer.to_owned(),
-            "premise result is missing its result entry",
-        )
-    })?;
-    let entry = read_result_entry(result, 0, EntryOrigin::FirstParty)
-        .map_err(|fault| {
-            admission(
-                format!("{pointer}/result{}", fault.pointer),
-                fault.cause.code(),
-                fault.cause.as_str(),
-                &fault.to_string(),
-            )
-        })?
-        .read_from_bytes();
-    Ok(Supplied {
-        value: TransferPremiseValue::of(entry.record.value()),
-        stutter_closure,
     })
 }
 

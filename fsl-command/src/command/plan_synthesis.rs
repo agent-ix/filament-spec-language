@@ -16,8 +16,7 @@ use filament_exact::{Cancel, Integer, ValueType};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter::ScheduleFailure;
 use fsl_analyze::plan_search::{
-    search, Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanSearchRequest,
-    PlanStatus, ReportedPlan,
+    Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanStatus, ReportedPlan,
 };
 use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
 use fsl_eval::simulation::model::{
@@ -505,38 +504,43 @@ pub(super) fn run(
             });
         }
     }
-    let mut rules = SourcePlan::new(package, checked, &system, policies, limits)
-        .map_err(|error| source_failure(error, initial, package, intake))?;
     let cancel = Cancel::new();
     system.cancel_plan_with(&cancel);
     let deadline = request
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
-    let result = with_deadline(&cancel, deadline, || {
-        search(
-            &system,
-            &mut rules,
-            PlanSearchRequest {
-                lengths,
-                limits: request.limits,
-                cancel: &cancel,
-                #[cfg(feature = "test-support")]
-                fault: plan_fault,
-                #[cfg(not(feature = "test-support"))]
-                fault: None,
-            },
-        )
-    });
-    if let Some(fault) = rules.fault() {
-        return Err(RunCause::SynthesisRequest {
-            last_stage: None,
-            path: "/request/synthesis".to_owned(),
-            code: Code::RuntimeInvariant,
-            cause: "evaluation-fault",
-            reason: format!("a checked plan expression faulted: {fault}"),
-        });
-    }
-    let mut result = result.map_err(plan_failure)?;
+    let searched = with_deadline(&cancel, deadline, || {
+        fsl_analyze::plan_adapter::search_plan(fsl_analyze::plan_adapter::PlanAdapterInput {
+            package,
+            synthesis: checked,
+            system: &system,
+            policies,
+            lengths,
+            scalar_limits: limits,
+            search_limits: request.limits,
+            cancel: &cancel,
+            #[cfg(feature = "test-support")]
+            fault: plan_fault,
+            #[cfg(not(feature = "test-support"))]
+            fault: None,
+        })
+    })
+    .map_err(|error| match error {
+        fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
+            source_failure(error, initial, package, intake)
+        }
+        fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
+            RunCause::SynthesisRequest {
+                last_stage: None,
+                path: "/request/synthesis".to_owned(),
+                code: Code::RuntimeInvariant,
+                cause: "evaluation-fault",
+                reason: format!("a checked plan expression faulted: {fault}"),
+            }
+        }
+        fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
+    })?;
+    let fsl_analyze::plan_adapter::PlanAdapterOutput { rules, mut result } = searched;
 
     let objective = objective(package, package_name, checked)?;
     let rendered = render(package, &system, &rules, &result)?;

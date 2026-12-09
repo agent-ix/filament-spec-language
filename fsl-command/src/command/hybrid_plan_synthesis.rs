@@ -185,95 +185,9 @@ enum IncompleteCause {
 
 use adapter::FinalModeCandidateValidation as FinalModeCandidate;
 
-#[derive(Clone, Copy)]
-enum SearchStop {
-    Limit { limit: &'static str, value: u64 },
-    Deadline,
-}
-
-#[derive(Clone, Copy)]
-struct PlanCounts {
-    states: u64,
-    work: u64,
-}
-
-struct SearchMeter {
-    states: u64,
-    work: u64,
-    max_states: u64,
-    max_work: u64,
-    deadline_ms: Option<u64>,
-    started: Instant,
-}
-
-struct SearchPathState {
-    path: Vec<(usize, usize)>,
-    mode: usize,
-}
-
-impl SearchMeter {
-    #[implements("FR-1011-AC-1")]
-    fn new(request: &super::plan_request::PlanRequest, started: Instant) -> Self {
-        Self {
-            states: 0,
-            work: 0,
-            max_states: request
-                .limits
-                .get(fsl_analyze::plan_search::PlanLimit::MaxStates),
-            max_work: request
-                .limits
-                .get(fsl_analyze::plan_search::PlanLimit::MaxWork),
-            deadline_ms: request.deadline_ms,
-            started,
-        }
-    }
-
-    #[implements("FR-1010-AC-3")]
-    fn check_deadline(&self) -> Result<(), SearchStop> {
-        if self
-            .deadline_ms
-            .is_some_and(|limit| deadline_reached(limit, self.started.elapsed()))
-        {
-            Err(SearchStop::Deadline)
-        } else {
-            Ok(())
-        }
-    }
-
-    #[implements("FR-1011-AC-1")]
-    fn charge_work(&mut self) -> Result<(), SearchStop> {
-        self.check_deadline()?;
-        if self.work >= self.max_work {
-            return Err(SearchStop::Limit {
-                limit: "max_work",
-                value: self.max_work,
-            });
-        }
-        self.work += 1;
-        Ok(())
-    }
-
-    #[implements("FR-1011-AC-1")]
-    fn admit_state(&mut self) -> Result<(), SearchStop> {
-        self.check_deadline()?;
-        if self.states >= self.max_states {
-            return Err(SearchStop::Limit {
-                limit: "max_states",
-                value: self.max_states,
-            });
-        }
-        self.states += 1;
-        Ok(())
-    }
-
-    #[implements("FR-1011-AC-1")]
-    fn counts(&self) -> PlanCounts {
-        PlanCounts {
-            states: self.states,
-            work: self.work,
-        }
-    }
-}
+use adapter::{
+    HybridCandidateCounts as PlanCounts, HybridCandidateSearch, HybridCandidateStop as SearchStop,
+};
 
 #[implements("FR-1010-AC-3")]
 fn remaining_deadline_ms(limit_ms: Option<u64>, elapsed: Duration) -> Option<u64> {
@@ -541,20 +455,22 @@ fn stopped_result(
     package: &str,
     declaration: &str,
     request: &super::plan_request::PlanRequest,
-    meter: &SearchMeter,
+    counts: PlanCounts,
     stop: SearchStop,
     sources: crate::Sources,
 ) -> super::RunResult {
     let cause = match stop {
         SearchStop::Limit { limit, value } => IncompleteCause::Limit { limit, value },
         SearchStop::Deadline => IncompleteCause::Deadline,
+        SearchStop::Cancelled(cause) => IncompleteCause::Cancelled(cause),
+        SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
     };
     incomplete_result(IncompleteResultInput {
         package,
         declaration,
         request,
         sources,
-        counts: meter.counts(),
+        counts,
         cause,
     })
 }
@@ -627,20 +543,140 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
     let Some(checked_model) = checked_graph.hybrid_models().get(synthesis.model().get()) else {
         return Err(super::RunCause::AnalyzeFault);
     };
-    let Some(initial) =
-        adapter::initial_entries(source.source().text(), model).and_then(|entries| {
-            let [(mode, _)] = entries.as_slice() else {
-                return None;
+    let grid = request
+        .dwell_grid
+        .as_ref()
+        .ok_or_else(|| refused("/request/synthesis/dwell_grid", "missing-member"))
+        .map_err(super::synthesis::after_package_read)?;
+    let initial = adapter::initial_entries(source.source().text(), model).and_then(|entries| {
+        let [(mode, _)] = entries.as_slice() else {
+            return None;
+        };
+        Some(*mode)
+    });
+    let search = adapter::search_candidates(
+        source.source().text(),
+        model,
+        checked_model,
+        checked_graph,
+        synthesis,
+        minimum,
+        maximum,
+        grid,
+        &request.limits,
+        remaining_deadline_ms(request.deadline_ms, started.elapsed()),
+        &settle.cancel,
+        |candidate, claim, schedule| {
+            if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
+                match provider_validates_final_mode_candidate(
+                    GeneratedClaimContext {
+                        directory,
+                        original: source,
+                        package_name: package,
+                        model_documents: models,
+                        compiled_original: compiled,
+                        libraries,
+                        spine,
+                        settle,
+                        deadline_ms: request.deadline_ms,
+                        started,
+                    },
+                    candidate,
+                    claim,
+                    synthesis,
+                    model,
+                    schedule,
+                    synthesis.goal(),
+                )? {
+                    FinalModeCandidate::Validated | FinalModeCandidate::NotApplicable => {}
+                    FinalModeCandidate::Rejected => {
+                        if let Some(cause) = settle.cancel.cause() {
+                            return Ok(Some(Err(cause)));
+                        }
+                    }
+                }
+            }
+            let Some(settled) = settle_generated_claim(
+                GeneratedClaimContext {
+                    directory,
+                    original: source,
+                    package_name: package,
+                    model_documents: models,
+                    compiled_original: compiled,
+                    libraries,
+                    spine,
+                    settle,
+                    deadline_ms: request.deadline_ms,
+                    started,
+                },
+                candidate,
+                claim,
+            )?
+            else {
+                return Ok(None);
             };
-            Some(*mode)
-        })
-    else {
+            Ok(proved_with_sound_method(&settled).then_some(Ok(settled)))
+        },
+    )
+    .map_err(super::synthesis::after_package_read)?;
+    let counts = match search {
+        HybridCandidateSearch::Feasible {
+            value: Ok(settled),
+            schedule,
+            counts,
+        } => {
+            let Some(initial) = initial else {
+                return Err(super::RunCause::AnalyzeFault);
+            };
+            return Ok(proved_result(PlanResultInput {
+                package,
+                declaration: synthesis.name(),
+                request: &request,
+                schedule: Some(&schedule),
+                states: hybrid_plan_states(model, initial, &schedule),
+                settled: &settled,
+                disposition: PlanDisposition::Feasible,
+                counts,
+                sources: make_sources(),
+            }));
+        }
+        HybridCandidateSearch::Feasible {
+            value: Err(cause),
+            counts,
+            ..
+        } => {
+            return Ok(incomplete_result(IncompleteResultInput {
+                package,
+                declaration: synthesis.name(),
+                request: &request,
+                sources: make_sources(),
+                counts,
+                cause: IncompleteCause::Cancelled(cause),
+            }));
+        }
+        HybridCandidateSearch::Stopped { counts, cause } => {
+            return Ok(stopped_result(
+                package,
+                synthesis.name(),
+                &request,
+                counts,
+                cause,
+                make_sources(),
+            ));
+        }
+        HybridCandidateSearch::Exhausted { counts } => counts,
+    };
+    if counts.work
+        >= request
+            .limits
+            .get(fsl_analyze::plan_search::PlanLimit::MaxWork)
+    {
         return Ok(incomplete_result(IncompleteResultInput {
             package,
             declaration: synthesis.name(),
             request: &request,
             sources: make_sources(),
-            counts: PlanCounts { states: 0, work: 0 },
+            counts,
             cause: IncompleteCause::Limit {
                 limit: "max_work",
                 value: request
@@ -648,250 +684,11 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                     .get(fsl_analyze::plan_search::PlanLimit::MaxWork),
             },
         }));
+    }
+    let counts = PlanCounts {
+        work: counts.work + 1,
+        ..counts
     };
-    let grid = request
-        .dwell_grid
-        .as_ref()
-        .ok_or_else(|| refused("/request/synthesis/dwell_grid", "missing-member"))
-        .map_err(super::synthesis::after_package_read)?;
-
-    let mut meter = SearchMeter::new(&request, started);
-    if let Err(stop) = meter.admit_state() {
-        return Ok(stopped_result(
-            package,
-            synthesis.name(),
-            &request,
-            &meter,
-            stop,
-            make_sources(),
-        ));
-    }
-    let mut paths = vec![SearchPathState {
-        path: Vec::new(),
-        mode: initial,
-    }];
-    for length in 0..=maximum {
-        if paths.is_empty() {
-            break;
-        }
-        if length >= minimum {
-            for state in &paths {
-                if let Err(stop) = meter.check_deadline() {
-                    return Ok(stopped_result(
-                        package,
-                        synthesis.name(),
-                        &request,
-                        &meter,
-                        stop,
-                        make_sources(),
-                    ));
-                }
-                let path = &state.path;
-                let dwell_horizon =
-                    adapter::path_dwell_horizon(source.source().text(), model, initial, path);
-                let mut total = 0_u64;
-                loop {
-                    if let Err(stop) = meter.check_deadline() {
-                        return Ok(stopped_result(
-                            package,
-                            synthesis.name(),
-                            &request,
-                            &meter,
-                            stop,
-                            make_sources(),
-                        ));
-                    }
-                    let total_dwell = grid.mul(&Rational::from_integer(Integer::from(total)));
-                    if dwell_horizon
-                        .as_ref()
-                        .is_some_and(|maximum| total_dwell > *maximum)
-                    {
-                        break;
-                    }
-                    let mut dwell_vectors = adapter::DwellVectors::new(path.len(), total);
-                    while dwell_vectors.has_next() {
-                        if let Err(stop) = meter.charge_work() {
-                            return Ok(stopped_result(
-                                package,
-                                synthesis.name(),
-                                &request,
-                                &meter,
-                                stop,
-                                make_sources(),
-                            ));
-                        }
-                        let Some(dwell_values) = dwell_vectors.next() else {
-                            break;
-                        };
-                        let schedule = path
-                            .iter()
-                            .zip(&dwell_values)
-                            .map(
-                                |(&(source_mode, transition), multiplier)| ScheduledTransition {
-                                    source_mode,
-                                    transition,
-                                    operation: model.modes[source_mode].transitions[transition]
-                                        .target
-                                        .name
-                                        .clone(),
-                                    dwell: grid
-                                        .mul(&Rational::from_integer(Integer::from(*multiplier))),
-                                },
-                            )
-                            .collect::<Vec<_>>();
-                        let Some(candidate) = rendering::candidate_source(
-                            source.source().text(),
-                            model,
-                            checked_model,
-                            checked_graph,
-                            synthesis.form(),
-                            &schedule,
-                            synthesis.goal(),
-                        ) else {
-                            continue;
-                        };
-                        let claim =
-                            adapter::fresh_claim_name(source.source().text(), synthesis.name());
-                        if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
-                            match provider_validates_final_mode_candidate(
-                                GeneratedClaimContext {
-                                    directory,
-                                    original: source,
-                                    package_name: package,
-                                    model_documents: models,
-                                    compiled_original: compiled,
-                                    libraries,
-                                    spine,
-                                    settle,
-                                    deadline_ms: request.deadline_ms,
-                                    started,
-                                },
-                                &candidate,
-                                &claim,
-                                synthesis,
-                                model,
-                                &schedule,
-                                synthesis.goal(),
-                            )? {
-                                FinalModeCandidate::Validated => {}
-                                FinalModeCandidate::NotApplicable => {}
-                                FinalModeCandidate::Rejected => {
-                                    if let Some(source) = settle.cancel.cause() {
-                                        return Ok(incomplete_result(IncompleteResultInput {
-                                            package,
-                                            declaration: synthesis.name(),
-                                            request: &request,
-                                            sources: make_sources(),
-                                            counts: meter.counts(),
-                                            cause: IncompleteCause::Cancelled(source),
-                                        }));
-                                    }
-                                }
-                            }
-                        }
-                        let Some(settled) = settle_generated_claim(
-                            GeneratedClaimContext {
-                                directory,
-                                original: source,
-                                package_name: package,
-                                model_documents: models,
-                                compiled_original: compiled,
-                                libraries,
-                                spine,
-                                settle,
-                                deadline_ms: request.deadline_ms,
-                                started,
-                            },
-                            &candidate,
-                            &claim,
-                        )?
-                        else {
-                            if request
-                                .deadline_ms
-                                .is_some_and(|limit| deadline_reached(limit, started.elapsed()))
-                            {
-                                return Ok(stopped_result(
-                                    package,
-                                    synthesis.name(),
-                                    &request,
-                                    &meter,
-                                    SearchStop::Deadline,
-                                    make_sources(),
-                                ));
-                            }
-                            continue;
-                        };
-                        if let Err(stop) = meter.check_deadline() {
-                            return Ok(stopped_result(
-                                package,
-                                synthesis.name(),
-                                &request,
-                                &meter,
-                                stop,
-                                make_sources(),
-                            ));
-                        }
-                        let proof_certification = sound_proof_certification(&settled);
-                        if proof_certification.is_some() {
-                            return Ok(proved_result(PlanResultInput {
-                                package,
-                                declaration: synthesis.name(),
-                                request: &request,
-                                schedule: Some(&schedule),
-                                states: hybrid_plan_states(model, initial, &schedule),
-                                settled: &settled,
-                                disposition: PlanDisposition::Feasible,
-                                counts: meter.counts(),
-                                sources: make_sources(),
-                            }));
-                        }
-                    }
-                    if path.is_empty() {
-                        break;
-                    }
-                    if total == u64::MAX {
-                        break;
-                    }
-                    total += 1;
-                }
-            }
-        }
-        if length < maximum {
-            match expand_transition_paths(model, &paths, &mut meter) {
-                Ok(next) => paths = next,
-                Err(stop) => {
-                    return Ok(stopped_result(
-                        package,
-                        synthesis.name(),
-                        &request,
-                        &meter,
-                        stop,
-                        make_sources(),
-                    ));
-                }
-            }
-        }
-    }
-    if let Some(source) = settle.cancel.cause() {
-        return Ok(incomplete_result(IncompleteResultInput {
-            package,
-            declaration: synthesis.name(),
-            request: &request,
-            sources: make_sources(),
-            counts: meter.counts(),
-            cause: IncompleteCause::Cancelled(source),
-        }));
-    }
-    if let Err(stop) = meter.charge_work() {
-        return Ok(stopped_result(
-            package,
-            synthesis.name(),
-            &request,
-            &meter,
-            stop,
-            make_sources(),
-        ));
-    }
     let Some(space) = rendering::infeasibility_source(
         source.source().text(),
         model,
@@ -903,7 +700,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             declaration: synthesis.name(),
             request: &request,
             sources: make_sources(),
-            counts: meter.counts(),
+            counts,
             cause: IncompleteCause::GridExhausted(grid.clone()),
         }));
     };
@@ -915,7 +712,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             package,
             synthesis.name(),
             &request,
-            &meter,
+            counts,
             SearchStop::Deadline,
             make_sources(),
         ));
@@ -937,13 +734,16 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         &space,
         &claim,
     )? {
-        if let Err(stop) = meter.check_deadline() {
+        if request
+            .deadline_ms
+            .is_some_and(|limit| deadline_reached(limit, started.elapsed()))
+        {
             return Ok(stopped_result(
                 package,
                 synthesis.name(),
                 &request,
-                &meter,
-                stop,
+                counts,
+                SearchStop::Deadline,
                 make_sources(),
             ));
         }
@@ -956,7 +756,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 states: Vec::new(),
                 settled: &settled,
                 disposition: PlanDisposition::Infeasible,
-                counts: meter.counts(),
+                counts,
                 sources: make_sources(),
             }));
         }
@@ -966,7 +766,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         declaration: synthesis.name(),
         request: &request,
         sources: make_sources(),
-        counts: meter.counts(),
+        counts,
         cause: IncompleteCause::GridExhausted(grid.clone()),
     }))
 }
@@ -1040,35 +840,6 @@ pub(super) fn run_unsupported_if_missing_provider(
         requirements: None,
         sources: crate::Sources::default(),
     })
-}
-
-#[implements("FSpec-FR-819-AC-1", "FR-1011-AC-1")]
-fn expand_transition_paths(
-    model: &HybridForm,
-    paths: &[SearchPathState],
-    meter: &mut SearchMeter,
-) -> Result<Vec<SearchPathState>, SearchStop> {
-    meter.check_deadline()?;
-    let mut output = Vec::new();
-    for state in paths {
-        let Some(current) = model.modes.get(state.mode) else {
-            continue;
-        };
-        for (index, transition) in current.transitions.iter().enumerate() {
-            meter.charge_work()?;
-            let Some(target) = adapter::mode_index(model, &transition.target.name) else {
-                continue;
-            };
-            meter.admit_state()?;
-            let mut next = state.path.clone();
-            next.push((state.mode, index));
-            output.push(SearchPathState {
-                path: next,
-                mode: target,
-            });
-        }
-    }
-    Ok(output)
 }
 
 #[cfg(test)]

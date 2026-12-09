@@ -2,9 +2,127 @@
 //! The semantic adapter for native refinement transfer (ADR-043).
 
 use filament_semantic_value::fairness::FairnessConstraint;
+use fsl_replay::planner::{read_premise_item, read_result_entry, EntryOrigin, ItemKey};
 use fsl_replay::planner::{strength_implies, PlannerValue, StepArm, StepForStep, StepRow};
+use fsl_replay::{Certification, ItemLabel};
 use fsl_semantics::check::{CheckedRefinement, StepClass, StepTarget};
 use ix_trace_rs::implements;
+use serde_json::Value;
+
+/// A supplied transfer premise and its selected slot value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SuppliedPremise {
+    /// The settled result value used by the transfer planner.
+    pub value: fsl_replay::planner::TransferPremiseValue,
+    /// Whether the supplied item was checked over stutter closure.
+    pub stutter_closure: bool,
+}
+
+/// A refusal while admitting a caller supplied transfer premise.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{message}")]
+pub struct SuppliedPremiseRefusal {
+    /// The member path to report.
+    pub member: String,
+    /// The FR-272 code.
+    pub code: &'static str,
+    /// The FR-272 cause.
+    pub cause: &'static str,
+    /// The reader's diagnostic message.
+    pub message: String,
+}
+
+/// Read the result value from a settled analyze record.
+#[implements("FSpec-FR-1030-AC-3")]
+pub fn analyze_record_value(
+    value: &Value,
+) -> Result<fsl_replay::planner::TransferPremiseValue, ()> {
+    let label: ItemLabel = value
+        .pointer("/record/result")
+        .cloned()
+        .and_then(|result| serde_json::from_value(result).ok())
+        .ok_or(())?;
+    if label != ItemLabel::Proved {
+        return Ok(fsl_replay::planner::TransferPremiseValue::Other(label));
+    }
+    let certification = value
+        .pointer("/record/certification")
+        .cloned()
+        .and_then(|certification| serde_json::from_value(certification).ok())
+        .unwrap_or(Certification::Uncertified);
+    Ok(fsl_replay::planner::TransferPremiseValue::Proved(
+        certification,
+    ))
+}
+
+/// Admit a supplied transfer premise against its selected result slot.
+#[implements("FSpec-FR-1030-AC-3")]
+pub fn admit_supplied_premise(
+    value: &Value,
+    expected_key: &ItemKey,
+    expected_wire: &Value,
+    pointer: &str,
+) -> Result<SuppliedPremise, SuppliedPremiseRefusal> {
+    let refused = |member: String, message: &str| SuppliedPremiseRefusal {
+        member,
+        code: "invalid_runtime_input",
+        cause: "invalid-value",
+        message: message.to_owned(),
+    };
+    let request = value.get("request").ok_or_else(|| {
+        refused(
+            pointer.to_owned(),
+            "premise result is missing its request item",
+        )
+    })?;
+    let item = read_premise_item(request).map_err(|fault| SuppliedPremiseRefusal {
+        member: format!("{pointer}/request{}", fault.pointer),
+        code: fault.cause.code(),
+        cause: fault.cause.as_str(),
+        message: fault.to_string(),
+    })?;
+    let stutter_closure = item
+        .key
+        .temporal
+        .as_ref()
+        .is_some_and(|temporal| temporal.stutter_closure);
+    let slot_key = |mut key: ItemKey| {
+        if let Some(temporal) = key.temporal.as_mut() {
+            temporal.stutter_closure = false;
+        }
+        key
+    };
+    if slot_key(item.key) != slot_key(expected_key.clone()) {
+        return Err(refused(
+            pointer.to_owned(),
+            "premise item identity does not match its slot",
+        ));
+    }
+    if request.pointer("/temporal/subject") != expected_wire.pointer("/temporal/subject") {
+        return Err(refused(
+            pointer.to_owned(),
+            "premise item subject does not match the selected subject",
+        ));
+    }
+    let result = value.get("result").ok_or_else(|| {
+        refused(
+            pointer.to_owned(),
+            "premise result is missing its result entry",
+        )
+    })?;
+    let entry = read_result_entry(result, 0, EntryOrigin::FirstParty)
+        .map_err(|fault| SuppliedPremiseRefusal {
+            member: format!("{pointer}/result{}", fault.pointer),
+            code: fault.cause.code(),
+            cause: fault.cause.as_str(),
+            message: fault.to_string(),
+        })?
+        .read_from_bytes();
+    Ok(SuppliedPremise {
+        value: fsl_replay::planner::TransferPremiseValue::of(entry.record.value()),
+        stutter_closure,
+    })
+}
 
 /// FSpec FR-1030-AC-2: explain the first checked-refinement row that prevents
 /// step-for-step correspondence, after accounting for dense time.
