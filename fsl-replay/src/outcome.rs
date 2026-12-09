@@ -29,11 +29,13 @@ use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
+mod recording_header;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 pub use recording::{
     read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
     RecordingResultCause,
 };
+use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
 mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
@@ -562,58 +564,6 @@ enum ItemDiagnosticDetail {
     Recording(RecordingHeaderDetail),
     #[serde(serialize_with = "shared_recording_detail")]
     Shared(RecordingDiagnostic),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RecordingHeaderDetail {
-    values: [RecordingHeaderValue; 22],
-    used: u32,
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RecordingHeaderValue {
-    text: String,
-    scalar: RecordingHeaderScalar,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RecordingHeaderScalar {
-    Text,
-    Unsigned(u128),
-    Signed(i128),
-    Bool(bool),
-    Null,
-    Static(&'static str),
-}
-impl Serialize for RecordingHeaderScalar {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Unsigned(value) => serializer.serialize_u128(*value),
-            Self::Signed(value) => serializer.serialize_i128(*value),
-            Self::Bool(value) => serializer.serialize_bool(*value),
-            Self::Null => serializer.serialize_none(),
-            Self::Static(value) => serializer.serialize_str(value),
-            Self::Text => Err(serde::ser::Error::custom(
-                "recording text uses its funded buffer",
-            )),
-        }
-    }
-}
-impl Serialize for RecordingHeaderDetail {
-    #[implements("FR-621-AC-42")]
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
-        for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
-            if self.used & (1 << at) == 0 {
-                continue;
-            }
-            let value = &self.values[at];
-            match value.scalar {
-                RecordingHeaderScalar::Text => map.serialize_entry(field, &value.text)?,
-                _ => map.serialize_entry(field, &value.scalar)?,
-            }
-        }
-        map.end()
-    }
 }
 
 impl ItemDiagnostic {
@@ -2821,13 +2771,17 @@ impl RecordingFailureStorage {
             ))
         })?;
         for &index in indices {
-            let mut detail = RecordingHeaderDetail {
-                values: std::array::from_fn(|_| RecordingHeaderValue {
-                    text: String::new(),
-                    scalar: RecordingHeaderScalar::Text,
-                }),
-                used: 0,
-            };
+            let fields = RecordingHeaderStorage::FIELDS.len();
+            let header_bytes = fields * std::mem::size_of::<RecordingHeaderValue>();
+            charge(NativeJoinChargeKind::Storage, header_bytes as u128, locus)?;
+            let mut values = Vec::new();
+            values.try_reserve_exact(fields).map_err(|_| {
+                Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: header_bytes,
+                    },
+                ))
+            })?;
             for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
@@ -2848,8 +2802,10 @@ impl RecordingFailureStorage {
                         },
                     ))
                 })?;
-                detail.values[at].text = text;
+                let scalar = RecordingHeaderScalar::Text;
+                values.push(RecordingHeaderValue { text, scalar });
             }
+            let detail = RecordingHeaderDetail { values, used: 0 };
             let code_capacity = Code::all()
                 .iter()
                 .map(|code| code.as_str().len())

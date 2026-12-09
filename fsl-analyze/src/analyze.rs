@@ -2772,28 +2772,23 @@ fn analyze_document_routed_with_conformance(
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
-    let items = records
-        .iter_mut()
-        .map(|record| {
-            let item = analyze_item(record, counterexamples, output_admission)?;
-            let item = match (
-                shared_recording_outputs.get(&record.request_index()),
-                conformance.remove(&record.request_index()),
-            ) {
-                (Some(output), _) => item.with_shared_recording_output(output.clone()),
-                (None, Some(output)) => item.with_protocol_conformance(output),
-                (None, None) => item,
-            };
-            Ok::<_, OutcomeItemError>(
-                item.with_outcome_diagnostics(
-                    item_diagnostics
-                        .get(&record.request_index())
-                        .cloned()
-                        .unwrap_or_default(),
-                ),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // A loop, not an iterator chain: each adapter adds a frame holding a whole
+    // item, which the 512 KiB stack cannot hold.
+    let mut items = Vec::with_capacity(records.len());
+    for record in records.iter_mut() {
+        let item = analyze_item(record, counterexamples, output_admission)?;
+        let index = record.request_index();
+        let item = match (
+            shared_recording_outputs.get(&index),
+            conformance.remove(&index),
+        ) {
+            (Some(output), _) => item.with_shared_recording_output(output.clone()),
+            (None, Some(output)) => item.with_protocol_conformance(output),
+            (None, None) => item,
+        };
+        let diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        items.push(item.with_outcome_diagnostics(diagnostics));
+    }
     // FR-286: a cancelled request names no stage.
     let cancelled = records.iter().any(|record| {
         matches!(
