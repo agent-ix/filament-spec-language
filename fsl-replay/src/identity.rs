@@ -4,69 +4,16 @@
 //!
 //! Where each type's canonical home is:
 //!
-//! - [`QualifiedName`] (O-11) is #213 S-3's. PR #262 (#214, open, unmerged)
-//!   independently adds an equivalent `QualifiedName` to
-//!   `value::expression`, which this change must not touch (M-5 is
-//!   splitting that module concurrently) and cannot depend on before it
-//!   merges. This module's copy is #231's own, scoped to `replay` only.
+//! - [`fsl_foundation::QualifiedName`] (O-11) is shared by evaluation and replay.
 //! - O-07's occurrence key and O-12's source region have their canonical
 //!   home in `fsl_foundation::source::provenance` (#213 S-4);
 //!   this crate carries them from there.
 //! - [`ObligationIdentity`] (O-09) is canonical in `fsl-package`; this
 //!   module owns only replay-specific source, name and evidence types.
 //!
-//! [`QualifiedName`] moves to its ADR-013-assigned home once that ticket
-//! lands; until then it exists here, once, so the four envelope types have a
-//! typed (never string-keyed, never bare-`&str`) vocabulary to carry.
-use std::fmt;
-
-use filament_exact::Identifier;
+//! The shared name type carries a typed (never bare-`&str`) vocabulary.
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
-
-/// ADR-013 O-11: a qualified name -- a non-empty sequence of identifiers --
-/// naming the function a replay selects (OQ-5 ruling). Deliberately carries
-/// no `From<&str>`, `From<String>` or `FromStr` impl anywhere on this type:
-/// FR-071-AC-3 requires that no public constructor or decoder accept a bare
-/// string in the function-selection position, and that no implicit
-/// string-to-`QualifiedName` conversion exist.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct QualifiedName(Vec<Identifier>);
-
-/// [`QualifiedName::new`] was given zero segments.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a qualified name needs at least one identifier segment")]
-pub struct EmptyQualifiedName;
-
-impl QualifiedName {
-    /// A qualified name from its typed identifier segments. Refuses an
-    /// empty sequence; a qualified name is never zero segments.
-    pub fn new(segments: Vec<Identifier>) -> Result<Self, EmptyQualifiedName> {
-        if segments.is_empty() {
-            Err(EmptyQualifiedName)
-        } else {
-            Ok(Self(segments))
-        }
-    }
-
-    /// The name's identifier segments, in declared order.
-    pub fn segments(&self) -> &[Identifier] {
-        &self.0
-    }
-}
-
-impl fmt::Display for QualifiedName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut segments = self.0.iter();
-        if let Some(first) = segments.next() {
-            write!(f, "{}", first.as_str())?;
-        }
-        for segment in segments {
-            write!(f, ".{}", segment.as_str())?;
-        }
-        Ok(())
-    }
-}
 
 /// The wire shape a [`DefinitionSourceRef`] decodes from: `(authority,
 /// identity)` -- FR-001's two source labels. Named once here and reused by
@@ -225,20 +172,4 @@ impl TracePosition {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn qualified_name_refuses_zero_segments() {
-        assert_eq!(QualifiedName::new(Vec::new()), Err(EmptyQualifiedName));
-    }
-
-    #[test]
-    fn qualified_name_displays_dot_joined_segments() {
-        let name = QualifiedName::new(vec![
-            Identifier::new("a").unwrap(),
-            Identifier::new("b").unwrap(),
-        ])
-        .unwrap();
-        assert_eq!(name.to_string(), "a.b");
-        assert_eq!(name.segments().len(), 2);
-    }
 }

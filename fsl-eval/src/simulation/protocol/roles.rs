@@ -28,12 +28,12 @@ use super::program::{CaptureInitializer, Cursor, Lifetime};
 use super::settle::{SettleError, Settled};
 use super::steps::Gathered;
 use super::{
-    undetermined, Bound, Disposition, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem,
-    RoleStatus, Status, Thread,
+    undetermined, Bound, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem,
+    ProtocolThreadDisposition, RoleStatus, Status, Thread,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::value_enc;
-use crate::simulation::model::{ModelFinding, ModelSimState, Verdict};
+use crate::simulation::model::{ClauseEvaluationVerdict, ModelFinding, ModelSimState};
 use crate::simulation::subject::Cut;
 
 /// The least unused original runtime ordinal, with admission before lookup.
@@ -135,13 +135,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             outcome,
                             evaluation.location.as_ref(),
                         ) {
-                            Verdict::Undecided(outcome) => {
+                            ClauseEvaluationVerdict::Undecided(outcome) => {
                                 if let Some(stop) = outcome.allocation_stop() {
                                     return Err(stop.into());
                                 }
                                 Decided::Undecided(Box::new(undetermined(&owner, outcome)))
                             }
-                            Verdict::True | Verdict::False => return Err(super::broken().into()),
+                            ClauseEvaluationVerdict::True | ClauseEvaluationVerdict::False => {
+                                return Err(super::broken().into())
+                            }
                         },
                     }
                 }
@@ -177,7 +179,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             root,
             Thread {
                 rest,
-                disposition: Disposition::Running,
+                disposition: ProtocolThreadDisposition::Running,
                 owner: None,
                 pending_access: None,
             },
@@ -344,9 +346,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     evaluation.outcome,
                     evaluation.location.as_ref(),
                 ) {
-                    Verdict::True => {}
-                    Verdict::False => continue,
-                    Verdict::Undecided(outcome) => {
+                    ClauseEvaluationVerdict::True => {}
+                    ClauseEvaluationVerdict::False => continue,
+                    ClauseEvaluationVerdict::Undecided(outcome) => {
                         gathered.findings.push(undetermined(&role.name, outcome));
                         continue;
                     }
@@ -392,7 +394,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .filter(|template| template.role == Some(index))
                 .collect();
             let reachable = instance.threads.values().any(|thread| {
-                thread.disposition == Disposition::Running
+                thread.disposition == ProtocolThreadDisposition::Running
                     && (self.program.reaches_any(thread.rest, &role.owns)
                         || owned.iter().any(|template| {
                             self.program.reaches_any(thread.rest, &[template.effect])
@@ -502,9 +504,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     evaluation.outcome,
                     evaluation.location.as_ref(),
                 ) {
-                    Verdict::True => {}
-                    Verdict::False => continue,
-                    Verdict::Undecided(outcome) => {
+                    ClauseEvaluationVerdict::True => {}
+                    ClauseEvaluationVerdict::False => continue,
+                    ClauseEvaluationVerdict::Undecided(outcome) => {
                         gathered
                             .findings
                             .push(undetermined(&self.protocol_name, outcome));

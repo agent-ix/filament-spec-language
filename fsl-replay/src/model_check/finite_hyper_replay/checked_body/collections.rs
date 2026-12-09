@@ -3,7 +3,7 @@
 
 use filament_exact::ValueArc;
 use fsl_eval::value::collections::{
-    Absorbed, Finished, Flow, Halt, Iteration, Sequence, Shape, Spec,
+    Absorbed, Finished, Flow, Iteration, Sequence, Shape, Spec, ValueCollectionHalt,
 };
 use std::cmp::Ordering;
 
@@ -104,22 +104,26 @@ pub(super) fn flatten(
     result_type: &ValueType,
     outer: &CollectionValue,
     meter: &mut Meter,
-) -> Result<Value, Halt> {
+) -> Result<Value, ValueCollectionHalt> {
     let ValueType::Collection(result_type) = result_type else {
-        return Err(Halt::Fault("flatten-collection-result-expected"));
+        return Err(ValueCollectionHalt::Fault(
+            "flatten-collection-result-expected",
+        ));
     };
     let mut produced = Vec::new();
     for inner in outer.elements() {
-        charge_visit(meter).map_err(Halt::Stop)?;
+        charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
         let Value::Collection(inner) = inner else {
-            return Err(Halt::Fault("flatten-inner-collection-expected"));
+            return Err(ValueCollectionHalt::Fault(
+                "flatten-inner-collection-expected",
+            ));
         };
         for element in inner.elements() {
-            charge_visit(meter).map_err(Halt::Stop)?;
+            charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
             produced.push(element.clone());
         }
     }
-    Ok(outcome_into_stop(form(result_type, produced, meter)).map_err(Halt::Stop)?)
+    Ok(outcome_into_stop(form(result_type, produced, meter)).map_err(ValueCollectionHalt::Stop)?)
 }
 
 /// The conversion of `source` to the collection type `target`: the value and,
@@ -198,16 +202,16 @@ pub(super) fn sum_exact(
     total: Option<Value>,
     summand: Value,
     meter: &mut Meter,
-) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), Halt>> {
+) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), ValueCollectionHalt>> {
     if !is_exact_sum(value_type) {
         return None;
     }
-    let out_of_domain = || Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain));
+    let out_of_domain = || ValueCollectionHalt::Stop(Stop::Undefined(Undefined::SumOutOfDomain));
     let Some(total) = total else {
         return Some(if value_type.admits(&summand) {
             Ok((summand, None))
         } else {
-            Err(Halt::SumSeedOutOfDomain)
+            Err(ValueCollectionHalt::SumSeedOutOfDomain)
         });
     };
     Some(match (value_type, total, summand) {
@@ -221,7 +225,7 @@ pub(super) fn sum_exact(
             meter,
         )) {
             Err(Stop::Refused(Refusal::IntegerOutOfDomain { .. })) => Err(out_of_domain()),
-            Err(stop) => Err(Halt::Stop(stop)),
+            Err(stop) => Err(ValueCollectionHalt::Stop(stop)),
             Ok(sum) => Ok((Value::Integer(sum), None)),
         },
         (ValueType::Rational(domain), Value::Rational(total), Value::Rational(summand)) => {
@@ -231,7 +235,7 @@ pub(super) fn sum_exact(
                 meter,
             )) {
                 Err(Stop::Refused(Refusal::RationalOutOfDomain { .. })) => Err(out_of_domain()),
-                Err(stop) => Err(Halt::Stop(stop)),
+                Err(stop) => Err(ValueCollectionHalt::Stop(stop)),
                 Ok(sum) => Ok((Value::Rational(sum), None)),
             }
         }
@@ -242,14 +246,14 @@ pub(super) fn sum_exact(
                 meter,
             )) {
                 Err(Stop::Refused(Refusal::DecimalOutOfDomain { .. })) => Err(out_of_domain()),
-                Err(stop) => Err(Halt::Stop(stop)),
+                Err(stop) => Err(ValueCollectionHalt::Stop(stop)),
                 Ok(result) => Ok((
                     Value::Decimal(result.value().clone()),
                     result.loss().cloned(),
                 )),
             }
         }
-        _ => Err(Halt::Fault("sum-accumulator-value-invalid")),
+        _ => Err(ValueCollectionHalt::Fault("sum-accumulator-value-invalid")),
     })
 }
 
@@ -263,13 +267,13 @@ pub(super) fn iteration_start(
     identity: Option<Value>,
     reduce: bool,
     meter: &mut Meter,
-) -> Result<Iteration, Halt> {
+) -> Result<Iteration, ValueCollectionHalt> {
     if spec.shape == Shape::Query(Visit::Only) {
         // FR-139: `only` evaluates the body for the sole element of
         // the source after filtering. Other cardinalities are undefined.
         let found = u64::try_from(source.elements().len()).unwrap_or(u64::MAX);
         if found != 1 {
-            return Err(Halt::OnlyNotOne { found });
+            return Err(ValueCollectionHalt::OnlyNotOne { found });
         }
     }
     let mut iteration = Iteration {
@@ -282,20 +286,23 @@ pub(super) fn iteration_start(
         count: Integer::zero(),
     };
     if reduce {
-        let first = iteration
-            .source
-            .elements()
-            .first()
-            .cloned()
-            .ok_or(Halt::Stop(Stop::Undefined(Undefined::EmptyReduction)))?;
-        charge_visit(meter).map_err(Halt::Stop)?;
+        let first =
+            iteration
+                .source
+                .elements()
+                .first()
+                .cloned()
+                .ok_or(ValueCollectionHalt::Stop(Stop::Undefined(
+                    Undefined::EmptyReduction,
+                )))?;
+        charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
         iteration.accumulator = Some(first);
         iteration.next = 1;
     }
     Ok(iteration)
 }
 
-pub(super) fn iteration_absorb<E: From<Halt>>(
+pub(super) fn iteration_absorb<E: From<ValueCollectionHalt>>(
     state: &mut Iteration,
     spec: &Spec<'_>,
     result: Value,
@@ -307,7 +314,9 @@ pub(super) fn iteration_absorb<E: From<Halt>>(
         .checked_sub(1)
         .and_then(|index| state.source.elements().get(index))
         .cloned()
-        .ok_or(Halt::Fault("iteration-source-position-invalid"))?;
+        .ok_or(ValueCollectionHalt::Fault(
+            "iteration-source-position-invalid",
+        ))?;
     match spec.shape {
         Shape::Query(visit) => match (visit, result) {
             (Visit::Map, value) => {
@@ -349,7 +358,7 @@ pub(super) fn iteration_absorb<E: From<Halt>>(
                 state.results.push(value);
                 Ok(Absorbed::Continue)
             }
-            _ => Err(Halt::Fault("query-body-value-invalid").into()),
+            _ => Err(ValueCollectionHalt::Fault("query-body-value-invalid").into()),
         },
         Shape::Fold => {
             state.accumulator = Some(result);
@@ -362,12 +371,12 @@ pub(super) fn iteration_next(
     state: &mut Iteration,
     spec: &Spec<'_>,
     meter: &mut Meter,
-) -> Result<Flow, Halt> {
+) -> Result<Flow, ValueCollectionHalt> {
     let Some(element) = state.source.elements().get(state.next).cloned() else {
         return Ok(Flow::Exhausted);
     };
     if !spec.only_over_filter {
-        charge_visit(meter).map_err(Halt::Stop)?;
+        charge_visit(meter).map_err(ValueCollectionHalt::Stop)?;
     }
     state.next = state.next.saturating_add(1);
     state.awaiting = true;
@@ -382,7 +391,7 @@ pub(super) fn iteration_finish(
     spec: &Spec<'_>,
     keep: bool,
     meter: &mut Meter,
-) -> Result<Finished, Halt> {
+) -> Result<Finished, ValueCollectionHalt> {
     let plain = |value| Finished {
         value,
         produced: None,
@@ -391,63 +400,74 @@ pub(super) fn iteration_finish(
         Shape::Query(visit) => Ok(match visit {
             Visit::Map | Visit::Filter => {
                 let ValueType::Collection(result_type) = spec.value_type else {
-                    return Err(Halt::Fault("query-collection-result-expected"));
+                    return Err(ValueCollectionHalt::Fault(
+                        "query-collection-result-expected",
+                    ));
                 };
                 let produced = keep.then(|| (state.sources, state.results.clone()));
                 let value = if visit == Visit::Map {
                     outcome_into_stop(form(result_type, state.results, meter))
-                        .map_err(Halt::Stop)?
+                        .map_err(ValueCollectionHalt::Stop)?
                 } else {
                     outcome_into_stop(form_grouped(result_type, state.results, meter))
-                        .map_err(Halt::Stop)?
+                        .map_err(ValueCollectionHalt::Stop)?
                 };
                 Finished { value, produced }
             }
-            Visit::Forall => plain(retain_scalar(Value::Boolean(true), meter).map_err(Halt::Stop)?),
-            Visit::Exists => {
-                plain(retain_scalar(Value::Boolean(false), meter).map_err(Halt::Stop)?)
-            }
+            Visit::Forall => plain(
+                retain_scalar(Value::Boolean(true), meter).map_err(ValueCollectionHalt::Stop)?,
+            ),
+            Visit::Exists => plain(
+                retain_scalar(Value::Boolean(false), meter).map_err(ValueCollectionHalt::Stop)?,
+            ),
             Visit::Sum => {
                 // Every non-empty total was decided as a running total;
                 // only the empty sum's seed `0` is still undecided
                 // (FR-145).
                 let total = match state.accumulator {
                     None => {
-                        let zero =
-                            exact_zero(spec.value_type).ok_or(Halt::Fault("sum-family-invalid"))?;
+                        let zero = exact_zero(spec.value_type)
+                            .ok_or(ValueCollectionHalt::Fault("sum-family-invalid"))?;
                         if !spec.value_type.admits(&zero) {
-                            return Err(Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain)));
+                            return Err(ValueCollectionHalt::Stop(Stop::Undefined(
+                                Undefined::SumOutOfDomain,
+                            )));
                         }
                         zero
                     }
                     Some(total) => total,
                 };
-                plain(retain_scalar(total, meter).map_err(Halt::Stop)?)
+                plain(retain_scalar(total, meter).map_err(ValueCollectionHalt::Stop)?)
             }
             Visit::Only => plain(
                 state
                     .results
                     .into_iter()
                     .next()
-                    .ok_or(Halt::Fault("only-element-missing"))?,
+                    .ok_or(ValueCollectionHalt::Fault("only-element-missing"))?,
             ),
             Visit::Count => {
                 if let ValueType::Int(domain) = spec.value_type {
                     if !domain.contains(&state.count) {
-                        return Err(Halt::Stop(Stop::Refused(Refusal::IntegerOutOfDomain {
-                            target: Box::new(domain.clone()),
-                        })));
+                        return Err(ValueCollectionHalt::Stop(Stop::Refused(
+                            Refusal::IntegerOutOfDomain {
+                                target: Box::new(domain.clone()),
+                            },
+                        )));
                     }
                 }
-                plain(retain_scalar(Value::Integer(state.count), meter).map_err(Halt::Stop)?)
+                plain(
+                    retain_scalar(Value::Integer(state.count), meter)
+                        .map_err(ValueCollectionHalt::Stop)?,
+                )
             }
         }),
         Shape::Fold => {
             let accumulator = state
                 .accumulator
-                .ok_or(Halt::Fault("fold-accumulator-missing"))?;
+                .ok_or(ValueCollectionHalt::Fault("fold-accumulator-missing"))?;
             Ok(plain(
-                retain_accumulator(accumulator, meter).map_err(Halt::Stop)?,
+                retain_accumulator(accumulator, meter).map_err(ValueCollectionHalt::Stop)?,
             ))
         }
     }
@@ -487,9 +507,10 @@ pub(super) fn sequence_finish(
     state: Sequence,
     value_type: &ValueType,
     meter: &mut Meter,
-) -> Result<Value, Halt> {
+) -> Result<Value, ValueCollectionHalt> {
     let ValueType::Collection(result_type) = value_type else {
-        return Err(Halt::Fault("seq-collection-result-expected"));
+        return Err(ValueCollectionHalt::Fault("seq-collection-result-expected"));
     };
-    Ok(outcome_into_stop(form(result_type, state.results, meter)).map_err(Halt::Stop)?)
+    Ok(outcome_into_stop(form(result_type, state.results, meter))
+        .map_err(ValueCollectionHalt::Stop)?)
 }

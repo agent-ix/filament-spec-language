@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898 finite trace-set quantification.
 
-use std::collections::BTreeSet;
 use ix_trace_rs::implements;
+use std::collections::BTreeSet;
 
 /// A quantifier in a finite trace population prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

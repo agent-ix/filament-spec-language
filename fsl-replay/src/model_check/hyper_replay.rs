@@ -59,9 +59,9 @@ use self::matcher::{has_existential_match, has_universal_match};
 use crate::certificate::automaton::translate_negation;
 use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
-    ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep, Halt,
-    HyperFinding, HyperLetters, HyperState, HyperTransition, MatchReading, ParameterBinding,
-    PartnerSearch, Property, StepLabel, WitnessInputs, WitnessProduct,
+    ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep,
+    HyperFinding, HyperLetters, HyperProductHalt, HyperState, HyperTransition, MatchReading,
+    ParameterBinding, PartnerSearch, Property, StepLabel, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{
@@ -1197,20 +1197,22 @@ fn halted(
     product: &WitnessProduct<'_, '_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     match product.take_halt() {
-        Some(Halt::Atom(AtomStop::FamilyIncomplete(cause)))
-        | Some(Halt::ConstraintFamilyIncomplete(cause)) => {
+        Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
+        | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
             Ok(ModelTraceSettlement::FamilyIncomplete(cause))
         }
-        Some(Halt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
+        Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,
                 value: replay.max_witness_set,
             },
             count: Some(count),
         }),
-        Some(Halt::Fault(_) | Halt::Encoding(_) | Halt::Atom(AtomStop::Fault(_))) => {
-            Err(fault("the-witness-product-expands"))
-        }
+        Some(
+            HyperProductHalt::Fault(_)
+            | HyperProductHalt::Encoding(_)
+            | HyperProductHalt::Atom(AtomStop::Fault(_)),
+        ) => Err(fault("the-witness-product-expands")),
         Some(_) => Ok(no_value()),
         None => Err(fault("a-halted-product-recorded-its-halt")),
     }
@@ -1561,9 +1563,7 @@ enum ClosedFirst {
     /// A semantic family incomplete result.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// A semantic family incomplete result retained in its original Arc.
-    FamilyIncompleteShared(
-        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
-    ),
+    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
 }
 
 /// FR-183 "Undefined evaluation" over closed executions, re-derived by the

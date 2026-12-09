@@ -8,7 +8,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries,
 };
-use fsl_eval::value::QualifiedName;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;

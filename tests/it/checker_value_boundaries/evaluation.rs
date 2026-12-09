@@ -3,7 +3,8 @@
 use super::check;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Integer, LimitKind, Meter, Outcome, ScalarLimits, Value, ValueType};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_replay::spine::DependencyInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;

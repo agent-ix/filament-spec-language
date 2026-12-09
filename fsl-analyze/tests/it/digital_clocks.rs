@@ -6,7 +6,7 @@ use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
 };
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_bounded_event, probe_deep_window_keys, witness_scheduler, ActionChoice,
@@ -1874,7 +1874,8 @@ fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
             .expect("the declared analysis output allowance admits this request")
         }
         .remove(0);
-        let Settlement::Disposed(disposed) = &record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+        else {
             panic!("{name} ({ownership}): expected an EN-5 disposition, got {record:?}");
         };
         assert!(

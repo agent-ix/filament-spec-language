@@ -98,8 +98,8 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             self.0.set(self.0.get() + 1);
             crate::analyze_cli_support::Fr290.negotiate(item, candidates)

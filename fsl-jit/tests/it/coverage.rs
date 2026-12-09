@@ -505,7 +505,7 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
         let name = selection
             .name()
             .expect("test entries are named")
-            .to_string();
+            .render_double_colon();
         let failure = crate::common::jitted_call(&denied, &name, &[])
             .expect_err("a denied executable-memory entry is unsupported");
         assert_eq!(failure.category().exit_code(), 21);

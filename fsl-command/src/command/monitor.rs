@@ -11,7 +11,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{Negotiate, RegistryEntry, SettledRun};
 use fsl_analyze::analyze::Engine;
-use fsl_analyze::monitor::{MonitorClause, MonitorRefusal, SettleTrigger, Settlement};
+use fsl_analyze::monitor::{MonitorClause, MonitorRefusal, MonitorSettlement, SettleTrigger};
 use fsl_analyze::monitor_session::{
     ClauseStatus, MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp,
     MonitorState, MonitorStep, MonitorTraceKind,
@@ -232,7 +232,7 @@ fn event(
 
 /// FR-644: a settlement as its closed JSON object, counts as decimal strings.
 #[implements("FR-644-AC-6")]
-fn settlement_value(settlement: &Settlement) -> Value {
+fn settlement_value(settlement: &MonitorSettlement) -> Value {
     let mut members = serde_json::Map::new();
     members.insert("step".to_owned(), json!(settlement.step.to_string()));
     members.insert("trigger".to_owned(), json!(settlement.trigger.as_str()));

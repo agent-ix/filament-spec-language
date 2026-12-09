@@ -47,8 +47,8 @@ pub use discovery::{
 };
 pub use expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
 pub use explore::{
-    explore_request, Exploration, Limits, Outcome, PackedPayload, Stats, TransitionSystem,
-    CANCELLED_STOP,
+    explore_request, Exploration, ExplorationLimits, Outcome, PackedPayload, Stats,
+    TransitionSystem, CANCELLED_STOP,
 };
 pub use footprint::{any_affects, independent, Footprint, Location};
 pub use frontier::{Frontier, Limit};
@@ -75,5 +75,6 @@ pub use subject::{
     TransitionNumbering,
 };
 pub use trace::{
-    replay, replay_with, ReplayError, ReplayWithError, SampleProvenance, Step, StopReason, Trace,
+    replay, replay_with, ReplayError, ReplayWithError, SampleProvenance, SimulationTraceStep,
+    StopReason, Trace,
 };

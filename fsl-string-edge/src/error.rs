@@ -66,6 +66,14 @@ pub enum Error {
         /// The root, resolved against the base directory.
         path: PathBuf,
     },
+    /// Caller-supplied parsed root groups do not match the request roots.
+    #[error("string-edge: received {actual} parsed root groups for {expected} requested roots")]
+    PreparsedRootCount {
+        /// Number of requested roots.
+        expected: usize,
+        /// Number of supplied parsed groups.
+        actual: usize,
+    },
     /// A directory or file could not be read.
     #[error("string-edge: cannot read {path}: {source}")]
     Read {

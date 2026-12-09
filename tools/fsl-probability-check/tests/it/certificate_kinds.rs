@@ -136,7 +136,7 @@ fn an_unbounded_fair_eventual_certificate_is_accepted() {
     );
     let request = request.unwrap_or_else(|| panic!("expected fair certificate: {settlement:?}"));
     assert!(
-        matches!(&settlement, fsl_analyze::analyze::Settlement::Terminal(record)
+        matches!(&settlement, fsl_analyze::analyze::AnalysisSettlement::Terminal(record)
             if matches!(record.value(), fsl_replay::TerminalValue::Proved {
                 basis: fsl_replay::ProofBasis::ExactValue { value, .. }, ..
             } if value.value().numerator() == &filament_exact::Integer::from(1_i64)
@@ -220,7 +220,7 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
     );
     let (_, full) = settle("0.5", ExactProbLimits::default());
     assert!(
-        matches!(&full, fsl_analyze::analyze::Settlement::Terminal(record)
+        matches!(&full, fsl_analyze::analyze::AnalysisSettlement::Terminal(record)
             if matches!(record.value(), fsl_replay::TerminalValue::Refuted)),
         "the full run refutes 0.5: {full:?}"
     );
@@ -228,7 +228,7 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
     let (request, stopped) = settle("0.5", one_state);
     assert!(request.is_none(), "{request:?}");
     assert!(
-        matches!(&stopped, fsl_analyze::analyze::Settlement::Terminal(record)
+        matches!(&stopped, fsl_analyze::analyze::AnalysisSettlement::Terminal(record)
         if matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
                 value: 1,
@@ -327,7 +327,7 @@ fn value_bounds_certificates_are_accepted() {
     );
     let partial = partial
         .unwrap_or_else(|| panic!("a lower proof on the explored prefix settles: {settlement:?}"));
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("partial evidence settles with a terminal record: {settlement:?}");
     };
     assert!(matches!(
@@ -367,7 +367,7 @@ fn value_bounds_certificates_are_accepted() {
     assert_eq!(document(&shifted)["kind"], "lower");
     let (code, output) = run(&shifted);
     assert_eq!(code, 0, "{output}");
-    let fsl_analyze::analyze::Settlement::Terminal(record) = shifted_settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = shifted_settlement else {
         panic!("partial shifted proof settles: {shifted_settlement:?}");
     };
     assert!(matches!(
@@ -422,7 +422,7 @@ fn a_finite_horizon_quantile_certificate_is_accepted() {
     );
     assert!(certificate.is_none());
     assert!(
-        matches!(&settlement,fsl_analyze::analyze::Settlement::Terminal(record) if matches!(record.value().native_value(), fsl_replay::TerminalValue::Refuted)),
+        matches!(&settlement,fsl_analyze::analyze::AnalysisSettlement::Terminal(record) if matches!(record.value().native_value(), fsl_replay::TerminalValue::Refuted)),
         "{settlement:?}"
     );
 }

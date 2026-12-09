@@ -16,7 +16,7 @@ use fsl_eval::execution::{
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
     PrepareLimits, PreparedEntries,
 };
-use fsl_eval::value::QualifiedName;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_qualification::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
@@ -364,13 +364,16 @@ impl ExecutionBackend for LetUnsupportedBackend {
             .filter(|selection| {
                 selection
                     .name()
-                    .is_some_and(|name| name.to_string() == "usesLet")
+                    .is_some_and(|name| name.render_double_colon() == "usesLet")
             })
             .cloned()
             .map(|entry| {
                 let outside = fsl_eval::execution::coverage::first_outside(
                     package,
-                    &entry.name().expect("usesLet is a named entry").to_string(),
+                    &entry
+                        .name()
+                        .expect("usesLet is a named entry")
+                        .render_double_colon(),
                     &without_let,
                 )
                 .expect("coverage scan succeeds")
@@ -635,7 +638,7 @@ impl ExecutionBackend for NamingBackend {
             .filter(|selection| {
                 selection
                     .name()
-                    .is_some_and(|name| name.to_string() == self.entry)
+                    .is_some_and(|name| name.render_double_colon() == self.entry)
             })
             .cloned()
             .map(|entry| {

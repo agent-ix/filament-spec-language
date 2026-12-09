@@ -1134,7 +1134,7 @@ fn value_shrinking_revisits_earlier_parameters_until_one_minimal() {
         let replay = world
             .package
             .call(
-                &fsl_eval::value::QualifiedName::unqualified("Coupled").expect("function name"),
+                &fsl_foundation::QualifiedName::unqualified("Coupled").expect("function name"),
                 assignment,
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &mut filament_exact::Meter::new(UNLIMITED),

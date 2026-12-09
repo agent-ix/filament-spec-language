@@ -316,7 +316,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     missing_universe.initial.clear();
     missing_universe.universes.clear();
     let record = run(&world, missing_universe, &Cancel::new());
-    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("an original RequiresBound refusal: {record:#?}");
     };
     assert_eq!(

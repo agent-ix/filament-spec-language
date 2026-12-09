@@ -296,7 +296,7 @@ fn run_protocol(
     let graph = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
-            fsl_eval::simulation::Limits::default().max_states,
+            fsl_eval::simulation::ExplorationLimits::default().max_states,
         )
         .expect("finite protocol reachability");
     let constructed_before_restore = system.constructed_initial_count();

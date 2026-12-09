@@ -13,11 +13,8 @@ use super::field_setup_slot;
 fn setup_slot_preserves_actual_additional_element_argument_and_native_error_before_late_cancel() {
     for cancel_after in [false, true] {
         let probe_request = Cancel::new();
-        let probe_owner = DiagnosticBudget::new(
-            100_000,
-            super::super::source_tests::LIMITS,
-            &probe_request,
-        );
+        let probe_owner =
+            DiagnosticBudget::new(100_000, super::super::source_tests::LIMITS, &probe_request);
         let mut probe_slots = Vec::<u64>::new();
         fsv_failing_allocator::begin_counting();
         field_setup_slot(&probe_owner, &mut probe_slots)

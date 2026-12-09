@@ -410,7 +410,14 @@ pub(super) fn lineage(
     }
     let selection = bundle::Selection::new(components, vec![]);
     let publication = bundle::publish(context, &selection, None, limits).unwrap();
-    bundle::read(publication.document().bytes(), context, &selection, None, limits).unwrap();
+    bundle::read(
+        publication.document().bytes(),
+        context,
+        &selection,
+        None,
+        limits,
+    )
+    .unwrap();
     bundle::LineageView::from_views(publication.view(), &[], limits).unwrap()
 }
 

@@ -2,7 +2,7 @@
 //! FR-056/FR-036: a domain package whose declarations the composed model
 //! linker may bind native references to.
 //!
-//! [`AdmittedPackage::admit`] takes the records intake read
+//! [`AdmittedModelPackage::admit`] takes the records intake read
 //! ([`crate::model::intake::read_records`]) under their admitted selection,
 //! applies FR-152's kind mapping ([`crate::model::systems::classify`]) and
 //! indexes every declaration by its FR-154 identity form: a type-definition
@@ -100,7 +100,7 @@ pub struct Declaration<'a> {
 
 /// A classified domain package, indexed by FR-154 identity form.
 #[derive(Clone, Debug)]
-pub struct AdmittedPackage {
+pub struct AdmittedModelPackage {
     package: DomainPackage,
     systems: SystemsClassification,
     /// Artifact id of each type-definition or population node -> record index.
@@ -185,7 +185,7 @@ fn identity_refusal(
     }
 }
 
-impl AdmittedPackage {
+impl AdmittedModelPackage {
     /// Classifies `package` under FR-152 and indexes its declarations.
     ///
     /// Refuses when two records share one key (`conflicting-binding`), when
@@ -506,8 +506,8 @@ mod tests {
         })
     }
 
-    fn admit(records: Vec<DomainPackageRecord>) -> Result<AdmittedPackage, AdmitFailure> {
-        AdmittedPackage::admit(
+    fn admit(records: Vec<DomainPackageRecord>) -> Result<AdmittedModelPackage, AdmitFailure> {
+        AdmittedModelPackage::admit(
             DomainPackage::new(DomainPackageRef::fixture("n01"), records),
             &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
         )
@@ -783,7 +783,7 @@ mod tests {
                 member_name: None,
             },
         );
-        let Err(AdmitFailure::Refused(refusals)) = AdmittedPackage::admit(
+        let Err(AdmitFailure::Refused(refusals)) = AdmittedModelPackage::admit(
             package,
             &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
         ) else {

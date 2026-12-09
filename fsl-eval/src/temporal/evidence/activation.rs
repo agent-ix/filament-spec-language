@@ -129,7 +129,7 @@ pub enum UnknownKind {
 /// The activation disposition (FR-524 "Outputs"). None of the three is a
 /// truth value, and none evaluates a position.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Disposition {
+pub enum ActivationDisposition {
     /// A closed, complete scope with admitted evidence created no instance.
     Inactive,
     /// The scope created no instance and cannot say it never will.

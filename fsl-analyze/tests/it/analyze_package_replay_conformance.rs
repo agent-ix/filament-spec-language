@@ -957,9 +957,15 @@ fn finite_protocol_replay_requires_the_callers_source_observation_before_executi
         .as_object_mut()
         .unwrap()
         .remove("source_observation");
-    selected.as_object_mut().unwrap().remove("source_observation");
+    selected
+        .as_object_mut()
+        .unwrap()
+        .remove("source_observation");
     for (name, request) in [
-        ("missing-source-observation-source.json", request["request"].clone()),
+        (
+            "missing-source-observation-source.json",
+            request["request"].clone(),
+        ),
         ("missing-source-observation-package.json", selected),
     ] {
         let run = analyze(

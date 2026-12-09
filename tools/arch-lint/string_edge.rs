@@ -1,69 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL#214 (FR-064): `cargo xtask string-edge` -- FSL's adapter over the
-//! standalone `fsl-string-edge` scanner. It supplies FSL's crate source roots
-//! and FSL's edge rules and nothing else: the detector, the marker and
-//! test-code handling, the allow-list checks and the report all live in
-//! `fsl-string-edge`, the one implementation consumer repositories run too.
+//! FR-064: FSL's adapter over the standalone `fsl-string-edge` scanner.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use fsl_string_edge::{scan, EdgeRules, ScanRequest};
+use crate::workspace::crate_roots;
+use fsl_string_edge::{scan, scan_preparsed, EdgeRules, ScanRequest};
 use ix_trace_rs::implements;
+use std::fmt;
 
-use crate::error::{Error, Result};
-
-/// Every crate source root this scan covers, relative to the workspace root:
-/// the FSL root crate and `xtask`,
-/// `fsl-foundation` (ADR-011 §7.3 X-2), `fsl-cst` (ADR-011 §7.3 X-3),
-/// `fsl-source` (ADR-011 §7.3 X-4), `fsl-forms` (ADR-011 §7.3 X-5),
-/// `fsl-semantics` (ADR-011 §7.3 X-6), `fsl-package` (ADR-011 §7.3 X-7),
-/// `fsl-eval` (ADR-011 §7.3 X-8), `fsl-route` (ADR-011 §7.3 X-9),
-/// `fsl-replay` (ADR-011 §7.3 X-10 -- each extracted §6.1 layer crate adds its
-/// own entry here the same way), `fsl-analyze` (ADR-011 §7.3 X-12),
-/// `fsl-definitional-reference` (the dev-only semantic oracle),
-/// `fsl-inspect` (the typed inspection CLI), `fsl-jit` (the JIT backend),
-/// `fsl-bench` (the benchmark harness), `fsl-proptest-policy` (shared property
-/// test policy) and `fsl-string-edge` (the scanner scans itself), the other
-/// workspace members listed below and the standalone consumer fixtures under
-/// `tests/fixtures/`.
-#[implements("FR-064-AC-11")]
-pub(crate) fn crate_roots() -> Vec<PathBuf> {
-    [
-        "src",
-        "xtask/src",
-        "fsl-foundation/src",
-        "fsl-cst/src",
-        "fsl-command/src",
-        "tools/fsl-probability-check/src",
-        "tools/fsl-hybrid-test-provider/src",
-        "tools/qsl3300-drop-profile/src",
-        "fsl-source/src",
-        "fsl-forms/src",
-        "fsl-semantics/src",
-        "fsl-model-intake/src",
-        "fsl-package/src",
-        "fsl-eval/src",
-        "fsl-route/src",
-        "fsl-replay/src",
-        "fsl-analyze/src",
-        "fsl-definitional-reference/src",
-        "fsl-hybrid-reference/src",
-        "fsl-inspect/src",
-        "fsl-jit/src",
-        "fsl-bench/src",
-        "fsl-conformance/src",
-        "fsl-proptest-policy/src",
-        "fsl-certificate-mutation/src",
-        "fsl-string-edge/src",
-        "tests/fixtures/checked-closure-consumer/src",
-        "tests/fixtures/hyper-query-consumer/src",
-        "tests/fixtures/facade-contract-consumer/src",
-        "tests/fixtures/smt-proof-consumer/src",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .collect()
+/// A completed scan with findings, or a scan that could not complete.
+#[derive(Debug)]
+pub enum ScanError {
+    /// The scanner could not inspect its configured source roots.
+    Scanner(fsl_string_edge::Error),
+    /// The scan completed and found unmarked occurrences.
+    Findings(String),
 }
+
+impl fmt::Display for ScanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scanner(error) => error.fmt(f),
+            Self::Findings(summary) => f.write_str(summary),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
 
 /// FSL's edge rules. The allow-list is empty: every reviewed occurrence is
 /// either marked at its enclosing function or excluded by the detector's
@@ -75,12 +38,12 @@ fn rules() -> EdgeRules {
 
 /// Run the `string-edge` scan over FSL's crate roots under `workspace_root`.
 /// Returns the "clean" summary text on success (a clean scan is `Ok`,
-/// matching `cargo xtask string-edge`'s own success/failure contract); an
+/// matching `arch-lint string-edge`'s own success/failure contract); an
 /// occurrence report is returned as [`Error::StringEdgeFound`], not `Ok`, so
 /// the caller's exit code reflects the finding, and a scan that could not
 /// complete is [`Error::StringEdgeScan`].
 #[implements("FR-064-AC-11")]
-pub fn run(workspace_root: &Path) -> Result<String> {
+pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
     run_with(&ScanRequest {
         base_dir: workspace_root.to_path_buf(),
         crate_roots: crate_roots(),
@@ -91,23 +54,46 @@ pub fn run(workspace_root: &Path) -> Result<String> {
 /// [`run`] over an explicit request: the one place a scanner report becomes
 /// this gate's `Ok`/`Err`.
 #[implements("FR-064-AC-11")]
-fn run_with(request: &ScanRequest) -> Result<String> {
-    let report = scan(request)?;
+fn run_with(request: &ScanRequest) -> std::result::Result<String, ScanError> {
+    let report = if let Some(indexed) = crate::workspace::shared_paths_under(&request.base_dir) {
+        let roots = crate::workspace::crate_roots();
+        let base = if request.base_dir.is_absolute() {
+            request.base_dir.clone()
+        } else {
+            std::env::current_dir()
+                .map_err(|error| ScanError::Findings(error.to_string()))?
+                .join(&request.base_dir)
+        };
+        let mut parsed_roots = Vec::with_capacity(roots.len());
+        for root in roots {
+            let root = base.join(root);
+            let mut parsed = Vec::new();
+            for path in indexed.iter().filter(|path| path.starts_with(&root)) {
+                let relative = path.strip_prefix(&base).unwrap_or(path);
+                let name = relative.to_string_lossy().replace('\\', "/");
+                let syntax = crate::workspace::shared_syntax_path(path)
+                    .expect("path came from shared source index")
+                    .map_err(|error| ScanError::Findings(error.to_string()))?;
+                parsed.push((name, (*syntax).clone()));
+            }
+            parsed_roots.push(parsed);
+        }
+        scan_preparsed(request, parsed_roots).map_err(ScanError::Scanner)?
+    } else {
+        scan(request).map_err(ScanError::Scanner)?
+    };
     if report.is_clean() {
         Ok(report.render())
     } else {
-        Err(Error::StringEdgeFound {
-            summary: report.render(),
-        })
+        Err(ScanError::Findings(report.render()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::Code;
     use ix_trace_rs::trace;
-    use std::fs;
+    use std::{fs, path::PathBuf};
 
     /// Workspace members `crate_roots` does not scan: `tools/arch-lint`,
     /// which the scan has never covered.
@@ -116,7 +102,8 @@ mod tests {
     fn workspace_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask lives one level below the workspace root")
+            .and_then(Path::parent)
+            .expect("arch-lint lives two levels below the workspace root")
             .to_path_buf()
     }
 
@@ -169,17 +156,15 @@ mod tests {
         assert_eq!(roots, expected);
     }
 
-    /// FR-064-AC-6: the real `Makefile` names `string-edge` as a prerequisite
-    /// of `ci` and its recipe runs the `xtask` binary's `string-edge`
-    /// subcommand. One-copy-deps (`make use-local`) moved the `cargo xtask`
-    /// alias out of the tracked `.cargo/config.toml`, so the recipe spells
-    /// this out as `cargo run --package xtask --`.
+    /// FR-064-AC-6: the real `Makefile` names `arch-lint-guards` as a
+    /// prerequisite of `ci`; that command includes the string-edge guard.
     #[trace("TC-162", "FR-064-AC-6")]
     #[test]
-    fn the_real_makefile_wires_string_edge_into_ci() {
+    fn the_real_makefile_wires_string_edge_guard_into_ci() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("xtask lives one level below the workspace root");
+            .and_then(Path::parent)
+            .expect("arch-lint lives two levels below the workspace root");
         let makefile =
             fs::read_to_string(workspace_root.join("Makefile")).expect("the Makefile reads");
         let ci = makefile
@@ -187,18 +172,25 @@ mod tests {
             .find_map(|line| line.strip_prefix("CI_CHECKS :="))
             .expect("the Makefile has the CI_CHECKS aggregate list");
         assert!(
-            ci.split_whitespace().any(|target| target == "string-edge"),
-            "CI_CHECKS must list string-edge as an internal prerequisite: {ci}"
+            ci.split_whitespace()
+                .any(|target| target == "arch-lint-guards"),
+            "CI_CHECKS must list the consolidated guard command: {ci}"
         );
         let mut lines = makefile.lines();
         assert!(
-            lines.any(|line| line == "string-edge:"),
-            "the Makefile must define a `string-edge:` target"
+            lines.any(|line| line == "arch-lint-guards:"),
+            "the Makefile must define an `arch-lint-guards:` target"
         );
         assert_eq!(
             lines.next(),
-            Some("\tcargo run --package xtask -- string-edge"),
-            "the recipe must run `cargo run --package xtask -- string-edge`"
+            Some("\tcargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)"),
+            "the recipe must run arch-lint's guard aggregate"
+        );
+        let guard_command = fs::read_to_string(workspace_root.join("tools/arch-lint/main.rs"))
+            .expect("the arch-lint command source reads");
+        assert!(
+            guard_command.contains("vec![\"string-edge\", \"--fsl\", &fsl]"),
+            "the guard aggregate must include the string-edge check"
         );
     }
 
@@ -243,7 +235,7 @@ mod tests {
     /// A workspace tree holding every root [`crate_roots`] names, each with
     /// one clean production file.
     fn fixture_workspace() -> tempfile::TempDir {
-        let dir = crate::test_support::tempdir();
+        let dir = tempfile::tempdir().expect("create a fixture workspace");
         for root in crate_roots() {
             fs::create_dir_all(dir.path().join(&root)).expect("create a crate root");
             fs::write(
@@ -279,8 +271,7 @@ mod tests {
         )
         .expect("write a violating fixture file");
         let error = run(root).expect_err("a non-empty report must be an Err, not an Ok");
-        assert_eq!(error.code(), Code::StringEdge);
-        assert_eq!(error.exit_code(), 1);
+        assert!(matches!(error, ScanError::Findings(_)));
         let library = scan(&request(root)).expect("the library completes the same scan");
         assert_eq!(library.occurrences.len(), 1);
         assert_eq!(error.to_string(), library.render());
@@ -368,13 +359,11 @@ mod tests {
         assert!(
             matches!(
                 &error,
-                Error::StringEdgeScan(fsl_string_edge::Error::RootUnresolved { path, .. })
+                ScanError::Scanner(fsl_string_edge::Error::RootUnresolved { path, .. })
                     if path == Path::new("fsl-route/src")
             ),
             "{error:?}"
         );
-        assert_eq!(error.code(), Code::StringEdgeScan);
-        assert_eq!(error.exit_code(), 2);
         let library = scan(&request(root)).expect_err("the library refuses the same tree");
         assert_eq!(error.to_string(), library.to_string());
     }

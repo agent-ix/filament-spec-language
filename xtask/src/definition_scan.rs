@@ -24,10 +24,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use ix_trace_rs::implements;
 use syn::visit::Visit;
 
 use crate::error::{Error, Result};
+pub(crate) use arch_lint::walk::has_cfg_test;
 
 pub(crate) fn parse_file(workspace_root: &Path, relative: &str) -> Result<syn::File> {
     let path = workspace_root.join(relative);
@@ -47,40 +47,6 @@ pub struct Definition {
 fn line_of<T: syn::spanned::Spanned>(node: &T) -> u32 {
     node.span().start().line as u32
 }
-#[implements("FR-356-AC-10")]
-#[implements("FR-068-AC-6")]
-#[implements("FR-272-AC-6")]
-pub(crate) fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if !attr.path().is_ident("cfg") {
-            return false;
-        }
-        fn is_test_only(meta: &syn::Meta) -> bool {
-            match meta {
-                syn::Meta::Path(path) => path.is_ident("test"),
-                syn::Meta::List(list) => {
-                    let Ok(nested) = list.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                    ) else {
-                        return false;
-                    };
-                    if list.path.is_ident("cfg") {
-                        nested.len() == 1 && nested.first().is_some_and(is_test_only)
-                    } else if list.path.is_ident("all") {
-                        nested.iter().any(is_test_only)
-                    } else if list.path.is_ident("any") {
-                        !nested.is_empty() && nested.iter().all(is_test_only)
-                    } else {
-                        false
-                    }
-                }
-                syn::Meta::NameValue(_) => false,
-            }
-        }
-        is_test_only(&attr.meta)
-    })
-}
-
 struct DefScanner {
     file: String,
     items: BTreeMap<String, Vec<Definition>>,
@@ -420,7 +386,7 @@ mod tests {
     /// the one definition lives in the `filament-semantic-value` repository, so
     /// a definition here is a second copy. A canonical type
     /// (`/// filament:canonical`) is held to one definition by
-    /// `cargo xtask canonical-types`.
+    /// `arch-lint canonical-types`.
     fn assert_not_defined_in_fsl(name: &str, locations: &[Definition]) {
         assert!(
             locations.is_empty(),
@@ -436,7 +402,7 @@ mod tests {
     /// the layer-SV leaf `filament-semantic-value` and are defined in no scanned
     /// tree ([`assert_not_defined_in_fsl`]).
     /// `SemanticCheckRefusal` and `FslCheckedGraph` are canonical types, which
-    /// `cargo xtask canonical-types` holds to one definition.
+    /// `arch-lint canonical-types` holds to one definition.
     ///
     /// **Updated.** The S3 output is FslCheckedGraph, which owns the checking methods.
     /// CheckedPackage is the separate S4 type owned by fsl-package, so it is
@@ -499,7 +465,7 @@ mod tests {
     /// `check`, none under `value::expression` (see
     /// [`assert_defined_exactly_once_under_check`] for why this is scoped
     /// rather than crate-wide). `SemanticCheckRefusal` is a canonical type, which
-    /// `cargo xtask canonical-types` holds to one definition.
+    /// `arch-lint canonical-types` holds to one definition.
     #[trace("TC-173", "FR-068-AC-4")]
     #[test]
     fn check_cause_types_are_defined_exactly_once_under_check() {
@@ -550,7 +516,7 @@ mod tests {
     /// each defined in no scanned tree, since they live in
     /// `filament-semantic-value`; neither `check` nor `value::expression`
     /// defines them. The call-admission refusal `InputRefusal` is a
-    /// canonical type, which `cargo xtask canonical-types` holds to one
+    /// canonical type, which `arch-lint canonical-types` holds to one
     /// definition.
     #[trace("TC-173", "FR-068-AC-4")]
     #[test]

@@ -56,7 +56,7 @@ fn simulation(world: &World) -> ModelSimulationRequest<'_> {
 
 fn model_limits() -> ModelCheckLimits {
     ModelCheckLimits {
-        limits: fsl_eval::simulation::Limits {
+        limits: fsl_eval::simulation::ExplorationLimits {
             max_states: 64,
             max_transitions: 256,
         },

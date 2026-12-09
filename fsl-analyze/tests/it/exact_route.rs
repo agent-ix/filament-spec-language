@@ -15,13 +15,15 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_analyze::provider;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     Certification, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProofBasis,
     ProofRefusalCause, TerminalRecord, TerminalValue,
 };
-use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate, EvidenceKind};
+use fsl_route::{
+    request::ExtentClassification, routing::RouteDisposition, Candidate, EvidenceKind,
+};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
@@ -63,7 +65,7 @@ fn item(world: &World, index: usize, limits: ExactProbLimits) -> NegotiatedItem 
                 timed_sampling: None,
             })),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     }
 }
@@ -103,7 +105,7 @@ fn served(world: &World, items: &[NegotiatedItem], cancel: &Cancel) -> Vec<Termi
 fn one_state() -> ExactProbLimits {
     ExactProbLimits {
         model: ModelCheckLimits {
-            limits: Limits::default().with_max_states(1),
+            limits: ExplorationLimits::default().with_max_states(1),
             ..ModelCheckLimits::default()
         },
         ..ExactProbLimits::default()
@@ -364,7 +366,7 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
     let mut wrong = item(&world, 4, ExactProbLimits::default());
     wrong.item.backend = Some(BackendId::new("en-4"));
     wrong.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
-    wrong.disposition = Disposition::Supported(Candidate::new(BackendId::new("en-4")));
+    wrong.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
     let required = direct(&world, vec![wrong.clone()], &Cancel::new());
     assert_eq!(required.records.len(), 1);
     assert!(matches!(
@@ -419,7 +421,7 @@ fn mixed_clause_and_exact_members_keep_input_order() {
             },
             form: Some(ItemForm::Temporal(TemporalItem::default())),
         },
-        disposition: Disposition::Supported(candidate),
+        disposition: RouteDisposition::Supported(candidate),
         diagnostic: None,
     };
     let items = vec![

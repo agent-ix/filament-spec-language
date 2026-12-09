@@ -82,26 +82,48 @@ fn key(
 
 /// Check the second scheduler choice of a physical draw before permitting
 /// resolved replay. Its key retains the source control and exact draw.
-#[allow(clippy::too_many_arguments)]
-fn residual_choice(
-    system: &ModelSystem<'_>,
-    state: &ModelSimState,
-    reference: Option<&ObjectReference>,
+struct ResidualChoice<'a, 'model> {
+    system: &'a ModelSystem<'model>,
+    state: &'a ModelSimState,
+    reference: Option<&'a ObjectReference>,
     control: MonitorState,
-    sums: &Accumulator,
-    reward: Option<&ProbabilityRewardObjective>,
-    offered: &ProbabilityWitnessStep,
-    workload: Option<&Workload>,
-    scheduler: &BTreeMap<&ProbabilityProductKey, &ProductAction>,
-    used: &mut BTreeSet<ProbabilityProductKey>,
-    seen: &mut BTreeSet<ProbabilityProductKey>,
-    edges: &mut usize,
-    execution: &ExactProbLimits,
+    sums: &'a Accumulator,
+    reward: Option<&'a ProbabilityRewardObjective>,
+    offered: &'a ProbabilityWitnessStep,
+    workload: Option<&'a Workload>,
+    scheduler: &'a BTreeMap<&'a ProbabilityProductKey, &'a ProductAction>,
+    used: &'a mut BTreeSet<ProbabilityProductKey>,
+    seen: &'a mut BTreeSet<ProbabilityProductKey>,
+    edges: &'a mut usize,
+    execution: &'a ExactProbLimits,
     limits: ProbabilityDocumentLimits,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    cancel: &Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+    cancel: &'a Cancel,
+}
+
+fn residual_choice(
+    request: ResidualChoice<'_, '_>,
 ) -> Result<step::ActionRefusal, ProbabilityWitnessError> {
+    let ResidualChoice {
+        system,
+        state,
+        reference,
+        control,
+        sums,
+        reward,
+        offered,
+        workload,
+        scheduler,
+        used,
+        seen,
+        edges,
+        execution,
+        limits,
+        meter,
+        storage,
+        cancel,
+    } = request;
     if workload.is_some() || matches!(offered.choice, ProductAction::TerminalStutter) {
         return Ok(step::ActionRefusal::UnsupportedDraw);
     }
@@ -302,25 +324,25 @@ pub(super) fn replay(
                 }
                 used.insert(current.clone());
             }
-            let refusal = residual_choice(
+            let refusal = residual_choice(ResidualChoice {
                 system,
-                &state,
+                state: &state,
                 reference,
                 control,
-                &sums,
-                selected.reward.as_ref(),
+                sums: &sums,
+                reward: selected.reward.as_ref(),
                 offered,
                 workload,
-                &scheduler,
-                &mut used,
-                &mut seen,
-                &mut edges,
-                limits,
-                document_limits,
-                &mut meter,
-                &mut storage,
+                scheduler: &scheduler,
+                used: &mut used,
+                seen: &mut seen,
+                edges: &mut edges,
+                execution: limits,
+                limits: document_limits,
+                meter: &mut meter,
+                storage: &mut storage,
                 cancel,
-            )?;
+            })?;
             let (probability, post, (next, next_sums, post_truths, post_key)) = step::replay(
                 system,
                 &state,
@@ -842,25 +864,25 @@ pub(super) fn replay_undefined(
             }
             used.insert(current);
         }
-        let refusal = residual_choice(
+        let refusal = residual_choice(ResidualChoice {
             system,
-            &state,
+            state: &state,
             reference,
             control,
-            &sums,
-            selected.reward.as_ref(),
-            offered_step,
+            sums: &sums,
+            reward: selected.reward.as_ref(),
+            offered: offered_step,
             workload,
-            &scheduler,
-            &mut used,
-            &mut seen,
-            &mut edges,
-            limits,
-            document_limits,
-            &mut meter,
-            &mut storage,
+            scheduler: &scheduler,
+            used: &mut used,
+            seen: &mut seen,
+            edges: &mut edges,
+            execution: limits,
+            limits: document_limits,
+            meter: &mut meter,
+            storage: &mut storage,
             cancel,
-        )?;
+        })?;
         let (probability, post, next_rewards) = step::replay(
             system,
             &state,

@@ -2384,7 +2384,7 @@ impl NativeFr852Facts {
         Self {
             was_terminal: matches!(
                 &record.settlement,
-                fsl_analyze::analyze::Settlement::Terminal(_)
+                fsl_analyze::analyze::AnalysisSettlement::Terminal(_)
             ),
             backend_is_en1: backend.is_some_and(|backend| backend.as_str() == "en-1"),
             backend_is_en6: backend.is_some_and(|backend| backend.as_str() == "en-6"),
@@ -2543,7 +2543,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
             let outcome = if let Some(graph) = record.state_graph.take() {
                 let request_index = record.request_index;
                 let mut terminal = match record.settlement {
-                    fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal,
+                    fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => terminal,
                     other => panic!("the graph item is terminal: {other:?}"),
                 };
                 let backend = terminal

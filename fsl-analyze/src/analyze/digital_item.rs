@@ -124,7 +124,7 @@ pub(super) fn digital_clause_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: Some(TimedReplay {
                         model: model.clone(),
-                        exploration: fsl_eval::simulation::Limits::default(),
+                        exploration: fsl_eval::simulation::ExplorationLimits::default(),
                         max_clocks,
                         digital: true,
                     }),

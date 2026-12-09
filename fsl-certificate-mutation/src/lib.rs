@@ -50,7 +50,7 @@ pub struct Fixture<'a> {
 
 /// The mutation rejected by a checker closure, or its accepted value.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Verdict {
+pub enum MutationCheckVerdict {
     Rejected,
     Accepted,
 }
@@ -142,12 +142,12 @@ pub fn registered_routes() -> Vec<String> {
 #[implements("FR-1051-AC-11")]
 pub fn check_document(
     fixture: Fixture<'_>,
-    mut check: impl FnMut(&[u8]) -> Verdict,
+    mut check: impl FnMut(&[u8]) -> MutationCheckVerdict,
 ) -> Result<usize, HarnessError> {
     let route = fixture.route.to_owned();
     let name = fixture.name.to_owned();
     let baseline = canonical_bytes(&fixture.document)?;
-    if check(&baseline) != Verdict::Accepted {
+    if check(&baseline) != MutationCheckVerdict::Accepted {
         return Err(HarnessError::FixtureRejected {
             route,
             fixture: name,
@@ -167,7 +167,7 @@ pub fn check_typed<T>(
     fixture_name: &str,
     fixture: &T,
     allowed_to_survive: Vec<AllowedMutation>,
-    check: impl FnMut(&T) -> Verdict,
+    check: impl FnMut(&T) -> MutationCheckVerdict,
 ) -> Result<usize, HarnessError>
 where
     T: Clone + Serialize + DeserializeOwned,
@@ -192,7 +192,7 @@ pub fn check_typed_with_adapter<T>(
     allowed_to_survive: Vec<AllowedMutation>,
     to_document: impl Fn(&T) -> Option<Value>,
     from_document: impl Fn(&Value) -> Option<T>,
-    mut check: impl FnMut(&T) -> Verdict,
+    mut check: impl FnMut(&T) -> MutationCheckVerdict,
 ) -> Result<usize, HarnessError> {
     let route = route.to_owned();
     let fixture_name = fixture_name.to_owned();
@@ -202,7 +202,7 @@ pub fn check_typed_with_adapter<T>(
         member: "$".into(),
         mutation: MutationKind::IdentityChanged,
     })?;
-    if check(fixture) != Verdict::Accepted {
+    if check(fixture) != MutationCheckVerdict::Accepted {
         return Err(HarnessError::FixtureRejected {
             route,
             fixture: fixture_name,
@@ -242,7 +242,7 @@ fn check_mutants(
     fixture: String,
     allowed: Vec<AllowedMutation>,
     mutants: Vec<Mutant>,
-    mut check: impl FnMut(&Value) -> Option<Verdict>,
+    mut check: impl FnMut(&Value) -> Option<MutationCheckVerdict>,
 ) -> Result<usize, HarnessError> {
     let mut allowed_by_id = allowed
         .into_iter()
@@ -258,7 +258,7 @@ fn check_mutants(
             });
         };
         match verdict {
-            Verdict::Rejected => {
+            MutationCheckVerdict::Rejected => {
                 if allowed_by_id.remove(&mutant.id).is_some() {
                     return Err(HarnessError::StaleAllowed {
                         route,
@@ -268,7 +268,7 @@ fn check_mutants(
                     });
                 }
             }
-            Verdict::Accepted => {
+            MutationCheckVerdict::Accepted => {
                 if let Some(entry) = allowed_by_id.remove(&mutant.id) {
                     if entry.reason.trim().is_empty() {
                         return Err(HarnessError::MissingReason {
@@ -717,9 +717,9 @@ mod tests {
             |bytes| {
                 let value: Value = serde_json::from_slice(bytes).expect("canonical JSON parses");
                 if value == doc || value == weak_document {
-                    Verdict::Accepted
+                    MutationCheckVerdict::Accepted
                 } else {
-                    Verdict::Rejected
+                    MutationCheckVerdict::Rejected
                 }
             },
         )
@@ -792,9 +792,9 @@ mod tests {
             Vec::new(),
             |value| {
                 if value == &fixture || value == &weak_fixture {
-                    Verdict::Accepted
+                    MutationCheckVerdict::Accepted
                 } else {
-                    Verdict::Rejected
+                    MutationCheckVerdict::Rejected
                 }
             },
         )
@@ -873,9 +873,9 @@ mod tests {
             |bytes| {
                 let value: Value = serde_json::from_slice(bytes).expect("canonical JSON");
                 if value == document || value == plus_one {
-                    Verdict::Accepted
+                    MutationCheckVerdict::Accepted
                 } else {
-                    Verdict::Rejected
+                    MutationCheckVerdict::Rejected
                 }
             },
         )
@@ -895,9 +895,9 @@ mod tests {
             |bytes| {
                 let value: Value = serde_json::from_slice(bytes).expect("canonical JSON");
                 if value == document {
-                    Verdict::Accepted
+                    MutationCheckVerdict::Accepted
                 } else {
-                    Verdict::Rejected
+                    MutationCheckVerdict::Rejected
                 }
             },
         )

@@ -18,8 +18,8 @@ use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 
 use super::activation::{
-    activate, retained_instance, ActivationInput, ActivationStop, ClauseShape, Disposition,
-    FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
+    activate, retained_instance, ActivationDisposition, ActivationInput, ActivationStop,
+    ClauseShape, FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
 };
 use super::binding::{AuthenticatedBinding, ClauseSelection};
 use super::counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
@@ -31,7 +31,7 @@ use super::limits::{EvidenceCounter, EvidenceUsage};
 use super::request::{
     ActivationState, EvidenceIncomplete, EvidencePosition, EvidenceRef, EvidenceRequest,
     EvidenceResult, EvidenceSubject, Indeterminate, NonValue, NonValueKind, Relation,
-    ResultSubject, Settlement, SupportRef, Truth,
+    ResultSubject, SupportRef, TemporalEvidenceSettlement, Truth,
 };
 use super::trigger::{
     CaptureFact, Evicted, SemanticTriggerIdentity, TriggerEvidence, TriggerRecord, TriggerScope,
@@ -183,7 +183,7 @@ struct Outcome {
     usage: EvidenceUsage,
     truth: Option<Truth>,
     non_value: Option<NonValue>,
-    settlement: Option<Settlement>,
+    settlement: Option<TemporalEvidenceSettlement>,
     indeterminate: Option<Indeterminate>,
     incomplete: Option<EvidenceIncomplete>,
     support: Vec<SupportRef>,
@@ -1504,23 +1504,24 @@ fn admit_trace(
     .map_err(|_| fault("trace-admits"))
 }
 
-fn disposition_outcome(disposition: Disposition) -> Outcome {
+fn disposition_outcome(disposition: ActivationDisposition) -> Outcome {
     match disposition {
-        Disposition::Inactive => Outcome::of(ActivationState::Inactive).with_non_value(
+        ActivationDisposition::Inactive => Outcome::of(ActivationState::Inactive).with_non_value(
             NonValueKind::Inactive,
             "no-trigger-admitted",
             None,
         ),
-        Disposition::Unknown { kind, .. } => Outcome::of(ActivationState::Unknown).with_non_value(
-            NonValueKind::ActivationUnknown,
-            match kind {
-                UnknownKind::Open => "trigger-scope-open",
-                UnknownKind::Missing => "trigger-evidence-missing",
-                UnknownKind::Refused => "trigger-evidence-refused",
-            },
-            None,
-        ),
-        Disposition::Active => Outcome::of(ActivationState::Active),
+        ActivationDisposition::Unknown { kind, .. } => Outcome::of(ActivationState::Unknown)
+            .with_non_value(
+                NonValueKind::ActivationUnknown,
+                match kind {
+                    UnknownKind::Open => "trigger-scope-open",
+                    UnknownKind::Missing => "trigger-evidence-missing",
+                    UnknownKind::Refused => "trigger-evidence-refused",
+                },
+                None,
+            ),
+        ActivationDisposition::Active => Outcome::of(ActivationState::Active),
     }
 }
 
@@ -1535,9 +1536,9 @@ pub(super) fn disagreement(invariant: &'static str, owner: String, local: String
 
 /// A scope that created no instance: an owner `Active` contradicts the
 /// evaluator, which knows no instance exists.
-fn empty_scope_outcome(owner: Disposition) -> Result<Outcome, CallFailure> {
+fn empty_scope_outcome(owner: ActivationDisposition) -> Result<Outcome, CallFailure> {
     match owner {
-        Disposition::Active => Err(disagreement(
+        ActivationDisposition::Active => Err(disagreement(
             "owner-activation-agrees",
             "Active".to_owned(),
             "no instance".to_owned(),
@@ -1548,9 +1549,9 @@ fn empty_scope_outcome(owner: Disposition) -> Result<Outcome, CallFailure> {
 
 /// An instance the evaluator holds active: any other owner answer contradicts
 /// the evaluator.
-fn instance_is_active(owner: Disposition) -> Result<(), CallFailure> {
+fn instance_is_active(owner: ActivationDisposition) -> Result<(), CallFailure> {
     match owner {
-        Disposition::Active => Ok(()),
+        ActivationDisposition::Active => Ok(()),
         other => Err(disagreement(
             "owner-activation-agrees",
             format!("{other:?}"),
@@ -1568,7 +1569,7 @@ pub(super) fn owner_disposition(
     view: &filament_observation::authority::activation::ActivationView,
     scope: TriggerScope,
     execution: super::activation::ExecutionDisposition,
-) -> Result<Disposition, CallFailure> {
+) -> Result<ActivationDisposition, CallFailure> {
     state_disposition(view.activation(), view.evidence(), scope, execution)
 }
 
@@ -1578,18 +1579,18 @@ fn state_disposition(
     evidence: filament_observation::authority::activation::EvidenceState,
     scope: TriggerScope,
     execution: super::activation::ExecutionDisposition,
-) -> Result<Disposition, CallFailure> {
+) -> Result<ActivationDisposition, CallFailure> {
     use filament_observation::authority::activation::{ActivationState as State, EvidenceState};
     let admitted = scope.evidence == super::trigger::TriggerEvidence::Admitted;
     match activation {
-        State::Active => Ok(Disposition::Active),
-        State::Inactive if admitted => Ok(Disposition::Inactive),
+        State::Active => Ok(ActivationDisposition::Active),
+        State::Inactive if admitted => Ok(ActivationDisposition::Inactive),
         State::Inactive => Err(disagreement(
             "owner-activation-agrees",
             "Inactive".to_owned(),
             format!("{:?}", scope.evidence),
         )),
-        State::Unknown => Ok(Disposition::Unknown {
+        State::Unknown => Ok(ActivationDisposition::Unknown {
             kind: match scope.evidence {
                 super::trigger::TriggerEvidence::Missing => UnknownKind::Missing,
                 super::trigger::TriggerEvidence::Refused => UnknownKind::Refused,
@@ -2041,11 +2042,11 @@ fn evaluate(
     };
     let mut outcome = Outcome::of(ActivationState::Active);
     outcome.settlement = Some(match evaluation.basis {
-        Basis::ClosedScope => Settlement::ClosedScope,
-        Basis::DecisiveWitness => Settlement::DecisiveWitness,
-        Basis::DecisiveCounterexample => Settlement::DecisiveCounterexample,
-        Basis::Unsettled => Settlement::Unsettled,
-        Basis::Unavailable => Settlement::Unavailable,
+        Basis::ClosedScope => TemporalEvidenceSettlement::ClosedScope,
+        Basis::DecisiveWitness => TemporalEvidenceSettlement::DecisiveWitness,
+        Basis::DecisiveCounterexample => TemporalEvidenceSettlement::DecisiveCounterexample,
+        Basis::Unsettled => TemporalEvidenceSettlement::Unsettled,
+        Basis::Unavailable => TemporalEvidenceSettlement::Unavailable,
     });
     match evaluation.verdict {
         WindowVerdict::Holds => outcome.truth = Some(Truth::True),
@@ -2416,7 +2417,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-861-AC-4", "TC-2442")]
     #[test]
     fn an_owner_activation_answer_the_evaluator_cannot_have_is_a_fault() {
-        use super::super::activation::{Disposition, ExecutionDisposition};
+        use super::super::activation::{ActivationDisposition, ExecutionDisposition};
         use super::super::trigger::{TriggerEvidence, TriggerRecord, TriggerScope};
         use super::{empty_scope_outcome, instance_is_active, state_disposition};
         use crate::temporal::ProgressClosure;
@@ -2437,20 +2438,21 @@ mod tests {
         // The owner agrees: inactive over admitted evidence, active, unknown.
         assert_eq!(
             state(ActivationState::Inactive, TriggerEvidence::Admitted).expect("inactive"),
-            Disposition::Inactive
+            ActivationDisposition::Inactive
         );
         // The owner says Inactive over evidence the caller reported missing.
         let failure =
             state(ActivationState::Inactive, TriggerEvidence::Missing).expect_err("a disagreement");
         assert!(invariant_of(&failure).contains("owner-activation-agrees"));
         // The owner says Active for a scope with no instance.
-        let Err(failure) = empty_scope_outcome(Disposition::Active) else {
+        let Err(failure) = empty_scope_outcome(ActivationDisposition::Active) else {
             panic!("a disagreement");
         };
         assert!(invariant_of(&failure).contains("owner-activation-agrees"));
         // The owner says something other than Active for an active instance.
-        assert!(instance_is_active(Disposition::Active).is_ok());
-        let failure = instance_is_active(Disposition::Inactive).expect_err("a disagreement");
+        assert!(instance_is_active(ActivationDisposition::Active).is_ok());
+        let failure =
+            instance_is_active(ActivationDisposition::Inactive).expect_err("a disagreement");
         let text = invariant_of(&failure);
         assert!(
             text.contains("owner-activation-agrees") && text.contains("Inactive"),

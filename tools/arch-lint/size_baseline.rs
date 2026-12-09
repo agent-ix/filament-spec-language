@@ -3,10 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::error::{Error, Result};
-
-pub(crate) const BASELINE: &str = include_str!("../size-ratchet.baseline");
-pub(crate) const MAX_FILE_LINES: usize = 3_000;
+pub const BASELINE: &str = include_str!("size-ratchet.baseline");
+pub const MAX_FILE_LINES: usize = 3_000;
 
 /// Fingerprint of the origin inventory in `size-ratchet.baseline`.
 ///
@@ -84,23 +82,19 @@ pub(crate) fn check(
     text: &str,
     expected_origin_fingerprint: u64,
     expected_active_fingerprint: u64,
-) -> Result<Vec<String>> {
+) -> Result<Vec<String>, String> {
     let baseline = parse(text)?;
     let actual_origin_fingerprint = fingerprint(text, "origin");
     if actual_origin_fingerprint != expected_origin_fingerprint {
-        return Err(Error::FunctionSizeFound {
-            summary: format!(
+        return Err(format!(
                 "size-ratchet: origin inventory changed (expected {expected_origin_fingerprint:016x}, found {actual_origin_fingerprint:016x})"
-            ),
-        });
+            ));
     }
     let actual_active_fingerprint = fingerprint(text, "baseline");
     if actual_active_fingerprint != expected_active_fingerprint {
-        return Err(Error::FunctionSizeFound {
-            summary: format!(
+        return Err(format!(
                 "size-ratchet: active baseline changed (expected {expected_active_fingerprint:016x}, found {actual_active_fingerprint:016x})"
-            ),
-        });
+            ));
     }
 
     let mut problems = Vec::new();
@@ -180,7 +174,7 @@ pub(crate) fn check(
     Ok(problems)
 }
 
-fn parse(text: &str) -> Result<Baseline> {
+fn parse(text: &str) -> Result<Baseline, String> {
     let mut origin = Rows::new();
     let mut current = Rows::new();
     for (index, line) in text.lines().enumerate() {
@@ -222,14 +216,12 @@ fn parse(text: &str) -> Result<Baseline> {
     Ok(Baseline { origin, current })
 }
 
-fn invalid_row(line: usize) -> Error {
-    Error::FunctionSizeFound {
-        summary: format!("size-ratchet: malformed or duplicate baseline row at line {line}"),
-    }
+fn invalid_row(line: usize) -> String {
+    format!("size-ratchet: malformed or duplicate baseline row at line {line}")
 }
 
 /// Stable FNV-1a fingerprint over one row section, including line endings.
-fn fingerprint(text: &str, section: &str) -> u64 {
+pub(crate) fn fingerprint(text: &str, section: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325_u64;
     let prefix = format!("{section}\t");
     for line in text.lines().filter(|line| line.starts_with(&prefix)) {

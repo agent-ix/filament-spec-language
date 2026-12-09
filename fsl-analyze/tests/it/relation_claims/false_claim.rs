@@ -9,7 +9,7 @@ use fsl_analyze::model_check::{
 };
 use fsl_replay::{
     replay_model_relation_tuple, DisagreementCause, ModelCheckLimits, ModelTraceSettlement,
-    ModelTraceValue, Verdict,
+    ModelTraceValue, ReplayResultVerdict,
 };
 use ix_trace_rs::trace;
 
@@ -103,6 +103,12 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     else {
         panic!("the forged tuple disagrees by verdicts: {settlement:?}");
     };
-    assert_eq!(proved, Verdict::from_category(Category::Violation));
-    assert_eq!(replayed, Verdict::from_category(Category::Success));
+    assert_eq!(
+        proved,
+        ReplayResultVerdict::from_category(Category::Violation)
+    );
+    assert_eq!(
+        replayed,
+        ReplayResultVerdict::from_category(Category::Success)
+    );
 }

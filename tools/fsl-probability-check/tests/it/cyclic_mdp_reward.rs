@@ -210,7 +210,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         }
         let (native, settlement) = request_with(&src, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
         assert!(native.is_none(), "{settlement:?}");
-        let fsl_analyze::analyze::Settlement::Disposed(disposal) = settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposal) = settlement else {
             panic!("{settlement:?}");
         };
         assert_eq!(

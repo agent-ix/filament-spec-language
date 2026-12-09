@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # QSL-4182: the class of every item that crosses a planned-crate boundary
-# upward or sideways in `replay-split.toml`, read by `arch-lint replay-split`.
+# upward or sideways in `replay-split.toml`, read by `arch-lint crate-split`.
 # An unclassified crossing item fails the run; an entry that no longer crosses
 # is reported as resolved and may be deleted.
 #

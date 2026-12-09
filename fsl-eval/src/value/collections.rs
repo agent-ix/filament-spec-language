@@ -25,7 +25,7 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 
 /// Why a collection operation did not produce a value.
 #[derive(Debug)]
-pub enum Halt {
+pub enum ValueCollectionHalt {
     /// The kernel's own stop.
     Stop(Stop),
     /// The first summand of a `sum` is outside the total type: an
@@ -40,7 +40,7 @@ pub enum Halt {
     Fault(&'static str),
 }
 
-impl From<Stop> for Halt {
+impl From<Stop> for ValueCollectionHalt {
     fn from(stop: Stop) -> Self {
         Self::Stop(stop)
     }
@@ -134,15 +134,19 @@ pub fn flatten(
     result_type: &ValueType,
     outer: &CollectionValue,
     meter: &mut Meter,
-) -> Result<Value, Halt> {
+) -> Result<Value, ValueCollectionHalt> {
     let ValueType::Collection(result_type) = result_type else {
-        return Err(Halt::Fault("flatten-collection-result-expected"));
+        return Err(ValueCollectionHalt::Fault(
+            "flatten-collection-result-expected",
+        ));
     };
     let mut produced = Vec::new();
     for inner in outer.elements() {
         charge_visit(meter)?;
         let Value::Collection(inner) = inner else {
-            return Err(Halt::Fault("flatten-inner-collection-expected"));
+            return Err(ValueCollectionHalt::Fault(
+                "flatten-inner-collection-expected",
+            ));
         };
         for element in inner.elements() {
             charge_visit(meter)?;
@@ -228,16 +232,16 @@ pub fn sum_exact(
     total: Option<Value>,
     summand: Value,
     meter: &mut Meter,
-) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), Halt>> {
+) -> Option<Result<(Value, Option<filament_exact::DecimalLoss>), ValueCollectionHalt>> {
     if !is_exact_sum(value_type) {
         return None;
     }
-    let out_of_domain = || Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain));
+    let out_of_domain = || ValueCollectionHalt::Stop(Stop::Undefined(Undefined::SumOutOfDomain));
     let Some(total) = total else {
         return Some(if value_type.admits(&summand) {
             Ok((summand, None))
         } else {
-            Err(Halt::SumSeedOutOfDomain)
+            Err(ValueCollectionHalt::SumSeedOutOfDomain)
         });
     };
     Some(match (value_type, total, summand) {
@@ -279,7 +283,7 @@ pub fn sum_exact(
                 )),
             }
         }
-        _ => Err(Halt::Fault("sum-accumulator-value-invalid")),
+        _ => Err(ValueCollectionHalt::Fault("sum-accumulator-value-invalid")),
     })
 }
 
@@ -398,7 +402,7 @@ impl Iteration {
     /// charging its visit.
     ///
     /// # Errors
-    /// [`Halt::OnlyNotOne`], the undefined empty reduction, or the meter's
+    /// [`ValueCollectionHalt::OnlyNotOne`], the undefined empty reduction, or the meter's
     /// denial.
     #[implements("FR-139-AC-4")]
     pub fn start(
@@ -407,13 +411,13 @@ impl Iteration {
         identity: Option<Value>,
         reduce: bool,
         meter: &mut Meter,
-    ) -> Result<Self, Halt> {
+    ) -> Result<Self, ValueCollectionHalt> {
         if spec.shape == Shape::Query(Visit::Only) {
             // FR-139: `only` evaluates the body for the sole element of
             // the source after filtering. Other cardinalities are undefined.
             let found = u64::try_from(source.elements().len()).unwrap_or(u64::MAX);
             if found != 1 {
-                return Err(Halt::OnlyNotOne { found });
+                return Err(ValueCollectionHalt::OnlyNotOne { found });
             }
         }
         let mut iteration = Self {
@@ -443,7 +447,7 @@ impl Iteration {
     ///
     /// # Errors
     /// A fault for a result of the wrong kind.
-    pub fn absorb<E: From<Halt>>(
+    pub fn absorb<E: From<ValueCollectionHalt>>(
         &mut self,
         spec: &Spec<'_>,
         result: Value,
@@ -455,7 +459,9 @@ impl Iteration {
             .checked_sub(1)
             .and_then(|index| self.source.elements().get(index))
             .cloned()
-            .ok_or(Halt::Fault("iteration-source-position-invalid"))?;
+            .ok_or(ValueCollectionHalt::Fault(
+                "iteration-source-position-invalid",
+            ))?;
         match spec.shape {
             Shape::Query(visit) => match (visit, result) {
                 (Visit::Map, value) => {
@@ -497,7 +503,7 @@ impl Iteration {
                     self.results.push(value);
                     Ok(Absorbed::Continue)
                 }
-                _ => Err(Halt::Fault("query-body-value-invalid").into()),
+                _ => Err(ValueCollectionHalt::Fault("query-body-value-invalid").into()),
             },
             Shape::Fold => {
                 self.accumulator = Some(result);
@@ -511,7 +517,11 @@ impl Iteration {
     ///
     /// # Errors
     /// The meter's denial.
-    pub fn next(&mut self, spec: &Spec<'_>, meter: &mut Meter) -> Result<Flow, Halt> {
+    pub fn next(
+        &mut self,
+        spec: &Spec<'_>,
+        meter: &mut Meter,
+    ) -> Result<Flow, ValueCollectionHalt> {
         let Some(element) = self.source.elements().get(self.next).cloned() else {
             return Ok(Flow::Exhausted);
         };
@@ -530,7 +540,12 @@ impl Iteration {
     ///
     /// # Errors
     /// The kernel's stop, or a fault for a node of the wrong type.
-    pub fn finish(self, spec: &Spec<'_>, keep: bool, meter: &mut Meter) -> Result<Finished, Halt> {
+    pub fn finish(
+        self,
+        spec: &Spec<'_>,
+        keep: bool,
+        meter: &mut Meter,
+    ) -> Result<Finished, ValueCollectionHalt> {
         let plain = |value| Finished {
             value,
             produced: None,
@@ -539,7 +554,9 @@ impl Iteration {
             Shape::Query(visit) => Ok(match visit {
                 Visit::Map | Visit::Filter => {
                     let ValueType::Collection(result_type) = spec.value_type else {
-                        return Err(Halt::Fault("query-collection-result-expected"));
+                        return Err(ValueCollectionHalt::Fault(
+                            "query-collection-result-expected",
+                        ));
                     };
                     let produced = keep.then(|| (self.sources, self.results.clone()));
                     let value = if visit == Visit::Map {
@@ -558,7 +575,7 @@ impl Iteration {
                     let total = match self.accumulator {
                         None => {
                             let zero = exact_zero(spec.value_type)
-                                .ok_or(Halt::Fault("sum-family-invalid"))?;
+                                .ok_or(ValueCollectionHalt::Fault("sum-family-invalid"))?;
                             if !spec.value_type.admits(&zero) {
                                 return Err(Stop::Undefined(Undefined::SumOutOfDomain).into());
                             }
@@ -572,7 +589,7 @@ impl Iteration {
                     self.results
                         .into_iter()
                         .next()
-                        .ok_or(Halt::Fault("only-element-missing"))?,
+                        .ok_or(ValueCollectionHalt::Fault("only-element-missing"))?,
                 ),
                 Visit::Count => {
                     if let ValueType::Int(domain) = spec.value_type {
@@ -589,7 +606,7 @@ impl Iteration {
             Shape::Fold => {
                 let accumulator = self
                     .accumulator
-                    .ok_or(Halt::Fault("fold-accumulator-missing"))?;
+                    .ok_or(ValueCollectionHalt::Fault("fold-accumulator-missing"))?;
                 Ok(plain(retain_accumulator(accumulator, meter)?))
             }
         }
@@ -652,9 +669,13 @@ impl Sequence {
     ///
     /// # Errors
     /// The kernel's stop, or a fault for a node of the wrong type.
-    pub(crate) fn finish(self, value_type: &ValueType, meter: &mut Meter) -> Result<Value, Halt> {
+    pub(crate) fn finish(
+        self,
+        value_type: &ValueType,
+        meter: &mut Meter,
+    ) -> Result<Value, ValueCollectionHalt> {
         let ValueType::Collection(result_type) = value_type else {
-            return Err(Halt::Fault("seq-collection-result-expected"));
+            return Err(ValueCollectionHalt::Fault("seq-collection-result-expected"));
         };
         Ok(outcome_into_stop(form(result_type, self.results, meter))?)
     }

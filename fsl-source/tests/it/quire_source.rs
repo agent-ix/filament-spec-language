@@ -7,8 +7,8 @@
 
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
 use fsl_source::{
-    extract, extract_filament_fences, Cause, Limits, PreflightFailure, Selection, SemanticContext,
-    CONTRACT_VERSION, MAX_LINES, MAX_SOURCE_BYTES,
+    extract, extract_filament_fences, Cause, PreflightFailure, SemanticContext, SourceReadLimits,
+    SourceSelection, CONTRACT_VERSION, MAX_LINES, MAX_SOURCE_BYTES,
 };
 use ix_trace_rs::trace;
 use quire_rs::semantic::{extract_clauses, read_semantic_block, BundleIndex};
@@ -32,8 +32,9 @@ fn source(text: &str) -> Source {
 #[trace("TC-901", "FR-355-AC-5")]
 fn non_filament_only_artifact_has_an_empty_filament_fence_list() {
     let original = source("# Spec\n\n## Notes\n\n```text\nplain text\n```\n");
-    let fences = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
-        .expect("a text-only fence is a valid empty Quire extraction");
+    let fences =
+        extract_filament_fences(&original, &context(), PACKAGE, SourceReadLimits::default())
+            .expect("a text-only fence is a valid empty Quire extraction");
     assert!(fences.is_empty());
 }
 
@@ -43,8 +44,9 @@ fn unavailable_quire_extraction_is_not_a_successful_empty_list() {
     let original = source(
         "# Spec\n\n## Invariants\n\n### duplicate\n\n```filament\nx\n```\n\n### duplicate\n\n```filament\ny\n```\n",
     );
-    let error = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
-        .expect_err("an unavailable Quire extraction must fail as whole-input intake");
+    let error =
+        extract_filament_fences(&original, &context(), PACKAGE, SourceReadLimits::default())
+            .expect_err("an unavailable Quire extraction must fail as whole-input intake");
     assert_eq!(error.code(), Code::InvalidModelBinding);
     assert!(error.extraction().is_some());
 }
@@ -56,8 +58,9 @@ fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
     let prefix = "# Ω original\n\n## Invariants\n\n";
     let valid = "### authored\n\n```filament\n  true\n```\n";
     let original = source(&format!("{prefix}{valid}"));
-    let fences = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
-        .expect("exact Filament clause selected");
+    let fences =
+        extract_filament_fences(&original, &context(), PACKAGE, SourceReadLimits::default())
+            .expect("exact Filament clause selected");
     assert_eq!(fences.len(), 1);
     let fence = &fences[0];
     assert_eq!(fence.clause, "authored");
@@ -84,10 +87,13 @@ fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
             format!("{prefix}{valid}\n{obsolete}"),
         ] {
             let original = source(&text);
-            let error = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
-                .expect_err(
-                    "invalid-only and mixed tags must not produce an empty/partial success",
-                );
+            let error = extract_filament_fences(
+                &original,
+                &context(),
+                PACKAGE,
+                SourceReadLimits::default(),
+            )
+            .expect_err("invalid-only and mixed tags must not produce an empty/partial success");
             assert_eq!(error.code(), Code::InvalidModelBinding, "{language:?}");
             let extraction = error.extraction().expect("real Quire refusal retained");
             if language == "quire" {
@@ -118,21 +124,27 @@ fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
         let original = source(&format!(
             "{prefix}### carried\n\n```{language}\nnot an expression (((\n```\n"
         ));
-        assert!(
-            extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
-                .expect("admitted foreign clauses remain opaque")
-                .is_empty()
-        );
+        assert!(extract_filament_fences(
+            &original,
+            &context(),
+            PACKAGE,
+            SourceReadLimits::default()
+        )
+        .expect("admitted foreign clauses remain opaque")
+        .is_empty());
     }
     for language in ["text", "quire", "fsl", "Filament", "QUIRE", "", "unknown"] {
         let original = source(&format!(
             "# Original\n\n## Notes\n\n```{language}\nnonsemantic bytes\n```\n"
         ));
-        assert!(
-            extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
-                .expect("Notes is outside semantic clause scope")
-                .is_empty()
-        );
+        assert!(extract_filament_fences(
+            &original,
+            &context(),
+            PACKAGE,
+            SourceReadLimits::default()
+        )
+        .expect("Notes is outside semantic clause scope")
+        .is_empty());
     }
 }
 
@@ -146,8 +158,8 @@ fn context() -> SemanticContext {
         .with_source_identity(identity().identity)
 }
 
-fn selection() -> Selection {
-    Selection {
+fn selection() -> SourceSelection {
+    SourceSelection {
         clause_id: "population_rule".into(),
         package: PACKAGE.into(),
         body: SourceIdentity {
@@ -188,13 +200,13 @@ fn stale_foreign_unavailable_and_inconsistent_source_selections_refuse() {
     ] {
         let input = source(&text);
         let expected = extract_clauses(input.text(), &ctx);
-        let error = extract(input, &ctx, selection(), Limits::default()).unwrap_err();
+        let error = extract(input, &ctx, selection(), SourceReadLimits::default()).unwrap_err();
         assert_eq!(error.code(), Code::InvalidModelBinding);
         assert_eq!(error.extraction(), Some(&expected));
     }
     let mut reused = selection();
     reused.body = original.identity().clone();
-    let error = extract(original.clone(), &ctx, reused, Limits::default()).unwrap_err();
+    let error = extract(original.clone(), &ctx, reused, SourceReadLimits::default()).unwrap_err();
     assert_eq!(error.code(), Code::InvalidSourceMap);
     assert!(error.extraction().is_some());
 }
@@ -214,7 +226,7 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
         };
         let original = source(&original.text().replacen(closing, spaced, 1));
         let upstream = extract_clauses(original.text(), &ctx);
-        let exact = Limits {
+        let exact = SourceReadLimits {
             source_bytes: original.text().len(),
             lines: original.position(original.text().len()).unwrap().line,
         };
@@ -288,7 +300,13 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
     ));
     // The default line ceiling refuses it, naming that ceiling; a caller
     // who raises the ceiling gets it enforced as given, not clamped back.
-    let error = extract(many_lines.clone(), &ctx, selection(), Limits::default()).unwrap_err();
+    let error = extract(
+        many_lines.clone(),
+        &ctx,
+        selection(),
+        SourceReadLimits::default(),
+    )
+    .unwrap_err();
     assert_eq!(error.code(), Code::ResourceExhausted);
     assert!(error.extraction().is_none());
     let Cause::Preflight(actual) = &error.cause else {
@@ -301,9 +319,9 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
             ..
         }
     ));
-    let raised = Limits {
+    let raised = SourceReadLimits {
         lines: many_lines.position(many_lines.text().len()).unwrap().line,
-        ..Limits::default()
+        ..SourceReadLimits::default()
     };
     assert!(
         extract(many_lines, &ctx, selection(), raised).is_ok(),
@@ -317,7 +335,13 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
         "a".repeat(MAX_SOURCE_BYTES),
         document("true", false).text()
     ));
-    let error = extract(large.clone(), &ctx, selection(), Limits::default()).unwrap_err();
+    let error = extract(
+        large.clone(),
+        &ctx,
+        selection(),
+        SourceReadLimits::default(),
+    )
+    .unwrap_err();
     let Cause::Preflight(actual) = &error.cause else {
         panic!("expected the default byte ceiling");
     };
@@ -328,9 +352,9 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
             ..
         }
     ));
-    let raised = Limits {
+    let raised = SourceReadLimits {
         source_bytes: large.text().len(),
-        ..Limits::default()
+        ..SourceReadLimits::default()
     };
     assert!(
         extract(large, &ctx, selection(), raised).is_ok(),
@@ -386,8 +410,13 @@ fn each_foreign_context_refuses_with_its_own_typed_preflight_cause() {
                 }
             }
         };
-        let error =
-            extract(original.clone(), &foreign, selection(), Limits::default()).unwrap_err();
+        let error = extract(
+            original.clone(),
+            &foreign,
+            selection(),
+            SourceReadLimits::default(),
+        )
+        .unwrap_err();
         let Cause::Preflight(actual) = &error.cause else {
             panic!("{change:?}: expected preflight refusal, got {error:?}");
         };

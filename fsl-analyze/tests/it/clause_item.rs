@@ -14,7 +14,7 @@ use fsl_analyze::analyze::{
     analyze_items, AnalyzeLimits, ClauseItemRefusal, ClauseLimits, ClauseSubject, DeadlineSupply,
     Engine, Engines, SourceProvision,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,
@@ -414,9 +414,9 @@ fn the_same_clause_under_one_state_settles_incomplete_naming_the_state_budget() 
     let record = run(
         &world(),
         ClauseLimits {
-            limits: Limits {
+            limits: ExplorationLimits {
                 max_states: 1,
-                ..Limits::default()
+                ..ExplorationLimits::default()
             },
             ..ClauseLimits::default()
         },

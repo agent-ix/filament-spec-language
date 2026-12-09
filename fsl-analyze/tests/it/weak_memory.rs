@@ -3157,7 +3157,7 @@ fn reachable_refuses_with_the_expansion_stop_on_any_worker_count() {
     let ra_system = case
         .system_within(&ra, Ra::default(), 6, 0)
         .expect("the bound fits construction");
-    let max_states = fsl_eval::simulation::Limits::default().max_states;
+    let max_states = fsl_eval::simulation::ExplorationLimits::default().max_states;
     let refusals = [
         tso_system.reachable(one, max_states).err(),
         tso_system.reachable(four, max_states).err(),

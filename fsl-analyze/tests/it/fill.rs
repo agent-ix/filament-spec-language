@@ -838,7 +838,7 @@ macro_rules! explored {
                 worker_limit: NonZeroUsize,
             ) -> Reachable<Self> {
                 system
-                    .reachable(worker_limit, fsl_eval::simulation::Limits::default().max_states)
+                    .reachable(worker_limit, fsl_eval::simulation::ExplorationLimits::default().max_states)
                     .expect("the reachable states")
             }
         }

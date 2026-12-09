@@ -14,7 +14,7 @@ use fsl_foundation::Setting;
 /// is the sink's own record shape (a message plus the scope name active when
 /// it was raised), independent of any one family's `Cause` enum.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Diagnostic {
+pub struct FamilyDiagnostic {
     pub(crate) scope: String,
     pub(crate) message: String,
 }
@@ -23,7 +23,7 @@ pub struct Diagnostic {
 /// (FR-062-AC-3): an ordinary append-only log, read back for assertions.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DiagnosticSink {
-    entries: Vec<Diagnostic>,
+    entries: Vec<FamilyDiagnostic>,
     /// The predicate calls resolved while one package is checked, appended
     /// through the same explicit stage state and drained once the package's
     /// clauses are all typed.
@@ -45,7 +45,7 @@ impl DiagnosticSink {
     }
 
     pub(crate) fn record(&mut self, scope: &ScopeStack, message: impl Into<String>) {
-        self.entries.push(Diagnostic {
+        self.entries.push(FamilyDiagnostic {
             scope: scope.path(),
             message: message.into(),
         });
@@ -62,7 +62,7 @@ impl DiagnosticSink {
     /// not exist. `test-support` makes it reachable from the layer-5
     /// evaluator's tests across the `fsl-semantics` crate boundary.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn entries(&self) -> &[Diagnostic] {
+    pub fn entries(&self) -> &[FamilyDiagnostic] {
         &self.entries
     }
 }

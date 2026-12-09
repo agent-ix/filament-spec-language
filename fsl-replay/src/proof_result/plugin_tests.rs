@@ -1007,7 +1007,7 @@ fn tc_774_function_contract_and_application_items_replay() {
             .members
             .function
             .as_ref()
-            .map(ToString::to_string),
+            .map(fsl_foundation::QualifiedName::render_double_colon),
         Some("p".to_owned())
     );
     assert_eq!(wire.backend, "acme");
@@ -1141,7 +1141,7 @@ fn tc_774_function_contract_and_application_items_replay() {
             .members
             .function
             .as_ref()
-            .map(ToString::to_string),
+            .map(fsl_foundation::QualifiedName::render_double_colon),
         Some("q".to_owned())
     );
     assert_eq!(

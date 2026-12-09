@@ -23,11 +23,11 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 
 use crate::composite::{CompositeIdentity, EqualityOutcome};
 use crate::execute::ReplayRefusal;
-use crate::identity::QualifiedName;
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::request::ReplayRequestWire;
 use crate::result::{same_element, value_bytes};
 use crate::witness::ReplaySource;
+use fsl_foundation::QualifiedName;
 use fsl_package::ObligationIdentity;
 
 pub(crate) mod operator;

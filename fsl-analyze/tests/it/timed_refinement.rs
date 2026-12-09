@@ -13,7 +13,7 @@ use fsl_analyze::zone_check::{
     ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::refinement::open_systems;
 use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
@@ -1406,7 +1406,6 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
 #[trace("TC-1170", "FR-430-AC-8")]
 #[test]
 fn a_timed_refinement_settles_on_en6_through_analyze() {
-    use fsl_analyze::analyze::Settlement;
     use fsl_analyze::zone_check::manifest::BACKEND_ID;
     use fsl_replay::{Certification, ProofBasis, TerminalValue};
 
@@ -1446,7 +1445,7 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
 
     let holds = unit("self.inflight").unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let record = analyzed(&holds);
-    let Settlement::Terminal(terminal) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = &record.settlement else {
         panic!("a terminal record: {:?}", record.settlement);
     };
     assert!(matches!(

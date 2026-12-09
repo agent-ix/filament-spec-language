@@ -5,7 +5,7 @@
 
 use filament_exact::{Cancel, ValueType};
 use fsl_certificate_mutation::{
-    check_typed_with_adapter, AllowedMutation, MutationId, MutationKind, Verdict,
+    check_typed_with_adapter, AllowedMutation, MutationCheckVerdict, MutationId, MutationKind,
 };
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
@@ -266,11 +266,11 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
     };
     let check = |mutated: &AdapterCertificate| {
         if mutated.malformed {
-            return Verdict::Rejected;
+            return MutationCheckVerdict::Rejected;
         }
         match verdict_of(&mutated.certificate) {
-            Ok(ZoneCertificateVerdict::Accepted) => Verdict::Accepted,
-            _ => Verdict::Rejected,
+            Ok(ZoneCertificateVerdict::Accepted) => MutationCheckVerdict::Accepted,
+            _ => MutationCheckVerdict::Rejected,
         }
     };
 
@@ -319,7 +319,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         );
         assert_eq!(
             check(&read),
-            Verdict::Accepted,
+            MutationCheckVerdict::Accepted,
             "{claim_name}: the certificate read back from its wire, its operations read as names, is accepted"
         );
         return;

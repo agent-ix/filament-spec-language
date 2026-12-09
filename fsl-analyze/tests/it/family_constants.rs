@@ -8,7 +8,7 @@ use std::num::NonZeroU64;
 
 use filament_exact::Rational;
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     CounterexampleKind, Lasso, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
     ReplayRefusal, TemporalCounterexample,
@@ -119,7 +119,7 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
         &subject,
         &fsl_replay::TimedReplay {
             model: "M".to_owned(),
-            exploration: Limits::default(),
+            exploration: ExplorationLimits::default(),
             max_clocks,
             digital: false,
         },
@@ -127,10 +127,13 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
         &filament_exact::Cancel::new(),
     )
     .expect("replays");
-    assert!(matches!(result.settlement, ModelTraceSettlement::Reproduced {
+    assert!(matches!(
+        result.settlement,
+        ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,
-        }));
+        }
+    ));
 }
 
 /// FR-419's task product keeps each source clock exactly up to the largest
