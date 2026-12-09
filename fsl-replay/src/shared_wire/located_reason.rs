@@ -41,7 +41,7 @@ mod tests {
 
     /// The ledger and request readers rendered `{member}: {reason}`.
     #[test]
-    #[trace("FR-502-AC-7")]
+    #[trace("TC-3306", "FR-1067-AC-6")]
     fn renders_the_location_then_the_reason() {
         assert_eq!(
             LocatedReason::new("entries.binding.clause", "a clause is required").to_string(),
@@ -50,7 +50,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-502-AC-7")]
+    #[trace("TC-3306", "FR-1067-AC-6")]
     fn a_ledger_that_has_no_document_form_keeps_its_prefix() {
         let error = NativeRunResultError::Ledger(LocatedReason::new(
             "entries.binding.clause",
@@ -63,7 +63,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-621-AC-38")]
+    #[trace("TC-3306", "FR-1067-AC-6")]
     fn an_outcome_schema_violation_renders_pointer_then_message() {
         let error = OutcomeReadError::Schema(LocatedReason::new(
             "/items/0/accounting",
@@ -76,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-410-AC-12")]
+    #[trace("TC-3306", "FR-1067-AC-6")]
     fn a_statistical_schema_violation_renders_pointer_then_message_and_names_its_wire_path() {
         let error =
             StatisticalVerdictReadError::Schema(LocatedReason::new("/decision", "no spelling"));
