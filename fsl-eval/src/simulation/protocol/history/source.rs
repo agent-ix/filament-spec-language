@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native checked-body production from the exact correlated readable frame.
 
+use filament_checked::model::protocol::{CheckedProtocolNodeKeys};
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
@@ -11,7 +12,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
-use fsl_semantics::source::CheckedProtocolNodeKeys;
+
 use filament_checked::CheckedBody;
 
 use super::admission::ProjectionStop;
@@ -87,9 +88,9 @@ impl Source<'_> {
             owner,
         } = self;
         let mut selected = None;
-        for expression in &keys.expressions {
+        for expression in keys.expressions() {
             work(owner, 1)?;
-            if &expression.location == body.root().location() {
+            if expression.location() == body.root().location() {
                 selected = Some(expression);
                 break;
             }
@@ -131,21 +132,21 @@ impl Source<'_> {
             )?;
         }
         let mut unavailable = BTreeMap::new();
-        for binder in &selected.binders {
+        for binder in selected.binders() {
             work(owner, 1)?;
-            match slots.get(binder.level) {
+            match slots.get(binder.level()) {
                 Some(Binding::Produced(_)) => {}
                 Some(Binding::Rejected | Binding::Unvisited) | None => {
                     // This is the already existing native unavailable-source
                     // channel. Its marker is not emitted: the exact Binding is
                     // resolved below only if this binder is actually read.
-                    producers.retain_node(&binder.node)?;
+                    producers.retain_node(&binder.node())?;
                     owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
                     work(
                         owner,
                         unavailable.len().checked_add(1).ok_or_else(overflow)?,
                     )?;
-                    unavailable.insert(binder.level, (binder.node.clone(), unavailable_marker()));
+                    unavailable.insert(binder.level(), (binder.node().clone(), unavailable_marker()));
                 }
             }
         }

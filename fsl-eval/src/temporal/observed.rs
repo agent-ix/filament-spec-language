@@ -857,7 +857,7 @@ impl CarriedWindow {
             None => match super::finite_window::WindowState::open(
                 &facts,
                 trace.clause_identity().to_owned(),
-                trace.clock().clone(),
+                trace.clock().to_owned(),
             ) {
                 Ok(state) => state,
                 Err(refusal) => {

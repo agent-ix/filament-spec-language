@@ -14,6 +14,7 @@
 //! counter of a thread that is no longer running leaves it (PS-6). The key
 //! is then a function of what the protocol can still do (PS-8).
 
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
+
 use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
@@ -851,8 +852,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             | ControlStep::Await
             | ControlStep::Check
             | ControlStep::Finish
-            | ControlStep::CompensateTemplate
-            | ControlStep::Unstepped(_) => {
+            | ControlStep::CompensationTemplate => {
                 return Err(ProtocolRefusal::fault("a-thread-rests-at-an-event-node").into());
             }
         }
@@ -3347,8 +3347,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 | ControlStep::Await
                 | ControlStep::Check
                 | ControlStep::Finish
-                | ControlStep::CompensateTemplate
-                | ControlStep::Unstepped(_) => {
+                | ControlStep::CompensationTemplate => {
                     return Err(ProtocolRefusal::fault("a-thread-rests-at-an-event-node").into());
                 }
             },

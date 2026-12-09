@@ -1094,54 +1094,54 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
     #[implements("FR-226-AC-13")]
     fn source_protocol_keys(
         &mut self,
-        keys: &'data fsl_semantics::source::CheckedProtocolNodeKeys,
+        keys: &'data filament_checked::model::protocol::CheckedProtocolNodeKeys,
         producers: &mut Producers<'_>,
     ) -> Result<(), super::native::Stop> {
         let owner = self.owner;
-        if let Some(clause) = &keys.clause {
+        if let Some(clause) = &keys.clause() {
             self.node(clause, producers)?;
         }
-        if let Some(terminal) = &keys.terminal {
+        if let Some(terminal) = &keys.terminal() {
             self.node(terminal, producers)?;
         }
-        visit_program_rows(owner, || keys.nodes.values(), &mut |node| {
+        visit_program_rows(owner, || keys.nodes().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.channels.values(), &mut |node| {
+        visit_program_rows(owner, || keys.channels().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.roles.values(), &mut |node| {
+        visit_program_rows(owner, || keys.roles().values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows(owner, || keys.compensations.values(), &mut |node| {
+        visit_program_rows(owner, || keys.compensations().values(), &mut |node| {
             self.node(node, producers)
         })?;
         super::driver::work(owner, 1)?;
-        let mut binders = keys.binders.iter();
+        let mut binders = keys.binders().iter();
         loop {
             super::driver::work(owner, 1)?;
             let Some(binder) = binders.next() else {
                 break;
             };
-            self.node(&binder.node, producers)?;
-            self.node(&binder.semantic_type, producers)?;
+            self.node(&binder.node(), producers)?;
+            self.node(&binder.semantic_type(), producers)?;
         }
         super::driver::work(owner, 1)?;
-        let mut expressions = keys.expressions.iter();
+        let mut expressions = keys.expressions().iter();
         loop {
             super::driver::work(owner, 1)?;
             let Some(expression) = expressions.next() else {
                 return Ok(());
             };
             super::driver::work(owner, 1)?;
-            let mut binders = expression.binders.iter();
+            let mut binders = expression.binders().iter();
             loop {
                 super::driver::work(owner, 1)?;
                 let Some(binder) = binders.next() else {
                     break;
                 };
-                self.node(&binder.node, producers)?;
-                self.node(&binder.semantic_type, producers)?;
+                self.node(&binder.node(), producers)?;
+                self.node(&binder.semantic_type(), producers)?;
             }
         }
     }

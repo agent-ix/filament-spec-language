@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native expression authority and correlated control decisions at fixed O.
 
+use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedProtocol, ControlStep};
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, LoadBufferingWarning};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::Observation;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedProtocol};
+
 use filament_checked::CheckedBody;
 
 use super::admission::ProjectionStop;
@@ -697,7 +698,7 @@ impl Native<'_, '_, '_> {
                 .checked_add(1)
                 .ok_or_else(driver::overflow)?,
         )?;
-        use fsl_semantics::source::ControlStep;
+        
         match self.program.control(node)?.step {
             ControlStep::Attempt => {
                 super::operation::attempt(self, configuration, thread, node, producers, candidates)
@@ -739,8 +740,7 @@ impl Native<'_, '_, '_> {
             | ControlStep::Await
             | ControlStep::Check
             | ControlStep::Finish
-            | ControlStep::CompensateTemplate
-            | ControlStep::Unstepped(_) => {
+            | ControlStep::CompensationTemplate => {
                 Err(ProtocolRefusal::fault("a-diagnostic-producer-is-a-native-event-node").into())
             }
         }
@@ -1150,11 +1150,11 @@ impl Native<'_, '_, '_> {
                 let protocol = self.protocol.ok_or_else(|| {
                     ProtocolRefusal::fault("source-native-ordering-has-its-checked-protocol")
                 })?;
-                for access in &protocol.memory.accesses {
+                for access in protocol.memory().accesses() {
                     driver::work(self.owner, 1)?;
-                    if access.node == node {
+                    if access.node() == node {
                         return Ok(access
-                            .ordering
+                            .ordering()
                             .map(fsl_semantics::evaluator::access_ordering));
                     }
                 }
