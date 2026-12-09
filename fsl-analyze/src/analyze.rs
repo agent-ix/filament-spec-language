@@ -9042,7 +9042,7 @@ mod tests {
                 source: CancelCause::Requested,
             }))
         ));
-        let accounting = records[0].accounting.as_ref().expect("valid accounting");
+        let accounting = (*records[0].accounting).as_ref().expect("valid accounting");
         assert_eq!(
             accounting.settled_by(),
             fsl_replay::outcome::accounting::AccountingSettlement::Result
@@ -9098,7 +9098,7 @@ mod tests {
                 source: CancelCause::Requested,
             }))
         ));
-        let accounting = records[0].accounting.as_ref().expect("accounting");
+        let accounting = (*records[0].accounting).as_ref().expect("accounting");
         assert_eq!(accounting.configured_limit("max_states"), Some(7));
         assert!(accounting.tool().is_some());
     }
