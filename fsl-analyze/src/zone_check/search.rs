@@ -2141,16 +2141,6 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 }
             });
         }
-        let states = widen(self.nodes.len())
-            .saturating_add(self.escape_states)
-            .saturating_add(self.carried.states);
-        if states >= self.limits.max_symbolic_states {
-            return Err(
-                self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(
-                    self.limits.max_symbolic_states,
-                ))),
-            );
-        }
         self.charge_bytes(bytes)
     }
 
@@ -2167,14 +2157,6 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     ZoneCheckRefusal::Fault("zone-budget-accounting").into()
                 }
             });
-        }
-        let held = self.zone_bytes.saturating_add(self.carried.bytes);
-        if held.saturating_add(bytes) > self.limits.max_zone_bytes {
-            return Err(
-                self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(
-                    self.limits.max_zone_bytes,
-                ))),
-            );
         }
         self.zone_bytes += bytes;
         Ok(())
@@ -2200,24 +2182,15 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 }
             });
         }
-        let edges = widen(self.edges.len())
-            .saturating_add(self.escape_edges)
-            .saturating_add(self.carried.edges);
-        if edges >= self.limits.max_symbolic_transitions {
-            return Err(self.stop(ZoneStop::LimitReached(
-                ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
-            )));
-        }
         Ok(())
     }
 
     /// The symbolic transitions `max_symbolic_transitions` leaves, which
     /// FR-241's loop elimination may keep as constraints at once.
     pub(super) fn transitions_left(&self) -> u64 {
-        let used = widen(self.edges.len())
-            .saturating_add(self.escape_edges)
-            .saturating_add(self.carried.edges);
-        self.limits.max_symbolic_transitions.saturating_sub(used)
+        self.budget
+            .bound(Setting::ZoneCheckMaxSymbolicTransitions)
+            .saturating_sub(self.budget.consumed(Setting::ZoneCheckMaxSymbolicTransitions))
     }
 
     /// Charge against the shared budgets what the item's earlier searches

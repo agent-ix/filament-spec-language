@@ -130,6 +130,7 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
     use super::run;
     use std::{fs, path::Path};
 
@@ -147,6 +148,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-255-AC-3")]
     fn rejects_duplicate_limits_type_names() {
         let root = fixture(&[
             ("fsl-foundation/src/lib.rs", "pub struct RunLimits;\n"),
@@ -158,6 +160,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-255-AC-3")]
     fn accepts_distinct_limits_type_names() {
         let root = fixture(&[
             ("fsl-foundation/src/lib.rs", "pub struct RunLimits;\n"),

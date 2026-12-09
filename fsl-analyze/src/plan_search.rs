@@ -2536,6 +2536,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
             &written,
             self.request.lengths,
             self.request.limits,
+            self.budget.clone(),
             self.request.cancel,
             goal_value.as_ref(),
         ) {
