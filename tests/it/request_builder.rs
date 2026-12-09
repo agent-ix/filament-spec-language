@@ -539,7 +539,7 @@ fn request_items_keep_integer_division_domains_unbounded() {
 #[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
 #[test]
 fn requires_bound_division_items_route_to_no_target_in_both_runs() {
-    use fsl_route::routing::{route, Disposition};
+    use fsl_route::routing::{route, RouteDisposition};
     use fsl_semantics::value::DefinitionRole;
 
     for role in [
@@ -586,7 +586,7 @@ fn requires_bound_division_items_route_to_no_target_in_both_runs() {
                     "{role:?} {operator} {run}"
                 );
                 assert_eq!(
-                    route(&[Disposition::RequiresBound]),
+                    route(&[RouteDisposition::RequiresBound]),
                     [None],
                     "{role:?} {operator} {run}"
                 );

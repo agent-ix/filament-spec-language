@@ -3,7 +3,8 @@
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{Decimal, Integer, Meter, Outcome, Rational, Refusal, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName, S6aRewardEvaluator};
+use fsl_eval::value::{CheckedPackageEvaluation, S6aRewardEvaluator};
+use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;

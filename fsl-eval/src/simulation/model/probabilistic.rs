@@ -32,7 +32,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::source::Reward;
 use ix_trace_rs::implements;
 
-use super::contracts::{verdict, Verdict};
+use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::domain::{Domain, Odometer};
 use super::encode::{canonical_json, value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
@@ -863,12 +863,12 @@ impl ModelSystem<'_> {
             return Ok(value.clone());
         }
         match verdict(evaluation.outcome, evaluation.location.as_ref()) {
-            Verdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
                 Err(super::ProbabilityAdmissionFailure::NativeConstruction(
                     ExpansionStop::allocation(requested),
                 ))
             }
-            Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
                 Err(super::ProbabilityAdmissionFailure::Evaluation(incomplete))
             }
             _ => Err(super::fault("reward-evaluation").into()),

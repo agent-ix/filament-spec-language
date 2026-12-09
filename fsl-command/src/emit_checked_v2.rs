@@ -372,7 +372,7 @@ fn read_clock_selections(path: &Path) -> Result<Vec<ClockSelection>, Error> {
 /// What one compile read and produced: the exact bytes of every input, the
 /// in-process checked unit and its emitted package.
 #[derive(Debug)]
-pub(crate) struct Compiled {
+pub(crate) struct EmittedCheckedV2 {
     /// The unit's source bytes.
     pub(crate) source: Vec<u8>,
     /// The domain package documents, in request order.
@@ -526,7 +526,7 @@ fn read_inputs(request: &Request) -> Result<Inputs, Error> {
 pub(crate) fn compile(
     parser: &fsl_cst::ParserContext,
     request: &Request,
-) -> Result<Compiled, Error> {
+) -> Result<EmittedCheckedV2, Error> {
     compile_inputs(parser, read_inputs(request)?)
 }
 
@@ -542,7 +542,7 @@ pub(crate) fn compile(
 pub(crate) fn compile_inputs(
     parser: &fsl_cst::ParserContext,
     inputs: Inputs,
-) -> Result<Compiled, Error> {
+) -> Result<EmittedCheckedV2, Error> {
     let Inputs {
         source_path,
         source_identity,
@@ -600,7 +600,7 @@ pub(crate) fn compile_inputs(
         spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
             .map_err(refusal)?
             .into_value();
-    Ok(Compiled {
+    Ok(EmittedCheckedV2 {
         source,
         models,
         libraries,

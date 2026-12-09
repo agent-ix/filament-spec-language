@@ -7,7 +7,7 @@ pub use super::map::Lifting;
 pub use super::package::{
     Expression as PackageExpression, Field as PackageField, Object as PackageObject,
     OperationTarget as PackageOperationTarget, Population as PackagePopulation,
-    Step as PackageStep, Target as PackageTarget,
+    RefinementPackageStep as PackageStep, Target as PackageTarget,
 };
 pub use super::protocol_system::{
     AbstractProtocolSystem as AbstractProtocolSystemData, ProtocolSystemKind, ReplayStop,

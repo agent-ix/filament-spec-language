@@ -324,7 +324,7 @@ pub(super) struct Request {
     #[serde(default, deserialize_with = "from_object_opt")]
     pub package: Option<RunPackageSelection>,
     #[serde(default, deserialize_with = "from_object")]
-    pub limits: Limits,
+    pub limits: CommandWireLimits,
     /// FR-100: a `1-draft` program's named call. Absent for a `0-draft`
     /// program.
     #[serde(default, deserialize_with = "from_object_opt")]
@@ -697,7 +697,7 @@ impl Identity {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Limits {
+pub(super) struct CommandWireLimits {
     /// FSpec FR-323 `limits.supplied`: the supplied-value helper ceilings.
     /// Absent resolves to each published default; a present object is closed
     /// and complete with each ceiling an exact `u64`, or the request is

@@ -224,9 +224,9 @@ pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value
 /// map, and this module needs only that two verdicts either agree or do
 /// not, which the category's own equality already gives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct Verdict(Category);
+pub struct ReplayResultVerdict(Category);
 
-impl Verdict {
+impl ReplayResultVerdict {
     /// The one place the FSpec outcome-to-verdict map (fixed per ADR-013
     /// O-16 category, QC-8) lands. Presently the identity map over the
     /// category -- the real map is FSpec's, not re-derived or guessed here
@@ -250,17 +250,17 @@ pub enum DisagreementCause {
     /// proved one.
     Verdicts {
         /// The verdict the original proving run reached.
-        proved: Verdict,
+        proved: ReplayResultVerdict,
         /// The verdict the replay run reached.
-        replayed: Verdict,
+        replayed: ReplayResultVerdict,
     },
     /// The replay completed no value, so nothing decides it, whatever the
     /// two verdicts are.
     NoValue {
         /// The verdict the original proving run reached.
-        proved: Verdict,
+        proved: ReplayResultVerdict,
         /// The verdict the replay run reached.
-        replayed: Verdict,
+        replayed: ReplayResultVerdict,
     },
     /// FR-269 (ADR-031 SW-12, SW-13): the verdicts agree but the
     /// separating witness does not: the payload's record differs from the
@@ -268,9 +268,9 @@ pub enum DisagreementCause {
     /// separation check.
     Witness {
         /// The verdict the original proving run reached.
-        proved: Verdict,
+        proved: ReplayResultVerdict,
         /// The verdict the replay run reached, equal to `proved`.
-        replayed: Verdict,
+        replayed: ReplayResultVerdict,
         /// The payload's record, or its absence.
         given: Option<Box<SeparatingWitnessRecord>>,
         /// The re-derived record, or its absence.
@@ -328,7 +328,7 @@ impl DisagreementCause {
     }
 
     /// The verdict the original proving run reached.
-    pub fn proved(&self) -> Option<Verdict> {
+    pub fn proved(&self) -> Option<ReplayResultVerdict> {
         match self {
             Self::Verdicts { proved, .. }
             | Self::NoValue { proved, .. }
@@ -338,7 +338,7 @@ impl DisagreementCause {
     }
 
     /// The verdict the replay run reached.
-    pub fn replayed(&self) -> Option<Verdict> {
+    pub fn replayed(&self) -> Option<ReplayResultVerdict> {
         match self {
             Self::Verdicts { replayed, .. }
             | Self::NoValue { replayed, .. }
@@ -351,8 +351,8 @@ impl DisagreementCause {
     /// tells whether the replay completed a value and `witness` is the
     /// witness comparison: `None` exactly when the settlement agrees.
     fn of(
-        proved: Verdict,
-        replayed: Verdict,
+        proved: ReplayResultVerdict,
+        replayed: ReplayResultVerdict,
         completed: bool,
         witness: WitnessCheck,
     ) -> (Option<Self>, Option<Box<SeparatingWitnessRecord>>) {
@@ -915,8 +915,8 @@ impl WitnessArmResult {
     /// other public API on this type can turn a disagreement, or a replay
     /// that completed no value, into an agreement result (FR-098, FR-269).
     pub fn settle(
-        proved: Verdict,
-        replayed: Verdict,
+        proved: ReplayResultVerdict,
+        replayed: ReplayResultVerdict,
         category: Category,
         value: Option<EvaluatedValue>,
         witness: WitnessCheck,
@@ -1076,8 +1076,8 @@ impl InputArmResult {
     /// [`DisagreementCause`]. Agreement here is never backend evidence, and
     /// this arm carries no record.
     pub fn settle(
-        proved: Verdict,
-        replayed: Verdict,
+        proved: ReplayResultVerdict,
+        replayed: ReplayResultVerdict,
         category: Category,
         value: Option<EvaluatedValue>,
         witness: WitnessCheck,
@@ -1929,8 +1929,8 @@ mod tests {
         failure: WitnessFailure,
     ) -> DisagreementCause {
         DisagreementCause::Witness {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Violation),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Violation),
             given: given.map(Box::new),
             derived: derived.map(Box::new),
             failure,
@@ -1950,8 +1950,8 @@ mod tests {
         assert!(one > 0 && two > one);
 
         let verdicts = DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
         };
         assert_eq!(verdicts.measured_bytes(), 0);
 
@@ -2025,7 +2025,7 @@ mod tests {
     #[trace("TC-191", "FR-072-AC-5")]
     #[test]
     fn bounded_replay_counts_disagreement_evidence() {
-        let verdict = Verdict::from_category(Category::Violation);
+        let verdict = ReplayResultVerdict::from_category(Category::Violation);
         let replay = ReplayResult::Witness(WitnessArmResult::settle(
             verdict,
             verdict,
@@ -2095,8 +2095,8 @@ mod tests {
     #[test]
     fn tc_189_witness_and_input_arms_stay_distinct() {
         let witness_result = WitnessArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec!["field"])),
@@ -2104,8 +2104,8 @@ mod tests {
             charges(),
         );
         let input_result = InputArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
             WitnessCheck::Agrees(None),
@@ -2139,8 +2139,8 @@ mod tests {
     #[test]
     fn tc_190_disagreement_settles_inconclusive_and_is_never_repaired() {
         let disagreeing = WitnessArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Refusal),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Refusal),
             Category::Refusal,
             Some(EvaluatedValue::Boolean(false)),
             agrees(record(vec!["field"])),
@@ -2150,15 +2150,15 @@ mod tests {
         assert_eq!(disagreeing.settlement(), WitnessSettlement::Inconclusive);
         assert!(
             matches!(disagreeing.disagreement(), Some(DisagreementCause::Verdicts { proved, replayed })
-            if *proved == Verdict::from_category(Category::Success)
-                && *replayed == Verdict::from_category(Category::Refusal))
+            if *proved == ReplayResultVerdict::from_category(Category::Success)
+                && *replayed == ReplayResultVerdict::from_category(Category::Refusal))
         );
         // A disagreement never carries a decisive record.
         assert!(disagreeing.record().is_none());
 
         let disagreeing_input = InputArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Refusal),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Refusal),
             Category::Refusal,
             Some(EvaluatedValue::Boolean(false)),
             WitnessCheck::Agrees(None),
@@ -2177,7 +2177,7 @@ mod tests {
     #[trace("TC-190", "FR-072-AC-2")]
     #[test]
     fn tc_190_a_replay_with_no_value_never_agrees() {
-        let violation = Verdict::from_category(Category::Violation);
+        let violation = ReplayResultVerdict::from_category(Category::Violation);
         let witness = WitnessArmResult::settle(
             violation,
             violation,
@@ -2230,8 +2230,8 @@ mod tests {
             output_bytes: 1_000_000,
         });
         let first = WitnessArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec!["outer", "items", "member"])),
@@ -2248,8 +2248,8 @@ mod tests {
         // those read-back fields -- not from the fixture's own constants --
         // and confirm the record makes it across unchanged.
         let round_tripped = WitnessArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
             agrees(
@@ -2281,8 +2281,8 @@ mod tests {
         );
 
         let second = WitnessArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec!["outer", "items", "other_member"])),
@@ -2311,8 +2311,8 @@ mod tests {
         // actually carry oversized content -- a huge value-path segment.
         let huge_segment = "x".repeat(DEFAULT_INPUT_BYTES + 1);
         let oversized_result = WitnessArmResult::settle(
-            Verdict::from_category(Category::Success),
-            Verdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
+            ReplayResultVerdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec![huge_segment.as_str()])),
@@ -2337,13 +2337,13 @@ mod tests {
     /// repository scope that nothing runnable in this repo can observe.
     #[test]
     fn tc_192_function_exemplar_reuses_the_four_types_with_none_new() {
-        use crate::identity::QualifiedName;
         use crate::proof_result::{
             read_backend_provider_envelope, BackendProviderSource, TerminalRecord, TerminalValue,
         };
         use crate::witness::{origin, NoPayload, Witness, WitnessEnvelope, WitnessPacket};
         use filament_exact::Identifier;
         use filament_semantic_value::provenance::OccurrenceKey;
+        use fsl_foundation::QualifiedName;
 
         // FR-069: a proof-result envelope for a `Counterexample` Kani run.
         let proof_source = BackendProviderSource {
@@ -2404,8 +2404,8 @@ mod tests {
         // FR-072: the replay result, built with exactly this module's own
         // types -- no fifth type is defined anywhere in this test.
         let result = ReplayResult::Witness(WitnessArmResult::settle(
-            Verdict::from_category(Category::Violation),
-            Verdict::from_category(Category::Violation),
+            ReplayResultVerdict::from_category(Category::Violation),
+            ReplayResultVerdict::from_category(Category::Violation),
             Category::Violation,
             Some(EvaluatedValue::Boolean(true)),
             agrees(record(vec!["x"])),

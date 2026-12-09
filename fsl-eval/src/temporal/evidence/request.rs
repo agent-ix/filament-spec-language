@@ -233,7 +233,7 @@ pub enum Truth {
 
 /// What a settled result rests on (FR-516 `settlement`).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Settlement {
+pub enum TemporalEvidenceSettlement {
     /// The scope is closed.
     ClosedScope,
     /// A decisive witness.
@@ -364,7 +364,7 @@ pub struct EvidenceResult {
     /// The non-value, when there is no truth or a fact is withdrawn.
     pub non_value: Option<NonValue>,
     /// The settlement.
-    pub settlement: Option<Settlement>,
+    pub settlement: Option<TemporalEvidenceSettlement>,
     /// Why a closed window stays open, when it does.
     pub indeterminate: Option<Indeterminate>,
     /// Why the call stopped without a truth, when it did.

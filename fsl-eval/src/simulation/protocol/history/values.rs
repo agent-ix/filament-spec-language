@@ -3328,8 +3328,7 @@ mod tests {
         };
         assert_eq!(retained as *const _ as usize, original);
         assert_eq!(
-            after_second.retained_bytes,
-            registered,
+            after_second.retained_bytes, registered,
             "known custody roots and existing O incur no new retained payload fee"
         );
         assert_eq!(request.tripped(), None);

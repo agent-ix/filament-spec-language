@@ -15,8 +15,9 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{
     EntrySelection, ExecutionBackend, Interpreter, PrepareLimits, PreparedEntries,
 };
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+use fsl_foundation::QualifiedName;
 use fsl_jit::Jit;
 use fsl_package::CheckedPackage;
 use fsl_qualification::{

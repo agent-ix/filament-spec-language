@@ -20,11 +20,12 @@ use super::{
     ScalarIdentityMismatch,
 };
 use crate::hybrid_replay::TraceRefusal;
-use crate::identity::{ProfileSelection, QualifiedName};
+use crate::identity::ProfileSelection;
 use crate::request::ReplayRequestRefusal;
 use crate::spine::{self, CompileRefusal, DependencyInputRefusal};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{DecodeRefusal, FrameOperation};
+use fsl_foundation::QualifiedName;
 
 /// Why [`replay`](super::replay) settled no verdict. Each variant is one ADR-013 O-26
 /// refusal, with its typed cause; none carries a partial result.
@@ -201,7 +202,8 @@ pub enum ReplayRefusal {
     DependencyInput(DependencyInputRefusal),
     /// The selection names no function node of the recompiled package.
     #[error(
-        "missing_declaration/missing-name: package {package} declares no function {selection}"
+        "missing_declaration/missing-name: package {package} declares no function {selection}",
+        selection = .selection.render_dotted()
     )]
     UnknownFunction {
         /// The request's selection.
@@ -224,7 +226,8 @@ pub enum ReplayRefusal {
     /// FR-098, FR-121: the owner's function has a package-dependent
     /// signature (ADR-015 D-5), so no importing package may call it.
     #[error(
-        "ill_typed/operator-ineligible: package {package} function {selection} has a package-dependent signature"
+        "ill_typed/operator-ineligible: package {package} function {selection} has a package-dependent signature",
+        selection = .selection.render_dotted()
     )]
     NotImportable {
         /// The request's selection.
@@ -251,7 +254,8 @@ pub enum ReplayRefusal {
     /// holding no record, a record of another kind or owner). Refused before
     /// any call, with no charge.
     #[error(
-        "missing_declaration/missing-name: the occurrence {key} selects no claim of the function {function}"
+        "missing_declaration/missing-name: the occurrence {key} selects no claim of the function {function}",
+        function = .function.render_dotted()
     )]
     ClaimOccurrence {
         /// The request's occurrence key.
@@ -334,7 +338,8 @@ pub enum ReplayRefusal {
     /// states no property a counterexample refutes. Refused before the
     /// call, from the declaration alone.
     #[error(
-        "the selected function {selection} of package {package} is not a predicate: its declared result is not Boolean"
+        "the selected function {selection} of package {package} is not a predicate: its declared result is not Boolean",
+        selection = .selection.render_dotted()
     )]
     NotAPredicate {
         /// The request's selection.
@@ -346,7 +351,8 @@ pub enum ReplayRefusal {
     /// claim is a predicate's, replayed by [`replay`](super::replay), not a value-parity
     /// claim. Refused before the call, from the declaration alone.
     #[error(
-        "the selected function {selection} of package {package} is a predicate: its declared result is Boolean, so it has no value-parity replay"
+        "the selected function {selection} of package {package} is a predicate: its declared result is Boolean, so it has no value-parity replay",
+        selection = .selection.render_dotted()
     )]
     NotAValueFunction {
         /// The request's selection.
@@ -484,7 +490,8 @@ pub enum ReplayRefusal {
     /// FR-122: the request's `state_clause` names no state clause of the
     /// recompiled package (a function's name included).
     #[error(
-        "missing_declaration/missing-name: package {package} declares no state clause {clause}"
+        "missing_declaration/missing-name: package {package} declares no state clause {clause}",
+        clause = .clause.render_dotted()
     )]
     UnknownClause {
         /// The request's `state_clause`.

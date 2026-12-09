@@ -145,7 +145,7 @@ pub(super) fn refute(
             bound: Bound::AtLeast(threshold),
             ..
         } => (Role::RewardUpper, threshold),
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     let target = (0..count).map(|state| label(state, 0)).collect::<Vec<_>>();
     let stop = match &role {
@@ -302,7 +302,7 @@ pub(super) fn refute(
                 ) {
                     continue;
                 }
-                return not_yet();
+                return not_yet(NOT_YET);
             };
             let state_key = match key(budget, state.index()) {
                 Ok(state_key) => state_key,

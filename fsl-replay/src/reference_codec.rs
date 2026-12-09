@@ -4472,18 +4472,11 @@ mod ordinary_item_number_tests {
                 output_bytes: u64::MAX,
             },
         );
-        let item = crate::OutcomeItem::from_state_graph_using(
-            &mut terminal,
-            &record,
-            &mut output_owner,
-        )
-        .expect("the test owner admits the ordinary state-graph item");
-        let document = crate::OutcomeDocument::settled(
-            crate::Operation::Analyze,
-            None,
-            vec![item],
-        )
-        .with_empty_analyze_members();
+        let item =
+            crate::OutcomeItem::from_state_graph_using(&mut terminal, &record, &mut output_owner)
+                .expect("the test owner admits the ordinary state-graph item");
+        let document = crate::OutcomeDocument::settled(crate::Operation::Analyze, None, vec![item])
+            .with_empty_analyze_members();
         let original: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
         let mut candidate = original.clone();
         candidate["items"][0]["ordinary_detail"] =

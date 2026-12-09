@@ -11,7 +11,7 @@
 //! registry; an item whose claim kind no engine advertises settles
 //! `unsupported`, naming the kind.
 //!
-//! Settlement is the engine's own layer-6 map, never `analyze`'s opinion of
+//! AnalysisSettlement is the engine's own layer-6 map, never `analyze`'s opinion of
 //! an engine's evidence: EN-1's results settle through `settle_model_check`
 //! (its certificate checker and counterexample replay), EN-4's through
 //! `check_statistical` and FR-192's map, and EN-5's through its solver,
@@ -23,7 +23,7 @@
 //! pre-built verdict, a checker or a replay outcome.
 //!
 //! `analyze` does not negotiate and reads no manifest to route: the caller
-//! settles each item's [`Disposition`] (CG's `negotiate_*`) and `analyze` runs
+//! settles each item's [`RouteDisposition`] (CG's `negotiate_*`) and `analyze` runs
 //! a `Supported` item on that one candidate and settles any other disposition
 //! as it is, without running an engine. Every item has a record, so no
 //! refusal ends the request: an engine refusal that its settlement map gives
@@ -55,7 +55,7 @@ pub(crate) mod request;
 pub(crate) use request::dependency_packages;
 mod schedule_item;
 mod settle_frames;
-use settle_frames::{boxed_arm, fallible_arm, terminal_by};
+use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 pub(crate) mod simulation_item;
@@ -88,7 +88,7 @@ use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckRecord, Operation, OutcomeDiagnostic, OutcomeDocument,
     OutcomeItem, OutcomeStage, ProofRefusalCause, TerminalRecord, TerminalValue,
 };
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
 use fsl_route::{NegotiationCause, NegotiationOutcome};
 use fsl_semantics::check::{Capability, DeclarationFamily};
@@ -1797,7 +1797,7 @@ pub struct ItemDetail {
     /// A hybrid entry's certificate and its outcome (FSpec FR-652).
     pub hybrid_certificate: Option<fsl_replay::CertificateRecord>,
     /// The FR-286 spelling of the provider's complete counterexample in a
-    /// `hybrid-trace` disagreement (FR-450 "Settlement").
+    /// `hybrid-trace` disagreement (FR-450 "AnalysisSettlement").
     pub hybrid_disagreement: Option<serde_json::Value>,
     /// A bounded task-product stop's FSpec FR-331 `task_search` frontier
     /// evidence, without its `identity`.
@@ -3262,14 +3262,14 @@ const fn family_label(family: DeclarationFamily) -> &'static str {
 
 /// The FR-272 diagnostic of a record settled by a disposition.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Diagnostic {
+pub struct DispositionDiagnostic {
     /// The code and cause.
     pub code: CatalogCode,
     /// The payload.
     pub payload: Payload,
 }
 
-impl Diagnostic {
+impl DispositionDiagnostic {
     /// A diagnostic with no payload.
     pub fn new(code: CatalogCode) -> Self {
         Self {
@@ -3300,7 +3300,7 @@ pub struct Disposed {
     /// ran no engine.
     pub backend: Option<BackendId>,
     /// The disposition's diagnostic.
-    pub diagnostic: Option<Diagnostic>,
+    pub diagnostic: Option<DispositionDiagnostic>,
 }
 
 /// What an engine reports for one item. Only the crate's item adapters
@@ -3542,6 +3542,8 @@ pub(crate) enum Refusal {
     Incomplete(fsl_replay::IncompleteCause),
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
+    /// `invalid-request` with the engine's typed request diagnostic.
+    InvalidRequest(CatalogCode),
     /// `unsupported` with structured details naming the unavailable package fact.
     UnsupportedWithDetail(CatalogCode, Box<serde_json::Map<String, serde_json::Value>>),
     /// `failed` with the refusal's diagnostic.
@@ -3627,8 +3629,8 @@ pub struct AnalyzeItem<'a> {
     /// identity before an engine item is built.
     family: Option<DeclarationFamily>,
     mode: Mode,
-    disposition: Disposition,
-    diagnostic: Option<Diagnostic>,
+    disposition: RouteDisposition,
+    diagnostic: Option<DispositionDiagnostic>,
     work: Option<ItemWork<'a>>,
     /// The caller's requiredness for this request index (FR-507-AC-5).
     required: bool,
@@ -3663,7 +3665,7 @@ impl<'a> AnalyzeItem<'a> {
                 .is_some_and(|family| self.kind.applies_to_declaration(family))
             && matches!(&self.work, Some(ItemWork::Engine(_)))
             && match &self.disposition {
-                Disposition::Supported(candidate) => engines
+                RouteDisposition::Supported(candidate) => engines
                     .get(candidate.id())
                     .is_some_and(|engine| engine.modes(self.kind).contains(&self.mode)),
                 _ => false,
@@ -3689,7 +3691,7 @@ impl<'a> AnalyzeItem<'a> {
         {
             return None;
         }
-        let Disposition::Supported(candidate) = &self.disposition else {
+        let RouteDisposition::Supported(candidate) = &self.disposition else {
             return None;
         };
         let engine = engines.get(candidate.id())?;
@@ -3714,7 +3716,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode: Mode::Unbounded,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Provider(Box::new(work))),
             required: false,
@@ -3760,7 +3762,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
                 move |cancel, _, claim, _diagnostic, _output| Ok(work(cancel, claim)),
@@ -3813,7 +3815,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
                 move |cancel, engine, _claim, diagnostic, _output| {
@@ -3850,7 +3852,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
                 move |cancel, engine, claim, diagnostic, owner| {
@@ -3878,7 +3880,7 @@ impl<'a> AnalyzeItem<'a> {
             kind,
             family,
             mode: Mode::Bounded,
-            disposition: Disposition::Unsupported,
+            disposition: RouteDisposition::Unsupported,
             diagnostic: Some(unsupported_kind(kind)),
             work: None,
             required: false,
@@ -3980,15 +3982,19 @@ impl<'a> AnalyzeItem<'a> {
     /// (FR-281 "Negotiated items") and, for `Unsupported` and
     /// `InvalidRequest`, its diagnostic.
     #[must_use]
-    pub fn disposed(mut self, disposition: Disposition, diagnostic: Option<Diagnostic>) -> Self {
+    pub fn disposed(
+        mut self,
+        disposition: RouteDisposition,
+        diagnostic: Option<DispositionDiagnostic>,
+    ) -> Self {
         self.disposition = disposition;
         self.diagnostic = diagnostic;
         self
     }
 }
 
-fn unsupported_kind(kind: Capability) -> Diagnostic {
-    Diagnostic {
+fn unsupported_kind(kind: Capability) -> DispositionDiagnostic {
+    DispositionDiagnostic {
         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
         payload: Payload::Kind(kind),
     }
@@ -4162,7 +4168,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// The item's claim, when the request named one.
     pub claim: Option<OccurrenceKey>,
     /// The item's settlement.
-    pub settlement: Settlement<Record>,
+    pub settlement: AnalysisSettlement<Record>,
     /// FR-235's digital-clock non-Zeno premise, when EN-1's SCC phase
     /// established one.
     pub non_zeno: Option<fsl_replay::NonZeno>,
@@ -4225,7 +4231,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// with it (FSpec FR-652).
     pub hybrid_certificate: Option<fsl_replay::CertificateRecord>,
     /// The FR-286 spelling of the provider's complete counterexample in a
-    /// `hybrid-trace` disagreement (FR-450 "Settlement").
+    /// `hybrid-trace` disagreement (FR-450 "AnalysisSettlement").
     pub hybrid_disagreement: Option<serde_json::Value>,
     /// FR-249's task-product search outcome, retained for FR-621 settlement.
     pub task_product: Option<Box<TaskProductReport>>,
@@ -4271,7 +4277,7 @@ pub struct MissingTerminalDiagnostic {
 
 /// How an item settled.
 #[derive(Debug)]
-pub enum Settlement<Record = Box<TerminalRecord>> {
+pub enum AnalysisSettlement<Record = Box<TerminalRecord>> {
     /// An FR-331 terminal record.
     Terminal(Record),
     /// A record settled by a disposition.
@@ -4285,8 +4291,8 @@ impl<Record> AnalyzeRecord<Record> {
     #[implements("FR-226-AC-6", "FR-226-AC-16")]
     pub fn terminal_holder(&self) -> Option<&Record> {
         match &self.settlement {
-            Settlement::Terminal(record) => Some(record),
-            Settlement::Disposed(_) => None,
+            AnalysisSettlement::Terminal(record) => Some(record),
+            AnalysisSettlement::Disposed(_) => None,
         }
     }
 
@@ -4354,10 +4360,10 @@ impl<Record> AnalyzeRecord<Record> {
             provider_diagnostic,
         } = self;
         let settlement = match settlement {
-            Settlement::Terminal(original) => match convert(original) {
-                Ok(record) => Settlement::Terminal(record),
+            AnalysisSettlement::Terminal(original) => match convert(original) {
+                Ok(record) => AnalysisSettlement::Terminal(record),
                 Err((original, error)) => {
-                    let settlement = Settlement::Terminal(original);
+                    let settlement = AnalysisSettlement::Terminal(original);
                     return Err((
                         Self {
                             recording_owner,
@@ -4409,7 +4415,7 @@ impl<Record> AnalyzeRecord<Record> {
                     ));
                 }
             },
-            Settlement::Disposed(original) => Settlement::Disposed(original),
+            AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
         };
         Ok(AnalyzeRecord {
             recording_owner,
@@ -4464,15 +4470,15 @@ impl AnalyzeRecord {
     /// A record of `settlement` that holds no engine record.
     #[implements("FSpec-FR-331-AC-81")]
     #[implements("FR-621-AC-37")]
-    fn of(request_index: RequestIndex, settlement: Settlement) -> Self {
+    fn of(request_index: RequestIndex, settlement: AnalysisSettlement) -> Self {
         let settled_by = match &settlement {
-            Settlement::Disposed(_) => {
+            AnalysisSettlement::Disposed(_) => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
-            Settlement::Terminal(record) if record.settled_by_disposition() => {
+            AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
-            Settlement::Terminal(_) => {
+            AnalysisSettlement::Terminal(_) => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Result
             }
         };
@@ -4535,11 +4541,11 @@ impl AnalyzeRecord {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, (Self, fsl_foundation::budget::OutputAdmissionFailure)> {
         let certified = match self.settlement {
-            Settlement::Terminal(record) => {
+            AnalysisSettlement::Terminal(record) => {
                 let record = match record.require_certified(output_owner) {
                     Ok(record) => record,
                     Err((original, failure)) => {
-                        self.settlement = Settlement::Terminal(original);
+                        self.settlement = AnalysisSettlement::Terminal(original);
                         return Err((self, failure));
                     }
                 };
@@ -4550,11 +4556,11 @@ impl AnalyzeRecord {
                         ..
                     }
                 );
-                self.settlement = Settlement::Terminal(record);
+                self.settlement = AnalysisSettlement::Terminal(record);
                 certified
             }
-            Settlement::Disposed(disposition) => {
-                self.settlement = Settlement::Disposed(disposition);
+            AnalysisSettlement::Disposed(disposition) => {
+                self.settlement = AnalysisSettlement::Disposed(disposition);
                 false
             }
         };
@@ -4796,7 +4802,7 @@ impl AnalyzeRecord {
     /// Read context from the actual settled record, in the caller's record order.
     #[implements("FSpec-FR-331-AC-81")]
     pub fn diagnostic_context(&self) -> fsl_foundation::budget::DiagnosticItemContext {
-        let disposition_settled = matches!(&self.settlement, Settlement::Disposed(_));
+        let disposition_settled = matches!(&self.settlement, AnalysisSettlement::Disposed(_));
         fsl_foundation::budget::DiagnosticItemContext {
             request_index: self.request_index,
             applicable: self.diagnostic_route && !disposition_settled,
@@ -4807,8 +4813,8 @@ impl AnalyzeRecord {
     /// The terminal record, when the item settled one.
     pub fn terminal(&self) -> Option<&TerminalRecord> {
         match &self.settlement {
-            Settlement::Terminal(terminal) => Some(terminal.as_ref()),
-            Settlement::Disposed(_) => None,
+            AnalysisSettlement::Terminal(terminal) => Some(terminal.as_ref()),
+            AnalysisSettlement::Disposed(_) => None,
         }
     }
 
@@ -4864,8 +4870,8 @@ impl AnalyzeRecord {
         let undefined = undefined_cause(kind, self.value_check.as_deref());
         let wire = self.spell(package).transpose();
         let terminal = match &mut self.settlement {
-            Settlement::Terminal(terminal) => terminal.as_mut(),
-            Settlement::Disposed(_) => return None,
+            AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
+            AnalysisSettlement::Disposed(_) => return None,
         };
         Some(
             wire.map_err(OutcomeItemError::from)
@@ -5029,10 +5035,10 @@ pub fn analyze_items(
             .map(|item| {
                 AnalyzeRecord::of(
                     item.index,
-                    Settlement::Disposed(Disposed {
+                    AnalysisSettlement::Disposed(Disposed {
                         kind: DispositionKind::InvalidRequest,
                         backend: None,
-                        diagnostic: Some(Diagnostic {
+                        diagnostic: Some(DispositionDiagnostic {
                             code: CatalogCode::new("invalid_runtime_input", "missing-member"),
                             payload: Payload::None,
                         }),
@@ -5373,10 +5379,14 @@ fn into_terminal_with_recording(
     (terminal, retained)
 }
 
-fn terminal_from_settlement(request_index: RequestIndex, settlement: Settlement) -> TerminalRecord {
+#[implements("FR-621-AC-10")]
+fn terminal_from_settlement(
+    request_index: RequestIndex,
+    settlement: AnalysisSettlement,
+) -> TerminalRecord {
     match settlement {
-        Settlement::Terminal(terminal) => *terminal,
-        Settlement::Disposed(disposed) => {
+        AnalysisSettlement::Terminal(terminal) => *terminal,
+        AnalysisSettlement::Disposed(disposed) => {
             let detail = disposed
                 .diagnostic
                 .as_ref()
@@ -5391,13 +5401,61 @@ fn terminal_from_settlement(request_index: RequestIndex, settlement: Settlement)
                 ));
             match disposed.kind {
                 DispositionKind::RequiresBound | DispositionKind::Unsupported => {
-                    TerminalRecord::disposition_unsupported(request_index, diagnostic, detail)
+                    TerminalRecord::disposition_unsupported_by(
+                        request_index,
+                        disposed.backend,
+                        diagnostic,
+                        detail,
+                    )
                 }
-                DispositionKind::InvalidRequest => {
-                    TerminalRecord::disposition_invalid_request(request_index, diagnostic, detail)
-                }
+                DispositionKind::InvalidRequest => TerminalRecord::disposition_invalid_request_by(
+                    request_index,
+                    disposed.backend,
+                    diagnostic,
+                    detail,
+                ),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod terminal_from_settlement_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-10")]
+    fn disposition_projection_preserves_the_deciding_backend_only_when_present() {
+        let backend = BackendId::new("engine-that-refused");
+        let diagnostic = || {
+            Some(DispositionDiagnostic {
+                code: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                payload: Payload::None,
+            })
+        };
+        let refusal = into_terminal(AnalyzeRecord::of(
+            RequestIndex::new(0),
+            AnalysisSettlement::Disposed(Disposed {
+                kind: DispositionKind::Unsupported,
+                backend: Some(backend.clone()),
+                diagnostic: diagnostic(),
+            }),
+        ));
+        assert_eq!(refusal.backend(), Some(&backend));
+        assert!(refusal.settled_by_disposition());
+
+        let (admission, retained) = into_terminal_with_recording(AnalyzeRecord::of(
+            RequestIndex::new(1),
+            AnalysisSettlement::Disposed(Disposed {
+                kind: DispositionKind::InvalidRequest,
+                backend: None,
+                diagnostic: diagnostic(),
+            }),
+        ));
+        assert_eq!(admission.backend(), None);
+        assert!(admission.settled_by_disposition());
+        assert!(retained.is_none());
     }
 }
 
@@ -5432,14 +5490,14 @@ fn run(
     } = item;
     let record = |settlement| Ok::<_, AnalyzeRefusal>(AnalyzeRecord::of(index, settlement));
     let disposed = |kind, diagnostic| {
-        record(Settlement::Disposed(Disposed {
+        record(AnalysisSettlement::Disposed(Disposed {
             kind,
             backend: None,
             diagnostic,
         }))
     };
     if family.is_none_or(|family| !kind.applies_to_declaration(family)) {
-        let diagnostic = Diagnostic {
+        let diagnostic = DispositionDiagnostic {
             code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
             payload: Payload::Inapplicable {
                 request_index: index,
@@ -5451,10 +5509,10 @@ fn run(
     }
     if hybrid {
         match &disposition {
-            Disposition::Unsupported if !engines.has_hybrid_candidate() => {
+            RouteDisposition::Unsupported if !engines.has_hybrid_candidate() => {
                 return record(terminal(TerminalRecord::hybrid_provider_absent(index)));
             }
-            Disposition::Supported(candidate)
+            RouteDisposition::Supported(candidate)
                 if engines.get(candidate.id()).is_none_or(|engine| {
                     engine.hybrid_provider().is_none() && engine.hybrid_exchange().is_none()
                 }) =>
@@ -5468,10 +5526,12 @@ fn run(
         }
     }
     let candidate = match disposition {
-        Disposition::Supported(candidate) => candidate,
-        Disposition::RequiresBound => return disposed(DispositionKind::RequiresBound, diagnostic),
-        Disposition::Unsupported => return disposed(DispositionKind::Unsupported, diagnostic),
-        Disposition::InvalidRequest => {
+        RouteDisposition::Supported(candidate) => candidate,
+        RouteDisposition::RequiresBound => {
+            return disposed(DispositionKind::RequiresBound, diagnostic)
+        }
+        RouteDisposition::Unsupported => return disposed(DispositionKind::Unsupported, diagnostic),
+        RouteDisposition::InvalidRequest => {
             return disposed(DispositionKind::InvalidRequest, diagnostic);
         }
     };
@@ -5479,7 +5539,7 @@ fn run(
     let Some(engine) = engines.get(&backend) else {
         return disposed(
             DispositionKind::InvalidRequest,
-            Some(Diagnostic {
+            Some(DispositionDiagnostic {
                 code: NegotiationCause::UnknownBackend(backend.clone()).code(),
                 payload: Payload::Backend(backend),
             }),
@@ -5488,7 +5548,7 @@ fn run(
     if !engine.modes(kind).contains(&mode) {
         return disposed(
             DispositionKind::InvalidRequest,
-            Some(Diagnostic {
+            Some(DispositionDiagnostic {
                 code: CatalogCode::new("invalid_capability", "inconsistent-candidates"),
                 payload: Payload::Inconsistent {
                     candidate: backend,
@@ -5738,60 +5798,8 @@ fn cancelled_terminal(
     }
 }
 
-fn terminal(record: TerminalRecord) -> Settlement {
-    Settlement::Terminal(Box::new(record))
-}
-
-#[implements("FR-281-AC-11")]
-fn settle_reference_output_error(
-    index: RequestIndex,
-    backend: BackendId,
-    error: Box<fsl_replay::ReferenceOutputError>,
-) -> AnalyzeRecord {
-    use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
-
-    let code = error.catalog_code();
-    let classified = if let Some(source) = error.cancellation() {
-        TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
-    } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
-        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
-        ..
-    }) = error.as_ref()
-    {
-        TerminalRecord::incomplete(
-            index,
-            backend,
-            IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-                value: limit.configured_bound(),
-                required: None,
-            },
-        )
-    } else {
-        match fsl_foundation::Code::from_code(code.code()).map(|code| code.category()) {
-            Some(filament_semantic_value::catalog::Category::Incomplete) => {
-                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
-            }
-            Some(filament_semantic_value::catalog::Category::InternalFailure) => {
-                TerminalRecord::failed(index, backend)
-            }
-            _ => TerminalRecord::declined_with(
-                index,
-                backend,
-                ProofRefusalCause::InvalidInput,
-                DeclineCode::Fsl(
-                    fsl_foundation::Code::from_code(code.code())
-                        .unwrap_or(fsl_foundation::Code::InvalidRuntimeInput),
-                ),
-                code,
-            ),
-        }
-    }
-    .with_reference_output_error(&error);
-    let mut settled = AnalyzeRecord::of(index, terminal(classified));
-    settled.reference_output_error = Some(error);
-    settled
+fn terminal(record: TerminalRecord) -> AnalysisSettlement {
+    AnalysisSettlement::Terminal(Box::new(record))
 }
 
 enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
@@ -6046,9 +6054,9 @@ fn settle(
         model_check,
         ..AnalyzeRecord::of(index, settlement)
     };
-    let disposed = |kind, diagnostic: Diagnostic, backend| {
+    let disposed = |kind, diagnostic: DispositionDiagnostic, backend| {
         record(
-            Settlement::Disposed(Disposed {
+            AnalysisSettlement::Disposed(Disposed {
                 kind,
                 backend: Some(backend),
                 diagnostic: Some(diagnostic),
@@ -6426,35 +6434,7 @@ fn settle(
                         }),
                     )
                 },
-                Refusal::Identity(error) => *boxed_arm(|| {
-                    use filament_semantic_value::catalog::CatalogCoded;
-                    use fsl_eval::simulation::EncodingRefusal;
-                    let terminal_record = match error {
-                        EncodingRefusal::Limit(limit) => {
-                            let detail = limit
-                                .catalog_fields()
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-                                .collect();
-                            TerminalRecord::incomplete(
-                                index,
-                                backend,
-                                IncompleteCause::LimitReached {
-                                    limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-                                    value: limit.configured_bound(),
-                                    required: None,
-                                },
-                            )
-                            .with_diagnostic_detail(detail)
-                        }
-                        EncodingRefusal::Allocation { requested } => {
-                            TerminalRecord::allocation_failed(index, backend, requested)
-                        }
-                        EncodingRefusal::NoEncoding(_) => TerminalRecord::failed(index, backend),
-                    };
-                    record(terminal(terminal_record), None)
-                }),
+                Refusal::Identity(error) => settle_frames::identity_refusal(index, backend, error),
                 Refusal::DeclinedWithOutcomeDiagnostic(cause, code, catalog, diagnostic) => {
                     let mut record = record(
                         terminal_by(|| {
@@ -6625,9 +6605,16 @@ fn settle(
                         None,
                     )
                 }
-                Refusal::Unsupported(code) => {
-                    disposed(DispositionKind::Unsupported, Diagnostic::new(code), backend)
-                }
+                Refusal::Unsupported(code) => disposed(
+                    DispositionKind::Unsupported,
+                    DispositionDiagnostic::new(code),
+                    backend,
+                ),
+                Refusal::InvalidRequest(code) => disposed(
+                    DispositionKind::InvalidRequest,
+                    DispositionDiagnostic::new(code),
+                    backend,
+                ),
                 Refusal::UnsupportedWithDetail(code, mut detail) => {
                     // FSL FR-281 "Engine refusals": the record names the engine that
                     // decided the refusal, as the detail-less `Unsupported` does.
@@ -6649,7 +6636,7 @@ fn settle(
                     )
                 }
                 Refusal::NotEmitted => {
-                    let diagnostic = Diagnostic {
+                    let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new(
                             "unsupported_projection",
                             "unsupported-requested-capability",
@@ -6663,7 +6650,7 @@ fn settle(
                 }
                 Refusal::InvalidOptionValue { option, value } => disposed(
                     DispositionKind::InvalidRequest,
-                    Diagnostic {
+                    DispositionDiagnostic {
                         code: CatalogCode::new("invalid_capability", "invalid-option-value"),
                         payload: Payload::OptionValue {
                             request_index: index,
@@ -6676,12 +6663,15 @@ fn settle(
                 ),
                 Refusal::NotStatistical => disposed(
                     DispositionKind::InvalidRequest,
-                    Diagnostic::new(CatalogCode::new("invalid_capability", "not-statistical")),
+                    DispositionDiagnostic::new(CatalogCode::new(
+                        "invalid_capability",
+                        "not-statistical",
+                    )),
                     backend,
                 ),
                 Refusal::UnboundProtocolCapacities(capacities) => disposed(
                     DispositionKind::RequiresBound,
-                    Diagnostic {
+                    DispositionDiagnostic {
                         code: CatalogCode::new("requires_bound", "requires-bound"),
                         payload: Payload::UnboundProtocolCapacities(capacities),
                     },
@@ -6691,7 +6681,7 @@ fn settle(
                 | Refusal::OperationContractRequiresBound {
                     finite_bound_available: false,
                 } => {
-                    let diagnostic = Diagnostic {
+                    let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
                         payload: Payload::Unbounded {
                             kind,
@@ -6705,12 +6695,15 @@ fn settle(
                     finite_bound_available: true,
                 } => disposed(
                     DispositionKind::RequiresBound,
-                    Diagnostic::new(CatalogCode::new("requires_bound", "requires-bound")),
+                    DispositionDiagnostic::new(CatalogCode::new(
+                        "requires_bound",
+                        "requires-bound",
+                    )),
                     backend,
                 ),
                 Refusal::RequiresFiniteHyperBound { bound, found } => disposed(
                     DispositionKind::RequiresBound,
-                    Diagnostic {
+                    DispositionDiagnostic {
                         code: CatalogCode::new("requires_bound", "requires-bound"),
                         payload: Payload::FiniteHyperBound { bound, found },
                     },
@@ -6723,7 +6716,7 @@ fn settle(
         match overlay {
             Overlay::Accounting(accounting) => settled.accounting = accounting,
             Overlay::RecordingIdentity(identity) => {
-                if !matches!(&settled.settlement, Settlement::Disposed(_)) {
+                if !matches!(&settled.settlement, AnalysisSettlement::Disposed(_)) {
                     settled.recording_identity = Some(identity);
                 }
             }
@@ -7004,8 +6997,10 @@ mod tests {
                 )
                 .expect("the original allocation source is only forwarded");
                 let terminal = match &mut record.settlement {
-                    Settlement::Terminal(terminal) => terminal.as_mut(),
-                    Settlement::Disposed(_) => panic!("allocation must settle its actual item"),
+                    AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
+                    AnalysisSettlement::Disposed(_) => {
+                        panic!("allocation must settle its actual item")
+                    }
                 };
                 assert!(matches!(
                     terminal.value(),
@@ -7253,7 +7248,7 @@ mod tests {
             item.index = RequestIndex::new(index);
             item
         };
-        let disposed = required(8, "native").disposed(Disposition::Unsupported, None);
+        let disposed = required(8, "native").disposed(RouteDisposition::Unsupported, None);
         let absent = required(4, "missing-engine");
         let mut inapplicable = required(6, "native");
         inapplicable.family = None;
@@ -7304,7 +7299,7 @@ mod tests {
         .expect("the declared fixture request admits");
         assert_eq!(denied.len(), 2);
         assert!(denied.iter().all(|record| matches!(&record.settlement,
-            Settlement::Disposed(disposed) if disposed.kind == DispositionKind::InvalidRequest
+            AnalysisSettlement::Disposed(disposed) if disposed.kind == DispositionKind::InvalidRequest
                 && disposed.diagnostic.as_ref().is_some_and(|diagnostic|
                     diagnostic.code == CatalogCode::new("invalid_runtime_input", "missing-member")))));
         assert!(
@@ -7598,29 +7593,31 @@ mod tests {
         let mut output_admission = output_admission(output_limits);
         let dispositions = [
             (
-                Disposition::Supported(Candidate::new(BackendId::new("test-all"))),
+                RouteDisposition::Supported(Candidate::new(BackendId::new("test-all"))),
                 None,
             ),
             (
-                Disposition::Supported(Candidate::new(BackendId::new("test-missing"))),
+                RouteDisposition::Supported(Candidate::new(BackendId::new("test-missing"))),
                 None,
             ),
             (
-                Disposition::Supported(Candidate::new(BackendId::new("test-vv"))),
+                RouteDisposition::Supported(Candidate::new(BackendId::new("test-vv"))),
                 None,
             ),
-            (Disposition::RequiresBound, None),
-            (Disposition::Unsupported, None),
+            (RouteDisposition::RequiresBound, None),
+            (RouteDisposition::Unsupported, None),
             (
-                Disposition::InvalidRequest,
-                Some(Diagnostic::new(CatalogCode::new(
+                RouteDisposition::InvalidRequest,
+                Some(DispositionDiagnostic::new(CatalogCode::new(
                     "invalid_capability",
                     "absent-extent",
                 ))),
             ),
             (
-                Disposition::InvalidRequest,
-                Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code())),
+                RouteDisposition::InvalidRequest,
+                Some(DispositionDiagnostic::new(
+                    NegotiationOutcome::AmbiguousBackend.code(),
+                )),
             ),
         ];
 
@@ -7649,7 +7646,7 @@ mod tests {
             .into_iter()
             .next()
             .expect("one requested item has one result");
-            let Settlement::Disposed(disposed) = record.settlement else {
+            let AnalysisSettlement::Disposed(disposed) = record.settlement else {
                 panic!("inapplicable item must settle by disposition");
             };
             assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -7728,11 +7725,11 @@ mod tests {
         assert_eq!(ran.get(), expected_runs);
         assert_eq!(expected_runs, 14);
         for record in &records {
-            let Settlement::Disposed(disposed) = &record.settlement else {
+            let AnalysisSettlement::Disposed(disposed) = &record.settlement else {
                 continue;
             };
             assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
-            let Some(Diagnostic {
+            let Some(DispositionDiagnostic {
                 code,
                 payload:
                     Payload::Inapplicable {
@@ -7808,9 +7805,12 @@ mod tests {
 
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].request_index, RequestIndex::new(0));
-        assert!(matches!(&records[0].settlement, Settlement::Terminal(_)));
+        assert!(matches!(
+            &records[0].settlement,
+            AnalysisSettlement::Terminal(_)
+        ));
         assert_eq!(records[1].request_index, RequestIndex::new(1));
-        let Settlement::Disposed(disposed) = &records[1].settlement else {
+        let AnalysisSettlement::Disposed(disposed) = &records[1].settlement else {
             panic!("the required inapplicable item is declined");
         };
         assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -7944,7 +7944,7 @@ mod tests {
         assert_eq!(records.len(), 7 * 4);
         assert_eq!(calls.get(), 7);
         for record in &records {
-            let Settlement::Disposed(disposed) = &record.settlement else {
+            let AnalysisSettlement::Disposed(disposed) = &record.settlement else {
                 continue;
             };
             assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -8010,10 +8010,16 @@ mod tests {
 
         assert_eq!(records.len(), cases.len());
         assert_eq!(calls.get(), 2);
-        assert!(matches!(&records[0].settlement, Settlement::Terminal(_)));
-        assert!(matches!(&records[2].settlement, Settlement::Terminal(_)));
+        assert!(matches!(
+            &records[0].settlement,
+            AnalysisSettlement::Terminal(_)
+        ));
+        assert!(matches!(
+            &records[2].settlement,
+            AnalysisSettlement::Terminal(_)
+        ));
         for index in [1, 3] {
-            let Settlement::Disposed(disposed) = &records[index].settlement else {
+            let AnalysisSettlement::Disposed(disposed) = &records[index].settlement else {
                 panic!("a state-model claim rejects this capability kind");
             };
             assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -8042,7 +8048,7 @@ mod tests {
             )
             .expect("the declared fixture request admits")
             .remove(0);
-            let Settlement::Disposed(disposed) = record.settlement else {
+            let AnalysisSettlement::Disposed(disposed) = record.settlement else {
                 panic!("a claim with no resolved family cannot run");
             };
             assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -8059,8 +8065,10 @@ mod tests {
 
     fn disposed(records: &[AnalyzeRecord]) -> &Disposed {
         match &records[0].settlement {
-            Settlement::Disposed(disposed) => disposed,
-            Settlement::Terminal(terminal) => panic!("expected a disposition: {terminal:?}"),
+            AnalysisSettlement::Disposed(disposed) => disposed,
+            AnalysisSettlement::Terminal(terminal) => {
+                panic!("expected a disposition: {terminal:?}")
+            }
         }
     }
 
@@ -8179,7 +8187,7 @@ mod tests {
             };
             records.push(AnalyzeRecord::of(
                 index,
-                Settlement::Terminal(Box::new(terminal)),
+                AnalysisSettlement::Terminal(Box::new(terminal)),
             ));
         }
         let storage = records.as_ptr();
@@ -8368,7 +8376,7 @@ mod tests {
             .with(engine("test-a", Capability::ValueValidity))
             .expect("first");
         let ran = std::cell::Cell::new(false);
-        let ambiguous = Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code());
+        let ambiguous = DispositionDiagnostic::new(NegotiationOutcome::AmbiguousBackend.code());
         let records = analyze_items(
             &engines,
             vec![
@@ -8378,7 +8386,7 @@ mod tests {
                     DeclarationFamily::Value,
                     &ran,
                 )
-                .disposed(Disposition::InvalidRequest, Some(ambiguous.clone())),
+                .disposed(RouteDisposition::InvalidRequest, Some(ambiguous.clone())),
                 item(
                     "test-a",
                     Capability::ValueValidity,
@@ -8631,7 +8639,7 @@ mod tests {
                 "established-invariant-broken",
             ))
         })
-        .disposed(Disposition::Unsupported, Some(diagnostic));
+        .disposed(RouteDisposition::Unsupported, Some(diagnostic));
         let mut records = terminal_records(
             analyze_items(
                 &engines,
@@ -8826,12 +8834,40 @@ mod tests {
         );
 
         let records = run(|| {
+            Refusal::InvalidRequest(CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            ))
+        });
+        let invalid = disposed(&records);
+        assert_eq!(invalid.kind, DispositionKind::InvalidRequest);
+        assert_eq!(invalid.backend, Some(BackendId::new("test-a")));
+        assert_eq!(
+            invalid
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string()),
+            Some("invalid_runtime_input/conflicting-identity".to_owned())
+        );
+
+        let records = run(|| {
             Refusal::Unsupported(CatalogCode::new(
                 "unsupported_construct",
                 "not-yet-implemented",
             ))
         });
         assert_eq!(disposed(&records).kind, DispositionKind::Unsupported);
+
+        let records = run(|| {
+            Refusal::Unsupported(CatalogCode::new("unsupported_construct", "not-stochastic"))
+        });
+        assert_eq!(
+            disposed(&records)
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.to_string()),
+            Some("unsupported_construct/not-stochastic".to_owned())
+        );
 
         let records = run(|| {
             Refusal::Declined(

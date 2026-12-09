@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(prefix.initial, initial);
         assert_eq!(
             prefix.steps,
-            vec![fsl_eval::simulation::Step {
+            vec![fsl_eval::simulation::SimulationTraceStep {
                 transition: 17,
                 ordinal: 0,
                 key: stopped.clone(),

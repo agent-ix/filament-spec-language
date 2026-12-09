@@ -7,12 +7,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::function_size::scan_source;
-use crate::size_baseline::{self, Key, Rows, ACTIVE_FINGERPRINT, MAX_FILE_LINES};
+use crate::size_baseline::{self, Key, Kind, Rows, ACTIVE_FINGERPRINT};
 use crate::walk::{self, Kind as EntryKind};
+
+/// Maximum permitted non-test function size in lines.
+pub const MAX_FUNCTION_LINES: usize = crate::function_size::MAX_LINES;
+/// Maximum permitted source-file size in lines.
+pub const MAX_FILE_LINES: usize = size_baseline::MAX_FILE_LINES;
+
+/// Initial size-baseline text and the fingerprints that must be pinned by its caller.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BaselineSnapshot {
+    /// The baseline file contents, with each observed violation in both sections.
+    pub contents: String,
+    /// Fingerprint to pin for the immutable `origin` section.
+    pub origin_fingerprint: u64,
+    /// Fingerprint to pin for the shrink-only `baseline` section.
+    pub active_fingerprint: u64,
+}
 
 /// Run the two workspace-wide size checks against the shrink-only baseline.
 pub fn run(workspace_root: &Path) -> Result<String, String> {
-    run_with(
+    run_with_baseline(
         workspace_root,
         size_baseline::BASELINE,
         size_baseline::ORIGIN_FINGERPRINT,
@@ -20,7 +36,12 @@ pub fn run(workspace_root: &Path) -> Result<String, String> {
     )
 }
 
-fn run_with(
+/// Run the shared size checks against a caller-owned baseline.
+///
+/// The expected fingerprints must be checked-in constants owned by the caller.
+/// Deriving either value from `baseline` at runtime would let new baseline
+/// entries bypass the ratchet.
+pub fn run_with_baseline(
     workspace_root: &Path,
     baseline: &str,
     origin_fingerprint: u64,
@@ -41,6 +62,42 @@ fn run_with(
         let _ = writeln!(report, "{problem}");
     }
     Err(report)
+}
+
+/// Build an initial shrink-only baseline from the workspace's current violations.
+///
+/// The returned fingerprints are intended to be copied into checked-in caller
+/// constants. A runtime caller must use pinned constants with
+/// [`run_with_baseline`], not recompute them from the baseline file.
+pub fn baseline_snapshot(workspace_root: &Path) -> Result<BaselineSnapshot, String> {
+    let (observed, _, _) = collect_sizes(workspace_root)?;
+    let mut contents = String::from(
+        "# Initial origin inventory and shrink-only active baseline.\n\
+         # kind: file or function; file identity is `-`, function identity is name#ordinal.\n\
+         # format: section<TAB>kind<TAB>workspace-path<TAB>identity<TAB>maximum-lines\n",
+    );
+    for (key, lines) in observed
+        .into_iter()
+        .filter(|(key, lines)| *lines > key.kind.limit())
+    {
+        let kind = match key.kind {
+            Kind::File => "file",
+            Kind::Function => "function",
+        };
+        for section in ["origin", "baseline"] {
+            writeln!(
+                contents,
+                "{section}\t{kind}\t{}\t{}\t{lines}",
+                key.path, key.item
+            )
+            .expect("writing a baseline row into String is infallible");
+        }
+    }
+    Ok(BaselineSnapshot {
+        origin_fingerprint: size_baseline::fingerprint(&contents, "origin"),
+        active_fingerprint: size_baseline::fingerprint(&contents, "baseline"),
+        contents,
+    })
 }
 
 fn collect_sizes(workspace_root: &Path) -> Result<(Rows, usize, usize), String> {
@@ -193,6 +250,9 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
             ));
         }
     }
+    if value.get("package").is_some() {
+        roots.push(workspace_root.to_path_buf());
+    }
     roots.sort();
     roots.dedup();
     Ok(roots)
@@ -223,7 +283,7 @@ mod tests {
 
     use ix_trace_rs::trace;
 
-    use super::{run_with, MAX_FILE_LINES};
+    use super::{baseline_snapshot, run_with_baseline, MAX_FILE_LINES};
     use crate::size_baseline::{test_active_fingerprint, test_fingerprint};
 
     fn workspace() -> (tempfile::TempDir, PathBuf) {
@@ -278,7 +338,53 @@ mod tests {
         origin_fingerprint: u64,
         active_fingerprint: u64,
     ) -> Result<String, String> {
-        run_with(root, text, origin_fingerprint, active_fingerprint)
+        run_with_baseline(root, text, origin_fingerprint, active_fingerprint)
+    }
+
+    #[trace("QSL-4424")]
+    #[test]
+    fn a_baseline_snapshot_is_pinned_and_reusable_by_other_workspaces() {
+        let (directory, source) = workspace();
+        fs::write(
+            directory.path().join("Cargo.toml"),
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [workspace]\nmembers = [\"sample\"]\n",
+        )
+        .expect("root package manifest");
+        let root_source = directory.path().join("src");
+        fs::create_dir_all(&root_source).expect("root source directory");
+        fs::write(root_source.join("lib.rs"), function_source(301)).expect("root source");
+        fs::write(source.join("lib.rs"), function_source(301)).expect("source");
+        fs::write(source.join("large.rs"), file_source(MAX_FILE_LINES + 1)).expect("source");
+
+        let snapshot = baseline_snapshot(directory.path()).expect("workspace snapshot");
+        assert!(snapshot
+            .contents
+            .contains("origin\tfunction\tsrc/lib.rs\tmeasured#1\t301"));
+        assert!(snapshot
+            .contents
+            .contains("origin\tfunction\tsample/src/lib.rs\tmeasured#1\t301"));
+        assert!(snapshot
+            .contents
+            .contains("baseline\tfile\tsample/src/large.rs\t-\t3001"));
+        assert!(run_with_baseline(
+            directory.path(),
+            &snapshot.contents,
+            snapshot.origin_fingerprint,
+            snapshot.active_fingerprint,
+        )
+        .is_ok());
+
+        let mut changed = snapshot.contents;
+        changed.push_str("baseline\tfile\tsample/src/new.rs\t-\t3001\n");
+        let error = run_with_baseline(
+            directory.path(),
+            &changed,
+            snapshot.origin_fingerprint,
+            snapshot.active_fingerprint,
+        )
+        .expect_err("an unpinned baseline edit fails");
+        assert!(error.contains("active baseline changed"), "{error}");
     }
 
     #[trace("QSL-4399")]

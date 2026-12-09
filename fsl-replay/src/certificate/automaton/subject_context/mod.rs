@@ -13,6 +13,7 @@ mod safety;
 mod tests;
 
 pub(crate) use bounded::Bounded;
+pub(crate) use bounded::CheckerOnEachStep;
 pub(crate) use buchi::BuchiKeys;
 pub(crate) use context::{clause, clause_from_source};
 pub(crate) use instance::{instances_for, LivenessTranslation, Translation};

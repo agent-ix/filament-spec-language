@@ -65,9 +65,9 @@ impl From<Incomplete> for Halt {
     }
 }
 
-impl From<fsl_eval::value::collections::Halt> for Halt {
-    fn from(halt: fsl_eval::value::collections::Halt) -> Self {
-        use fsl_eval::value::collections::Halt as CollectionHalt;
+impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
+    fn from(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Self {
+        use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
         match halt {
             CollectionHalt::Stop(stop) => Self::Stop(stop),
             CollectionHalt::Fault(identifier) => fault(identifier),

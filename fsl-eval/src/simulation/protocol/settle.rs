@@ -21,7 +21,7 @@ use super::memory::MemoryModel;
 use super::program::{Cursor, Rest};
 use super::{undetermined, Instance, ProtocolRefusal, ProtocolSystem};
 use crate::simulation::expansion::ExpansionStop;
-use crate::simulation::model::{ModelFinding, ModelSimState, Verdict};
+use crate::simulation::model::{ClauseEvaluationVerdict, ModelFinding, ModelSimState};
 
 /// Where a thread's settling ends.
 pub(super) enum Settled {
@@ -260,11 +260,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 .evaluate_package_control(node, frame, model)?
                                 .ok_or_else(|| ProtocolRefusal::fault("a-check-has-a-condition"))?
                             {
-                                Verdict::True => Decision::Value(true),
-                                Verdict::False => Decision::Value(false),
-                                Verdict::Undecided(outcome) => Decision::Undecided(Box::new(
-                                    undetermined(self.program.text(node)?, outcome),
-                                )),
+                                ClauseEvaluationVerdict::True => Decision::Value(true),
+                                ClauseEvaluationVerdict::False => Decision::Value(false),
+                                ClauseEvaluationVerdict::Undecided(outcome) => Decision::Undecided(
+                                    Box::new(undetermined(self.program.text(node)?, outcome)),
+                                ),
                             }
                         };
                         match decision {
@@ -288,9 +288,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 super::program::ChoiceGuard::Package(slot) => {
                                     let frame = self.frame(instance, path, node);
                                     match self.evaluate_package_slot(slot, frame, model)? {
-                                        Verdict::True => Decision::Value(true),
-                                        Verdict::False => Decision::Value(false),
-                                        Verdict::Undecided(outcome) => {
+                                        ClauseEvaluationVerdict::True => Decision::Value(true),
+                                        ClauseEvaluationVerdict::False => Decision::Value(false),
+                                        ClauseEvaluationVerdict::Undecided(outcome) => {
                                             Decision::Undecided(Box::new(undetermined(
                                                 self.program.text(node)?,
                                                 outcome,
@@ -352,11 +352,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 .ok_or_else(|| {
                                     ProtocolRefusal::fault("a-package-repeat-has-a-guard")
                                 })? {
-                                Verdict::True => Decision::Value(true),
-                                Verdict::False => Decision::Value(false),
-                                Verdict::Undecided(outcome) => Decision::Undecided(Box::new(
-                                    undetermined(self.program.text(node)?, outcome),
-                                )),
+                                ClauseEvaluationVerdict::True => Decision::Value(true),
+                                ClauseEvaluationVerdict::False => Decision::Value(false),
+                                ClauseEvaluationVerdict::Undecided(outcome) => Decision::Undecided(
+                                    Box::new(undetermined(self.program.text(node)?, outcome)),
+                                ),
                             }
                         }
                     };
@@ -419,9 +419,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> Result<Decision, ExpansionStop> {
         let frame = self.frame(instance, path, node);
         Ok(match self.evaluate(body, frame, model)? {
-            Verdict::True => Decision::Value(true),
-            Verdict::False => Decision::Value(false),
-            Verdict::Undecided(outcome) => {
+            ClauseEvaluationVerdict::True => Decision::Value(true),
+            ClauseEvaluationVerdict::False => Decision::Value(false),
+            ClauseEvaluationVerdict::Undecided(outcome) => {
                 Decision::Undecided(Box::new(undetermined(self.program.text(node)?, outcome)))
             }
         })

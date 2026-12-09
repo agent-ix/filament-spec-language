@@ -1,32 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `arch-lint trace-ids` (QSL-4185): fails when a `.rs` file cites an
-//! acceptance-criterion id as a whole string literal (the id between quotes),
-//! that no `| FR-n-AC-m |` row under `spec/` defines. A standard id carries
-//! the `FSpec-` prefix, is a different literal, and is
-//! not read here.
-//!
-//! The scan is textual: every `.rs` file under the workspace root, skipping
-//! `target` and hidden directories, and every Markdown file under `spec/`
-//! except `spec/reviews`, whose tables record findings and not criteria.
+//! `arch-lint trace-ids` validates Rust `#[trace]` markers against Quire's
+//! current traceability model.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Failure while scanning the workspace's criterion citations.
+use ix_trace_rs::implements;
+use quire_rs::corpus::walk::load_repo;
+use quire_rs::corpus::Spec;
+use quire_rs::registry::Registry;
+use quire_rs::symbols::trace::SymbolGraph;
+use syn::visit::Visit;
+
 #[derive(Debug)]
+/// Failure while loading Quire's model or checking trace markers.
 pub enum ScanError {
-    /// A directory or source file could not be read.
+    /// A source or model path could not be read.
     Io {
         /// The unreadable path.
         path: PathBuf,
         /// The filesystem error.
         source: std::io::Error,
     },
-    /// A citation has no matching specification row.
+    /// Quire could not load the traceability model or compute its targets.
+    Model(String),
+    /// A Rust source file containing a trace marker could not be parsed.
+    Source(String),
+    /// One or more trace markers violate the model.
     Dangling {
-        /// The report of dangling sites.
+        /// The rendered findings.
         summary: String,
     },
 }
@@ -35,6 +39,8 @@ impl std::fmt::Display for ScanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io { path, source } => write!(f, "io: {source} ({})", path.display()),
+            Self::Model(message) => write!(f, "Quire trace model: {message}"),
+            Self::Source(message) => f.write_str(message),
             Self::Dangling { summary } => f.write_str(summary),
         }
     }
@@ -49,24 +55,35 @@ fn io_error(path: &Path, source: std::io::Error) -> ScanError {
     }
 }
 
-/// One citation of an id that no spec row defines.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Dangling {
-    /// The workspace-relative path of the citing file.
-    pub path: String,
-    /// The 1-based line of the citation.
-    pub line: usize,
-    /// The cited id.
-    pub id: String,
+enum FindingKind {
+    Unknown,
+    Retired,
+    Qualified,
 }
 
-/// The length of the digit run at the start of `text`, zero when none.
+impl FindingKind {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown trace id",
+            Self::Retired => "retired trace id",
+            Self::Qualified => "path-qualified trace marker; use bare #[trace]",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Finding {
+    path: String,
+    line: usize,
+    id: String,
+    kind: FindingKind,
+}
+
 fn digits(text: &str) -> usize {
     text.bytes().take_while(u8::is_ascii_digit).count()
 }
 
-/// The `FR-n-AC-m` or `NFR-n-AC-m` id at the start of `text`, if one is.
-#[ix_trace_rs::string_edge]
 fn id_prefix(text: &str) -> Option<&str> {
     let rest = text
         .strip_prefix("NFR-")
@@ -81,262 +98,312 @@ fn id_prefix(text: &str) -> Option<&str> {
     text.get(..length)
 }
 
-/// Each id cited as a whole string literal in `source`, with its 1-based line.
-#[ix_trace_rs::string_edge]
-pub fn cited_ids(source: &str) -> Vec<(usize, String)> {
-    let mut cited = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        for (at, _) in line.match_indices('"') {
-            let Some(after) = line.get(at + 1..) else {
-                continue;
-            };
-            let Some(id) = id_prefix(after) else {
-                continue;
-            };
-            if after
-                .get(id.len()..)
-                .is_some_and(|rest| rest.starts_with('"'))
-            {
-                cited.push((index + 1, id.to_owned()));
-            }
+struct TraceVisitor<'a> {
+    path: &'a str,
+    live: &'a BTreeSet<String>,
+    retired: &'a BTreeSet<String>,
+    findings: Vec<Finding>,
+}
+
+impl TraceVisitor<'_> {
+    #[implements("FR-059-AC-21")]
+    fn visit_attribute(&mut self, attr: &syn::Attribute) {
+        let segments: Vec<_> = attr.path().segments.iter().collect();
+        if segments
+            .last()
+            .is_none_or(|segment| segment.ident != "trace")
+        {
+            return;
         }
-    }
-    cited
-}
-
-/// Each id a `| id |` table row of `markdown` defines.
-#[ix_trace_rs::string_edge]
-pub fn defined_ids(markdown: &str) -> Vec<String> {
-    markdown
-        .lines()
-        .filter_map(|line| {
-            let after = line.strip_prefix("| ")?;
-            let id = id_prefix(after)?;
-            after
-                .get(id.len()..)?
-                .starts_with(" |")
-                .then(|| id.to_owned())
-        })
-        .collect()
-}
-
-/// Every citation in `cited` of an id outside `defined`, in the map's order.
-pub fn dangling(
-    cited: &BTreeMap<String, Vec<(usize, String)>>,
-    defined: &BTreeSet<String>,
-) -> Vec<Dangling> {
-    let mut found = Vec::new();
-    for (path, sites) in cited {
-        for (line, id) in sites {
-            if !defined.contains(id) {
-                found.push(Dangling {
-                    path: path.clone(),
-                    line: *line,
-                    id: id.clone(),
+        let qualified = segments.len() != 1;
+        let syn::Meta::List(list) = &attr.meta else {
+            return;
+        };
+        let parser = syn::punctuated::Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated;
+        let Ok(ids) = list.parse_args_with(parser) else {
+            return;
+        };
+        for literal in ids {
+            let id = literal.value();
+            let kind = if qualified {
+                Some(FindingKind::Qualified)
+            } else if id_prefix(&id) != Some(id.as_str()) {
+                None
+            } else if self.retired.contains(&id) {
+                Some(FindingKind::Retired)
+            } else if !self.live.contains(&id) {
+                Some(FindingKind::Unknown)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                self.findings.push(Finding {
+                    path: self.path.to_owned(),
+                    line: literal.span().start().line,
+                    id,
+                    kind,
                 });
             }
         }
     }
-    found
 }
 
-/// Append every file under `dir` for which `wanted` holds, skipping the
-/// directories `skip` names; symbolic links are not followed.
-fn files(
-    dir: &Path,
-    skip: &dyn Fn(&Path) -> bool,
-    wanted: &dyn Fn(&Path) -> bool,
-    out: &mut Vec<PathBuf>,
-) -> std::result::Result<(), ScanError> {
-    let entries = fs::read_dir(dir).map_err(|source| io_error(dir, source))?;
-    for entry in entries {
+impl<'ast> Visit<'ast> for TraceVisitor<'_> {
+    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+        self.visit_attribute(attr);
+        syn::visit::visit_attribute(self, attr);
+    }
+}
+
+#[implements("FR-059-AC-21")]
+fn criterion_ids(workspace_root: &Path) -> Result<(BTreeSet<String>, BTreeSet<String>), ScanError> {
+    let module = workspace_root.join(".ix/modules/repository-traceability");
+    let registry = Registry::load_module_strict(&module)
+        .map_err(|error| ScanError::Model(error.to_string()))?;
+    let spec = Spec::from_repo(load_repo(&workspace_root.join("spec")));
+    registry
+        .traceability()
+        .ok_or_else(|| ScanError::Model("missing traceability model".into()))?;
+    let report =
+        quire_rs::coverage::compute(&spec, &registry, &SymbolGraph::default(), workspace_root)
+            .map_err(|error| ScanError::Model(error.to_string()))?;
+    let mut live = BTreeSet::new();
+    let mut retired = BTreeSet::new();
+    for target in report.minted_targets {
+        if id_prefix(&target.id) != Some(target.id.as_str()) {
+            continue;
+        }
+        if target.retired {
+            retired.insert(target.id);
+        } else {
+            live.insert(target.id);
+        }
+    }
+    Ok((live, retired))
+}
+
+fn source_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), ScanError> {
+    for entry in fs::read_dir(dir).map_err(|source| io_error(dir, source))? {
         let entry = entry.map_err(|source| io_error(dir, source))?;
         let path = entry.path();
         let kind = entry
             .file_type()
             .map_err(|source| io_error(&path, source))?;
         if kind.is_dir() {
-            if !skip(&path) {
-                files(&path, skip, wanted, out)?;
+            let name = path
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or_default();
+            if name != "target" && !name.starts_with('.') {
+                source_files(&path, out)?;
             }
-        } else if kind.is_file() && wanted(&path) {
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
             out.push(path);
         }
     }
     Ok(())
 }
 
-#[ix_trace_rs::string_edge]
-fn hidden_or_target(path: &Path) -> bool {
-    path.file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|name| name == "target" || name.starts_with('.'))
-}
-
-fn has_extension(path: &Path, extension: &str) -> bool {
-    path.extension().is_some_and(|found| found == extension)
-}
-
-/// The dangling citations of the workspace at `workspace_root`.
-///
-/// # Errors
-///
-/// A directory or file that cannot be read.
-pub fn scan(workspace_root: &Path) -> std::result::Result<Vec<Dangling>, ScanError> {
-    let spec = workspace_root.join("spec");
-    let reviews = spec.join("reviews");
-    let mut documents = Vec::new();
-    files(
-        &spec,
-        &|path| path == reviews,
-        &|path| has_extension(path, "md"),
-        &mut documents,
-    )?;
-    let mut defined = BTreeSet::new();
-    for path in documents {
-        let text = fs::read(&path).map_err(|source| io_error(&path, source))?;
-        defined.extend(defined_ids(&String::from_utf8_lossy(&text)));
-    }
-    let sources = if let Some(sources) = crate::workspace::shared_paths_under(workspace_root) {
-        sources
-    } else {
-        let mut sources = Vec::new();
-        files(
-            workspace_root,
-            &hidden_or_target,
-            &|path| has_extension(path, "rs"),
-            &mut sources,
-        )?;
-        sources.sort();
-        sources
+#[implements("FR-059-AC-21")]
+fn scan(workspace_root: &Path) -> Result<Vec<Finding>, ScanError> {
+    let (live, retired) = criterion_ids(workspace_root)?;
+    let paths = match crate::workspace::shared_paths_under(workspace_root) {
+        Some(paths) => paths,
+        None => {
+            let mut paths = Vec::new();
+            source_files(workspace_root, &mut paths)?;
+            paths.sort();
+            paths
+        }
     };
-    let mut cited = BTreeMap::new();
-    for path in sources {
-        let text = match crate::workspace::shared_text_path(&path) {
-            Some(text) => text
-                .map_err(|error| io_error(&path, std::io::Error::other(error.to_string())))?
-                .to_string(),
-            None => {
-                String::from_utf8_lossy(&fs::read(&path).map_err(|source| io_error(&path, source))?)
-                    .into_owned()
-            }
+    let mut findings = Vec::new();
+    for path in paths {
+        let shown = path
+            .strip_prefix(workspace_root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let mut visit = |file: &syn::File| {
+            let mut visitor = TraceVisitor {
+                path: &shown,
+                live: &live,
+                retired: &retired,
+                findings: Vec::new(),
+            };
+            visitor.visit_file(file);
+            findings.extend(visitor.findings);
         };
-        let sites = cited_ids(&text);
-        if !sites.is_empty() {
-            let shown = path.strip_prefix(workspace_root).unwrap_or(&path);
-            cited.insert(shown.display().to_string(), sites);
+        match crate::workspace::shared_text_path(&path) {
+            Some(Ok(text)) => {
+                if !has_trace_marker(&text) {
+                    continue;
+                }
+                let file = crate::workspace::parse_file(workspace_root, &shown)
+                    .map_err(|error| ScanError::Source(error.to_string()))?;
+                visit(&file);
+            }
+            Some(Err(error)) => {
+                return Err(io_error(&path, std::io::Error::other(error.to_string())))
+            }
+            None => {
+                let source = fs::read_to_string(&path).map_err(|source| io_error(&path, source))?;
+                if !has_trace_marker(&source) {
+                    continue;
+                }
+                let file = syn::parse_file(&source)
+                    .map_err(|error| ScanError::Source(format!("{error} ({})", path.display())))?;
+                visit(&file);
+            }
         }
     }
-    Ok(dangling(&cited, &defined))
+    findings.sort_by(|a, b| (&a.path, a.line, &a.id).cmp(&(&b.path, b.line, &b.id)));
+    Ok(findings)
 }
 
-/// Report every dangling citation, one `path:line: id` line each, then the
-/// count of distinct ids, and fail when there is any.
+fn has_trace_marker(source: &str) -> bool {
+    let compact: String = source
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    compact.contains("#[trace") || (compact.contains("#[") && compact.contains("::trace"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FindingKind, TraceVisitor};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use syn::visit::Visit;
+
+    fn findings(source: &str) -> Vec<super::Finding> {
+        let file = syn::parse_file(source).expect("fixture is valid Rust");
+        let mut visitor = TraceVisitor {
+            path: "fixture.rs",
+            live: &BTreeSet::from(["FR-1-AC-1".to_owned()]),
+            retired: &BTreeSet::from(["FR-1-AC-2".to_owned()]),
+            findings: Vec::new(),
+        };
+        visitor.visit_file(&file);
+        visitor.findings
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn unknown_criterion_has_its_own_finding() {
+        let found = findings("#[trace(\"FR-9-AC-1\")] fn fixture() {}");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FindingKind::Unknown);
+        assert_eq!(found[0].kind.message(), "unknown trace id");
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn retired_criterion_has_its_own_finding() {
+        let found = findings("#[trace(\"FR-1-AC-2\")] fn fixture() {}");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FindingKind::Retired);
+        assert_eq!(found[0].kind.message(), "retired trace id");
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn path_qualified_marker_has_its_own_finding() {
+        let found = findings("#[ix_trace_rs::trace(\"FR-1-AC-1\")] fn fixture() {}");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FindingKind::Qualified);
+        assert_eq!(
+            found[0].kind.message(),
+            "path-qualified trace marker; use bare #[trace]"
+        );
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn multiline_path_qualified_marker_reaches_the_production_scan_visitor() {
+        let source = "#[ix_trace_rs\n    ::trace(\"FR-1-AC-1\")] fn fixture() {}";
+        assert!(super::has_trace_marker(source));
+        let found = findings(source);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, FindingKind::Qualified);
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn a_bare_trace_marker_for_a_live_criterion_is_accepted() {
+        assert!(findings("#[trace(\"FR-1-AC-1\")] fn fixture() {}").is_empty());
+        assert!(super::has_trace_marker("#[trace(\"FR-1-AC-1\")]"));
+        assert!(super::has_trace_marker(
+            "#[ix_trace_rs::trace(\"FR-1-AC-1\")]"
+        ));
+        assert!(!super::has_trace_marker("// trace id FR-1-AC-1"));
+    }
+
+    #[trace("FR-059-AC-21")]
+    #[test]
+    fn criterion_set_includes_rows_minted_by_the_workspace_model() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (live, retired) = super::criterion_ids(&root).expect("load Quire model and corpus");
+        assert!(
+            live.contains("FR-204-AC-43"),
+            "known target missing; {} live ids: {:?}",
+            live.len(),
+            live.iter().take(8).collect::<Vec<_>>()
+        );
+        assert!(retired.contains("FR-051-AC-1"));
+    }
+}
+
+/// Check workspace Rust trace attributes against Quire's minted targets.
 ///
 /// # Errors
 ///
-/// A file that cannot be read, or a dangling citation.
-pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanError> {
+/// Returns an error if files or the traceability model cannot be read.
+#[implements("FR-059-AC-21")]
+pub fn check(workspace_root: &Path) -> Result<(String, bool), ScanError> {
     let found = scan(workspace_root)?;
     let mut report = String::new();
-    for site in &found {
-        let _ = writeln!(report, "{}:{}: {}", site.path, site.line, site.id);
+    for finding in &found {
+        let _ = writeln!(
+            report,
+            "{}:{}: {}: {}",
+            finding.path,
+            finding.line,
+            finding.kind.message(),
+            finding.id
+        );
     }
-    let distinct: BTreeSet<&str> = found.iter().map(|site| site.id.as_str()).collect();
+    let mut counts = BTreeMap::from([("unknown", 0usize), ("retired", 0), ("path-qualified", 0)]);
+    for finding in &found {
+        let key = match finding.kind {
+            FindingKind::Unknown => "unknown",
+            FindingKind::Retired => "retired",
+            FindingKind::Qualified => "path-qualified",
+        };
+        *counts.get_mut(key).expect("fixed finding kind") += 1;
+    }
     let _ = writeln!(
         report,
-        "trace-ids: {} cited ids no spec row defines, at {} sites",
-        distinct.len(),
-        found.len()
+        "trace-ids: {} findings ({} unknown, {} retired, {} path-qualified)",
+        found.len(),
+        counts["unknown"],
+        counts["retired"],
+        counts["path-qualified"]
     );
-    if found.is_empty() {
-        Ok((report, true))
-    } else {
-        Ok((report, false))
-    }
+    Ok((report, found.is_empty()))
 }
 
-/// Report dangling citations as a guard failure.
-pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
+/// Return the report or fail with its findings.
+///
+/// # Errors
+///
+/// Returns an error if files or the traceability model cannot be read, or if
+/// any invalid marker is found.
+pub fn run(workspace_root: &Path) -> Result<String, ScanError> {
     let (report, passed) = check(workspace_root)?;
     if passed {
         Ok(report)
     } else {
         Err(ScanError::Dangling { summary: report })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
-
-    use super::{check, cited_ids, dangling, defined_ids};
-
-    fn id(prefix: &str, requirement: u32, criterion: u32) -> String {
-        format!("{prefix}-{requirement}-AC-{criterion}")
-    }
-
-    #[ix_trace_rs::trace("QSL-4185")]
-    #[test]
-    fn only_whole_literal_ids_are_cited() {
-        let source = "#[trace(\"FR-1-AC-2\", \"FSpec-FR-3-AC-4\")]\n\
-                      let a = \"NFR-5-AC-6\"; // FR-7-AC-8\n\
-                      let b = \"FR-9-AC-\"; let c = \"FR-10-AC-11 and more\";\n";
-        assert_eq!(
-            cited_ids(source),
-            [(1, id("FR", 1, 2)), (2, id("NFR", 5, 6))]
-        );
-    }
-
-    #[ix_trace_rs::trace("QSL-4185")]
-    #[test]
-    fn only_table_rows_define_ids() {
-        let markdown = "| FR-1-AC-2 | text | Test |\n| NFR-5-AC-6 | text |\n\
-                        FR-7-AC-8 in prose\n| FR-9-AC-10 text\n| FSpec-FR-3-AC-4 | x |\n";
-        assert_eq!(defined_ids(markdown), [id("FR", 1, 2), id("NFR", 5, 6)]);
-    }
-
-    #[ix_trace_rs::trace("QSL-4185")]
-    #[test]
-    fn a_cited_id_no_row_defines_is_dangling_at_each_site() {
-        let cited = BTreeMap::from([(
-            "a.rs".to_owned(),
-            vec![(3, id("FR", 1, 2)), (9, id("FR", 1, 3))],
-        )]);
-        let defined = BTreeSet::from([id("FR", 1, 2)]);
-        let found = dangling(&cited, &defined);
-        assert_eq!(found.len(), 1);
-        assert_eq!(
-            (found[0].line, found[0].id.as_str()),
-            (9, id("FR", 1, 3).as_str())
-        );
-    }
-
-    #[ix_trace_rs::trace("QSL-4185")]
-    #[test]
-    fn the_report_lists_sites_and_fails_on_a_dangling_id() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("spec/reviews")).unwrap();
-        std::fs::create_dir_all(root.path().join("target")).unwrap();
-        std::fs::write(root.path().join("spec/FR-1.md"), "| FR-1-AC-1 | text |\n").unwrap();
-        std::fs::write(
-            root.path().join("spec/reviews/r.md"),
-            "| FR-1-AC-9 | finding |\n",
-        )
-        .unwrap();
-        std::fs::write(
-            root.path().join("a.rs"),
-            "#[trace(\"FR-1-AC-1\")]\n#[trace(\"FR-1-AC-9\")]\n",
-        )
-        .unwrap();
-        std::fs::write(root.path().join("target/b.rs"), "\"FR-2-AC-2\"\n").unwrap();
-        let (text, passed) = check(root.path()).unwrap();
-        assert!(!passed);
-        assert!(text.contains("a.rs:2: FR-1-AC-9"), "{text}");
-        assert!(
-            text.contains("1 cited ids no spec row defines, at 1 sites"),
-            "{text}"
-        );
-        assert!(!text.contains(&id("FR", 2, 2)), "{text}");
     }
 }

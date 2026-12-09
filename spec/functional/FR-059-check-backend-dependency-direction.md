@@ -110,6 +110,13 @@ This check is crate-level only: it establishes that an edge into FSL exists at
 all, not that the edge's caller code stays inside the layer-6 `replay` facade.
 [FR-060](FR-060-check-fsl-api-surface-boundary.md) verifies the latter.
 
+## Trace ID integrity
+
+`arch-lint trace-ids` SHALL read live and retired acceptance-criterion ids from
+Quire's declared trace targets and parsed corpus. It SHALL report unknown ids,
+retired ids and path-qualified Rust `trace` attributes as separate findings.
+It SHALL not maintain a second text-based criterion list.
+
 ## Repository layering policy
 
 The architecture tool SHALL read `spec/architecture/layering.toml` as the
@@ -192,6 +199,9 @@ can also be enabled without `test`.
 | FR-059-AC-16 | The AST-based `fault-helpers` check fails a new free `fault` or `malformed` helper outside the crate's designated `fault` module when its return type names `InternalFault` or `FaultEnvelope`, directly, inside another type, by `use` rename or by a same-file `type` alias, and fails a second distinct `fault` module path in a crate. It passes a domain-typed helper elsewhere, new helpers in the one designated module including a nested path, methods and unchanged baseline helpers; excludes `#[test]` and `cfg` predicates that require `test`, but counts `cfg(not(test))` and predicates that can be enabled without `test`. | Test |
 | FR-059-AC-17 | The check fails, naming the rule, file, line and path, when non-test code of a `fault` module names anything outside the permitted set by `use`, `pub use` or qualified path, including inside a permitted macro or an attribute's arguments, or has a glob import, `extern crate`, a `#[path]` module or a macro outside the permitted list; the permitted forms, tool attributes included, pass. | Test |
 | FR-059-AC-18 | Run over this workspace, the check scans exactly the workspace's `fault` modules and reports no violation of AC-17. | Test |
+| FR-059-AC-19 | Invoked as `arch-lint crate-split <plan>`, the static source check reads the selected plan, requires every source module to have a planned crate, resolves crate-root, `self`, `super`, grouped-use and re-export paths, and fails when upward references, sideways references or the largest top-level module cycle exceed the plan's ratchets. Downward references pass, and a configured facade root-surface snapshot must match the source. Any configured path-consumer inventory is checked against the crate named in that plan. | Test |
+| FR-059-AC-20 | The layering command reads each configured module-direction rule and its module ownership plan, resolves Rust source references including re-exports and `super::` paths, and fails when upward or sideways references exceed the rule's configured ratchets. References toward lower-ranked modules pass. Changes to the committed module ratchets are reviewed as baseline changes and may only lower or remove them. | Test and policy review |
+| FR-059-AC-21 | `arch-lint trace-ids` gets live and retired acceptance-criterion ids from the Quire traceability model and parsed corpus, and reports unknown ids, retired ids and path-qualified Rust `trace` attributes with distinct findings. A bare marker for a live criterion passes. | Test |
 
 ## Dependencies
 

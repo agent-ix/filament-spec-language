@@ -33,7 +33,8 @@ use filament_semantic_value::checking::CheckMode;
 fn package_union_function_call_has_source_charge_logs() {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Meter, Outcome, Value};
-    use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
+    use fsl_eval::value::CheckedPackageEvaluation;
+    use fsl_foundation::QualifiedName;
     use fsl_package::{
         admit_checked_package, BarePackage, BareSupply, ReadIdentityRows, V2ReadLimits,
     };
@@ -77,8 +78,7 @@ fn package_union_function_call_has_source_charge_logs() {
         )
         .expect("the package identity supply joins");
     let source = compiled.checked();
-    let name =
-        |function: &str| QualifiedName::new(vec![function.to_owned()]).expect("function name");
+    let name = |function: &str| QualifiedName::unqualified(function).expect("function name");
     let objects = ObjectEnvironment::default();
 
     for (constructor, expected) in [("shape", true), ("emptyShape", false)] {
@@ -135,7 +135,7 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
     use filament_eval::FamilyOutcome;
     use filament_exact::Outcome;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
-    use fsl_eval::value::QualifiedName;
+    use fsl_foundation::QualifiedName;
 
     const DECLARATIONS: &str = "ordered enum First { ZED, ALPHA, SHARED }\n\
         ordered enum Second { SHARED, ALPHA }\n\
@@ -155,7 +155,7 @@ fn source_and_package_enum_members_preserve_order_and_exact_charge_edges() {
         .expect("the authentic enum rows join");
     let source = handoff.compiled.checked();
     let objects = ObjectEnvironment::default();
-    let name = |function: &str| QualifiedName::new(vec![function.to_owned()]).unwrap();
+    let name = |function: &str| QualifiedName::unqualified(function).unwrap();
     let mut members = Vec::new();
     let mut constructor_work = 0;
     for function in ["pickFirst", "pickSecond", "firstOrdered", "secondOrdered"] {
@@ -252,7 +252,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     use crate::analyze_cli_support::{analyze, counter_request, label, request_members};
     use filament_eval::FamilyOutcome;
     use filament_exact::{Integer, Outcome};
-    use fsl_eval::value::QualifiedName;
+    use fsl_foundation::QualifiedName;
 
     const BODY: &str = "invariant TupleInvariant using v on M::Counter at current {\n\
         case M::Outcome::FromTuple(M::Slot(self.value, self.value + 1)) { FromTuple(p): p[0] <= p[1]; Empty: false; }\n}\n\
@@ -290,7 +290,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         .unwrap();
     let objects = ObjectEnvironment::default();
     for (function, expected) in [("tupleFirst", 1_i64), ("tupleSecond", 2_i64)] {
-        let function = QualifiedName::new(vec![function.to_owned()]).unwrap();
+        let function = QualifiedName::unqualified(function).unwrap();
         let mut source_meter = Meter::new(UNLIMITED);
         let mut package_meter = Meter::new(UNLIMITED);
         let arguments = vec![Value::Integer(Integer::one())];
@@ -400,7 +400,7 @@ fn model_tuple_union_document() -> Vec<u8> {
 fn source_tuple_positions_have_source_values_and_charge_logs() {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Integer, Outcome};
-    use fsl_eval::value::QualifiedName;
+    use fsl_foundation::QualifiedName;
 
     const DECLARATIONS: &str = "tuple Pair(Integer, Boolean);\n\
         function sourceFirst using v(x: Int[0, 3]): Integer pure { Pair(x, true)[0] }\n\
@@ -417,7 +417,7 @@ fn source_tuple_positions_have_source_values_and_charge_logs() {
         .unwrap();
     let objects = ObjectEnvironment::default();
     for function in ["sourceFirst", "sourceFlag"] {
-        let name = QualifiedName::new(vec![function.to_owned()]).unwrap();
+        let name = QualifiedName::unqualified(function).unwrap();
         let arguments = vec![Value::Integer(Integer::one())];
         let mut source_meter = Meter::new(UNLIMITED);
         let mut package_meter = Meter::new(UNLIMITED);
@@ -1400,7 +1400,7 @@ fn admit_clause(
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn package_state_clauses_equal_their_source_forms() {
-    use fsl_eval::value::QualifiedName;
+    use fsl_foundation::QualifiedName;
     use fsl_semantics::model::observation::{
         AnchorKind, ClauseSelectionInput, SelectedAnchor, SelectedObject,
     };

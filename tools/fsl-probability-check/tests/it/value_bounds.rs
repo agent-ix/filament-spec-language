@@ -14,7 +14,7 @@ use super::bounded::{
 use super::certificate_kinds::likely;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use filament_exact::{Integer, Rational};
-use fsl_analyze::analyze::Settlement;
+use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{
     BoundsExploration, BoundsMethod, Certification, ExactBound, IncompleteCause, ProofBasis,
@@ -383,7 +383,7 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
     let (requests, settlement) =
         requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
     assert!(requests.is_empty(), "{requests:?}");
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("a stopped item settles terminal: {settlement:?}");
     };
     assert!(
@@ -420,7 +420,7 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document and no counterpart: {settlement:?}");
     };
-    let Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the partial proof settles terminal: {settlement:?}");
     };
     let fsl_replay::TerminalValue::Proved {
@@ -504,7 +504,7 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
 
     // Lowered below the threshold, the settlement refuses the proof too.
     let (_, settlement) = partial_chain(ratio(1, 4));
-    let Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("a rejected document settles terminal: {settlement:?}");
     };
     assert!(
@@ -620,7 +620,7 @@ fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
 
 /// AC-1's chain under `Even` explored to `max_states` 2, offering `value` at
 /// the one undecided state `s`; `g` holds exactly 1.
-fn partial_chain(value: Rational) -> (Vec<Value>, Settlement) {
+fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
     requests_offering(
@@ -714,7 +714,7 @@ fn cyclic_mdp_interval_documents_are_accepted_by_the_separate_checker() {
     let [claim, counterpart] = requests.as_slice() else {
         panic!("interval proof carries both documents: {settlement:?}");
     };
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("interval proof settles terminal: {settlement:?}");
     };
     assert!(matches!(
@@ -1064,7 +1064,7 @@ fn a_partial_lower_over_an_acyclic_eventual_names_only_the_stopped_graph() {
             panic!("one claim-side document and no counterpart: {settlement:?}");
         };
         assert!(
-            matches!(&settlement, Settlement::Terminal(record) if matches!(
+            matches!(&settlement, fsl_analyze::analyze::AnalysisSettlement::Terminal(record) if matches!(
                 record.value(),
                 fsl_replay::TerminalValue::Proved {
                     basis: fsl_replay::ProofBasis::ValueBounds {
@@ -1400,7 +1400,7 @@ fn measured(comparison: &str, theta: &str) -> String {
 }
 
 /// The analyzer's settlement of `source` explored to `max_states`.
-fn explored(source: &str, max_states: usize) -> (Vec<Value>, Settlement) {
+fn explored(source: &str, max_states: usize) -> (Vec<Value>, AnalysisSettlement) {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = max_states;
     requests_with_mode(source, SNAPSHOT, limits, domain().as_bytes(), false)
@@ -1410,7 +1410,7 @@ fn explored(source: &str, max_states: usize) -> (Vec<Value>, Settlement) {
 /// end is `upper`.
 fn partial_proof(source: &str, max_states: usize, upper: (i64, i64)) -> Value {
     let (requests, settlement) = explored(source, max_states);
-    let Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial proof settles: {settlement:?}");
     };
     let TerminalValue::Proved {
@@ -1624,7 +1624,7 @@ fn a_measure_prefix_that_settles_nothing_stops_at_max_states() {
     ] {
         let (requests, settlement) = explored(&source, max_states);
         assert!(requests.is_empty(), "no document: {settlement:?}");
-        let Settlement::Terminal(record) = &settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
             panic!("a typed stop: {settlement:?}");
         };
         assert!(
@@ -1842,7 +1842,11 @@ fn a_numeric_quantile_bound_without_activation_is_rejected() {
 
 /// The analyzer's settlement of `source` from the `link` snapshot beside a
 /// second initial one, with `m` delivered and `attempts` as given.
-fn from_two_initials(source: &str, second: (u64, bool), exact: ExactProbLimits) -> Settlement {
+fn from_two_initials(
+    source: &str,
+    second: (u64, bool),
+    exact: ExactProbLimits,
+) -> AnalysisSettlement {
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
     };
@@ -1950,12 +1954,12 @@ fn measure_bounds_over_two_initial_states_prove_nothing() {
             // route offers a `>=` quantile the wrong kind first.)
             if comparison.starts_with("<=") {
                 assert!(
-                    matches!(&settlement, Settlement::Disposed(disposed)
+                    matches!(&settlement, fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed)
                         if disposed.kind == fsl_analyze::analyze::DispositionKind::Unsupported),
                     "{comparison} {second:?}: {settlement:?}"
                 );
             }
-            if matches!(&settlement, Settlement::Terminal(record)
+            if matches!(&settlement, fsl_analyze::analyze::AnalysisSettlement::Terminal(record)
                 if matches!(record.value(), TerminalValue::Proved { .. }))
             {
                 proved.push((comparison, second));
@@ -2085,7 +2089,7 @@ fn a_false_claim_past_a_target_is_still_rejected() {
             domain().as_bytes(),
         );
         assert!(
-            matches!(&settlement, Settlement::Terminal(record)
+            matches!(&settlement, fsl_analyze::analyze::AnalysisSettlement::Terminal(record)
                 if matches!(record.value(), fsl_replay::TerminalValue::Refuted)),
             "{settlement:?}"
         );
@@ -2126,7 +2130,7 @@ fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_clai
     );
     let (requests, settlement) =
         requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
-    let Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a terminal settlement: {settlement:?}");
     };
     let TerminalValue::Proved {

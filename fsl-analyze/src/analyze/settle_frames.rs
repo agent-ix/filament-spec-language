@@ -5,8 +5,9 @@
 use ix_trace_rs::implements;
 
 use super::{
-    terminal, AnalyzeRecord, AnalyzeRefusal, BackendId, RequestIndex, Settlement,
-    TaskProductReport, TerminalRecord, TerminalValue,
+    terminal, AnalysisSettlement, AnalyzeRecord, AnalyzeRefusal, BackendId, DeclineCode,
+    IncompleteCause, ProofRefusalCause, RequestIndex, TaskProductReport, TerminalRecord,
+    TerminalValue,
 };
 
 /// Run one settlement arm on its own stack frame and keep its record on the
@@ -30,7 +31,7 @@ pub(super) fn fallible_arm(
 /// [`terminal`], building the terminal record outside the caller's frame.
 #[implements("FR-356-AC-9")]
 #[inline(never)]
-pub(super) fn terminal_by(record: impl FnOnce() -> TerminalRecord) -> Settlement {
+pub(super) fn terminal_by(record: impl FnOnce() -> TerminalRecord) -> AnalysisSettlement {
     terminal(record())
 }
 
@@ -113,4 +114,92 @@ pub(super) fn task_product(
         task_product: Some(report),
         ..AnalyzeRecord::of(index, terminal(settlement))
     }
+}
+
+#[implements("FR-281-AC-11")]
+pub(super) fn settle_reference_output_error(
+    index: RequestIndex,
+    backend: BackendId,
+    error: Box<fsl_replay::ReferenceOutputError>,
+) -> AnalyzeRecord {
+    use fsl_eval::simulation::model::ModelKeyError;
+    use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
+
+    let code = error.catalog_code();
+    let classified = if let Some(source) = error.cancellation() {
+        TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+    } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
+        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
+        ..
+    }) = error.as_ref()
+    {
+        TerminalRecord::incomplete(
+            index,
+            backend,
+            IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+                value: limit.configured_bound(),
+                required: None,
+            },
+        )
+    } else {
+        match fsl_foundation::Code::from_code(code.code()).map(|code| code.category()) {
+            Some(filament_semantic_value::catalog::Category::Incomplete) => {
+                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
+            }
+            Some(filament_semantic_value::catalog::Category::InternalFailure) => {
+                TerminalRecord::failed(index, backend)
+            }
+            _ => TerminalRecord::declined_with(
+                index,
+                backend,
+                ProofRefusalCause::InvalidInput,
+                DeclineCode::Fsl(
+                    fsl_foundation::Code::from_code(code.code())
+                        .unwrap_or(fsl_foundation::Code::InvalidRuntimeInput),
+                ),
+                code,
+            ),
+        }
+    }
+    .with_reference_output_error(&error);
+    let mut settled = AnalyzeRecord::of(index, terminal(classified));
+    settled.reference_output_error = Some(error);
+    settled
+}
+
+/// The record of an identity encoding refusal.
+#[inline(never)]
+pub(super) fn identity_refusal(
+    index: RequestIndex,
+    backend: BackendId,
+    error: fsl_eval::simulation::EncodingRefusal,
+) -> AnalyzeRecord {
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_eval::simulation::EncodingRefusal;
+    let terminal_record = match error {
+        EncodingRefusal::Limit(limit) => {
+            let detail = limit
+                .catalog_fields()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                .collect();
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+                    value: limit.configured_bound(),
+                    required: None,
+                },
+            )
+            .with_diagnostic_detail(detail)
+        }
+        EncodingRefusal::Allocation { requested } => {
+            TerminalRecord::allocation_failed(index, backend, requested)
+        }
+        EncodingRefusal::NoEncoding(_) => TerminalRecord::failed(index, backend),
+    };
+    AnalyzeRecord::of(index, terminal(terminal_record))
 }

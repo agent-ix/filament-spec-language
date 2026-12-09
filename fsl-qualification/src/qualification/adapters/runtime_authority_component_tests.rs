@@ -8,7 +8,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps};
-use fsl_foundation::node_wire::NodeId;
+use fsl_foundation::node_wire::WireNodeId;
 use fsl_replay::spine::SpineLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -32,7 +32,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         "program":"monitor.native","models":["model.json"],"progress":"progress.json","events":null,
         "source":["agent-ix","monitor-root"],"checked_source":["agent-ix","monitor-root"],
         "package":"fixture","clause":"C",
-        "checked_claim":[fixture.claim.package().as_str(),NodeId(fixture.claim.clause_node().clone()),{"role":fixture.claim.occurrence().origin().role().to_string(),"ordinal":fixture.claim.occurrence().origin().ordinal()},fixture.claim.clause_name()],
+        "checked_claim":[fixture.claim.package().as_str(),WireNodeId(fixture.claim.clause_node().clone()),{"role":fixture.claim.occurrence().origin().role().to_string(),"ordinal":fixture.claim.occurrence().origin().ordinal()},fixture.claim.clause_name()],
         "target":["counter","us",12,{"kind":"rational","numerator":"0","denominator":"1"},{"kind":"rational","numerator":"1","denominator":"500"},3600,8],"agreement_horizon":8
     });
     let descriptor = serde_json::to_vec(&descriptor).unwrap();

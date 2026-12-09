@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
-use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
+use fsl_foundation::QualifiedName;
 use fsl_package::emit_checked;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{derive_footprint, SymbolicLocation};

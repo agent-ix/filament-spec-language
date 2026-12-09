@@ -289,9 +289,10 @@ impl<'ast> Visit<'ast> for Imports {
 fn is_never_compiled(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
-            && attribute
-                .parse_args::<syn::ExprCall>()
-                .is_ok_and(|call| call.args.is_empty() && matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("any")))
+            && attribute.parse_args::<syn::ExprCall>().is_ok_and(|call| {
+                call.args.is_empty()
+                    && matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("any"))
+            })
     })
 }
 

@@ -22,13 +22,12 @@
 //! `fsl_foundation::source::provenance`'s (#213 S-4), and this
 //! crate re-exports them for CG. O-09's obligation identity is this crate's
 //! own, the canonical type ADR-013 OQ-H assigns here, which CG names
-//! directly; IR names no FSL type. O-11's `QualifiedName` is still `identity`'s own minimal
-//! version, with the shape ADR-013 specifies; `identity` names the ticket
-//! that absorbs it.
+//! directly; IR names no FSL type. O-11's `QualifiedName` is shared from
+//! `fsl_foundation` by evaluation and replay.
 //!
 //! # Former paths (FR-401-AC-3)
 //!
-//! The ADR-013 O-16 `Category` a `Verdict` carries is
+//! The ADR-013 O-16 `Category` a `ReplayResultVerdict` carries is
 //! `filament_semantic_value::catalog::Category`. This crate no longer re-exports
 //! it:
 //!
@@ -369,6 +368,7 @@ pub use execute::{
 };
 #[cfg(feature = "bench-counters")]
 pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
+pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
     settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
@@ -398,10 +398,7 @@ pub use hybrid_replay::{
     TermLocus, TraceBefore, TraceFault, TraceJump, TraceRefusal, TraceState, Tri as HybridTri,
     UndefinedCause, UndefinedInstant, UndefinedPackage,
 };
-pub use identity::{
-    DeclaredDomain, DefinitionSourceRef, EmptyQualifiedName, ProfileSelection, QualifiedName,
-    TracePosition,
-};
+pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
 pub use limits::{
     AccountingLimits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
 };
@@ -499,13 +496,12 @@ pub use model_check::replay::{
     replay_protocol_model_subject_with_temporal_selections, replay_protocol_trace,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    with_native_protocol_prefix,
-    replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
-    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
-    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
-    StrongFairnessHint, TimedReplay,
+    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
+    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
+    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
+    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
+    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -585,8 +581,8 @@ pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
 pub use instance_records::{
-    combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceVerdict, Step,
-    UnfinishedFold,
+    combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceRecordStep,
+    InstanceVerdict, UnfinishedFold,
 };
 pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
 pub use outcome::undefined_reason;
@@ -796,9 +792,9 @@ pub use result::{
     CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, HybridReplayRecord,
     HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
     IncompleteProjectionNativeFailure, InputArmResult, InputSettlement, ObservedTemporalParity,
-    ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, SeparatingWitnessRecord,
-    SeparationReason, SeparationRefusal, TemporalDecisive, Verdict, WitnessArmResult, WitnessCheck,
-    WitnessFailure, WitnessSettlement,
+    ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, ReplayResultVerdict,
+    SeparatingWitnessRecord, SeparationReason, SeparationRefusal, TemporalDecisive,
+    WitnessArmResult, WitnessCheck, WitnessFailure, WitnessSettlement,
 };
 pub use supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
 // FSpec FR-323: the replay target a packet, envelope and request each carry.

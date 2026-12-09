@@ -26,13 +26,14 @@ use filament_semantic_value::location::{
 };
 use fsl_analyze::analyze::{
     analyze_items, value_item, AnalyzeItem, AnalyzeRecord, DispositionKind, Engine, Engines,
-    Settlement,
 };
 use fsl_analyze::provider::{provider_item, ExternalProvider, ProviderRequest, ProviderVerdict};
 use fsl_analyze::value_check::{manifest, ValueRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
-use fsl_replay::value_check::{ParameterDomain, Selection, ValueTarget, Verdict, Violation};
+use fsl_replay::value_check::{
+    ParameterDomain, ValueCheckSelection, ValueCheckVerdict, ValueTarget, Violation,
+};
 use fsl_replay::OutcomeItem;
 use fsl_replay::{
     Certification, DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit,
@@ -1122,15 +1123,15 @@ fn a_value_evaluation_over_its_case_budget_reports_the_case_limit() {
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
     assert!(matches!(
         target.evaluate(&at, &cancel).unwrap(),
-        Verdict::Holds
+        ValueCheckVerdict::Holds
     ));
     assert!(matches!(
         target.evaluate_with_case_budget(&at, &cancel, 0).unwrap(),
-        (Verdict::CaseLimit, 0)
+        (ValueCheckVerdict::CaseLimit, 0)
     ));
     assert!(matches!(
         target.evaluate_with_case_budget(&at, &cancel, 1).unwrap(),
-        (Verdict::Holds, 1)
+        (ValueCheckVerdict::Holds, 1)
     ));
 }
 
@@ -1150,7 +1151,7 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
     );
     let target = ValueTarget::select(&package, "subject", &key).unwrap();
     let at = [integer(1), integer(0)];
-    let Verdict::Violated(actual) = target.evaluate(&at, &Cancel::new()).unwrap() else {
+    let ValueCheckVerdict::Violated(actual) = target.evaluate(&at, &Cancel::new()).unwrap() else {
         panic!("undefined at b = 0")
     };
     assert!(target
@@ -1180,7 +1181,7 @@ fn a_replay_confirms_the_violation_it_was_asked_about_and_no_other() {
     let fine = [integer(1), integer(1)];
     assert_eq!(
         target.evaluate(&fine, &Cancel::new()).unwrap(),
-        Verdict::Holds
+        ValueCheckVerdict::Holds
     );
     assert!(target
         .replay(&fine, &actual, &Cancel::new())
@@ -1219,14 +1220,14 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
     );
     assert!(matches!(
         ValueTarget::select(&package, "f", &none),
-        Err(Selection::NoForm)
+        Err(ValueCheckSelection::NoForm)
     ));
     // A non-Boolean function is not a clause, by either role.
     for role in ["declaration", "claim"] {
         let key = OccurrenceKey::new(wire_of(&package, "f"), Origin::new(Role::new(role), 0));
         assert!(matches!(
             ValueTarget::select(&package, "f", &key),
-            Err(Selection::NoForm)
+            Err(ValueCheckSelection::NoForm)
         ));
     }
     // A node the package does not hold has no family, so FR-507 refuses it
@@ -1236,7 +1237,7 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
         OccurrenceKey::new(wire_of(&package, "a"), Origin::new(Role::new("claim"), 0));
     assert!(matches!(
         ValueTarget::select(&package, "b", &clause_of_a),
-        Err(Selection::NoForm)
+        Err(ValueCheckSelection::NoForm)
     ));
     let (record, mut _record_output_owner) = run(&package, &clause_of_a, "b", None);
     let TerminalValue::Declined { cause, .. } = terminal(&record) else {
@@ -1417,7 +1418,7 @@ fn an_unbounded_integer_parameter_needs_a_bound_and_a_bound_makes_it_bounded() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let (record, mut _record_output_owner) = run(&package, &key, "subject", None);
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -1516,7 +1517,8 @@ fn the_production_registry_holds_the_arm_and_an_absent_provider_is_refused() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let Settlement::Disposed(disposed) = &records[0].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+    else {
         panic!("a disposition")
     };
     assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -1588,7 +1590,7 @@ fn a_check_arm_descriptor_needs_a_positive_max_cases_default() {
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-6")]
 #[test]
 fn negotiated_refusals_run_no_arm() {
-    use fsl_route::routing::Disposition;
+    use fsl_route::routing::RouteDisposition;
     let package = package_of("function subject using v(x: Int[0, 3]): Boolean pure { x >= 0 }");
     let key = key_of(
         &package,
@@ -1596,9 +1598,15 @@ fn negotiated_refusals_run_no_arm() {
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     for (disposition, kind) in [
-        (Disposition::RequiresBound, DispositionKind::RequiresBound),
-        (Disposition::Unsupported, DispositionKind::Unsupported),
-        (Disposition::InvalidRequest, DispositionKind::InvalidRequest),
+        (
+            RouteDisposition::RequiresBound,
+            DispositionKind::RequiresBound,
+        ),
+        (RouteDisposition::Unsupported, DispositionKind::Unsupported),
+        (
+            RouteDisposition::InvalidRequest,
+            DispositionKind::InvalidRequest,
+        ),
     ] {
         let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
             target,
@@ -1620,7 +1628,8 @@ fn negotiated_refusals_run_no_arm() {
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output");
-        let Settlement::Disposed(disposed) = &records[0].settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+        else {
             panic!()
         };
         assert_eq!(disposed.kind, kind);
@@ -1637,11 +1646,12 @@ fn negotiated_refusals_run_no_arm() {
 fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     use filament_contract_codegen::{
         negotiate_item, BackendDescriptor, BackendProfile, Candidate, Candidates, CapabilityKind,
-        Disposition as CodegenDisposition, ExtentClassification, ExtentDomain, ItemRequirements,
-        Mode as CodegenMode, ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+        ExtentClassification, ExtentDomain, ItemRequirements, Mode as CodegenMode,
+        ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
+        RouteDisposition as CodegenDisposition,
     };
     use fsl_foundation::bound::DomainKind;
-    use fsl_route::routing::Disposition;
+    use fsl_route::routing::RouteDisposition;
     use fsl_route::{
         BackendDescriptor as FslBackendDescriptor, Candidate as FslCandidate, Mode, ProviderOrigin,
         Registry,
@@ -1737,7 +1747,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         "requires-bound"
     );
     let disposition = match settled {
-        CodegenDisposition::RequiresBound { .. } => Disposition::RequiresBound,
+        CodegenDisposition::RequiresBound { .. } => RouteDisposition::RequiresBound,
         other => panic!("the missing-bound request settles requires-bound, got {other:?}"),
     };
     assert_eq!(
@@ -1767,7 +1777,8 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let Settlement::Disposed(disposed) = &records[0].settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+    else {
         panic!("a requires-bound disposition is settled without evaluating a value arm");
     };
     assert_eq!(disposed.kind, DispositionKind::RequiresBound);
@@ -1912,7 +1923,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         .all(|p| matches!(p.domain(), ParameterDomain::Unbounded)));
     let at = [integer(1_i128 << 100), integer(0)];
     assert!(target.admits(&at), "an Integer counterexample is admitted");
-    let Verdict::Violated(found) = target.evaluate(&at, &Cancel::new()).unwrap() else {
+    let ValueCheckVerdict::Violated(found) = target.evaluate(&at, &Cancel::new()).unwrap() else {
         panic!("a / 0 is undefined")
     };
     let undefined = found.undefined.as_ref().expect("undefined, not false");
@@ -1928,7 +1939,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     let defined = [integer(7), integer(2)];
     assert_eq!(
         target.evaluate(&defined, &Cancel::new()).unwrap(),
-        Verdict::Holds
+        ValueCheckVerdict::Holds
     );
     assert!(target
         .replay(&defined, &found, &Cancel::new())
@@ -1957,7 +1968,10 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     ] {
         let verdict = target.evaluate(&at, &Cancel::new()).unwrap();
         assert!(
-            matches!(verdict, Verdict::Holds | Verdict::NotDecisive),
+            matches!(
+                verdict,
+                ValueCheckVerdict::Holds | ValueCheckVerdict::NotDecisive
+            ),
             "{at:?}: {verdict:?}"
         );
     }
@@ -1985,7 +1999,8 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     };
     for candidate in [at.to_vec(), vec![integer(7), integer(2)]] {
         let (record, mut _record_output_owner) = reported(candidate.clone());
-        let Settlement::Disposed(disposed) = &record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+        else {
             panic!("{candidate:?}: a disposition, not {:?}", record.settlement)
         };
         assert_eq!(disposed.kind, DispositionKind::Unsupported, "{candidate:?}");
@@ -1998,7 +2013,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
     // With only the bounded arm in the lock the obligation is never settled
     // `proved` or `refuted`.
     let (record, mut _record_output_owner) = run(&violated, &key, "q", None);
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -2194,7 +2209,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    let Settlement::Disposed(disposed) = &record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("expected a disposition: {:?}", record.settlement);
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
@@ -2469,7 +2484,8 @@ fn registering_a_provider_leaves_the_bounded_arms_unbounded_item_requires_bound(
     let settled = |engines: &Engines| {
         let (record, mut _record_output_owner) =
             run_in(engines, &package, &key, "q", Ask::search());
-        let Settlement::Disposed(disposed) = &record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+        else {
             panic!("a disposition, not {:?}", record.settlement)
         };
         assert!(record.value_check.is_none());

@@ -23,6 +23,12 @@ use crate::automaton::key::SubjectKind;
 use crate::automaton::key_state::{DistanceBucket, HistoryOperand, PastMemory, PastOperator};
 use crate::simulation::model::encode::Enc;
 
+struct PastStep {
+    guard: bool,
+    witness: bool,
+    counted: bool,
+}
+
 /// The lower-bound-0 part of a past operator.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Base {
@@ -214,7 +220,12 @@ impl Past {
     /// The memory after one position at which the guard (the left operand of
     /// `since`) and the witness hold or not, reached by a step that
     /// `counted` or not, and whether the operator holds at that position.
-    fn step(self, memory: &Memory, guard: bool, witness: bool, counted: bool) -> (bool, Memory) {
+    fn step(self, memory: &Memory, step: PastStep) -> (bool, Memory) {
+        let PastStep {
+            guard,
+            witness,
+            counted,
+        } = step;
         let previous = match memory.base {
             Base::Flag(held) => held,
             Base::Age(counter) => counter.within_bound(),
@@ -373,7 +384,14 @@ impl Past {
                 if condition.is_never() {
                     continue;
                 }
-                let (holds, next) = self.step(memory, *guard_holds, *witness_holds, counted);
+                let (holds, next) = self.step(
+                    memory,
+                    PastStep {
+                        guard: *guard_holds,
+                        witness: *witness_holds,
+                        counted,
+                    },
+                );
                 match outcomes.iter_mut().find(|seen| {
                     seen.holds == holds
                         && (!records_history

@@ -59,4 +59,3 @@ fn contained_body_range_callee_result_feeds_caller_arithmetic() {
         assert_eq!(actual.charges, expected.charges, "t({a}) charges");
     }
 }
-

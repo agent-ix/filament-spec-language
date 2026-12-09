@@ -131,8 +131,8 @@ use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, Bounded, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop,
-    Footprint, InitialStateRefusal, Limit, Limits, OfferedReductions, Outcome, Permutation,
-    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    ExplorationLimits, Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome,
+    Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -140,10 +140,10 @@ use fsl_foundation::Setting;
 use fsl_replay::{
     undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
     Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceFold,
-    InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate, Proviso,
-    ReachedLimit, ReductionCause, RunStats, Step, StepSite, TemporalCounterexample, UndecidedCause,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InstanceRecordStep, InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember,
+    MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckOutcome, ModelStep, ProofCertificate,
+    Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
+    UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,
@@ -774,7 +774,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         run: &Run<'_, Self>,
         product: &LassoSystem<'_, Self>,
         binding: &Binding,
-        limits: Limits,
+        limits: ExplorationLimits,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal>;
 
@@ -800,7 +800,7 @@ fn retained<'l, S: LiveSubject>(
     product: &LassoSystem<'l, S>,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<LassoSystem<'l, S>>>,
-    limits: Limits,
+    limits: ExplorationLimits,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<Exploration<S>, ModelCheckRefusal> {
     let identity = run.request.limits.identity;
@@ -968,7 +968,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         run: &Run<'_, Self>,
         product: &LassoSystem<'_, Self>,
         binding: &Binding,
-        limits: Limits,
+        limits: ExplorationLimits,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal> {
         if !run.request.partial_order {
@@ -1180,7 +1180,7 @@ where
         run: &Run<'_, Self>,
         product: &LassoSystem<'_, Self>,
         binding: &Binding,
-        limits: Limits,
+        limits: ExplorationLimits,
         accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal> {
         if !run.request.partial_order {
@@ -1383,7 +1383,7 @@ struct Totals {
 impl Totals {
     /// What is left of `max_states` and `max_transitions`: the products' and
     /// the model-only passes' use subtracted.
-    fn remaining(&self, limits: Limits) -> (usize, usize) {
+    fn remaining(&self, limits: ExplorationLimits) -> (usize, usize) {
         let used = |counted: u64, charged: u64| {
             usize::try_from(counted.saturating_add(charged)).unwrap_or(usize::MAX)
         };
@@ -3618,7 +3618,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
                 other => other,
             };
-            if fold.push(verdict) == Step::Stop {
+            if fold.push(verdict) == InstanceRecordStep::Stop {
                 break;
             }
         }
@@ -4066,7 +4066,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         if product.start_states(&binding.group, max_states).is_err() {
             return self.halted(&product, totals).map(Err);
         }
-        let remaining = Limits {
+        let remaining = ExplorationLimits {
             max_states,
             max_transitions,
         };

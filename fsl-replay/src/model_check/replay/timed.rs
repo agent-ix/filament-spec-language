@@ -22,7 +22,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use fsl_eval::simulation::model::{
     GuardedStep, ModelSystem, TimedBehaviour, TimedState, TimedSystem,
 };
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::{
     evaluate_timed_at, TemporalOutcome, TemporalPosition, TemporalRefusal, TimedTrace,
 };
@@ -83,7 +83,7 @@ pub(super) fn settle(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
     formula: Option<FormulaReplay<'_>>,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
     super::poll_cancel(cancel)?;
@@ -837,7 +837,7 @@ fn time_lock(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
     last: &TimedPosition,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     let delay = payload
@@ -882,7 +882,7 @@ fn time_lock(
 fn admitted(
     timed: &TimedSystem<'_, '_>,
     last: &TimedState,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
     settlement: ModelTraceSettlement,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
@@ -897,7 +897,7 @@ fn admitted(
     })
 }
 
-fn stopped(exploration: &Limits, states: bool, count: u64) -> ModelTraceSettlement {
+fn stopped(exploration: &ExplorationLimits, states: bool, count: u64) -> ModelTraceSettlement {
     ModelTraceSettlement::Stopped {
         reached: if states {
             ReachedLimit {

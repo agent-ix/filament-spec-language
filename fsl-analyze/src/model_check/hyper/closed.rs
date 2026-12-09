@@ -39,8 +39,8 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    HyperTrace, HyperUndefined, IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelStep,
-    ReachedLimit, Step, StepMark, UndecidedCause,
+    HyperTrace, HyperUndefined, IncompleteCause, InstanceRecordStep, InstanceVerdict,
+    ModelCheckLimit, ModelStep, ReachedLimit, StepMark, UndecidedCause,
 };
 use ix_trace_rs::implements;
 
@@ -204,7 +204,7 @@ impl Run<'_, '_> {
                     }
                 }
             }
-            if fold.push(instance_verdict(ended)) == Step::Stop {
+            if fold.push(instance_verdict(ended)) == InstanceRecordStep::Stop {
                 break;
             }
         }
@@ -258,7 +258,7 @@ impl Run<'_, '_> {
                 Ok(scope) => scope,
                 Err(stop) => {
                     let outcome = self.closed_graph_stop(stop, &totals)?;
-                    if fold.push(instance_verdict(Some(outcome))) == Step::Stop {
+                    if fold.push(instance_verdict(Some(outcome))) == InstanceRecordStep::Stop {
                         break;
                     }
                     continue;
@@ -287,7 +287,7 @@ impl Run<'_, '_> {
                 });
             }
             let ended = (totals.boundary > cut).then(|| Self::constraint_reached(&totals));
-            if fold.push(instance_verdict(ended)) == Step::Stop {
+            if fold.push(instance_verdict(ended)) == InstanceRecordStep::Stop {
                 break;
             }
         }
