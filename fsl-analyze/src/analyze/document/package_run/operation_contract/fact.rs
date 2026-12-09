@@ -90,7 +90,7 @@ pub enum OperationContractFact {
 impl OperationContractFact {
     /// The missing fact's name.
     #[must_use]
-    pub const fn fact(self) -> &'static str {
+    pub(crate) const fn fact(self) -> &'static str {
         match self {
             Self::RelationModelInputOwner => "relation model input owner",
             Self::RelationExecutionOrder => "relation execution order",

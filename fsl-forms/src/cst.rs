@@ -269,7 +269,7 @@ impl ParserContext {
 
     /// [`parse_source`] with these tables.
     #[implements("NFR-141-AC-10")]
-    pub fn parse_source(
+    pub(crate) fn parse_source(
         &self,
         source: Source,
         limits: fsl_cst::SyntaxLimits,
