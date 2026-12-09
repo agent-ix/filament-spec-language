@@ -13,8 +13,8 @@ use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
-const ORIGIN_FINGERPRINT: u64 = 0x086f2a655d39ebaa;
-const ACTIVE_FINGERPRINT: u64 = 0x9abc360a380325ad;
+const ORIGIN_FINGERPRINT: u64 = 0x7c1d0c8d92dfccf8;
+const ACTIVE_FINGERPRINT: u64 = 0x10e8418b8c4b8d8b;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -125,6 +125,14 @@ fn check_with_baseline_indexed(
         }
     }
     for (key, reason) in &observed {
+        let wire_key = ApiKey {
+            package: key.package.clone(),
+            kind: "wire".to_owned(),
+            path: key.path.clone(),
+        };
+        if key.kind == "variant" && baseline.active.contains(&wire_key) {
+            continue;
+        }
         if baseline.active.contains(key) {
             continue;
         }
@@ -137,6 +145,26 @@ fn check_with_baseline_indexed(
         }
     }
     for key in &baseline.active {
+        if key.kind == "wire" {
+            if !current.items.contains(key) {
+                passed = false;
+                let _ = writeln!(report, "{key}: wire row must name a variant of a serialized enum on the crate root surface");
+                continue;
+            }
+            let variant = ApiKey {
+                package: key.package.clone(),
+                kind: "variant".to_owned(),
+                path: key.path.clone(),
+            };
+            if !observed.contains_key(&variant) {
+                passed = false;
+                let _ = writeln!(
+                    report,
+                    "{key}: remove its wire row; the variant is no longer unused"
+                );
+            }
+            continue;
+        }
         if !observed.contains_key(key) {
             passed = false;
             let _ = writeln!(
@@ -159,6 +187,7 @@ fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, 
     let mut contents = String::from(
         "# Initial public items with no caller outside their crate.\n\
          # format: section<TAB>package<TAB>kind<TAB>item-path\n\
+         # wire row: section<TAB>package<TAB>wire<TAB>enum-path::variant\n\
          # replacement: baseline<TAB>package<TAB>kind<TAB>item-path<TAB>replaces<TAB>origin-package<TAB>origin-kind<TAB>origin-item-path\n",
     );
     for key in observed.keys() {
@@ -322,7 +351,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
 
     let mut unused = Unused::new();
     for item in items.values() {
-        if production_uses.contains(&item.key) {
+        if item.key.kind == "wire" || production_uses.contains(&item.key) {
             continue;
         }
         if item.test_support && test_uses.contains(&item.key) {
@@ -549,11 +578,22 @@ fn collect_api_items(
     items: &mut BTreeMap<ApiKey, ApiItem>,
 ) -> Result<(), String> {
     let src_root = lib_root.parent().unwrap_or(&package.root);
+    let sources = source_files(workspace_root, src_root, false)?
+        .into_iter()
+        .map(|path| {
+            let syntax = syntax_file(workspace_root, &path)?;
+            let module = module_path(src_root, &path);
+            Ok((module, syntax))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let wire_enum_names: BTreeSet<String> = sources
+        .iter()
+        .flat_map(|(_, syntax)| wire_enum_names(syntax))
+        .collect();
+    let mut wire_variants = BTreeSet::new();
     let mut reexports = Vec::new();
     let mut support_modules = Vec::new();
-    for path in source_files(workspace_root, src_root, false)? {
-        let syntax = syntax_file(workspace_root, &path)?;
-        let module_path = module_path(src_root, &path);
+    for (module_path, syntax) in sources {
         let mut collector = ExportCollector {
             package: &package.name,
             module_path,
@@ -561,10 +601,46 @@ fn collect_api_items(
             items,
             reexports: &mut reexports,
             support_modules: &mut support_modules,
+            wire_enum_names: &wire_enum_names,
+            wire_variants: &mut wire_variants,
         };
         collector.visit_file(&syntax);
     }
     resolve_reexports(package, reexports, items);
+    for variant in wire_variants {
+        let path: Vec<String> = variant.path.split("::").map(str::to_owned).collect();
+        if path.len() < 2 {
+            continue;
+        }
+        let enum_path = &path[..path.len() - 1];
+        let enum_key = ApiKey {
+            package: package.name.clone(),
+            kind: "enum".to_owned(),
+            path: enum_path.join("::"),
+        };
+        let is_root_surface = enum_path.len() == 1
+            || items.values().any(|item| {
+                item.key.package == package.name
+                    && item.key.kind == "reexport"
+                    && item.path.len() == 1
+                    && item.alias_of.as_ref() == Some(&enum_key)
+            });
+        if is_root_surface {
+            let test_support = items.get(&variant).is_some_and(|item| item.test_support);
+            let key = ApiKey {
+                package: package.name.clone(),
+                kind: "wire".to_owned(),
+                path: variant.path.clone(),
+            };
+            items.entry(key.clone()).or_insert(ApiItem {
+                key,
+                path,
+                test_support,
+                alias_of: Some(variant),
+            });
+        }
+    }
+
     for item in items
         .values_mut()
         .filter(|item| item.key.package == package.name)
@@ -574,6 +650,111 @@ fn collect_api_items(
             .any(|module| item.path.starts_with(module));
     }
     Ok(())
+}
+
+/// Serialized enum variants can be used by a manual wire adapter that serializes
+/// a separate public record, so associate enum matches inside serializable impls.
+#[implements("FR-060-AC-11")]
+fn wire_enum_names(file: &syn::File) -> BTreeSet<String> {
+    #[derive(Default)]
+    struct WireTypes {
+        enums: BTreeSet<String>,
+        serialized: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for WireTypes {
+        fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+            self.enums.insert(item.ident.to_string());
+            if derives_serde_codec(&item.attrs) {
+                self.serialized.insert(item.ident.to_string());
+            }
+            syn::visit::visit_item_enum(self, item);
+        }
+
+        fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+            if derives_serde_codec(&item.attrs) {
+                self.serialized.insert(item.ident.to_string());
+            }
+            syn::visit::visit_item_struct(self, item);
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if item.trait_.as_ref().is_some_and(|(_, path, _)| {
+                path.segments.last().is_some_and(|segment| {
+                    matches!(
+                        segment.ident.to_string().as_str(),
+                        "Serialize" | "Deserialize" | "WireEncode" | "WireDecode"
+                    )
+                })
+            }) {
+                if let syn::Type::Path(ty) = item.self_ty.as_ref() {
+                    if let Some(name) = ty.path.segments.last() {
+                        self.serialized.insert(name.ident.to_string());
+                    }
+                }
+            }
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
+
+    #[derive(Default)]
+    struct EnumUses {
+        serialized_owners: BTreeSet<String>,
+        owner: Option<String>,
+        names: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for EnumUses {
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let prior = self.owner.clone();
+            let owner = match item.self_ty.as_ref() {
+                syn::Type::Path(ty) => ty.path.segments.last().map(|name| name.ident.to_string()),
+                _ => None,
+            };
+            self.owner = owner.filter(|name| self.serialized_owners.contains(name));
+            if let Some(owner) = &self.owner {
+                self.names.insert(owner.clone());
+            }
+            syn::visit::visit_item_impl(self, item);
+            self.owner = prior;
+        }
+
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            if self.owner.is_some() && path.segments.len() >= 2 {
+                let mut segments = path.segments.iter().rev();
+                let variant = segments.next().map(|segment| segment.ident.to_string());
+                let enum_name = segments.next().map(|segment| segment.ident.to_string());
+                if variant
+                    .as_deref()
+                    .is_some_and(|name| name.chars().next().is_some_and(char::is_uppercase))
+                {
+                    if let Some(enum_name) = enum_name.filter(|name| {
+                        name == "Self" || name.chars().next().is_some_and(char::is_uppercase)
+                    }) {
+                        self.names.insert(if enum_name == "Self" {
+                            self.owner.clone().unwrap_or(enum_name)
+                        } else {
+                            enum_name
+                        });
+                    }
+                }
+            }
+            syn::visit::visit_path(self, path);
+        }
+    }
+
+    let mut types = WireTypes::default();
+    types.visit_file(file);
+    let mut names: BTreeSet<_> = types
+        .enums
+        .intersection(&types.serialized)
+        .cloned()
+        .collect();
+    let mut uses = EnumUses {
+        serialized_owners: types.serialized,
+        ..EnumUses::default()
+    };
+    uses.visit_file(file);
+    names.extend(uses.names);
+    names
 }
 
 fn module_path(source_root: &Path, path: &Path) -> Vec<String> {
@@ -692,6 +873,29 @@ struct ExportCollector<'a> {
     items: &'a mut BTreeMap<ApiKey, ApiItem>,
     reexports: &'a mut Vec<Reexport>,
     support_modules: &'a mut Vec<Vec<String>>,
+    wire_enum_names: &'a BTreeSet<String>,
+    wire_variants: &'a mut BTreeSet<ApiKey>,
+}
+
+#[implements("FR-060-AC-11")]
+fn derives_serde_codec(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("derive")
+            && attribute
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|paths| {
+                    paths.iter().any(|path| {
+                        path.segments.last().is_some_and(|segment| {
+                            matches!(
+                                segment.ident.to_string().as_str(),
+                                "Serialize" | "Deserialize"
+                            )
+                        })
+                    })
+                })
+    })
 }
 
 impl ExportCollector<'_> {
@@ -793,10 +997,19 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "enum", support);
+            let wire = derives_serde_codec(&item.attrs)
+                || self.wire_enum_names.contains(&item.ident.to_string());
             for variant in &item.variants {
                 let mut path = type_path.clone();
                 path.push(variant.ident.to_string());
-                self.add(path, "variant", support);
+                self.add(path.clone(), "variant", support);
+                if wire {
+                    self.wire_variants.insert(ApiKey {
+                        package: self.package.to_owned(),
+                        kind: "variant".to_owned(),
+                        path: path.join("::"),
+                    });
+                }
             }
         }
         syn::visit::visit_item_enum(self, item);
@@ -1738,6 +1951,8 @@ mod tests {
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\n").unwrap();
+
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
         fs::write(root.path().join("consumer/Cargo.toml"), "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n[dev-dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").unwrap();
@@ -1748,6 +1963,30 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    fn wire_row_baseline(fixture: &tempfile::TempDir, path: &str) -> String {
+        let current = scan_public_surface(fixture.path()).expect("source scan");
+        let mut rows = String::new();
+        for key in current.unused.keys().filter(|key| key.path != path) {
+            rows.push_str(&format!("origin\t{key}\n"));
+            rows.push_str(&format!("baseline\t{key}\n"));
+        }
+        rows.push_str(&format!(
+            "origin\tprovider\twire\t{path}\nbaseline\tprovider\twire\t{path}\n"
+        ));
+        rows
+    }
+
+    fn check_wire_row(fixture: &tempfile::TempDir, path: &str) -> (String, bool) {
+        let baseline = wire_row_baseline(fixture, path);
+        check_with_baseline(
+            fixture.path(),
+            &baseline,
+            fingerprint(&baseline, "origin"),
+            fingerprint(&baseline, "baseline"),
+        )
+        .expect("workspace scan completes")
     }
 
     #[trace("FR-060-AC-11")]
@@ -1774,6 +2013,17 @@ mod tests {
         assert!(!paths.contains(&"ViaGlob"));
         assert!(!paths.contains(&"SupportOnly"));
         assert!(!paths.contains(&"MacroUsed"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn checked_in_baseline_fingerprints_are_pinned() {
+        super::check_fingerprints(
+            super::BASELINE,
+            super::ORIGIN_FINGERPRINT,
+            super::ACTIVE_FINGERPRINT,
+        )
+        .expect("checked-in baseline and fingerprints agree");
     }
 
     #[trace("FR-060-AC-11")]
@@ -1904,5 +2154,58 @@ mod tests {
             report.contains("active public-surface count")
                 && report.contains("exceeds frozen origin count")
         );
+    }
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn wire_rows_accept_serialized_root_enum_variants() {
+        let fixture = fixture();
+        let (report, passed) = check_wire_row(&fixture, "WireCause::Allowed");
+        assert!(passed, "{report}");
+        let (report, passed) = check_wire_row(&fixture, "ManualCause::Encoded");
+        assert!(passed, "{report}");
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn wire_rows_reject_functions() {
+        let fixture = fixture();
+        let (report, passed) = check_wire_row(&fixture, "ignored");
+        assert!(!passed);
+        assert!(report.contains(
+            "wire row must name a variant of a serialized enum on the crate root surface"
+        ));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn wire_rows_reject_methods() {
+        let fixture = fixture();
+        let (report, passed) = check_wire_row(&fixture, "Service::dormant");
+        assert!(!passed);
+        assert!(report.contains(
+            "wire row must name a variant of a serialized enum on the crate root surface"
+        ));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn wire_rows_reject_structs() {
+        let fixture = fixture();
+        let (report, passed) = check_wire_row(&fixture, "WireStruct");
+        assert!(!passed);
+        assert!(report.contains(
+            "wire row must name a variant of a serialized enum on the crate root surface"
+        ));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn wire_rows_reject_variants_of_non_wire_enums() {
+        let fixture = fixture();
+        let (report, passed) = check_wire_row(&fixture, "PlainCause::Only");
+        assert!(!passed);
+        assert!(report.contains(
+            "wire row must name a variant of a serialized enum on the crate root surface"
+        ));
     }
 }
