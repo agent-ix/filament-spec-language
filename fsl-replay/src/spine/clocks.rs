@@ -497,7 +497,11 @@ fn declarations(
 ) -> Result<Vec<Declaration<'_>>, filament_canonical::Error> {
     let graph = package.graph();
     let mut declarations = Vec::new();
-    for node in graph.temporal_clauses() {
+    for (node, facts) in graph
+        .temporal_clauses()
+        .iter()
+        .zip(graph.temporal_clause_facts())
+    {
         let clause = node.clause();
         let Some(source) = graph
             .occurrence(node.identity().clone(), node.claim())
@@ -518,7 +522,7 @@ fn declarations(
             },
             trace_aliases: None,
             source,
-            span: clause.span(),
+            span: facts.span(),
         });
     }
     // FR-640: a hyper clause ranges over its models' behaviours, so each
@@ -527,7 +531,7 @@ fn declarations(
     // the object type the clause's parameters bind for that model, the same
     // text a single-trace clause over that type uses; `None` when the
     // parameters bind no one type of it.
-    for hyper in graph.hyper_clauses() {
+    for (hyper, hyper_facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
         let Some(source) = hyper
             .occurrence()
             .and_then(|occurrence| graph.occurrence(occurrence.node().clone(), occurrence.origin()))
@@ -563,11 +567,11 @@ fn declarations(
                 hyper
                     .quantifiers()
                     .iter()
-                    .map(|quantifier| quantifier.variable().clone())
+                    .map(|quantifier| quantifier.variable().to_owned())
                     .collect(),
             ),
             source,
-            span: hyper.span(),
+            span: hyper_facts.span(),
         });
     }
     for hyper in graph.finite_hyper_clauses() {

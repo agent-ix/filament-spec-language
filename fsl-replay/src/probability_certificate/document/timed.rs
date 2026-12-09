@@ -2186,7 +2186,7 @@ fn enumerate_region_mean_time(
     };
     let mut caps = place_caps(timed, scale)?;
     for part in predicate.clock_parts().into_iter().flatten() {
-        for constraint in part.clocks() {
+        for (constraint, _) in part.clocks() {
             let bound = time_units(constraint.bound(), scale)
                 .ok_or(ProbabilityDocumentError::Unsupported)?;
             for (place, cap) in timed.places().iter().zip(&mut caps) {
@@ -9552,7 +9552,7 @@ fn region_route(
             filament_checked::model::task::ClockOp::Less
                 | filament_checked::model::task::ClockOp::Greater
         )
-    }) || matches!(&claim.form, fsl_semantics::check::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
+    }) || matches!(&claim.form, fsl_semantics::check::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|(constraint, _)| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
         || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
         || matches!(
             &claim.form,
@@ -9641,7 +9641,7 @@ fn certificate_scale(
     }
     if let fsl_semantics::check::ProbForm::MeanTime { until, .. } = &claim.form {
         for part in until.clock_parts().into_iter().flatten() {
-            for constraint in part.clocks() {
+            for (constraint, _) in part.clocks() {
                 denominators.push(constraint.bound().denominator().as_big().clone());
             }
         }
