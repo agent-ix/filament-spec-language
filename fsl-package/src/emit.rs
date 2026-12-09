@@ -90,7 +90,7 @@ const GRAPH_V2: &str = "filament.checked-semantic-graph/v2";
 /// One explicit observer supplied for one emission. Production entrypoints
 /// use `NoopEmitProbe`; test-support callers own all accumulated state.
 #[allow(missing_docs)]
-pub trait EmitProbe {
+pub(crate) trait EmitProbe {
     fn repeated_operand_rewrite(&self) -> bool {
         false
     }
@@ -111,7 +111,7 @@ impl EmitProbe for NoopEmitProbe {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
-pub enum S4Phase {
+pub(crate) enum S4Phase {
     PreLockGraphTemporal,
     Lock,
     Inspection,
@@ -135,7 +135,7 @@ pub enum S4Phase {
         reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
     )
 )]
-pub struct WriteIndexDiagnostics {
+pub(crate) struct WriteIndexDiagnostics {
     /// Linear mapping build, one-pass slot visits/lookups and sidecars.
     pub linear_work_units: usize,
     /// Slot visits and path allowances for the repeated replacement scans.
@@ -157,7 +157,7 @@ pub struct WriteIndexDiagnostics {
         reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
     )
 )]
-pub struct DocumentNodeDiagnostics {
+pub(crate) struct DocumentNodeDiagnostics {
     /// Linear slot visits, path inspections, and operand-row lookups.
     pub linear_work_units: usize,
     /// Slot visits and path allowances for repeated replacement scans.
@@ -179,7 +179,7 @@ pub struct DocumentNodeDiagnostics {
         reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
     )
 )]
-pub struct S4RetainedCounts {
+pub(crate) struct S4RetainedCounts {
     /// Number of nodes in the typed semantic graph before disposition.
     pub graph_node_count: usize,
     /// Selected exact declaration rows.
@@ -201,7 +201,7 @@ pub struct S4RetainedCounts {
         reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
     )
 )]
-pub enum EmitProbeEvent<'a> {
+pub(crate) enum EmitProbeEvent<'a> {
     NodeIdSlotVisited,
     ReadIndexWork(usize),
     WriteIndexDiagnostics(WriteIndexDiagnostics),
