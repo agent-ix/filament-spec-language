@@ -489,14 +489,14 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object.clone(), &instance)
+        .bound_reference(parameter.object().clone(), &instance)
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -522,7 +522,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             .unwrap_or_else(|| panic!("the source package has the {name} claim"));
         let parameter = claim.over().expect("the claim is over a call");
         let over = system
-            .bound_reference(parameter.object.clone(), &instance)
+            .bound_reference(parameter.object().clone(), &instance)
             .expect("bind the claim instance");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph(
             &timed,
@@ -548,7 +548,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the fixture has an earlier trap claim");
     let never_parameter = never.over().expect("the claim is over a call");
     let never_over = system
-        .bound_reference(never_parameter.object.clone(), &instance)
+        .bound_reference(never_parameter.object().clone(), &instance)
         .expect("bind the never claim instance");
     let never_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -573,7 +573,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the fixture has a claim predicate undefined at the same node");
     let target_parameter = undefined_target.over().expect("the claim is over a call");
     let target_over = system
-        .bound_reference(target_parameter.object.clone(), &instance)
+        .bound_reference(target_parameter.object().clone(), &instance)
         .expect("bind the undefined target instance");
     let target_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -714,14 +714,14 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object.clone(), &instance)
+        .bound_reference(parameter.object().clone(), &instance)
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -799,14 +799,14 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object.clone(), &instance)
+        .bound_reference(parameter.object().clone(), &instance)
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(
         &timed,
@@ -1700,7 +1700,7 @@ fn decide_listing(
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object.clone(), &instance)
+        .bound_reference(claim.over().expect("over").object().clone(), &instance)
         .expect("bound c");
     let mut certificate = fsl_replay::ZoneCertificate {
         obligation: ItemObligation {
@@ -1884,7 +1884,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object.clone(), &instance)
+        .bound_reference(claim.over().expect("over").object().clone(), &instance)
         .expect("bound c");
     let decision = decide_timed_state_graph(
         &timed,
@@ -1948,7 +1948,7 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object.clone(), &instance)
+        .bound_reference(claim.over().expect("over").object().clone(), &instance)
         .expect("bound c");
     // The graph holds three nodes and two edges.
     for (limits, limit) in [
@@ -2024,7 +2024,7 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object.clone(), &instance)
+        .bound_reference(claim.over().expect("over").object().clone(), &instance)
         .expect("bound c");
     let decide = |budget: u64| {
         let limits = ZoneCheckLimits {
@@ -2100,14 +2100,14 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object.clone(), &instance)
+        .bound_reference(parameter.object().clone(), &instance)
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2216,14 +2216,14 @@ fn pair_order_decision(
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
         .instances(&filament_exact::ValueType::Reference(
-            parameter.object.clone(),
+            parameter.object().clone(),
         ))
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object.clone(), &instance)
+        .bound_reference(parameter.object().clone(), &instance)
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2877,14 +2877,14 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
         let parameter = claim.over().expect("the claim is over a call");
         let instance = system
             .instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone(),
+                parameter.object().clone(),
             ))
             .expect("enumerate claim instances")
             .into_iter()
             .next()
             .expect("one call instance");
         let over = system
-            .bound_reference(parameter.object.clone(), &instance)
+            .bound_reference(parameter.object().clone(), &instance)
             .expect("bind the claim instance");
         let constraint = (variant == "U-C").then_some("C");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(

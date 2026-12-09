@@ -228,7 +228,7 @@ mod tests {
                     .expect("original function identity"),
             )
             .expect("the original checked function");
-        let point = function.body.location().clone();
+        let point = function.body().location().clone();
         let path = serde_json::to_value(point.path()).expect("native point path");
         let engine = Engine::model_check().expect("the original EN-1 manifest registers");
         for atom in [false, true] {

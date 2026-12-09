@@ -726,7 +726,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .expect("Reach");
     let valid = certificate(reach);
     let over = system
-        .bound_reference(reach.over().expect("over").object.clone(), &instance)
+        .bound_reference(reach.over().expect("over").object().clone(), &instance)
         .expect("bound c");
     assert!(matches!(
         fsl_replay::check_zone_certificate(

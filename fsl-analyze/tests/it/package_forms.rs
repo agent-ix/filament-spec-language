@@ -852,7 +852,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         .first()
         .expect("the source declares its timed clause");
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        source_clause.identity(),
+        source_clause.identity().clone(),
         source_clause.claim().clone(),
     );
     let form = bare
@@ -1040,8 +1040,8 @@ fn package_frame_equals_source_frame() {
         context,
         frame: frame.clone(),
         operation: OperationFacts {
-            declaring: operation_frame.operation().declaring.clone(),
-            declaration: operation_frame.operation().declaration.clone(),
+            declaring: operation_frame.operation().declaring().clone(),
+            declaration: operation_frame.operation().declaration().clone(),
         },
     };
     let pre = document_ref("pre");
@@ -1369,12 +1369,12 @@ fn admit_clause(
     let graph = handoff.compiled.checked().graph();
     let clause = graph.state_clause(name).expect("the clause");
     let facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
         context: clause.context(),
         operation: clause.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: graph.scope().operations().clone(),
         named_populations: clause.named_reads(),
@@ -1598,7 +1598,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
     for source in clauses {
         let mut form = bare
             .temporal_clause_form(&filament_semantic_value::provenance::OccurrenceKey::new(
-                source.identity(),
+                source.identity().clone(),
                 source.claim().clone(),
             ))
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", source.clause().name()));

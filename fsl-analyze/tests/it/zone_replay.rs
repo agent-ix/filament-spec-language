@@ -252,8 +252,8 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             },
             &crate::model_settle_support::envelope_at(
                 counterexample.clone(),
-                node.identity(),
-                fsl_replay::OccurrenceKey::new(node.identity(), node.claim().clone()),
+                node.identity().clone(),
+                fsl_replay::OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             ),
             None,
             fsl_replay::ReplayLimits::default(),

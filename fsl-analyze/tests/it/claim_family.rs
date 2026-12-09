@@ -604,7 +604,7 @@ fn a_boolean_value_clause_is_read_on_its_expression_node() {
     let function = graph
         .callable("subject")
         .expect("subject is callable")
-        .identity;
+        .identity();
     assert_eq!(
         claim_family(&package, ItemKind::Formula, &at(&function, "claim", 0)),
         None,
@@ -667,7 +667,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         .iter()
         .find(|clause| clause.name() == "StateOk")
         .expect("the fixture has its named state clause");
-    let state_claim = OccurrenceKey::new(state_clause.identity(), state_clause.claim().clone());
+    let state_claim = OccurrenceKey::new(state_clause.identity().clone(), state_clause.claim().clone());
     let temporal_clause = package
         .graph()
         .temporal_clauses()
@@ -675,7 +675,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         .find(|clause| clause.clause().name() == "TemporalProgress")
         .expect("the fixture has its named temporal clause");
     let temporal_claim =
-        OccurrenceKey::new(temporal_clause.identity(), temporal_clause.claim().clone());
+        OccurrenceKey::new(temporal_clause.identity().clone(), temporal_clause.claim().clone());
     let test_a = Candidate::new(fsl_foundation::BackendId::new("fsl.test-a"));
     let test_c = Candidate::new(fsl_foundation::BackendId::new("fsl.test-c"));
     let provider = CountingUnknownProvider::new();
@@ -950,7 +950,7 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
         .graph()
         .callable("subject")
         .expect("subject is callable")
-        .identity;
+        .identity();
     let scalar = package
         .graph()
         .requirements()

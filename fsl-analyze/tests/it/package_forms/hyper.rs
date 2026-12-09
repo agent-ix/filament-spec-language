@@ -53,7 +53,7 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.graph().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.assembled_occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("the package form");
     let rebuilt =
         CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
@@ -164,7 +164,7 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
     let source_package = handoff.compiled.checked();
     let source = &source_package.graph().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.assembled_occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
     let rebuilt =
         CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
@@ -249,7 +249,7 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().graph().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.assembled_occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
         .expect("package form");
     let rebuilt =
         CheckedHyperClause::of_package_form(form, bare.world().expect("world").types(), 1_000_000)
@@ -330,7 +330,7 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                 .expect("the supply joins");
             let clause = &package.graph().hyper_clauses()[0];
             let form = bare
-                .hyper_clause_form(clause.assembled_occurrence().expect("claim occurrence"))
+                .hyper_clause_form(clause.occurrence().expect("claim occurrence"))
                 .expect("Linked package form");
             let rebuilt = CheckedHyperClause::of_package_form(
                 form,

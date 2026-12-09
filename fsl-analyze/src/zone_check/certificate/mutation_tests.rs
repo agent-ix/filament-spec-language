@@ -135,13 +135,13 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         .clone();
     let parameter = claim.over().expect("the claim binds its call object");
     let instance = system
-        .instances(&ValueType::Reference(parameter.object.clone()))
+        .instances(&ValueType::Reference(parameter.object().clone()))
         .expect("the fixture's call instance")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .written_reference(parameter.object.clone(), &instance)
+        .written_reference(parameter.object().clone(), &instance)
         .expect("the written call reference");
     let graph = crate::zone_check::explore_timed_state_graph(
         &timed,

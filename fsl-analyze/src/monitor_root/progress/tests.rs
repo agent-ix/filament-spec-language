@@ -74,7 +74,7 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
         graph.time_sources()[0].clone(),
         progress::ClaimOccurrence::new(
             progress::NodeIdentity::from_key(
-                clause.identity(),
+                clause.identity().clone(),
                 filament_observation::authority::Limits::owner_max(),
             )
             .unwrap(),
