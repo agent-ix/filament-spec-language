@@ -714,6 +714,7 @@ fn wire_enum_names(module: &[String], file: &syn::File) -> BTreeSet<String> {
 
     struct EnumUses {
         serialized_owners: BTreeSet<String>,
+        enum_names: BTreeSet<String>,
         owner: Option<String>,
         names: BTreeSet<String>,
         module: Vec<String>,
@@ -755,9 +756,48 @@ fn wire_enum_names(module: &[String], file: &syn::File) -> BTreeSet<String> {
                                 self.names.insert(owner.clone());
                             }
                         } else {
-                            let mut path = self.module.clone();
-                            path.push(enum_name);
-                            self.names.insert(path.join("::"));
+                            let prefix = path
+                                .segments
+                                .iter()
+                                .take(path.segments.len() - 2)
+                                .map(|segment| segment.ident.to_string())
+                                .collect::<Vec<_>>();
+                            let mut candidates = Vec::new();
+                            if prefix.is_empty() {
+                                let mut candidate = self.module.clone();
+                                candidate.push(enum_name);
+                                candidates.push(candidate.join("::"));
+                            } else {
+                                let mut relative = self.module.clone();
+                                let mut segments = prefix.as_slice();
+                                match segments.first().map(String::as_str) {
+                                    Some("crate") => segments = &segments[1..],
+                                    Some("self") => segments = &segments[1..],
+                                    Some("super") => {
+                                        while segments.first().is_some_and(|part| part == "super") {
+                                            relative.pop();
+                                            segments = &segments[1..];
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                relative.extend(segments.iter().cloned());
+                                relative.push(enum_name.clone());
+                                candidates.push(relative.join("::"));
+
+                                let mut crate_relative = prefix
+                                    .iter()
+                                    .filter(|part| part.as_str() != "crate")
+                                    .cloned()
+                                    .collect::<Vec<_>>();
+                                crate_relative.push(enum_name);
+                                candidates.push(crate_relative.join("::"));
+                            }
+                            self.names.extend(
+                                candidates
+                                    .into_iter()
+                                    .filter(|candidate| self.enum_names.contains(candidate)),
+                            );
                         }
                     }
                 }
@@ -789,6 +829,7 @@ fn wire_enum_names(module: &[String], file: &syn::File) -> BTreeSet<String> {
         .collect();
     let mut uses = EnumUses {
         serialized_owners: types.serialized,
+        enum_names: types.enums.clone(),
         owner: None,
         names: BTreeSet::new(),
         module: module.to_vec(),
@@ -1992,7 +2033,7 @@ mod tests {
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
-        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\n").unwrap();
 
         fs::create_dir_all(root.path().join("consumer/src")).unwrap();
         fs::create_dir_all(root.path().join("consumer/tests")).unwrap();
