@@ -8,13 +8,14 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::temporal::{
     evaluate_at, TemporalOutcome, TemporalPosition, TickBound, TickMonitorReference,
     TickMonitorSpec, TickOutcome, TickStep,
 };
-use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counter, counters, finite, Fixture, Letters, INFINITE};

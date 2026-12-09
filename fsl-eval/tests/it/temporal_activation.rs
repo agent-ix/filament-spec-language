@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{CallAdmissionFailure, CallFailure};
 use filament_exact::Meter;
 use fsl_eval::temporal::evidence::SubjectOccurrence;
@@ -28,7 +29,7 @@ use fsl_eval::temporal::{
     ClockCover, LedgerBinding, ProgressClosure, ProgressCompleteness, Valuation,
 };
 use fsl_package::{CheckedNodeId, CheckedSelection, ClockConfiguration, TemporalBinding};
-use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 

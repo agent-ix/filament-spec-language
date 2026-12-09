@@ -25,11 +25,10 @@ use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckCause, CheckedExpression, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -115,7 +114,7 @@ fn check(
     package: &CheckedPackage,
     static_type: &str,
     field: &str,
-) -> Result<CheckedExpression, SemanticCheckRefusal> {
+) -> Result<ExpressionRecord, SemanticCheckRefusal> {
     package.graph().check_expression(
         vec![("r".to_owned(), ValueType::Reference(effective(static_type)))],
         &attribute(field),

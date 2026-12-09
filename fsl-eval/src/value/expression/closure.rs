@@ -29,6 +29,7 @@
 //! `Machine` behind this adapter (retired at S9) is outside it. The
 //! steppable `no_std` evaluator (IR-590, S6) is where AC-8 is exercised.
 
+use fsl_semantics::ExpressionRecord;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::ops::Deref;
@@ -43,7 +44,6 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::CheckedExpression;
 
 use super::evaluate::Machine;
 use super::family::EvaluationEnv;
@@ -185,7 +185,7 @@ enum Frame<X> {
 impl<P, X> CheckedClosure for PackageClosure<P, X>
 where
     P: Deref<Target = CheckedPackage>,
-    X: Deref<Target = CheckedExpression> + Clone + Send,
+    X: Deref<Target = ExpressionRecord> + Clone + Send,
 {
     type Expression = X;
     type Environment = ObjectEnvironment;
@@ -295,7 +295,12 @@ where
         if self.pre_admitted {
             return Ok(());
         }
-        self.admit(expression.parameters(), parameters, environment, meter)
+        self.admit(
+            expression.term().parameters(),
+            parameters,
+            environment,
+            meter,
+        )
     }
 
     fn bind_call(
@@ -370,8 +375,8 @@ where
                 parameters,
             } => {
                 let graph = self.package.graph();
-                let evaluator_expression = expression.evaluator_view();
-                let evaluator_formed_units = expression.formed_units().evaluator_view();
+                let evaluator_expression = expression.term();
+                let evaluator_formed_units = evaluator_expression.formed_units();
                 let mut machine = Machine::new(
                     graph.evaluator_scope(),
                     graph,

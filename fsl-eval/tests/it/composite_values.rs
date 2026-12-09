@@ -11,6 +11,7 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
+use fsl_semantics::ExpressionRecord;
 use std::cell::Cell;
 
 use filament_exact::EffectiveId;
@@ -768,9 +769,7 @@ mod checked {
     use fsl_eval::value::{input_refusal_code, CheckedPackageEvaluation};
     use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration, TypeForm};
     use fsl_package::CheckedPackage;
-    use fsl_semantics::check::{
-        CheckCause, CheckedExpression, Obligation, PackageDeclarations, SemanticCheckRefusal,
-    };
+    use fsl_semantics::check::{CheckCause, Obligation, PackageDeclarations, SemanticCheckRefusal};
 
     fn name(spelling: &str) -> Expression {
         Expression::name(spelling.to_owned())
@@ -870,7 +869,7 @@ mod checked {
         parameters: &[(&str, ValueType)],
         expression: &Expression,
         mode: CheckMode,
-    ) -> Result<CheckedExpression, SemanticCheckRefusal> {
+    ) -> Result<ExpressionRecord, SemanticCheckRefusal> {
         package.graph().check_expression(
             owned(parameters),
             expression,
@@ -882,7 +881,7 @@ mod checked {
 
     fn evaluate(
         package: &CheckedPackage,
-        checked: &CheckedExpression,
+        checked: &ExpressionRecord,
         arguments: Vec<Value>,
         limits: ScalarLimits,
     ) -> (Outcome<Value>, Meter) {
@@ -901,7 +900,7 @@ mod checked {
         }
     }
 
-    fn cause(result: Result<CheckedExpression, SemanticCheckRefusal>) -> CheckCause {
+    fn cause(result: Result<ExpressionRecord, SemanticCheckRefusal>) -> CheckCause {
         match result {
             Err(refusal) => *refusal.cause,
             Ok(_) => panic!("a refusal, not a checked expression"),

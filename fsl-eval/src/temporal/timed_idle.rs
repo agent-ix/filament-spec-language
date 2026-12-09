@@ -4,10 +4,13 @@
 //! positions of the idle state before the window's end.
 
 use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedFormula;
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Integer, Rational};
-use fsl_semantics::source::{Bound, CheckedFormula, FormulaNode, UnaryTemporal};
+use fsl_semantics::source::Bound;
 use ix_trace_rs::implements;
 
 /// Whether every completion of a dense idle tail gives the unweighted

@@ -8,6 +8,7 @@
 //! over the projection. No value of the source side (a `CheckedPackage`, a
 //! `CheckedBody`, a source graph) reaches any step.
 
+use fsl_semantics::ExpressionRecord;
 use std::collections::BTreeMap;
 
 use filament_eval::{
@@ -1316,7 +1317,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
         None => (None, None),
     };
 
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
     let current = match clause.observation() {
@@ -1815,19 +1816,19 @@ pub trait PackageOperations {
         &self,
         declaring: &filament_exact::EffectiveId,
         operation: &str,
-    ) -> Option<&fsl_semantics::model::domain_package::OperationEffect>;
+    ) -> Option<&filament_checked::model::domain_package::OperationEffect>;
 }
 
-impl PackageOperations for fsl_semantics::model::operation::OperationTable {
+impl PackageOperations for filament_checked::model::operation::OperationTable {
     fn declared_effect(
         &self,
         declaring: &filament_exact::EffectiveId,
         operation: &str,
-    ) -> Option<&fsl_semantics::model::domain_package::OperationEffect> {
+    ) -> Option<&filament_checked::model::domain_package::OperationEffect> {
         self.declared_by(declaring.clone())
             .iter()
             .find(|declared| declared.name() == operation)
-            .map(fsl_semantics::model::operation::OperationDeclaration::effect)
+            .map(filament_checked::model::operation::OperationDeclaration::effect)
     }
 }
 
@@ -1964,7 +1965,7 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
     limits: Option<super::ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
         .world()
@@ -2161,7 +2162,7 @@ pub(crate) fn post_targets(
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
-    use fsl_semantics::model::clause_observation::Observation;
+    use filament_checked::model::observation::Observation;
     let clause = state_clause(package, name, observations)?;
     let world = package
         .world()
@@ -2274,7 +2275,7 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         &self,
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-    ) -> Result<fsl_semantics::model::clause_observation::Observation, CallFailure> {
+    ) -> Result<filament_checked::model::observation::Observation, CallFailure> {
         Ok(state_clause(self, name, observations)?.observation())
     }
 
@@ -2500,7 +2501,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate(
         &self,
-        _expression: &fsl_semantics::source::CheckedExpression,
+        _expression: &ExpressionRecord,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _meter: &mut Meter,
@@ -2510,7 +2511,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_with_session_limits(
         &self,
-        _expression: &fsl_semantics::source::CheckedExpression,
+        _expression: &ExpressionRecord,
         _arguments: Vec<Value>,
         _objects: &ObjectEnvironment,
         _session: filament_eval::SessionLimits,
@@ -3120,7 +3121,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _clause: &QualifiedName,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _field: &str,
-        _written: &fsl_semantics::source::Written,
+        _written: &filament_checked::model::timed::CheckedClockWritten,
         _meter: &mut Meter,
     ) -> Result<Option<super::collection_write::WrittenCollection>, CallFailure> {
         Err(unmet(self, SOURCE_DECLARATION))
@@ -3168,8 +3169,8 @@ pub(crate) fn evaluate_model_relation_tuple(
     tuple: crate::simulation::model::ModelRelationTuple<'_>,
     meter: &mut Meter,
 ) -> Result<super::ModelRelationEvaluation, InternalFault> {
+    use filament_checked::model::observation::Observation;
     use fsl_package::AnalysisView;
-    use fsl_semantics::model::clause_observation::Observation;
     let fault = || InternalFault::new("S6a", "relation-package-form-projects");
     let declaration = package
         .package()

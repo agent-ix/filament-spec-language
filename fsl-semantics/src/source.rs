@@ -21,7 +21,9 @@ pub use crate::check::{
     InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
 pub use crate::check::state_clause_named_reads;
-pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
+pub use crate::check::{
+    schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, timed_by,
+};
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;

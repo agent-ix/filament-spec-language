@@ -379,7 +379,7 @@ impl<'a> ModelSystem<'a> {
             .graph()
             .state_clauses()
             .iter()
-            .find(|checked| checked.identity() == *clause)
+            .find(|checked| *checked.identity() == *clause)
             .map(|checked| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     checked.identity().clone(),

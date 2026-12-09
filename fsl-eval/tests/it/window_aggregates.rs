@@ -25,11 +25,10 @@ use fsl_eval::temporal::{
 use fsl_forms::{BinaryOperator, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    check_clauses, CheckedExpression, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
-};
+use fsl_semantics::check::{check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::ExpressionRecord;
 use ix_trace_rs::trace;
 
 const UNLIMITED: u64 = u64::MAX;
@@ -871,7 +870,7 @@ impl Observed {
     }
 
     /// The checked expression over the parameter `e`.
-    fn check(&self, expression: &Expression, expected: Option<&ValueType>) -> CheckedExpression {
+    fn check(&self, expression: &Expression, expected: Option<&ValueType>) -> ExpressionRecord {
         let parameter = ValueType::Reference(self.object_type.clone());
         self.package
             .graph()

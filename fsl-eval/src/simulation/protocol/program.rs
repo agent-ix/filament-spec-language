@@ -526,8 +526,8 @@ fn templates<'p>(
             identity: None,
             name,
             effect: template.effect,
-            declaring: template.operation.declaring.clone(),
-            operation: template.operation.declaration.name().to_owned(),
+            declaring: template.operation.declaring().clone(),
+            operation: template.operation.declaration().name().to_owned(),
             trigger: template.trigger.value_type.clone(),
             guard: Expression::Source(&template.guard),
             registration: captures(&template.registration_captures)?,
@@ -1007,14 +1007,14 @@ impl<'a> Program<'a> {
             let binder = binder_of.get(&node).copied();
             let binds = binder.filter(|slot| {
                 protocol.slots.binders.get(*slot).is_some_and(|binder| {
-                    attempt.operation.declaration.result() == Some(&binder.value_type)
+                    attempt.operation.declaration().result() == Some(&binder.value_type)
                 })
             });
             attempts.insert(
                 node,
                 Attempt {
-                    declaring: attempt.operation.declaring.clone(),
-                    operation: attempt.operation.declaration.name().to_owned(),
+                    declaring: attempt.operation.declaring().clone(),
+                    operation: attempt.operation.declaration().name().to_owned(),
                     receiver: attempt.receiver.clone(),
                     contracts: std::sync::Arc::new(attempt.contracts.iter().cloned().collect()),
                     constraint: body_of(node),
@@ -1030,8 +1030,8 @@ impl<'a> Program<'a> {
                 node,
                 Recommendation {
                     role: recommendation.role.clone(),
-                    declaring: recommendation.operation.declaring.clone(),
-                    operation: recommendation.operation.declaration.name().to_owned(),
+                    declaring: recommendation.operation.declaring().clone(),
+                    operation: recommendation.operation.declaration().name().to_owned(),
                     receiver: recommendation.receiver.clone(),
                     contracts: std::sync::Arc::new(
                         recommendation.contracts.iter().cloned().collect(),

@@ -29,7 +29,7 @@ function literal_root using v(): String pure { "héllo🌱" }
                 .graph()
                 .function_state(0)
                 .expect("actual checked native function");
-            run(function.body.body());
+            run(function.body().body());
         },
     );
 }

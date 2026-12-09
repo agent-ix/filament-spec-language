@@ -9,6 +9,8 @@
 //! that reads each atom from its source text, the seam the one clause
 //! evaluator (FR-107) fills.
 
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use filament_semantic_value::catalog::CatalogCode;
@@ -21,9 +23,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, FormulaNode, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
-};
+use fsl_semantics::check::{check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, SelectedModels};
 use ix_trace_rs::trace;

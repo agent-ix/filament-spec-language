@@ -108,7 +108,7 @@ pub fn entry_within_coverage(
                     "selected-clause-exists-in-checked-package",
                 )
             })?;
-            (&[], clause.body())
+            (&[], clause.body().root())
         }
         EntryKind::Expression => return Ok(false),
     };
@@ -137,12 +137,12 @@ pub fn entry_within_coverage(
                 let Some(callable) = graph.callable_by_identity(identity) else {
                     return Ok(false);
                 };
-                if first_outside_body(graph, callable.parameters, function.body, coverage)?
+                if first_outside_body(graph, callable.parameters(), function.body(), coverage)?
                     .is_some()
                 {
                     return Ok(false);
                 }
-                pending.push(function.body);
+                pending.push(function.body());
             }
         }
         pending.extend(node.children_iter());
@@ -165,11 +165,11 @@ fn function_entry<'g>(
         )
     })?;
     let function = graph
-        .function_by_identity(callable.identity.clone())
+        .function_by_identity(callable.identity().clone())
         .ok_or_else(|| {
             InternalFault::new("execution-coverage", "callable-function-state-is-retained")
         })?;
-    Ok((callable.parameters, function.body))
+    Ok((callable.parameters(), function.body()))
 }
 
 impl BackendCoverage {

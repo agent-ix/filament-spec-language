@@ -6,12 +6,12 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNode;
 use filament_exact::{Integer, Rational};
 use fsl_eval::temporal::{
     definitely_before, within_bound, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome,
     TickStep,
 };
-use fsl_semantics::check::FormulaNode;
 use ix_trace_rs::trace;
 
 use crate::timed_trace::timed;
