@@ -55,7 +55,7 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
     assert!(
         package["source"]
             .as_str()
-            .is_some_and(|source| source.ends_with("#cd05185eca8962f0d4d169874307b3ab4f97aadd")),
+            .is_some_and(|source| source.ends_with("#cd699785467c85f2c83387cedbc756a612c692d8")),
         "the provider resolves to the revision this FSL branch consumes"
     );
 
