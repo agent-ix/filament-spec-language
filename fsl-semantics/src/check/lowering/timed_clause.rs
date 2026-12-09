@@ -33,10 +33,14 @@ use crate::check::node_key::{
     NodeTag, Operation, Operator, TupleMember, TupleTerm,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use crate::check::source_facts::{PredicateFacts, TimedSite};
 use crate::check::timed_model::{
-    CheckedTimedPredicate, ClockConstraint, ClockField, ConstraintNodes, ConstraintTargetNodes,
-    ElementBinding, GuardNodes, InvariantNodes, PartNodes, ResetNodes, ResetTargetNodes, SlotRef,
-    StateAlternative, TimedClauseNodes, TimedModel,
+    ClockFieldDraft, ConstraintNodes, ConstraintTargetNodes, GuardNodes, InvariantNodes,
+    PartNodes, ResetNodes, ResetTargetNodes, TimedClauseNodes, TimedModelDraft,
+};
+use filament_checked::model::timed::{
+    CheckedClockAlternative, CheckedClockConstraint, CheckedTimedPredicate, ClockElementBinding,
+    ClockSlotRef,
 };
 use crate::value::member::{AcceptedPoint, Member};
 use filament_checked::model::task::ClockOp;
@@ -44,8 +48,8 @@ use filament_checked::model::timed::ClockId;
 
 /// What [`Lowering::timed_clauses`] reads beside the model.
 pub(crate) struct TimedClauseInput<'a> {
-    /// The checked model, which [`TimedModel::unwritten`] admits.
-    pub(crate) model: &'a TimedModel,
+    /// The checked model, which [`TimedModelDraft::unwritten`] admits.
+    pub(crate) model: &'a TimedModelDraft,
     /// Each state clause's root location, by its index among the unit's
     /// state clauses.
     pub(crate) clause_locations: &'a [Location],
@@ -184,33 +188,38 @@ impl Lowering<'_> {
         // of the operation, so the anchor is decided once for each operation
         // over all its clauses; likewise for its resets.
         let mut guard_anchors: Vec<(NodeKey, NodeKey)> = Vec::new();
-        for guard in model.guards() {
-            let location = clause_at(guard.index)?;
+        for (guard, facts) in model.guards().iter().zip(model.facts().guards()) {
+            let location = clause_at(facts.index())?;
             let operation = self.clause_anchor(guard.operation(), location)?;
             if guard_anchors.iter().any(|(held, _)| *held == operation) {
                 continue;
             }
-            if let Some(anchor) = self.point_anchor(guard.operation(), guard.point(), location)? {
+            if let Some(anchor) = self.point_anchor(guard.operation(), facts.point(), location)? {
                 guard_anchors.push((operation, anchor));
             }
         }
         let mut reset_anchors: Vec<(NodeKey, NodeKey)> = Vec::new();
-        for written in model.resets() {
-            let location = clause_at(written.index)?;
+        for (written, facts) in model.resets().iter().zip(model.facts().resets()) {
+            let location = clause_at(facts.index())?;
             let operation = self.clause_anchor(written.operation(), location)?;
             if reset_anchors.iter().any(|(held, _)| *held == operation) {
                 continue;
             }
             if let Some(anchor) =
-                self.point_anchor(written.operation(), written.point(), location)?
+                self.point_anchor(written.operation(), facts.point(), location)?
             {
                 reset_anchors.push((operation, anchor));
             }
         }
         let mut guards = Vec::with_capacity(model.guards().len());
-        for (at, guard) in model.guards().iter().enumerate() {
-            let location = clause_at(guard.index)?;
-            let context = guard.context.clone();
+        for (at, (guard, guard_facts)) in model
+            .guards()
+            .iter()
+            .zip(model.facts().guards())
+            .enumerate()
+        {
+            let location = clause_at(guard_facts.index())?;
+            let context = guard_facts.context().clone();
             let operation = self.clause_anchor(guard.operation(), location)?;
             let point_anchor = guard_anchors
                 .iter()
@@ -219,8 +228,13 @@ impl Lowering<'_> {
             let mut parts = Vec::with_capacity(guard.parts().len());
             // A covered guard is its always-holding part: the disjuncts that
             // constrain no clock add nothing (FSpec `GJ-03`).
-            let covered = guard.covered();
-            for (index, part) in guard.parts().iter().enumerate() {
+            let covered = crate::check::guard_covered(guard);
+            for (index, (part, part_facts)) in guard
+                .parts()
+                .iter()
+                .zip(guard_facts.parts())
+                .enumerate()
+            {
                 if covered && part.clocks().is_empty() {
                     continue;
                 }
@@ -254,7 +268,11 @@ impl Lowering<'_> {
                     &site,
                 )?);
                 if let Some(data) = part.data() {
-                    conjuncts.push(self.timed_predicate(data, &site)?);
+                    conjuncts.push(self.timed_predicate(
+                        data,
+                        part_facts.data().map_or(&[][..], PredicateFacts::slot_names),
+                        &site,
+                    )?);
                 }
                 let predicate = match self.conjunction(&conjuncts, &site)? {
                     Some(predicate) => predicate,
@@ -267,9 +285,11 @@ impl Lowering<'_> {
                 let constraints = part
                     .clocks()
                     .iter()
-                    .map(|constraint| {
+                    .zip(part_facts.clocks())
+                    .map(|(constraint, constraint_site)| {
                         self.constraint_nodes(
                             constraint,
+                            constraint_site,
                             context.clone(),
                             guard.operation(),
                             location,
@@ -333,7 +353,7 @@ impl Lowering<'_> {
                 None => guards.push(GuardNodes {
                     operation,
                     point_anchor,
-                    span: guard
+                    span: guard_facts
                         .span()
                         .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
                     parts,
@@ -341,15 +361,15 @@ impl Lowering<'_> {
             }
         }
         let mut resets = Vec::new();
-        for written in model.resets() {
-            let location = clause_at(written.index)?;
-            let context = written.context.clone();
+        for (written, written_facts) in model.resets().iter().zip(model.facts().resets()) {
+            let location = clause_at(written_facts.index())?;
+            let context = written_facts.context().clone();
             let operation = self.clause_anchor(written.operation(), location)?;
             let point_anchor = reset_anchors
                 .iter()
                 .find(|(held, _)| *held == operation)
                 .map(|(_, anchor)| anchor.clone());
-            for reset in written.resets() {
+            for (reset, reset_facts) in written.resets().iter().zip(written_facts.resets()) {
                 let target = match reset.parameter() {
                     Some(position) => ResetTargetNodes::Parameter {
                         parameter: clock_parameter_name(written.operation(), position, location)?,
@@ -413,14 +433,19 @@ impl Lowering<'_> {
                     point_anchor: point_anchor.clone(),
                     target,
                     value: reset.value().clone(),
-                    span: reset
+                    span: reset_facts
                         .span()
                         .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
                 });
             }
         }
         let mut invariants = Vec::with_capacity(model.invariants().len());
-        for (at, invariant) in model.invariants().iter().enumerate() {
+        for (at, (invariant, invariant_facts)) in model
+            .invariants()
+            .iter()
+            .zip(model.facts().invariants())
+            .enumerate()
+        {
             let predicate = if invariant.from_bound() {
                 self.timed_true(input.declaration)?
             } else {
@@ -429,8 +454,9 @@ impl Lowering<'_> {
                     .collect();
                 self.timed_state(
                     model.clocks(),
-                    invariant.context(),
+                    invariant.context().clone(),
                     invariant.alternatives(),
+                    invariant_facts.alternatives(),
                     &sites,
                 )?
             };
@@ -460,10 +486,12 @@ impl Lowering<'_> {
             let bounds = invariant
                 .bounds()
                 .iter()
-                .map(|bound| {
+                .zip(invariant_facts.bounds())
+                .map(|(bound, bound_site)| {
                     self.place_constraint(
                         bound,
-                        invariant.context(),
+                        bound_site,
+                        invariant.context().clone(),
                         input.declaration,
                         &slot_binders,
                     )
@@ -473,7 +501,7 @@ impl Lowering<'_> {
                 predicate,
                 binders,
                 bounds,
-                span: invariant.span().ok_or_else(|| {
+                span: invariant_facts.span().ok_or_else(|| {
                     super::fault(input.declaration, KeyFault::UnkeyableRequirements)
                 })?,
             });
@@ -529,11 +557,12 @@ impl Lowering<'_> {
     /// The nodes of a guard part's constraint.
     fn constraint_nodes(
         &mut self,
-        constraint: &ClockConstraint,
+        constraint: &CheckedClockConstraint,
+        site: &TimedSite,
         context: EffectiveId,
         operation: &ClauseOperation,
         location: &Location,
-        slot_binders: &[(ElementBinding, NodeKey)],
+        slot_binders: &[(ClockElementBinding, NodeKey)],
     ) -> Result<ConstraintNodes, SemanticCheckRefusal> {
         match constraint.parameter() {
             Some(position) => Ok(ConstraintNodes {
@@ -543,11 +572,11 @@ impl Lowering<'_> {
                 },
                 comparison: constraint.op(),
                 bound: constraint.bound().clone(),
-                span: constraint
-                    .span()
+                span: site
+                    .source_span()
                     .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
             }),
-            None => self.place_constraint(constraint, context, location, slot_binders),
+            None => self.place_constraint(constraint, site, context, location, slot_binders),
         }
     }
 
@@ -555,10 +584,11 @@ impl Lowering<'_> {
     /// `context`.
     fn place_constraint(
         &mut self,
-        constraint: &ClockConstraint,
+        constraint: &CheckedClockConstraint,
+        site: &TimedSite,
         context: EffectiveId,
         location: &Location,
-        slot_binders: &[(ElementBinding, NodeKey)],
+        slot_binders: &[(ClockElementBinding, NodeKey)],
     ) -> Result<ConstraintNodes, SemanticCheckRefusal> {
         let slots = if let Some(binding) = constraint.binding() {
             constraint
@@ -583,8 +613,8 @@ impl Lowering<'_> {
             },
             comparison: constraint.op(),
             bound: constraint.bound().clone(),
-            span: constraint
-                .span()
+            span: site
+                .source_span()
                 .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?,
         })
     }
@@ -660,9 +690,10 @@ impl Lowering<'_> {
     fn timed_predicate(
         &mut self,
         predicate: &CheckedTimedPredicate,
+        slot_names: &[String],
         site: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        let Some(body) = predicate.checked_body() else {
+        let Some(body) = predicate.body() else {
             return Err(super::union_fault(
                 site,
                 "source-timed-predicate-has-checked-body",
@@ -682,7 +713,7 @@ impl Lowering<'_> {
                 semantic_type: semantic_type.into(),
             });
         }
-        let mut binders = Binders::new(predicate.slot_names(), &scope);
+        let mut binders = Binders::new(slot_names, &scope);
         let term = self.expression(body.root(), &mut binders)?;
         let key = term
             .key()
@@ -785,7 +816,7 @@ impl Lowering<'_> {
     /// holding the place and followed down the path; `None` for any other
     /// step.
     #[ix_trace_rs::string_edge]
-    fn map_key_types(&self, clock: &ClockField) -> Vec<Option<ValueType>> {
+    fn map_key_types(&self, clock: &ClockFieldDraft) -> Vec<Option<ValueType>> {
         let types = self.scope.types();
         let mut keys = vec![None; clock.path().len()];
         let Some(ClockPlaceStep::Field(field)) = clock.path().first() else {
@@ -884,7 +915,7 @@ impl Lowering<'_> {
     #[ix_trace_rs::string_edge]
     pub(crate) fn clock_places(
         &mut self,
-        clocks: &[ClockField],
+        clocks: &[ClockFieldDraft],
         model_node: NodeKey,
         location: &Location,
     ) -> Result<Vec<NodeKey>, SemanticCheckRefusal> {
@@ -1117,7 +1148,7 @@ impl Lowering<'_> {
     /// term `self` (FSpec FR-322 "Presence"), under `not` where absent.
     fn self_presences(
         &mut self,
-        clocks: &[ClockField],
+        clocks: &[ClockFieldDraft],
         presences: &[(ClockId, bool)],
         context: EffectiveId,
         location: &Location,
@@ -1155,9 +1186,9 @@ impl Lowering<'_> {
     /// reads it, and the literal of its held slot otherwise.
     fn element_presences(
         &mut self,
-        clocks: &[ClockField],
-        presences: &[(ClockId, ElementBinding, bool)],
-        slot_binders: &[(ElementBinding, NodeKey)],
+        clocks: &[ClockFieldDraft],
+        presences: &[(ClockId, ClockElementBinding, bool)],
+        slot_binders: &[(ClockElementBinding, NodeKey)],
         context: EffectiveId,
         location: &Location,
     ) -> Result<Vec<NodeKey>, SemanticCheckRefusal> {
@@ -1172,8 +1203,8 @@ impl Lowering<'_> {
             let slot = match slot_binders.iter().find(|(held, _)| held == binding) {
                 Some((_, parameter)) => parameter.clone(),
                 None => match binding.slot() {
-                    SlotRef::Held(at) => self.slot_literal_node(at, location)?,
-                    SlotRef::Family => return Err(unplaced()),
+                    ClockSlotRef::Held(at) => self.slot_literal_node(at, location)?,
+                    ClockSlotRef::Family => return Err(unplaced()),
                 },
             };
             let read = self.presence_read(place, owner, &[slot], location)?;
@@ -1203,24 +1234,25 @@ impl Lowering<'_> {
     /// beside a presence is left out.
     pub(crate) fn timed_state(
         &mut self,
-        clocks: &[ClockField],
+        clocks: &[ClockFieldDraft],
         context: EffectiveId,
-        alternatives: &[StateAlternative],
+        alternatives: &[CheckedClockAlternative],
+        facts: &[PredicateFacts],
         sites: &[Location],
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let mut disjuncts = Vec::with_capacity(alternatives.len());
-        for (alternative, site) in alternatives.iter().zip(sites) {
+        for ((alternative, facts), site) in alternatives.iter().zip(facts).zip(sites) {
             let mut conjuncts =
                 self.self_presences(clocks, alternative.presences(), context.clone(), site)?;
             let data = alternative.predicate();
-            let trivial = data.checked_body().is_some_and(|body| {
+            let trivial = data.body().is_some_and(|body| {
                 matches!(
                     body.root().kind(),
                     NodeKind::Literal(CheckedLiteral(Value::Boolean(true)))
                 )
             });
             if conjuncts.is_empty() || !trivial {
-                conjuncts.push(self.timed_predicate(data, site)?);
+                conjuncts.push(self.timed_predicate(data, facts.slot_names(), site)?);
             }
             disjuncts.extend(self.conjunction(&conjuncts, site)?);
         }

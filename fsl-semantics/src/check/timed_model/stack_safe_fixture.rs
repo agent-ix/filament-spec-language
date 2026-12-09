@@ -20,7 +20,7 @@ use super::super::lowering::AdmittedModel;
 use super::super::model_spelling::ModelSpellings;
 use super::super::time_units::TimeUnits;
 use super::reading::Declarations;
-use super::{ClockField, Clocks, Located};
+use super::{ClockFieldDraft, Clocks, Located};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use crate::model::normalize::{normalize, NormalizeOutcome};
@@ -64,8 +64,8 @@ impl Fixture {
     }
 
     /// A clock place of `Call` at `path`.
-    pub(super) fn place(&self, name: &str, path: Vec<ClockPlaceStep>) -> ClockField {
-        ClockField {
+    pub(super) fn place(&self, name: &str, path: Vec<ClockPlaceStep>) -> ClockFieldDraft {
+        ClockFieldDraft {
             owner: self.context.clone(),
             field: key(&format!("Call/{name}")),
             path,
@@ -79,7 +79,7 @@ impl Fixture {
 
     /// The place of the elements of the clock collection field `field`: the
     /// field, then a slot of an unbounded sequence.
-    pub(super) fn slot_place(&self, field: &str) -> ClockField {
+    pub(super) fn slot_place(&self, field: &str) -> ClockFieldDraft {
         self.place(
             field,
             vec![
@@ -96,7 +96,7 @@ impl Fixture {
     pub(super) fn with_clocks<R>(
         &self,
         declared: &[ClockReadingDeclaration],
-        fields: Vec<ClockField>,
+        fields: Vec<ClockFieldDraft>,
         body: impl FnOnce(&Clocks<'_>) -> R,
     ) -> R {
         let units = TimeUnits::default();

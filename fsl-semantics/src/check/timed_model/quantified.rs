@@ -10,7 +10,7 @@
 //! collection). The guard of an `exists` is one part for each slot `j`,
 //! "the collection holds slot `j`" conjoined with `B` read at slot `j`
 //! (false on an empty collection). `B` read at slot `j` constrains the
-//! clocks of slot `j` and reads its data through an [`ElementBinding`],
+//! clocks of slot `j` and reads its data through an [`ClockElementBinding`],
 //! the binder renamed for the slot.
 
 use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
@@ -26,8 +26,8 @@ use fsl_foundation::Span;
 
 use super::reading::free_occurrences;
 use super::{
-    self_path, timed, ClockConstraint, Clocks, DataLiteral, Dnf, ElementBinding, FamilyDraft,
-    Located, PartBudget, ResetDraft, SlotRef,
+    self_path, timed, ClockConstraintDraft, Clocks, DataLiteral, Dnf, ClockElementBinding, FamilyDraft,
+    Located, PartBudget, ResetDraft, ClockSlotRef,
 };
 use crate::check::check::reserved_slot_cause;
 use crate::check::refusal::{CheckCause, TemporalCause};
@@ -128,7 +128,7 @@ pub(super) fn bodies(
 /// The refusals of [`slot`] for its body. Over a collection with no
 /// declared maximum the read is the family of the entries indexed by size,
 /// a [`DataLiteral::Family`] whose body is read once at
-/// [`SlotRef::Family`].
+/// [`ClockSlotRef::Family`].
 pub(super) fn read(
     located: &Located<'_>,
     id: ExprId,
@@ -146,11 +146,11 @@ pub(super) fn read(
     let Some(max) = quantifier.shape.max() else {
         // The family of the entries indexed by size: the body read once at
         // the template slot, instantiated at each held slot by the reading.
-        let binding = ElementBinding {
-            name: format!("{}#{}#n", quantifier.binder, quantifier.path.join(".")),
-            path: quantifier.path.clone(),
-            slot: SlotRef::Family,
-        };
+        let binding = filament_checked::construct::clock_element_binding(
+            format!("{}#{}#n", quantifier.binder, quantifier.path.join(".")),
+            quantifier.path.clone(),
+            ClockSlotRef::Family,
+        );
         let (positive, negative) = slot(
             located,
             quantifier.body,
@@ -175,11 +175,11 @@ pub(super) fn read(
     };
     let mut slots = Vec::new();
     for at in 0..max {
-        let binding = ElementBinding {
-            name: format!("{}#{}#{at}", quantifier.binder, quantifier.path.join(".")),
-            path: quantifier.path.clone(),
-            slot: SlotRef::Held(at),
-        };
+        let binding = filament_checked::construct::clock_element_binding(
+            format!("{}#{}#{at}", quantifier.binder, quantifier.path.join(".")),
+            quantifier.path.clone(),
+            ClockSlotRef::Held(at),
+        );
         slots.push(slot(
             located,
             quantifier.body,
@@ -261,7 +261,7 @@ pub(super) fn invariant_bound(
     form: &QuantifiedClockBoundForm,
     clocks: &Clocks<'_>,
     context: &EffectiveId,
-) -> Result<(ElementBinding, ClockConstraint), CheckCause> {
+) -> Result<(ClockElementBinding, ClockConstraintDraft), CheckCause> {
     if form.quantifier != QuantifierKind::Forall {
         return Err(timed(TemporalCause::TimeInvariantShape { span: form.span }));
     }
@@ -295,11 +295,11 @@ pub(super) fn invariant_bound(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| timed(TemporalCause::TimeInvariantShape { span: form.span }))?;
-    let binding = ElementBinding {
-        name: form.binder.name.clone(),
-        path: path.clone(),
-        slot: SlotRef::Family,
-    };
+    let binding = filament_checked::construct::clock_element_binding(
+            form.binder.name.clone(),
+            path.clone(),
+            ClockSlotRef::Family,
+        );
     let quantifier = Quantifier {
         query: BinderQuery::Forall,
         binder: &form.binder.name,
@@ -314,10 +314,10 @@ pub(super) fn invariant_bound(
         .ok_or_else(|| timed(located.outside(quantifier.body)))?;
     Ok((
         binding.clone(),
-        ClockConstraint::from_parts(
+        ClockConstraintDraft::from_parts(
             clock,
             Vec::new(),
-            vec![SlotRef::Family],
+            vec![ClockSlotRef::Family],
             Some(binding),
             if form.strict {
                 ClockOp::Less
@@ -411,7 +411,7 @@ fn slot(
     located: &Located<'_>,
     id: ExprId,
     quantifier: &Quantifier<'_>,
-    binding: &ElementBinding,
+    binding: &ClockElementBinding,
     clocks: &Clocks<'_>,
     budget: &mut PartBudget,
 ) -> Result<(Dnf, Dnf), CheckCause> {
@@ -432,7 +432,7 @@ fn slot(
 struct SlotWalk<'a, 'f, 'q, 'c, 'm> {
     located: &'a Located<'f>,
     quantifier: &'a Quantifier<'q>,
-    binding: &'a ElementBinding,
+    binding: &'a ClockElementBinding,
     clocks: &'a Clocks<'c>,
     budget: &'a mut PartBudget<'m>,
 }
@@ -536,10 +536,10 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                 }
                 let bound = located.constant(constant, clocks).map_err(timed)?;
                 let constraint = |op: ClockOp| {
-                    ClockConstraint::from_parts(
+                    ClockConstraintDraft::from_parts(
                         clock,
                         Vec::new(),
-                        vec![binding.slot],
+                        vec![binding.slot()],
                         Some(binding.clone()),
                         op,
                         bound.clone(),
@@ -596,7 +596,7 @@ fn binder_presence_literal(
     located: &Located<'_>,
     id: ExprId,
     quantifier: &Quantifier<'_>,
-    binding: &ElementBinding,
+    binding: &ClockElementBinding,
     clocks: &Clocks<'_>,
 ) -> Option<(Dnf, Dnf)> {
     if !binder_presence(located, id, quantifier.binder) {
@@ -665,9 +665,9 @@ fn element_literal(
     located: &Located<'_>,
     id: ExprId,
     quantifier: &Quantifier<'_>,
-    binding: &ElementBinding,
+    binding: &ClockElementBinding,
 ) -> Result<DataLiteral, CheckCause> {
-    let form = renamed(located, id, quantifier.binder, &binding.name).map_err(timed)?;
+    let form = renamed(located, id, quantifier.binder, binding.name()).map_err(timed)?;
     Ok(DataLiteral::Element(
         Rc::new(form),
         binding.clone(),
@@ -1035,7 +1035,7 @@ mod tests {
         body: impl FnOnce(
             &Located<'_>,
             &Quantifier<'_>,
-            &ElementBinding,
+            &ClockElementBinding,
             &Clocks<'_>,
             &mut PartBudget<'_>,
         ) -> R,
@@ -1062,7 +1062,7 @@ mod tests {
             body: form.expression.root_id(),
             span: Span { start: 0, end: 0 },
         };
-        let binding = ElementBinding::new("e".to_owned(), vec!["g".to_owned()], SlotRef::Held(0));
+        let binding = filament_checked::construct::clock_element_binding("e".to_owned(), vec!["g".to_owned()], ClockSlotRef::Held(0));
         fixture.with_clocks(&[], vec![place], |clocks| {
             let mut meter =
                 filament_exact::Meter::new(crate::check::family::SCALAR_LIMITS_UNLIMITED);
@@ -1082,7 +1082,7 @@ mod tests {
         located: &Located<'_>,
         id: ExprId,
         quantifier: &Quantifier<'_>,
-        binding: &ElementBinding,
+        binding: &ClockElementBinding,
         clocks: &Clocks<'_>,
         budget: &mut PartBudget,
     ) -> Result<(Dnf, Dnf), CheckCause> {
@@ -1168,10 +1168,10 @@ mod tests {
                 }
                 let bound = located.constant(constant, clocks).map_err(timed)?;
                 let constraint = |op: ClockOp| {
-                    ClockConstraint::from_parts(
+                    ClockConstraintDraft::from_parts(
                         clock,
                         Vec::new(),
-                        vec![binding.slot],
+                        vec![binding.slot()],
                         Some(binding.clone()),
                         op,
                         bound.clone(),

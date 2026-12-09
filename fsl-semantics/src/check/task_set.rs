@@ -23,9 +23,11 @@
 //! its bound to the time dimension's root unit, and the claim is never
 //! observable because the set is refused.
 
-use filament_checked::model::task::Arrival;
-use filament_checked::model::task::Criticality;
-use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_checked::construct;
+use filament_checked::model::task::{
+    Arrival, CheckedModeSwitch, CheckedRelease, CheckedScheduleClaim, CheckedTaskSet,
+    CheckedTaskSets, Criticality, ScheduleClaim, SchedulingPolicy, Task, Wcet,
+};
 use std::collections::BTreeMap;
 
 use filament_exact::{Integer, NodeKey, Origin, PathSegment, Rational, Role};
@@ -38,15 +40,14 @@ use fsl_foundation::Span;
 
 use super::probabilistic::{exact_value, ExactFault};
 use super::refusal::{TaskSetDefect, TaskTimeMember, TemporalCause, TimeUnitCause};
+use super::source_facts::TaskSetFacts;
 use super::time_units::{TimeScale, TimeUnits};
 
 mod release;
 pub(super) use release::check_releases;
-pub use release::Release;
 
 mod mode_switch;
 pub(super) use mode_switch::check_mode_switches;
-pub use mode_switch::ModeSwitch;
 
 /// One source declaration of the task-set family, kept in source order.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -99,249 +100,97 @@ impl TaskSetDeclaration {
     }
 }
 
-/// A checked task's budgets (FSL FR-246).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Wcet {
-    /// One budget `C`.
-    Single(Rational),
-    /// A `hi` task's `C(LO)` and `C(HI)`.
-    Dual {
-        /// `C(LO)`.
-        lo: Rational,
-        /// `C(HI)`.
-        hi: Rational,
-    },
-}
-
-/// One checked task; every time value is in its task set's unit.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Task {
-    /// The task's name.
-    pub name: String,
-    /// Its arrival.
-    pub arrival: Arrival,
-    /// Its relative deadline.
-    pub deadline: Rational,
-    /// Its best-case execution time, or zero when omitted (FSpec FR-419).
-    pub bcet: Rational,
-    /// Its budgets.
-    pub wcet: Wcet,
-    /// Its priority, when it declares one; a smaller value is a higher one.
-    pub priority: Option<u64>,
-    /// Its criticality.
-    pub criticality: Criticality,
-    /// Its release jitter, `0` when it declares none.
-    pub jitter: Rational,
-    /// Its blocking term, `0` when it declares none.
-    pub blocking: Rational,
-}
-
-impl Task {
-    /// The exact job demand selected by this task's bounds, when the
-    /// FR-419 fixed-work premises hold. A `wcet` upper bound alone never
-    /// selects an exact demand.
-    pub fn fixed_work(&self) -> Option<&Rational> {
-        match (&self.wcet, self.criticality) {
-            (Wcet::Single(wcet), Criticality::Lo)
-                if self.bcet == *wcet && *wcet > Rational::from_integer(Integer::zero()) =>
-            {
-                Some(wcet)
-            }
-            (Wcet::Dual { lo, hi }, Criticality::Hi)
-                if self.bcet == *lo
-                    && lo == hi
-                    && *lo > Rational::from_integer(Integer::zero()) =>
-            {
-                Some(lo)
-            }
-            _ => None,
+/// The exact job demand selected by `task`'s bounds, when the FR-419
+/// fixed-work premises hold. A `wcet` upper bound alone never selects an
+/// exact demand.
+pub fn task_fixed_work(task: &Task) -> Option<&Rational> {
+    match (task.wcet(), task.criticality()) {
+        (Wcet::Single(wcet), Criticality::Lo)
+            if task.bcet() == wcet && *wcet > Rational::from_integer(Integer::zero()) =>
+        {
+            Some(wcet)
         }
-    }
-}
-
-/// A task set's unit: the time unit of its first time quantity.
-#[derive(Clone, Eq, PartialEq)]
-pub struct TaskSetUnit {
-    /// The unit as written.
-    pub name: String,
-    /// The unit's nominal node.
-    pub node: NodeKey,
-    /// The unit's nominal dimension node.
-    pub dimension: NodeKey,
-}
-
-impl DebugWith for TaskSetUnit {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        let Self {
-            name,
-            node,
-            dimension,
-        } = self;
-        f.debug_struct("TaskSetUnit")
-            .field("name", &name)
-            .field("node", &NodeKeyDebug(node, table))
-            .field("dimension", &NodeKeyDebug(dimension, table))
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for TaskSetUnit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        standalone(f, self)
-    }
-}
-
-/// A checked task set for one preemptive uniprocessor (FSL FR-246).
-#[derive(Clone, Eq, PartialEq)]
-pub struct TaskSet {
-    /// The task set's name.
-    pub name: String,
-    /// The unit every time value is in; `None` for a task set with no task.
-    pub unit: Option<TaskSetUnit>,
-    /// The tasks, in source order.
-    pub tasks: Vec<Task>,
-    /// The span of the declaration.
-    pub span: Span,
-}
-
-filament_semantic_value::debug_with_struct!(TaskSet, "TaskSet" { name: plain, unit: with, tasks: plain, span: plain });
-
-/// A scheduling policy (FSL FR-246).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SchedulingPolicy {
-    /// `fixed_priority`.
-    FixedPriority,
-    /// `edf`.
-    Edf,
-    /// `amc`.
-    Amc,
-}
-
-/// A checked claim (FSL FR-246).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ScheduleClaim {
-    /// `schedulable N on S under P;`.
-    Schedulable(SchedulingPolicy),
-    /// `response N on S.t <= d under fixed_priority;`, `d` in the task set's
-    /// unit.
-    Response {
-        /// The task.
-        task: String,
-        /// The bound `d`.
-        bound: Rational,
-    },
-}
-
-/// One checked claim and the task set it is over.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedScheduleClaim {
-    /// The claim's name.
-    pub name: String,
-    /// The name of the task set it is over.
-    pub task_set: String,
-    /// The claim.
-    pub claim: ScheduleClaim,
-    /// The checked-package `claim`/`schedulability` node identity derived
-    /// from the normalized claim body, when its task set fully converted.
-    pub node_id: Option<NodeKey>,
-    /// This declaration's `claim` occurrence ordinal on the shared body node.
-    pub occurrence: u64,
-    /// The span of the declaration.
-    pub span: Span,
-}
-
-impl CheckedScheduleClaim {
-    /// The checked-package node identity for this normalized claim body.
-    pub fn node_id(&self) -> Option<&NodeKey> {
-        self.node_id.as_ref()
-    }
-
-    /// The `claim` occurrence that distinguishes this declaration from
-    /// another declaration with the same normalized body.
-    pub fn occurrence(&self) -> Option<OccurrenceKey> {
-        self.node_id.as_ref().map(|node| {
-            OccurrenceKey::new(
-                node.clone(),
-                Origin::new(Role::new("claim"), self.occurrence),
-            )
-        })
-    }
-
-    /// The scheduling policy: a `response` claim's is `fixed_priority`.
-    pub fn policy(&self) -> SchedulingPolicy {
-        match &self.claim {
-            ScheduleClaim::Schedulable(policy) => *policy,
-            ScheduleClaim::Response { .. } => SchedulingPolicy::FixedPriority,
+        (Wcet::Dual { lo, hi }, Criticality::Hi)
+            if task.bcet() == lo && lo == hi && *lo > Rational::from_integer(Integer::zero()) =>
+        {
+            Some(lo)
         }
+        _ => None,
     }
+}
 
-    /// The requirements FR-075's request writer routes this claim by: the
-    /// FR-290 kind `schedulability` over a bounded extent (a closed form
-    /// decides it, over no unbounded domain), with no evidence kind and no
-    /// model subject. `claim` is the claim's node.
-    pub fn requirements(&self) -> crate::family::Requirements {
-        crate::family::Requirements::new(
-            filament_checked::model::capability::Capability::Schedulability,
-            crate::family::ClaimExtent::Bounded,
+/// The `claim` occurrence that distinguishes `claim`'s declaration from
+/// another declaration with the same normalized body.
+pub fn schedule_claim_occurrence(claim: &CheckedScheduleClaim) -> Option<OccurrenceKey> {
+    claim.node().map(|node| {
+        OccurrenceKey::new(
+            node.clone(),
+            Origin::new(Role::new("claim"), claim.occurrence()),
         )
-    }
+    })
 }
 
-/// The unit's checked task sets and the claims over them (FSL FR-246), in
-/// source order.
-#[derive(Clone, Default, Eq, PartialEq)]
-pub struct CheckedTaskSets {
-    task_sets: Vec<TaskSet>,
-    claims: Vec<CheckedScheduleClaim>,
-    releases: Vec<Release>,
-    mode_switches: Vec<ModeSwitch>,
+/// The requirements FR-075's request writer routes `claim` by: the FR-290
+/// kind `schedulability` over a bounded extent (a closed form decides it,
+/// over no unbounded domain), with no evidence kind and no model subject.
+pub fn schedule_claim_requirements(_claim: &CheckedScheduleClaim) -> crate::family::Requirements {
+    crate::family::Requirements::new(
+        filament_checked::model::capability::Capability::Schedulability,
+        crate::family::ClaimExtent::Bounded,
+    )
 }
 
-filament_semantic_value::debug_with_struct!(CheckedTaskSets, "CheckedTaskSets" { task_sets: with, claims: plain, releases: plain, mode_switches: plain });
+/// The unit's task sets and the claims over them (FSL FR-246), in source
+/// order, before they are published: each record beside the span of its
+/// declaration. [`Self::publish`] hands the provider's records to the graph
+/// and the spans to its facts.
+#[derive(Clone, Default)]
+pub(in crate::check) struct TaskSetsDraft {
+    task_sets: Vec<(CheckedTaskSet, Span)>,
+    claims: Vec<(CheckedScheduleClaim, Span)>,
+    releases: Vec<(CheckedRelease, Span)>,
+    mode_switches: Vec<(CheckedModeSwitch, Span)>,
+}
 
-impl CheckedTaskSets {
-    /// Every checked task set, in source order.
-    pub fn task_sets(&self) -> &[TaskSet] {
-        &self.task_sets
+impl TaskSetsDraft {
+    /// Every checked claim so far, in order.
+    pub(in crate::check) fn claims(&self) -> impl Iterator<Item = &CheckedScheduleClaim> {
+        self.claims.iter().map(|(claim, _)| claim)
     }
 
-    /// Every checked claim, in source order.
-    pub fn claims(&self) -> &[CheckedScheduleClaim] {
-        &self.claims
+    /// Every checked release so far, in order.
+    pub(in crate::check) fn releases(&self) -> impl Iterator<Item = &CheckedRelease> {
+        self.releases.iter().map(|(release, _)| release)
     }
 
-    /// Every checked `release` declaration, in source order (FSL FR-249).
-    pub fn releases(&self) -> &[Release] {
-        &self.releases
-    }
-
-    /// Every checked `mode S hi on M::o;` declaration, in source order (FSL
-    /// FR-249). A mode switch does not make a claim release-backed.
-    pub fn mode_switches(&self) -> &[ModeSwitch] {
-        &self.mode_switches
-    }
-
-    /// The tasks the operation `operation` releases, in source order: empty
-    /// for an operation that releases none (FSL FR-249).
-    pub fn released_by<'s>(
-        &'s self,
-        operation: &'s filament_checked::key::DeclarationKey,
-    ) -> impl Iterator<Item = &'s Release> + 's {
-        self.releases
-            .iter()
-            .filter(move |release| release.operation().key() == operation)
-    }
-
-    /// The task set a claim is over.
-    pub fn task_set_of(&self, claim: &CheckedScheduleClaim) -> Option<&TaskSet> {
-        self.task_sets.iter().find(|set| set.name == claim.task_set)
+    /// Publish the records once, with the spans of their declarations.
+    pub(in crate::check) fn publish(self) -> (CheckedTaskSets, TaskSetFacts) {
+        let Self {
+            task_sets,
+            claims,
+            releases,
+            mode_switches,
+        } = self;
+        let (task_sets, task_set_spans) = task_sets.into_iter().unzip();
+        let (claims, claim_spans) = claims.into_iter().unzip();
+        let (releases, release_spans) = releases.into_iter().unzip();
+        let (mode_switches, mode_switch_spans) = mode_switches.into_iter().unzip();
+        (
+            construct::checked_task_sets(task_sets, claims, releases, mode_switches),
+            TaskSetFacts {
+                task_sets: task_set_spans,
+                claims: claim_spans,
+                releases: release_spans,
+                mode_switches: mode_switch_spans,
+            },
+        )
     }
 }
 
 /// What the stage found: the refusals it reports, and the checked model when
 /// there are none.
 pub(super) struct Checked {
-    pub(super) model: CheckedTaskSets,
+    pub(super) model: TaskSetsDraft,
     pub(super) findings: Vec<Finding>,
 }
 
@@ -618,7 +467,7 @@ fn analyse<'f>(
 /// The checked task set, when every task's values converted. A task whose
 /// value did not convert has a refusal among the set's findings, and the set
 /// is then not built: a task is never dropped from a set that is.
-fn built(info: &SetInfo<'_>) -> Option<TaskSet> {
+fn built(info: &SetInfo<'_>) -> Option<CheckedTaskSet> {
     let tasks = info
         .tasks
         .iter()
@@ -644,34 +493,32 @@ fn built(info: &SetInfo<'_>) -> Option<TaskSet> {
                     },
                 ),
             };
-            Some(Task {
-                name: task.form.name.name.clone(),
-                arrival: match task.form.arrival {
+            Some(construct::task(
+                task.form.name.name.clone(),
+                match task.form.arrival {
                     ArrivalForm::Periodic => Arrival::Periodic { period: interval },
                     ArrivalForm::Sporadic => Arrival::Sporadic {
                         min_interarrival: interval,
                     },
                 },
-                deadline: values.deadline.clone()?,
-                bcet: values.bcet.clone().unwrap_or_else(zero),
+                values.deadline.clone()?,
+                values.bcet.clone().unwrap_or_else(zero),
                 wcet,
-                priority: values.priority,
+                values.priority,
                 criticality,
-                jitter: values.jitter.clone().unwrap_or_else(zero),
-                blocking: values.blocking.clone().unwrap_or_else(zero),
-            })
+                values.jitter.clone().unwrap_or_else(zero),
+                values.blocking.clone().unwrap_or_else(zero),
+            ))
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(TaskSet {
-        name: info.form.name.name.clone(),
-        unit: info.unit.as_ref().map(|(name, scale)| TaskSetUnit {
-            name: name.clone(),
-            node: scale.unit(),
-            dimension: scale.dimension(),
-        }),
+    let unit = info.unit.as_ref();
+    Some(construct::checked_task_set(
+        info.form.name.name.clone(),
+        unit.map(|(name, _)| name.clone()),
+        unit.map(|(_, scale)| scale.unit()),
+        unit.map(|(_, scale)| scale.dimension()),
         tasks,
-        span: info.form.span,
-    })
+    ))
 }
 
 fn rational_key(value: &Rational) -> String {
@@ -685,8 +532,12 @@ fn rational_key(value: &Rational) -> String {
 /// Derive FR-482's node key from the normalized checked claim body. Claim and
 /// task-set names, source order and source spans are excluded; all semantic
 /// task premises are represented in fixed binding order.
-fn claim_node_id(package: &str, task_set: &TaskSet, claim: &ScheduleClaim) -> Option<NodeKey> {
-    let unit_node = task_set.unit.as_ref()?.node.clone();
+fn claim_node_id(
+    package: &str,
+    task_set: &CheckedTaskSet,
+    claim: &ScheduleClaim,
+) -> Option<NodeKey> {
+    let unit_node = task_set.unit_node()?.clone();
     let mut operands = Vec::new();
     macro_rules! text {
         ($value:expr) => {
@@ -722,14 +573,14 @@ fn claim_node_id(package: &str, task_set: &TaskSet, claim: &ScheduleClaim) -> Op
         ScheduleClaim::Schedulable(_) => {}
     }
     text!("tasks");
-    let mut tasks: Vec<_> = task_set.tasks.iter().collect();
-    tasks.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut tasks: Vec<_> = task_set.tasks().iter().collect();
+    tasks.sort_by(|left, right| left.name().cmp(right.name()));
     for task in tasks {
         text!("task");
         text!("name");
-        text!(task.name.clone());
+        text!(task.name());
         text!("arrival");
-        let interarrival = match &task.arrival {
+        let interarrival = match task.arrival() {
             Arrival::Periodic { period } => {
                 text!("periodic");
                 period
@@ -742,11 +593,11 @@ fn claim_node_id(package: &str, task_set: &TaskSet, claim: &ScheduleClaim) -> Op
         text!("period");
         quantity!(interarrival);
         text!("deadline");
-        quantity!(&task.deadline);
+        quantity!(task.deadline());
         text!("bcet");
-        quantity!(&task.bcet);
+        quantity!(task.bcet());
         text!("wcet");
-        let (wcet, wcet_hi) = match &task.wcet {
+        let (wcet, wcet_hi) = match task.wcet() {
             Wcet::Single(wcet) => (wcet, None),
             Wcet::Dual { lo, hi } => (lo, Some(hi)),
         };
@@ -756,18 +607,18 @@ fn claim_node_id(package: &str, task_set: &TaskSet, claim: &ScheduleClaim) -> Op
             quantity!(wcet_hi);
         }
         text!("criticality");
-        text!(match task.criticality {
+        text!(match task.criticality() {
             Criticality::Lo => "lo",
             Criticality::Hi => "hi",
         });
         text!("priority");
-        if let Some(priority) = task.priority {
+        if let Some(priority) = task.priority() {
             text!(priority.to_string());
         }
         text!("jitter");
-        quantity!(&task.jitter);
+        quantity!(task.jitter());
         text!("blocking");
-        quantity!(&task.blocking);
+        quantity!(task.blocking());
     }
     super::derived_node_key(
         package,
@@ -786,7 +637,7 @@ fn check_claim(
     info: &SetInfo<'_>,
     units: &TimeUnits,
     rational_bits: u64,
-) -> (Option<CheckedScheduleClaim>, Vec<Finding>) {
+) -> (Option<PendingClaim>, Vec<Finding>) {
     let set = info.form.name.name.as_str();
     let mut findings = Vec::new();
     let (policy, name, span) = match &claim {
@@ -911,16 +762,22 @@ fn check_claim(
     };
     sort_by_span(&mut findings);
     (
-        claim.map(|claim| CheckedScheduleClaim {
+        claim.map(|claim| PendingClaim {
             name: name.clone(),
             task_set: set.to_owned(),
             claim,
-            node_id: None,
-            occurrence: 0,
             span,
         }),
         findings,
     )
+}
+
+/// A checked claim before its node identity and occurrence are known.
+struct PendingClaim {
+    name: String,
+    task_set: String,
+    claim: ScheduleClaim,
+    span: Span,
 }
 
 fn sort_by_span(findings: &mut [Finding]) {
@@ -940,7 +797,7 @@ pub(super) fn check(
     rational_bits: u64,
     package_name: &str,
 ) -> Checked {
-    let mut model = CheckedTaskSets::default();
+    let mut model = TaskSetsDraft::default();
     let mut findings = Vec::new();
     let mut first_of: BTreeMap<&str, Span> = BTreeMap::new();
     let mut claim_ordinals: BTreeMap<NodeKey, u64> = BTreeMap::new();
@@ -965,7 +822,11 @@ pub(super) fn check(
         }
         findings.append(&mut own);
         let checked_set = built(&info);
-        model.task_sets.extend(checked_set.clone());
+        if let Some(checked_set) = &checked_set {
+            model
+                .task_sets
+                .push((checked_set.clone(), form.span));
+        }
         if duplicate.is_some() {
             // Its claims resolve to the first task set of the name.
             continue;
@@ -984,17 +845,30 @@ pub(super) fn check(
                 | TaskSetDeclaration::Release(_)
                 | TaskSetDeclaration::ModeSwitch(_) => continue,
             };
-            let (mut checked, mut defects) = check_claim(claim, &info, units, rational_bits);
+            let (checked, mut defects) = check_claim(claim, &info, units, rational_bits);
             findings.append(&mut defects);
-            if let (Some(claim), Some(task_set)) = (&mut checked, checked_set.as_ref()) {
-                claim.node_id = claim_node_id(package_name, task_set, &claim.claim);
-                if let Some(node_id) = &claim.node_id {
-                    let ordinal = claim_ordinals.entry(node_id.clone()).or_default();
-                    claim.occurrence = *ordinal;
-                    *ordinal = ordinal.saturating_add(1);
+            if let Some(pending) = checked {
+                let mut node_id = None;
+                let mut occurrence = 0;
+                if let Some(task_set) = checked_set.as_ref() {
+                    node_id = claim_node_id(package_name, task_set, &pending.claim);
+                    if let Some(node_id) = &node_id {
+                        let ordinal = claim_ordinals.entry(node_id.clone()).or_default();
+                        occurrence = *ordinal;
+                        *ordinal = ordinal.saturating_add(1);
+                    }
                 }
+                model.claims.push((
+                    construct::checked_schedule_claim(
+                        pending.name,
+                        pending.task_set,
+                        pending.claim,
+                        node_id,
+                        occurrence,
+                    ),
+                    pending.span,
+                ));
             }
-            model.claims.extend(checked);
         }
     }
     // A claim over a task set the unit does not declare.
@@ -1014,6 +888,6 @@ pub(super) fn check(
             }));
         }
     }
-    model.claims.sort_by_key(|claim| claim.span.start);
+    model.claims.sort_by_key(|(_, span)| span.start);
     Checked { model, findings }
 }

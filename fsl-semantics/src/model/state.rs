@@ -1097,7 +1097,7 @@ impl StateModel {
     pub fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,
-    ) -> Option<crate::check::TimedModel> {
+    ) -> Option<crate::check::TimedModelDraft> {
         let mut matches = self
             .views
             .iter()
@@ -1127,7 +1127,7 @@ impl StateModel {
         }) {
             return None;
         }
-        crate::check::TimedModel::direct_dense(
+        crate::check::TimedModelDraft::direct_dense(
             &model,
             view.view.domain_package().model_selection.identity.clone(),
             node.clone(),

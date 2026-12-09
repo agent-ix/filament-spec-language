@@ -195,7 +195,7 @@ pub struct CheckedPredicate {
 /// state's clocks.
 pub struct ClaimClockPart {
     data: Option<Box<CheckedPredicate>>,
-    clocks: Vec<super::super::timed_model::ClockConstraint>,
+    clocks: Vec<(filament_checked::model::timed::CheckedClockConstraint, crate::check::TimedSite)>,
 }
 
 impl ClaimClockPart {
@@ -205,7 +205,9 @@ impl ClaimClockPart {
     }
 
     /// The part's clock constraints, each over a clock of the `over` object.
-    pub fn clocks(&self) -> &[super::super::timed_model::ClockConstraint] {
+    pub fn clocks(
+        &self,
+    ) -> &[(filament_checked::model::timed::CheckedClockConstraint, crate::check::TimedSite)] {
         &self.clocks
     }
 }
@@ -360,7 +362,7 @@ impl CheckedPredicate {
         slots: usize,
         parts: Vec<(
             Option<CheckedPredicate>,
-            Vec<super::super::timed_model::ClockConstraint>,
+            Vec<filament_checked::model::timed::CheckedClockConstraint>,
         )>,
     ) -> Self {
         Self {
@@ -373,7 +375,10 @@ impl CheckedPredicate {
                     .into_iter()
                     .map(|(data, clocks)| ClaimClockPart {
                         data: data.map(Box::new),
-                        clocks,
+                        clocks: clocks
+                            .into_iter()
+                            .map(|constraint| (constraint, crate::check::TimedSite::Source(Span { start: 0, end: 0 })))
+                            .collect(),
                     })
                     .collect(),
             ),
@@ -2902,7 +2907,11 @@ impl Pass<'_, '_> {
                 };
                 checked.push(ClaimClockPart {
                     data,
-                    clocks: part.clocks,
+                    clocks: part
+                        .clocks
+                        .into_iter()
+                        .map(super::super::timed_model::ClockConstraintDraft::into_pair)
+                        .collect(),
                 });
             }
             return Ok(CheckedPredicate {

@@ -350,8 +350,7 @@ pub use probabilistic::{
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
-    CheckedScheduleClaim, CheckedTaskSets, ModeSwitch, Release, ScheduleClaim, SchedulingPolicy,
-    Task, TaskSet, TaskSetDeclaration, TaskSetUnit, Wcet,
+    schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;
@@ -825,11 +824,12 @@ pub use temporal_clause::{
     PackagePropertyRefusal,
 };
 pub use timed_model::{
-    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard,
-    ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
-    ConstraintTargetNodes, ConvexPart, ElementBinding, GuardNodes, InvariantNodes, PartNodes,
-    QuantifiedFamily, ResetNodes, ResetTargetNodes, SlotRef, SlotSelection, StateAlternative,
-    TimeInvariant, TimedClauseNodes, TimedModel, TimedSite, Urgency, Written,
+    guard_covered, invariant_site, package_alternative, package_constraint, package_guard,
+    package_invariant, package_part, package_predicate, package_reset, package_resets,
+    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, TimedModelDraft, ConstraintEntry, ConstraintNodes,
+    ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
+    PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    TimedClauseNodes, TimedSite,
 };
 
 /// Every checked function with its signature, index-aligned by construction:
@@ -1296,7 +1296,9 @@ pub struct FslCheckedGraph {
     terminals: std::sync::Arc<Vec<filament_checked::model::terminal::CheckedTerminal>>,
     /// FR-230: the checked timed model of each time source, in time-source
     /// order.
-    timed_models: std::sync::Arc<Vec<TimedModel>>,
+    timed_models: std::sync::Arc<Vec<filament_checked::model::timed::CheckedTimedModel>>,
+    /// What the checker keeps beside each timed model, by the model's position.
+    timed_model_facts: std::sync::Arc<Vec<source_facts::TimedModelFacts>>,
     /// FR-367 "Member entries": the authored members of each source record,
     /// tuple and union that holds a clock directly.
     source_clock_members: BTreeMap<filament_exact::NodeKey, SourceClockMembers>,
@@ -1399,10 +1401,9 @@ pub struct FslCheckedGraph {
     /// above remain on the graph for claim regions and reward locations.
     evaluator_probabilistic: filament_checked::model::probabilistic::CheckedProbabilisticModel,
     /// FSL FR-246: every checked task set and the claims over them.
-    task_sets: CheckedTaskSets,
-    /// FR-400: the source-free task records consumed by the evaluator. The
-    /// source checker records above remain for source locations and rulings.
-    evaluator_task_sets: filament_checked::model::task::CheckedTaskSets,
+    task_sets: filament_checked::model::task::CheckedTaskSets,
+    /// The declaration spans of the task-set records, by position.
+    task_set_facts: source_facts::TaskSetFacts,
     /// FR-115: every operation a state clause or attempt names, with its
     /// frame node, one per (declaring type, operation name).
     operation_frames: Vec<CheckedOperationFrame>,
@@ -1531,6 +1532,7 @@ impl DebugWith for FslCheckedGraph {
             type_invariant_facts: _,
             terminals,
             timed_models,
+            timed_model_facts: _,
             source_clock_members,
             source_parameter_nodes,
             clock_declaration_table,
@@ -1570,7 +1572,7 @@ impl DebugWith for FslCheckedGraph {
             probabilistic,
             evaluator_probabilistic: _,
             task_sets,
-            evaluator_task_sets,
+            task_set_facts: _,
             operation_frames,
             model_objects,
             model_owners,
@@ -1731,7 +1733,6 @@ impl DebugWith for FslCheckedGraph {
                 &"<source-free evaluator projection>",
             )
             .field("task_sets", &With(task_sets, table))
-            .field("evaluator_task_sets", &evaluator_task_sets)
             .field("operation_frames", &Seq(operation_frames, table))
             .field("model_objects", &model_objects)
             .field("model_owners", &model_owners)
@@ -3877,11 +3878,11 @@ impl FslCheckedGraph {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
-        for model in self.timed_models.iter() {
+        for (model, model_facts) in self.timed_models.iter().zip(self.timed_model_facts.iter()) {
             let Some(index) = self
                 .time_sources
                 .iter()
-                .position(|source| model.is_timed_by(source))
+                .position(|source| timed_model::timed_by(model, source))
             else {
                 return Err(internal(
                     filament_semantic_value::catalog::InternalFault::new(
@@ -3906,14 +3907,23 @@ impl FslCheckedGraph {
                     }),
                 }]
             };
-            for (clock, node) in model.clocks().iter().zip(model.place_nodes()) {
+            for ((clock, clock_facts), node) in model
+                .clocks()
+                .iter()
+                .zip(model_facts.clocks())
+                .zip(model.place_nodes())
+            {
                 if clock.slots().any(|shape| shape.is_map()) {
                     continue;
                 }
-                let template = declarations.clock_template(clock).map_err(resolution)?;
-                let origin = declarations.clock_origin(clock).map_err(resolution)?;
+                let template = declarations
+                    .clock_template(clock, clock_facts)
+                    .map_err(resolution)?;
+                let origin = declarations
+                    .clock_origin(clock, clock_facts)
+                    .map_err(resolution)?;
                 locations.insert(origin.clone(), location.clone());
-                run_places.push((node.clone(), clock.owner(), template.clone()));
+                run_places.push((node.clone(), clock.owner().clone(), template.clone()));
                 entries.push((template, origin));
             }
         }
@@ -4648,13 +4658,14 @@ impl FslCheckedGraph {
 
     /// FSL FR-246: the package's checked task sets and the schedulability
     /// and response claims over them.
-    pub fn task_sets(&self) -> &CheckedTaskSets {
+    pub fn task_sets(&self) -> &filament_checked::model::task::CheckedTaskSets {
         &self.task_sets
     }
 
-    /// The source-free task-set projections consumed by evaluator paths.
-    pub fn evaluator_task_sets(&self) -> &filament_checked::model::task::CheckedTaskSets {
-        &self.evaluator_task_sets
+    /// The spans of the declarations of [`Self::task_sets`], by the position
+    /// of each record in its collection.
+    pub fn task_set_facts(&self) -> &source_facts::TaskSetFacts {
+        &self.task_set_facts
     }
 
     /// FR-103/FR-702: each checked model operation contract, in its source
@@ -4728,14 +4739,23 @@ impl FslCheckedGraph {
 
     /// FR-230: the checked timed model of each time source, in time-source
     /// order.
-    pub fn timed_models(&self) -> &[TimedModel] {
+    pub fn timed_models(&self) -> &[filament_checked::model::timed::CheckedTimedModel] {
         &self.timed_models
+    }
+
+    /// What the checker keeps beside the timed model at `index` of
+    /// [`Self::timed_models`].
+    pub fn timed_model_facts(&self) -> &[source_facts::TimedModelFacts] {
+        &self.timed_model_facts
     }
 
     /// FR-230: the checked timed model of the model alias `model`; `None`
     /// when several packages are timed under it (use
     /// [`Self::timed_model_in`]).
-    pub fn timed_model(&self, model: &str) -> Option<&TimedModel> {
+    pub fn timed_model(
+        &self,
+        model: &str,
+    ) -> Option<&filament_checked::model::timed::CheckedTimedModel> {
         let mut found = self
             .timed_models
             .iter()
@@ -4747,7 +4767,11 @@ impl FslCheckedGraph {
     /// FR-230, FR-480-AC-22: the checked timed model of the model alias
     /// `model` on the package `package`.
     #[implements("FR-480-AC-22")]
-    pub fn timed_model_in(&self, model: &str, package: &str) -> Option<&TimedModel> {
+    pub fn timed_model_in(
+        &self,
+        model: &str,
+        package: &str,
+    ) -> Option<&filament_checked::model::timed::CheckedTimedModel> {
         self.timed_models
             .iter()
             .find(|timed| timed.model() == model && timed.model_node().package() == package)
@@ -5070,7 +5094,7 @@ impl FslCheckedGraph {
             .collect();
         for timed in self.timed_models.iter() {
             for clock in timed.clocks() {
-                if clock.owner() != *owner {
+                if clock.owner() != owner {
                     continue;
                 }
                 if let Some(ClockPlaceStep::Field(name)) = clock.path().first() {

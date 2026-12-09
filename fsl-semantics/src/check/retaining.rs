@@ -411,7 +411,7 @@ pub(super) fn stage_names_and_task_sets(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
     let unit_refusals = Vec::new();
     // FSL FR-246: the task sets and the claims over them. They are timed
     // forms, so FR-230's facet gate admits them; every defect is reported.
-    let mut checked_task_sets = CheckedTaskSets::default();
+    let mut checked_task_sets = task_set::TaskSetsDraft::default();
     let mut task_sets_admitted = false;
     if !self_task_set_forms.is_empty() {
         let required = crate::value::layer::HeaderLayer::TemporalComplete;
@@ -2024,7 +2024,7 @@ pub(super) fn stage_timed_models(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChec
     // FR-230: each `urgent when` predicate S3 lowers is located at its own
     // site, so its nodes' occurrences resolve.
     for model in &mut timed_models {
-        for (_, _, predicate) in model.urgency_predicates() {
+        for (_, predicate) in model.urgency_predicates() {
             for (site, spans) in &predicate.sites {
                 site_spans.insert(site.clone(), spans.clone());
             }
@@ -5005,12 +5005,12 @@ pub(super) fn stage_lower_remaining<'a>(
     // predicate's expression node, which its `urgency` node references.
     for model in &mut timed_models {
         let mut lowered = Vec::new();
-        for (index, urgency, predicate) in model.urgency_predicates() {
-            let timed_model::Urgency::When {
+        for (index, predicate) in model.urgency_predicates() {
+            let Some(filament_checked::model::timed::CheckedUrgency::When {
                 context,
                 alternatives,
                 ..
-            } = urgency
+            }) = model.urgency().get(index)
             else {
                 continue;
             };
@@ -5019,7 +5019,17 @@ pub(super) fn stage_lower_remaining<'a>(
                 .iter()
                 .map(|(site, _)| timed_model::site_location(site))
                 .collect();
-            match lowering.timed_state(model.clocks(), context.clone(), alternatives, &sites) {
+            match lowering.timed_state(
+                model.clocks(),
+                context.clone(),
+                alternatives,
+                model
+                    .facts()
+                    .urgency()
+                    .get(index)
+                    .map_or(&[][..], |facts| facts.alternatives()),
+                &sites,
+            ) {
                 Ok(key) => lowered.push((index, key)),
                 Err(refusal) => {
                     refusals.push(refusal);
@@ -6441,6 +6451,10 @@ pub(super) fn stage_assemble_graph(
     if !unwritten.is_empty() {
         return Err(unwritten);
     }
+    let published_timed: (Vec<_>, Vec<_>) = timed_models
+        .into_iter()
+        .map(timed_model::TimedModelDraft::publish)
+        .unzip();
     let protocol_classes = self_protocols
         .iter()
         .enumerate()
@@ -6633,7 +6647,7 @@ pub(super) fn stage_assemble_graph(
     // checked task-set claim, keyed by the claim's `claim` occurrence. A
     // claim of a refused task set has no node and writes none.
     for claim in checked_task_sets.claims() {
-        let Some(occurrence) = claim.occurrence() else {
+        let Some(occurrence) = task_set::schedule_claim_occurrence(claim) else {
             continue;
         };
         let unkeyable = || {
@@ -6645,12 +6659,11 @@ pub(super) fn stage_assemble_graph(
             }]
         };
         let boolean = builtin_boolean_type_key(&package_name).map_err(|_| unkeyable())?;
-        let mut claim_requirements = claim.requirements();
-        if matches!(&claim.claim, ScheduleClaim::Schedulable(_))
+        let mut claim_requirements = task_set::schedule_claim_requirements(claim);
+        if matches!(claim.claim(), filament_checked::model::task::ScheduleClaim::Schedulable(_))
             && checked_task_sets
                 .releases()
-                .iter()
-                .any(|release| release.task_set() == claim.task_set)
+                .any(|release| release.task_set() == claim.task_set())
         {
             claim_requirements = claim_requirements.for_task_product();
         }
@@ -6703,7 +6716,7 @@ pub(super) fn stage_assemble_graph(
         .collect();
     let evaluator_scope = scope.evaluator_view();
     let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
-    let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
+    let (checked_task_sets, task_set_facts) = checked_task_sets.publish();
     let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
     let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
         profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
@@ -6783,7 +6796,8 @@ pub(super) fn stage_assemble_graph(
                 .map(terminal::TerminalDraft::publish)
                 .collect(),
         ),
-        timed_models: std::sync::Arc::new(timed_models),
+        timed_models: std::sync::Arc::new(published_timed.0),
+        timed_model_facts: std::sync::Arc::new(published_timed.1),
         source_clock_members,
         source_parameter_nodes,
         clock_declaration_table: Default::default(),
@@ -6852,7 +6866,7 @@ pub(super) fn stage_assemble_graph(
         probabilistic: std::sync::Arc::new(probabilistic_model),
         evaluator_probabilistic,
         task_sets: checked_task_sets,
-        evaluator_task_sets,
+        task_set_facts,
         operation_frames,
         model_objects,
         model_owners,

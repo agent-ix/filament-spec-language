@@ -112,8 +112,8 @@ fn a_package_map_of_clocks_lists_a_key_selected_place() {
     let ClockPlaceStep::Slot(shape) = &ticks.path[1] else {
         panic!("a map slot step");
     };
-    assert!(shape.map && shape.unique && !shape.ordered);
-    assert_eq!((shape.min, shape.max), (0, Some(2)));
+    assert!(shape.is_map() && shape.unique() && !shape.ordered());
+    assert_eq!(((*shape).min(), (*shape).max()), (0, Some(2)));
     let rows = ticks.rows();
     assert_eq!(rows[0].collection_kind, "map");
     assert_eq!(

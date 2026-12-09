@@ -538,9 +538,10 @@ impl SourceDeclarations {
     /// declaring row, not their effective receiver type.
     pub fn clock_template(
         &self,
-        clock: &crate::check::ClockField,
+        clock: &filament_checked::model::timed::CheckedClockField,
+        facts: &crate::check::source_facts::ClockFieldFacts,
     ) -> Result<super::identity::PlaceTemplate, ClockDeclarationResolutionError> {
-        self.clock_template_rows(clock.path(), clock.resolved_path())
+        self.clock_template_rows(clock.path(), facts.resolved_path())
     }
 
     /// Normalize the actual checked rows supplied by either route through
@@ -571,9 +572,10 @@ impl SourceDeclarations {
     /// belong to their declaring type's actual source owner and name.
     pub fn clock_origin(
         &self,
-        clock: &crate::check::ClockField,
+        clock: &filament_checked::model::timed::CheckedClockField,
+        facts: &crate::check::source_facts::ClockFieldFacts,
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
-        self.clock_origin_rows(clock.path(), clock.resolved_path())
+        self.clock_origin_rows(clock.path(), facts.resolved_path())
     }
 
     /// Recover the same original inline member chain from either route's

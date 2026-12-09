@@ -35,7 +35,7 @@ use fsl_foundation::walk::{fold as walk_fold, Entered as Opened, Flow, Fold, Kid
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{timed, ClockConstraint, Clocks, DataLiteral, Dnf, Located, PartBudget};
+use super::{timed, ClockConstraintDraft, Clocks, DataLiteral, Dnf, Located, PartBudget};
 use crate::check::assemble::{ClockReadingDeclaration, ClockSlot};
 use crate::check::lowering::AdmittedModel;
 use crate::check::model_spelling::ModelSpellings;
@@ -2564,7 +2564,7 @@ fn guarded(places: Places, literal: (DataLiteral, bool)) -> Places {
 /// exhaustive (each place expression's branches partition its conditions),
 /// so the negation is the same places with each constraint negated.
 pub(super) fn constraints(places: Places, op: ClockOp, bound: &Rational, span: Span) -> (Dnf, Dnf) {
-    let constraint = |place: &Place, op: ClockOp| ClockConstraint {
+    let constraint = |place: &Place, op: ClockOp| ClockConstraintDraft {
         clock: place.clock,
         via: place.via.clone(),
         slots: Vec::new(),

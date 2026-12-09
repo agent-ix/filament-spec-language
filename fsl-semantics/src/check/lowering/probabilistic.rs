@@ -36,7 +36,7 @@ use crate::check::probabilistic::{
     ReachTarget, Reward, Statement,
 };
 use crate::check::refusal::SemanticCheckRefusal;
-use crate::check::timed_model::{clock_fields, ClockField};
+use crate::check::timed_model::{clock_fields, ClockFieldDraft};
 use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::ClockOp;
@@ -1031,7 +1031,7 @@ struct PredicateWalk<'w, 'l, 'p> {
 /// parts lowered so far.
 struct OpenParts<'p> {
     parts: &'p [ClaimClockPart],
-    fields: Vec<ClockField>,
+    fields: Vec<ClockFieldDraft>,
     owner: NodeKey,
     unit: NodeKey,
     lowered: Vec<(NodeKey, Vec<NodeKey>)>,
@@ -1116,7 +1116,7 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
         };
         let data = key.clone();
         let mut constraints: Vec<(ClockConstraintOrder, NodeKey)> = Vec::new();
-        for constraint in part.clocks() {
+        for (constraint, site) in part.clocks() {
             let field = open
                 .fields
                 .get(constraint.clock().index())
@@ -1128,8 +1128,8 @@ impl<'p> Fold for PredicateWalk<'_, '_, 'p> {
                 comparison: constraint.op(),
                 bound: constraint.bound(),
                 unit: open.unit.clone(),
-                span: constraint
-                    .span()
+                span: site
+                    .source_span()
                     .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
             };
             let order = ClockConstraintOrder::new(
@@ -1205,7 +1205,7 @@ mod stack_safe_tests {
         ModelSubjectRef, OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
         ProbScheduler,
     };
-    use crate::check::timed_model::ClockConstraint;
+    use crate::check::timed_model::ClockConstraintDraft;
     use crate::check::{AdmittedModel, OccurrenceKey};
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::DomainPackage;
@@ -1369,15 +1369,14 @@ mod stack_safe_tests {
         OccurrenceKey::new(fixture_key("claim"), Origin::new(Role::new("claim"), 0))
     }
 
-    fn constraint(&(clock, op, bound): &(usize, ClockOp, i64)) -> ClockConstraint {
-        ClockConstraint::from_parts(
+    fn constraint(&(clock, op, bound): &(usize, ClockOp, i64)) -> filament_checked::model::timed::CheckedClockConstraint {
+        filament_checked::construct::checked_clock_constraint(
             ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
             op,
             Rational::from_integer(filament_exact::Integer::from(bound)),
-            fsl_foundation::Span { start: 0, end: 0 },
             None,
         )
     }

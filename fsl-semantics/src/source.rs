@@ -9,7 +9,19 @@ pub use crate::check::footprint;
 pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
 pub use crate::check::operation_text;
 pub use crate::check::source_facts::SourceFactsCell;
+pub use crate::check::source_facts::{
+    guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
+    InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, SelectionFacts,
+    TaskSetFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+};
+pub use crate::check::{
+    guard_covered, package_alternative, package_constraint, package_guard, package_invariant,
+    package_part, package_predicate, package_reset, package_resets, written_of_pre_state,
+    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry,
+    InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
+};
 pub use crate::check::state_clause_named_reads;
+pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::step_read::identity_declaration as step_identity_declaration;
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
@@ -22,15 +34,11 @@ pub use crate::check::{
     CheckedModelRelation, CheckedOrdering, CheckedOutstanding, CheckedPlan, CheckedPredicateBody,
     CheckedProbabilisticModel, CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement,
     CheckedRow, CheckedScheduling, CheckedStateGraphClaim, CheckedStatePredicate,
-    CheckedTemporalClause, CheckedTerminalMember, CheckedTimedPredicate, ClauseStepReads,
-    ClockConstraint, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
-    EnumBinding, ExpressionRecord, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator,
-    PackageStateGraphForm, Port, PredicateRole, ProbForm, QuantifiedFamily, ReachTarget,
-    ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative,
-    StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode,
-    TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, UnaryTemporal, Urgency,
-    VariantTypeDeclaration, Written,
-};
+    CheckedTemporalClause, CheckedTerminalMember, ClauseStepReads,
+    ControlStep, EdgeKind, EnumBinding, ExpressionRecord, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator,
+    PackageStateGraphForm, Port, PredicateRole, ProbForm, ReachTarget,
+    ReadReward, RefinementV2EncodingError, Reward, Scope, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode,
+    TerminalKeys, TimeSourceKind, TimeUnitCause, UnaryTemporal, VariantTypeDeclaration, };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
 use filament_checked::CheckedNode;

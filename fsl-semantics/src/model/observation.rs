@@ -2155,7 +2155,7 @@ impl ModelView {
 pub struct ModelSelections<'a> {
     selections: &'a [DomainPackageRef],
     sources: &'a [DomainPackage],
-    clock_models: &'a [crate::check::TimedModel],
+    clock_models: &'a [filament_checked::model::timed::CheckedTimedModel],
     clock_declarations: Option<&'a super::clock_reference::normalization::ClockDeclarationTable>,
 }
 
@@ -2181,7 +2181,7 @@ impl<'a> ModelSelections<'a> {
     /// Supply the checked graph's run-local clock-place templates for
     /// observing internally generated typed Clock-reference data.
     #[must_use]
-    pub fn with_clock_places(mut self, models: &'a [crate::check::TimedModel]) -> Self {
+    pub fn with_clock_places(mut self, models: &'a [filament_checked::model::timed::CheckedTimedModel]) -> Self {
         self.clock_models = models;
         self
     }

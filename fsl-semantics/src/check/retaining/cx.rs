@@ -92,7 +92,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) independent_protocols: Late<bool>,
     pub(in crate::check) continue_state_clause_refusals: Late<bool>,
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
-    pub(in crate::check) checked_task_sets: Late<CheckedTaskSets>,
+    pub(in crate::check) checked_task_sets: Late<super::super::task_set::TaskSetsDraft>,
     pub(in crate::check) contract_meter: Late<Meter>,
     pub(in crate::check) contract_meter_limits: Late<ScalarLimits>,
     pub(in crate::check) model_function_bodies: Late<Vec<bool>>,
@@ -346,7 +346,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) protocol_places: Late<Vec<Option<usize>>>,
     pub(in crate::check) refinements: Late<Vec<CheckedRefinement>>,
     pub(in crate::check) selected_protocols: Late<Vec<Option<refinement::SelectedProtocol>>>,
-    pub(in crate::check) timed_models: Late<Vec<TimedModel>>,
+    pub(in crate::check) timed_models: Late<Vec<super::super::timed_model::TimedModelDraft>>,
     pub(in crate::check) operation_clauses:
         Late<Vec<filament_checked::model::operation_clause::CheckedOperationClause>>,
     pub(in crate::check) precondition_reads: Late<Vec<probabilistic::PreconditionRead>>,

@@ -14,6 +14,15 @@
 //!   iterates it, and no output follows its order.
 //! * `lowered_integer` is computed once per body, when the body is published.
 
+mod task_set;
+mod timed;
+pub use task_set::TaskSetFacts;
+pub use timed::{
+    guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
+    InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, SelectionFacts,
+    TimedModelFacts, TimedSite, UrgencyFacts,
+};
+
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
