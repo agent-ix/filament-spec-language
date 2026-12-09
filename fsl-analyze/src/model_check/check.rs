@@ -5166,11 +5166,7 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
-        let start = if self.item.keys_by_lanes() {
-            self.no_lanes()?
-        } else {
-            self.monitor.initial().map_err(Self::automaton)?
-        };
+        let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
         let initial = admit_initial(
@@ -5485,6 +5481,15 @@ where
             Ok(true)
         })?;
         Ok(())
+    }
+
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
+    fn exploration_start_state(&mut self) -> Step<StateId> {
+        if self.item.keys_by_lanes() {
+            self.no_lanes()
+        } else {
+            self.monitor.initial().map_err(Self::automaton)
+        }
     }
 
     /// FR-156: keep of `steps`, the canonical successors of node `at`, those

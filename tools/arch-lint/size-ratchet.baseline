@@ -485,7 +485,6 @@ baseline	function	fsl-analyze/src/model_check/refine.rs	protocol_assumption_stre
 baseline	function	fsl-analyze/src/model_check/refinement_kernel/step.rs	decide_step#1	359
 baseline	function	fsl-analyze/src/model_check/relation.rs	check_model_relation_input_with_accounting#1	371
 baseline	function	fsl-analyze/src/model_check/state_graph.rs	check_state_graph_with_accounting#1	343
-baseline	function	fsl-analyze/src/model_check/state_graph/explore.rs	visit#1	306
 baseline	function	fsl-analyze/src/monitor_entries.rs	entries#1	354
 baseline	function	fsl-analyze/src/plan_search/certificate.rs	check#1	481
 baseline	function	fsl-analyze/src/protocol_analysis/conformance.rs	recording_result_native_in#1	503
