@@ -752,17 +752,17 @@ fn assert_case_arm_union(unrelated: &str) -> Vec<Vec<filament_exact::AdmittedCha
     let source = checked.package();
     let source_protocol = source.graph().protocol("Flow").expect("Flow");
     let full = source_protocol
-        .obligations
-        .compensations
+        .obligations()
+        .compensations()
         .iter()
-        .position(|template| template.name == "Full")
+        .position(|template| template.name() == "Full")
         .expect("Full");
     let source_slot = ProtocolSlot {
         node: source
             .graph()
             .protocol_node_keys("Flow")
             .expect("Flow's keys")
-            .compensations[&full]
+            .compensations()[&full]
             .clone(),
         member: "recovery.predicate".to_owned(),
         index: None,

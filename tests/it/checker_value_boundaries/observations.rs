@@ -261,12 +261,12 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
         .expect("actual checked postcondition");
     let operation = clause.operation().unwrap();
     let facts = ClauseFacts {
-        identity: clause.identity(),
+        identity: clause.identity().clone(),
         kind: clause.kind(),
-        context: clause.context(),
+        context: clause.context().clone(),
         operation: Some(OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: graph.scope().operations().clone(),
         named_populations: vec![],

@@ -172,7 +172,8 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
             .graph()
             .state_clause("Healthy")
             .expect("Healthy is declared")
-            .identity(),
+            .identity()
+            .clone(),
         current: Some(current),
         pre: None,
         post: None,

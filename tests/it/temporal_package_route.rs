@@ -432,21 +432,30 @@ fn selections(
     clocks
         .iter()
         .map(|(name, clock)| {
-            let span = unit
-                .package()
-                .graph()
+            let graph = unit.package().graph();
+            let span = graph
                 .temporal_clauses()
                 .iter()
-                .find(|node| node.clause().name() == name)
-                .map(|node| node.clause().span())
+                .zip(graph.temporal_clause_facts())
+                .find(|(node, _)| node.clause().name() == name)
+                .map(|(_, facts)| facts.span())
                 .or_else(|| {
-                    unit.package()
-                        .graph()
+                    graph
                         .protocols()
                         .iter()
-                        .flat_map(|protocol| &protocol.obligations.compensations)
-                        .find(|template| template.name == *name)
-                        .map(|template| template.span)
+                        .zip(graph.protocol_facts())
+                        .flat_map(|(protocol, facts)| {
+                            protocol
+                                .obligations()
+                                .compensations()
+                                .iter()
+                                .enumerate()
+                                .map(move |(index, template)| {
+                                    (template, facts.compensation_span(index))
+                                })
+                        })
+                        .find(|(template, _)| template.name() == *name)
+                        .and_then(|(_, span)| span)
                 })
                 .expect("a clause or template of that name");
             TemporalClockSelection::new(unit.source().reference().clone(), span, clock.clone())
@@ -1049,10 +1058,10 @@ fn both_routes_give_the_evaluator_the_same_formula() {
                 .iter()
                 .find(|node| node.clause().name() == name)
                 .expect("the source clause of that name");
-            let formula = source.clause().formula().evaluator_view();
+            let formula = source.clause().formula();
             assert_eq!(
                 left.facts.formula().work(),
-                ClauseWork::of(&formula),
+                ClauseWork::of(formula),
                 "the package's formula measures what the checked formula does"
             );
             assert!(left.facts.formula().shapes().is_ok());
@@ -1641,13 +1650,13 @@ pub(super) fn same_named_clauses() -> Built {
     let selections: Vec<TemporalClockSelection> = unit
         .package()
         .graph()
-        .temporal_clauses()
+        .temporal_clause_facts()
         .iter()
         .enumerate()
-        .map(|(index, node)| {
+        .map(|(index, facts)| {
             TemporalClockSelection::new(
                 unit.source().reference().clone(),
-                node.clause().span(),
+                facts.span(),
                 ClockConfiguration::EventPosition {
                     sequence_authority: format!("authority-{index}").into(),
                 },
