@@ -1047,7 +1047,7 @@ mod tests {
             .values()
             .find_map(|library| {
                 let found = library.graph().callable("Nonneg")?;
-                Some(found.identity.clone())
+                Some(found.identity().clone())
             })
             .expect("the library declares Nonneg");
         let result = run(package, clause, None, &NativeAdmission);
@@ -1145,7 +1145,7 @@ mod tests {
             .graph()
             .callable("Nonneg")
             .expect("Nonneg is declared")
-            .identity
+            .identity()
             .clone();
         let result = run(package, clause, None, &AcceptAll);
         let record = written(&result);
@@ -1171,6 +1171,7 @@ mod tests {
                     .state_clause("Step")
                     .expect("the Step clause")
                     .identity()
+                    .clone()
             },
             &AcceptAll,
         );
@@ -1195,7 +1196,7 @@ mod tests {
                     .state_clause("Step")
                     .and_then(|clause| clause.operation())
                     .expect("Step names an operation")
-                    .declaring
+                    .declaring()
                     .clone();
                 let anchor = graph
                     .operation_anchor_of(declaring, "attemptUpdate")

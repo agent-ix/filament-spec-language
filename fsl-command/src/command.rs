@@ -5331,9 +5331,19 @@ fn handoff_clock_selections(
                 graph
                     .protocols()
                     .iter()
-                    .flat_map(|protocol| &protocol.obligations.compensations)
-                    .find(|template| template.span == selection.declaration_span)
-                    .map(|template| template.name.clone())
+                    .zip(graph.protocol_facts())
+                    .flat_map(|(protocol, facts)| {
+                        protocol
+                            .obligations()
+                            .compensations()
+                            .iter()
+                            .enumerate()
+                            .map(move |(index, template)| {
+                                (template, facts.compensation_span(index))
+                            })
+                    })
+                    .find(|(_, span)| *span == Some(selection.declaration_span))
+                    .map(|(template, _)| template.name().to_owned())
             })
             .or_else(|| {
                 graph
@@ -5347,16 +5357,18 @@ fn handoff_clock_selections(
             let awaited = graph
                 .protocols()
                 .iter()
-                .flat_map(|protocol| {
+                .zip(graph.protocol_facts())
+                .flat_map(|(protocol, facts)| {
                     protocol
-                        .awaits
+                        .awaits()
                         .iter()
-                        .map(move |awaited| (protocol, awaited))
+                        .enumerate()
+                        .map(move |(index, awaited)| (protocol, awaited, facts.await_span(index)))
                 })
-                .find(|(_, awaited)| awaited.span == selection.declaration_span);
-            if let Some((protocol, awaited)) = awaited {
+                .find(|(_, _, span)| *span == Some(selection.declaration_span));
+            if let Some((protocol, awaited, _)) = awaited {
                 let found = crate::emit_checked_v2::ClockSelection {
-                    clause: format!("await {}::{}", protocol.name, awaited.name),
+                    clause: format!("await {}::{}", protocol.name(), awaited.name()),
                     clock: selection.clock.clone(),
                 };
                 if !named.contains(&found) {

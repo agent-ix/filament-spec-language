@@ -994,11 +994,8 @@ mod package_intake_tests {
             temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
-        assert!(
-            filament_checked::model::temporal::CheckedTemporalClause::of_package_form(form.clone(), &types, 1)
-                .is_ok()
-        );
-        let refusal = filament_checked::model::temporal::CheckedTemporalClause::of_package_form(form, &types, 0)
+        assert!(fsl_semantics::check::package_clause(form.clone(), &types, 1).is_ok());
+        let refusal = fsl_semantics::check::package_clause(form, &types, 0)
             .expect_err("a real domain traversal exceeds its configured bound");
         let PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)) =
             &refusal
@@ -2296,14 +2293,23 @@ fn relation_refinement_or_hyper_item(
         .as_ref()
         .and_then(|temporal| temporal.abstract_subject.as_ref())
         .is_none_or(|subject| {
-            graph.refinements().iter().any(|refinement| {
-                refinement.name() == claim
-                    && refinement.abstract_model_selection().identity == subject.identity
-            })
+            graph
+                .refinements()
+                .iter()
+                .zip(graph.refinement_facts())
+                .any(|(refinement, facts)| {
+                    refinement.name() == claim
+                        && facts.abstract_model_selection().identity == subject.identity
+                })
         });
     names_family
         && abstract_agrees
-        && (item.probabilistic.is_none() || graph.probabilistic_model().claim(claim).is_some())
+        && (item.probabilistic.is_none()
+            || graph
+                .probabilistic_model()
+                .claims()
+                .iter()
+                .any(|checked| checked.name() == claim))
         && item.hybrid.is_none()
         && item.reductions.is_none()
         && item.correspondence.is_none()
@@ -2365,8 +2371,8 @@ mod admitted_simulation_tests {
 /// Protocol analysis, freedom and supplied-replay items stay there too.
 #[implements("FR-940-AC-65")]
 fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
+    use filament_checked::model::protocol::CheckedJoinPolicy;
     use fsl_analyze::analyze::document::ItemKindSelection;
-    use fsl_semantics::check::CheckedJoinPolicy;
     let Some((owner, path)) = item
         .claim
         .as_deref()
@@ -2397,25 +2403,31 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
         return false;
     };
     let path = path.split("::").collect::<Vec<_>>();
-    let Some(control) = checked.controls.at_path(&path) else {
+    let Some(control) = checked.controls().controls().iter().find(|control| {
+        control
+            .path()
+            .iter()
+            .map(String::as_str)
+            .eq(path.iter().copied())
+    }) else {
         return false;
     };
     let Some(repeat) = checked
-        .slots
-        .repeats
+        .slots()
+        .repeats()
         .iter()
-        .find(|repeat| repeat.node == control.node && repeat.loop_proof.is_some())
+        .find(|repeat| repeat.node() == control.node() && repeat.loop_proof().is_some())
     else {
         return false;
     };
     subject_agrees
-        && (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
+        && (kind == ItemKindSelection::LoopInvariant || repeat.maximum().is_none())
         && temporal.max_depth.is_none()
         && checked
-            .parallels
+            .parallels()
             .iter()
-            .all(|parallel| !matches!(parallel.policy, CheckedJoinPolicy::Predicate { .. }))
-        && checked.relationships.is_empty()
+            .all(|parallel| !matches!(parallel.policy(), CheckedJoinPolicy::Predicate { .. }))
+        && checked.relationships().is_empty()
         && item.probabilistic.is_none()
         && item.hybrid.is_none()
         && item.reductions.is_none()
@@ -2512,7 +2524,12 @@ fn admitted_exact_probability(
     claim: &str,
     item: &ItemSelection,
 ) -> bool {
-    let Some(checked) = graph.probabilistic_model().claim(claim) else {
+    let Some(checked) = graph
+        .probabilistic_model()
+        .claims()
+        .iter()
+        .find(|checked| checked.name() == claim)
+    else {
         return false;
     };
     let exact = match item
@@ -2521,7 +2538,7 @@ fn admitted_exact_probability(
         .and_then(|member| member.get("evidence"))
     {
         Some(evidence) => evidence.as_str() == Some("exact"),
-        None => checked.exact_only(),
+        None => fsl_semantics::check::claim_exact_only(checked),
     };
     // An option is sent only to the backend the item names (FR-967): the source
     // settlement refuses an option with no backend, which the package route
