@@ -225,12 +225,28 @@ with `limit-reached`; the refused observation adds or changes no entry.
 
 - `proved`, basis `closed-scope`, when every obligation is `satisfied`;
 - `refuted` when any obligation is `violated`. An observation-decided
-  counterexample is the recording's prefix up to the first violating
-  observation in causal order, with an FSpec FR-351 record whose
-  `trace_position` is that observation's actual array index within the retained
-  counterexample recording. A closed-absence
+  counterexample is the shortest prefix of the recording in causal order that
+  contains the deciding observation, the first violating one, and every
+  witness of the decisive obligation, and in which that obligation is
+  `violated`. Its FSpec FR-351 record's `trace_position` is the deciding
+  observation's actual array index within the retained counterexample
+  recording. A closed-absence
   decision follows the rule below;
 - `inconclusive`, cause `open-history`, otherwise.
+
+**Covering prefix.** A covering prefix is the native prefix supplied as
+`lifecycle` and admitted by the original source or package system (FSpec
+FR-737 "Closed scope and causal coverage" and "Lifecycle prefix and final
+horizon", FR-059 "Recovery authority"). Every step is enabled from its
+predecessor state. Its bindings map every relevant admitted observation to a
+step of matching kind, node, role instance and record, in an order consistent
+with local order and correlations. A step with no observation is a structural
+settling or control step with no lifecycle, capture or summary-authority
+change. The horizon is `N`, the original observation count, and `L`, the prefix
+length. Without a covering prefix the item is declined `incomplete-input` and
+keeps its exact obligation rows; the labels above apply only to an item with
+one. Observations are never omitted or reordered to obtain one. A prefix of
+fewer than `N` observations has no authority.
 
 The record lists every obligation's verdict, with FR-893's outcome facts
 and FR-894's duplicate kinds. Every causal-order verdict, `satisfied` or
@@ -410,6 +426,10 @@ one prefix is `violated` in every later prefix: a verdict changes only from
 `invalid_runtime_input`, with the cause of the refusal and the `prefix`
 index in its detail. FR-896's `assessment` member selects the session on an
 item.
+Prefix rows name observations by their original-array indices, as the original
+assessment's witnesses do under "Recording index scopes". An intermediate
+prefix has no covering prefix, so it is declined `incomplete-input` with its
+rows; only the last prefix can carry authority.
 
 ### Decision: a recording is evidence, so a deviation is a finding, not an input error
 
@@ -454,16 +474,16 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-895-AC-1 | A closed recording of the FR-636 order fixture (`Placed`, `Got`, `Ship`, `finish`) in which every obligation holds settles `proved`, and every obligation's verdict is `satisfied`. | Test (TC-2530) |
-| FR-895-AC-2 | Over the order fixture extended with a channel `Tell` from `Seller` to `Buyer` (`Seller` sends `Note` after `Got`, `Buyer` receives it as `Heard` before `Placed`), a closed recording whose observations are `Got` (0), `Note` (1), `Heard` (2) and `Placed` (3), with local order `Seller: [0, 1]`, `Buyer: [2, 3]` and correlations `3 → 0` and `1 → 2`, puts `Placed` and `Got` on a causal cycle: the causal-order obligation of `Placed`/`Got` is `violated`, cause `misordered`, naming observations 3 and 0 as `witness` `[0, 3]` (receiving, then sending), and the item settles `refuted` with `trace_position` 0, the index of `Got`. | Test (TC-2530) |
+| FR-895-AC-2 | Over the order fixture extended with a channel `Tell` from `Seller` to `Buyer` (`Seller` sends `Note` after `Got`, `Buyer` receives it as `Heard` before `Placed`), a closed recording whose observations are `Got` (0), `Note` (1), `Heard` (2) and `Placed` (3), with local order `Seller: [0, 1]`, `Buyer: [2, 3]` and correlations `3 → 0` and `1 → 2`, puts `Placed` and `Got` on a causal cycle: the causal-order obligation of `Placed`/`Got` is `violated`, cause `misordered`, naming observations 3 and 0 as `witness` `[0, 3]` (receiving, then sending). No native prefix covers a causal cycle (Covering prefix), so the item is declined `incomplete-input` with every obligation row kept, and publishes no `trace_position` or counterexample. | Test (TC-2530) |
 | FR-895-AC-3 | The AC-1 recording cut after `Got`, with closure `open`, leaves the `choice` control and closure obligations `pending` and settles `inconclusive`, `open-history`, never `proved`. The same cut with closure `closed` makes them `violated`, cause `missing`. | Test (TC-2530) |
 | FR-895-AC-4 | A recording that names a role `Courier` the protocol does not declare is refused `invalid_runtime_input`/`missing-name` naming `Courier` and the observation's index, before any verdict. | Test (TC-2531) |
-| FR-895-AC-5 | Over the AC-2 protocol, a recording in which `Seller` sends `Note` on `Tell` before any `Got` is observed, a point where the protocol enables no send of `Seller`, gives that observation's enabledness obligation `violated`, cause `unexpected`, and settles `refuted`. | Test (TC-2531) |
+| FR-895-AC-5 | Over the AC-2 protocol, a recording in which `Seller` sends `Note` on `Tell` before any `Got` is observed, a point where the protocol enables no send of `Seller`, gives that observation's enabledness obligation `violated`, cause `unexpected`. No native prefix covers that send (Covering prefix), so the item is declined `incomplete-input` with the row kept. | Test (TC-2531) |
 | FR-895-AC-6 | A compensation `within [0, 120]` on clock `c`, whose recorded first attempt has a reading of 130 on `c`, gives the window obligation `violated`. With the reading absent and closure `open`, the obligation is `pending`. Batch and incremental assessment of each recording give equal verdicts. | Test (TC-2531) |
 | FR-895-AC-7 | The closed AC-1 recording with `Got` listed before `Placed` in its `observations` array, its local orders and correlations unchanged (the `Placed` to `Got` correlation being the only relation between the two), has no causal cycle: every obligation is `satisfied`, the item settles `proved`, and the verdicts equal those of the AC-1 recording. | Test (TC-2815) |
 | FR-895-AC-8 | The AC-1 protocol with a `requires temporal` clause activated `on each` under a guard that is false at every observation of AC-1's recording (an `eventually` over an order total above any the recording holds), gives the clause's requirement obligation `satisfied` and the item `proved` when the closure is `closed`; the same recording with closure `open` gives that obligation `pending` and the item `inconclusive`, `open-history`, never `proved`. | Test (TC-2530) |
 | FR-895-AC-9 | Over the AC-2 protocol, the closed recording `Placed`, `Got`, `Note`, `Heard`, the `yes` case and `finish`, with `Seller`'s local order `Got`, `Note`, `yes`, `finish`, `Buyer`'s `Placed`, `Heard` and correlations `Placed` to `Got` and `Note` to `Heard`, has every step's predecessors observed before it: `Note`'s enabledness obligation is `satisfied` and the item settles `proved`. | Test (TC-2531) |
-| FR-895-AC-10 | The AC-9 recording with `Seller`'s local order changed to `Note`, `Got`, `yes`, `finish`, so `Got` is observed but comes after `Note`, gives `Note`'s enabledness obligation `violated`, cause `unexpected`, and the item `refuted`, never `proved`; listing `Got` earlier in the `observations` array changes nothing. | Test (TC-2531) |
-| FR-895-AC-11 | Assessing the AC-9 recording incrementally gives `inconclusive` for each of its first five prefixes and `proved` for the last, which equals the batch assessment. Assessing the AC-10 recording incrementally gives `inconclusive` for the first prefix and `refuted` for the rest, `Note`'s enabledness `violated`, cause `unexpected`, from the second prefix on (`Placed` is observed and not ordered before `Note`), and the last prefix equals the batch assessment. | Test (TC-2531) |
+| FR-895-AC-10 | The AC-9 recording with `Seller`'s local order changed to `Note`, `Got`, `yes`, `finish`, so `Got` is observed but comes after `Note`, gives `Note`'s enabledness obligation `violated`, cause `unexpected`, and the item declined `incomplete-input`, never `proved`; listing `Got` earlier in the `observations` array changes nothing. | Test (TC-2531) |
+| FR-895-AC-11 | Assessing the AC-9 recording incrementally gives each of its first five prefixes declined `incomplete-input` with its obligation rows, and `proved` for the last, which equals the batch assessment. Assessing the AC-10 recording incrementally gives every prefix declined `incomplete-input`, `Note`'s enabledness `violated`, cause `unexpected`, from the second prefix on (`Placed` is observed and not ordered before `Note`), and the last prefix equals the batch assessment. | Test (TC-2531) |
 | FR-895-AC-12 | Over the order fixture with a `Tell` channel, `Dropped` sent in case `no`, `Told` sent in case `yes` and `Note` sent after the `choice`, the closed recording `Placed`, `Got`, the `yes` case, `Told`, `Note`, with `Dropped` never observed, gives `Note`'s enabledness obligation `satisfied`: only the case taken supplies predecessors. | Test (TC-2531) |
 | FR-895-AC-13 | The AC-12 recording without `Told` gives `Note`'s enabledness obligation `violated`, cause `unexpected`. | Test (TC-2531) |
 | FR-895-AC-14 | Over the order fixture with, before `Placed`, a `parallel` of events `L` and `R` of `Buyer` under `join all`, the closed recording `L`, `R`, `Placed` in `Buyer`'s order gives `Placed`'s enabledness obligation `satisfied`. | Test (TC-2531) |

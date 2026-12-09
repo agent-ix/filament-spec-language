@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use fsl_analyze::protocol_analysis::recording::RecordingAssessment;
 
 use crate::analyze_cli_support::{
-    analyze, label, litmus_request, order_protocol, request_over, Run, Workspace,
+    analyze, analyze_under, label, litmus_request, order_protocol, request_over, Run, Workspace,
 };
 
 fn assert_json_parity(
@@ -347,6 +347,8 @@ fn documents_with(snapshots: usize, entry: Value) -> Value {
     Value::Array(documents)
 }
 
+const REPLAY_WORK_UNITS: u64 = 8_000_000;
+
 /// `fsl analyze` of the replay-mode `items` of `Flow` in `protocol` over
 /// `recording`, supplied as `entry` among the litmus snapshots.
 fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, items: Value) -> Run {
@@ -386,11 +388,16 @@ fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, item
         }
     }
     let snapshots = crate::litmus::Documents::new().snapshots.len();
-    analyze(&litmus_request(
-        &ws,
-        protocol,
-        json!({"items": items, "documents": documents_with(snapshots, entry)}),
-    ))
+    // The assessment and the result read share `i2.work_units`; an incremental
+    // result of eight observations costs more to read than the default allows.
+    analyze_under(
+        &litmus_request(
+            &ws,
+            protocol,
+            json!({"items": items, "documents": documents_with(snapshots, entry)}),
+        ),
+        &[(fsl_foundation::Setting::I2WorkUnits, REPLAY_WORK_UNITS)],
+    )
 }
 
 /// `fsl analyze` of one replay-mode `global-conformance` item of `Flow` in
@@ -406,10 +413,62 @@ fn replay(name: &str, protocol: &str, recording: &Value) -> Run {
     )
 }
 
-/// `fsl analyze` with native origin lifecycle evidence when every recorded
-/// action can be matched to a real selected-protocol successor. Malformed and
-/// deliberately unexecutable recordings continue through `replay_with` so
-/// this helper does not create lifecycle authority for them.
+/// `fsl analyze` of a recording that no native successor sequence covers
+/// (FR-895 "Covering prefix"): the fixture search must exhaust, and the item
+/// is declined `incomplete-input`. The caller asserts the violated rows.
+fn replay_uncovered(name: &str, protocol: &str, recording: &Value) -> Run {
+    replay_uncovered_with(
+        name,
+        protocol,
+        recording,
+        json!({"file": "recording.json", "identity": recording_identity()}),
+        flow_item(recording_identity()),
+    )
+}
+
+/// [`replay_uncovered`] with a caller-stated `documents` entry and `items`.
+fn replay_uncovered_with(
+    name: &str,
+    protocol: &str,
+    recording: &Value,
+    entry: Value,
+    items: Value,
+) -> Run {
+    let (over_population, over_key) = population_of(protocol);
+    let none = crate::recording_fixture::complete_litmus_origin_document(
+        recording.clone(),
+        protocol,
+        "Flow",
+        over_population,
+        over_key,
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    )
+    .expect_err("no native prefix covers the recording");
+    assert!(
+        matches!(none, crate::recording_fixture::NoPrefix::Exhausted { .. }),
+        "{name}: {none:?}"
+    );
+    let run = replay_with(name, protocol, recording, entry, items);
+    let item = &run.document()["items"][0];
+    assert_eq!(item["record"]["result"], "declined", "{name}: {item}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "incomplete-input",
+        "{name}: {item}"
+    );
+    run
+}
+
+fn population_of(protocol: &str) -> (&'static str, &'static str) {
+    if protocol.contains("over (k: M::Cell)") {
+        ("cells", "x")
+    } else {
+        ("cores", "core")
+    }
+}
+
+/// `fsl analyze` with the native origin lifecycle evidence of a covering
+/// prefix; panics when no successor sequence covers the recording.
 fn replay_with_origin(
     name: &str,
     protocol: &str,
@@ -417,11 +476,7 @@ fn replay_with_origin(
     entry: Value,
     items: Value,
 ) -> Run {
-    let (over_population, over_key) = if protocol.contains("over (k: M::Cell)") {
-        ("cells", "x")
-    } else {
-        ("cores", "core")
-    };
+    let (over_population, over_key) = population_of(protocol);
     let completed = crate::recording_fixture::complete_litmus_origin_document(
         recording.clone(),
         protocol,
@@ -431,13 +486,7 @@ fn replay_with_origin(
         serde_json::to_value(workflow_key()).expect("typed workflow key"),
         &[],
     )
-    .unwrap_or_else(|none| {
-        eprintln!(
-            "DIAG NOPREFIX thread={:?} {none:?}",
-            std::thread::current().name()
-        );
-        recording.clone()
-    });
+    .unwrap_or_else(|none| panic!("{name}: no native prefix: {none:?}"));
     replay_with(name, protocol, &completed, entry, items)
 }
 
@@ -450,7 +499,8 @@ fn verdicts(item: &Value) -> &Vec<Value> {
 
 /// FR-895-AC-2 (TC-2530): `Placed` and `Got` on a causal cycle through the
 /// `Tell` correlation give the causal-order obligation of the pair
-/// `violated`, `misordered`, naming both, and the item is refuted at `Got`.
+/// `violated`, `misordered`, naming both; no native prefix covers the cycle,
+/// so the item is declined and publishes no counterexample.
 #[trace(
     "TC-2530",
     "FR-895-AC-2",
@@ -460,7 +510,7 @@ fn verdicts(item: &Value) -> &Vec<Value> {
 )]
 #[test]
 fn a_pair_on_a_causal_cycle_is_misordered() {
-    let run = replay(
+    let run = replay_uncovered(
         "replay-cycle",
         &told_protocol(),
         &recording(
@@ -475,7 +525,6 @@ fn a_pair_on_a_causal_cycle_is_misordered() {
         ),
     );
     let item = run.item(0);
-    assert_eq!(label(&item), "refuted", "{item}");
     let misordered: Vec<&Value> = verdicts(&item)
         .iter()
         .filter(|verdict| {
@@ -492,7 +541,7 @@ fn a_pair_on_a_causal_cycle_is_misordered() {
     };
     assert_eq!(first["witness"], json!([0, 3]), "{item}");
     assert_eq!(second, first, "{item}");
-    assert_eq!(item["counterexample"]["trace_position"], 0, "{item}");
+    assert!(item.get("counterexample").is_none(), "{item}");
 }
 
 /// FR-895-AC-7 (TC-2815): a recording that lists `Got` before `Placed` in its
@@ -526,11 +575,12 @@ fn array_order_alone_never_misorders_a_recording() {
 
 /// FR-895-AC-5 (TC-2531): `Seller` sending `Note` before any `Got` is a step
 /// the protocol does not enable: its enabledness obligation is `violated`,
-/// cause `unexpected`, and the recording is assessed, not refused.
+/// cause `unexpected`; no native prefix covers it, so the item is declined
+/// with the row kept.
 #[trace("TC-2531", "FR-895-AC-5", "FSpec-FR-059-AC-1")]
 #[test]
 fn an_unexpected_send_violates_its_enabledness_obligation() {
-    let run = replay(
+    let run = replay_uncovered(
         "replay-unexpected",
         &told_protocol(),
         &recording(
@@ -540,7 +590,6 @@ fn an_unexpected_send_violates_its_enabledness_obligation() {
         ),
     );
     let item = run.item(0);
-    assert_eq!(label(&item), "refuted", "{item}");
     assert!(
         verdicts(&item)
             .iter()
@@ -779,7 +828,8 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     }
 }
 
-/// FR-895-AC-26 / FSpec FR-059-AC-14: recording resolves a subject-bound symbolic capacity.
+/// FR-895-AC-26 / FSpec FR-059-AC-14: recording resolves a subject-bound
+/// symbolic capacity, and a send over it violates the capacity obligation.
 #[trace("FR-895-AC-26", "FSpec-FR-059-AC-14")]
 #[test]
 fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
@@ -823,7 +873,9 @@ fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
         }),
     ));
     let item = result.item(0);
-    assert_eq!(label(&item), "refuted", "{}", result.document());
+    // No native prefix covers a send over the bound capacity (FR-895 Covering
+    // prefix): the item is declined and keeps the violated capacity row.
+    assert_eq!(label(&item), "declined", "{}", result.document());
     let capacity = item["obligations"]
         .as_array()
         .expect("obligations")
@@ -910,13 +962,12 @@ fn a_send_after_its_earlier_own_receive_is_enabled() {
 #[trace("TC-2531", "FR-895-AC-10", "FSpec-FR-059-AC-1")]
 #[test]
 fn a_send_before_its_earlier_own_receive_is_unexpected() {
-    let run = replay(
+    let run = replay_uncovered(
         "replay-told-before",
         &told_protocol(),
         &told_recording([0, 1, 2, 3, 4, 5], json!([2, 1, 4, 5])),
     );
     let item = run.item(0);
-    assert_eq!(label(&item), "refuted", "{item}");
     let note = note_enabledness(&item);
     assert_eq!(note["verdict"], "violated", "{item}");
     assert_eq!(note["cause"], "unexpected", "{item}");
@@ -928,13 +979,12 @@ fn a_send_before_its_earlier_own_receive_is_unexpected() {
 #[trace("TC-2531", "FR-895-AC-10", "FSpec-FR-737-AC-2")]
 #[test]
 fn an_earlier_own_receive_listed_first_but_ordered_later_is_unexpected() {
-    let run = replay(
+    let run = replay_uncovered(
         "replay-told-listed-first",
         &told_protocol(),
         &told_recording([1, 0, 2, 3, 4, 5], json!([2, 1, 4, 5])),
     );
     let item = run.item(0);
-    assert_eq!(label(&item), "refuted", "{item}");
     let note = note_enabledness(&item);
     assert_eq!(note["verdict"], "violated", "{item}");
     assert_eq!(note["cause"], "unexpected", "{item}");
@@ -1061,7 +1111,7 @@ fn the_incremental_assessment_member_reports_each_prefix() {
     let probe = told_recording([0, 1, 2, 3, 4, 5], json!([2, 1, 4, 5]));
     let entry = json!({"file": "recording.json", "identity": recording_identity()});
     let run = |name: &str, assessment: &str| {
-        replay_with_origin(
+        replay_uncovered_with(
             name,
             &told_protocol(),
             &probe,
@@ -1069,7 +1119,6 @@ fn the_incremental_assessment_member_reports_each_prefix() {
             assessed_item(assessment),
         )
     };
-
     let item = run("replay-incremental", "incremental").item(0);
     assert_eq!(label(&item), "refuted", "{item}");
     let prefixes = item["prefixes"]
@@ -1849,7 +1898,9 @@ fn incremental_prefixes_follow_causal_order_so_a_verdict_never_returns_to_pendin
         assessed_item("incremental"),
     )
     .item(0);
-    let prefixes = item["prefixes"].as_array().expect("prefixes");
+    let prefixes = item["prefixes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("prefixes: {item}"));
     assert_eq!(prefixes.len(), 7, "{item}");
     let after_verdicts: Vec<Option<&str>> = prefixes
         .iter()
@@ -2110,7 +2161,7 @@ fn an_iteration_begun_concurrently_with_the_step_does_not_reopen_it() {
         &[(0, 1), (4, 5)],
     );
     recording["closure"] = json!({"state": "open", "premises": []});
-    let item = replay_with_origin(
+    let item = replay_uncovered_with(
         "replay-concurrent-iteration",
         &repeat_then_protocol(),
         &recording,
@@ -2118,7 +2169,9 @@ fn an_iteration_begun_concurrently_with_the_step_does_not_reopen_it() {
         assessed_item("incremental"),
     )
     .item(0);
-    let prefixes = item["prefixes"].as_array().expect("prefixes");
+    let prefixes = item["prefixes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("prefixes: {item}"));
     assert_eq!(prefixes.len(), 8, "{item}");
     assert_eq!(
         after_verdicts(prefixes),
@@ -2145,15 +2198,29 @@ const RIGHT_STEP: &str = "Flow::Main::Both::right::Right::R";
 /// The incremental item of an open recording of `Buyer` observations over
 /// `source`.
 fn parallel_incremental(name: &str, source: &str, observations: &Value) -> Value {
+    incremental_item(name, source, &open_parallel(observations), true)
+}
+
+/// [`parallel_incremental`] of a recording no native prefix covers.
+fn parallel_incremental_uncovered(name: &str, source: &str, observations: &Value) -> Value {
+    incremental_item(name, source, &open_parallel(observations), false)
+}
+
+fn open_parallel(observations: &Value) -> Value {
     let mut recording = parallel_recording(observations.clone());
     recording["closure"] = json!({"state": "open", "premises": []});
-    replay_with_origin(
-        name,
-        source,
-        &recording,
-        json!({"file": "recording.json", "identity": recording_identity()}),
-        assessed_item("incremental"),
-    )
+    recording
+}
+
+/// The incremental item of `recording` over `source`, over a covering native
+/// prefix or, when `covered` is false, declined for want of one.
+fn incremental_item(name: &str, source: &str, recording: &Value, covered: bool) -> Value {
+    let entry = json!({"file": "recording.json", "identity": recording_identity()});
+    if covered {
+        replay_with_origin(name, source, recording, entry, assessed_item("incremental"))
+    } else {
+        replay_uncovered_with(name, source, recording, entry, assessed_item("incremental"))
+    }
     .item(0)
 }
 
@@ -2161,7 +2228,9 @@ fn parallel_incremental(name: &str, source: &str, observations: &Value) -> Value
 /// that every obligation only advances over them and that the last prefix is
 /// the item's own assessment.
 fn assert_prefix_verdicts(item: &Value, node: &str, expected: &[Option<&str>]) {
-    let prefixes = item["prefixes"].as_array().expect("prefixes");
+    let prefixes = item["prefixes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("prefixes: {item}"));
     assert_eq!(node_verdicts(prefixes, node), expected, "{item}");
     let order: Vec<usize> = (0..prefixes.len()).collect();
     assert_every_verdict_only_advances(prefixes, &order);
@@ -2194,7 +2263,7 @@ fn a_cancelled_branch_takes_no_step_after_the_cancel() {
     assert_enabled(&cancel, &parallel_recording(late.clone()), LEFT_STEP, 0);
     assert_enabled(&cancel, &parallel_recording(late.clone()), PLACED, 1);
     assert_unexpected(&cancel, &parallel_recording(late.clone()), RIGHT_STEP, 2);
-    let item = parallel_incremental("replay-cancel-late-branch", &cancel, &late);
+    let item = parallel_incremental_uncovered("replay-cancel-late-branch", &cancel, &late);
     assert_prefix_verdicts(&item, RIGHT_STEP, &[None, None, Some("violated")]);
     assert_prefix_verdicts(&item, LEFT_STEP, &[Some("satisfied"); 3]);
     assert_enabled(
@@ -2239,7 +2308,7 @@ fn a_predicate_join_is_reached_when_its_function_holds_over_the_finished_branche
     assert_prefix_verdicts(&item, PLACED, &[None, None, Some("satisfied")]);
     let violated = json!([left(), placed(), right()]);
     assert_unexpected(&both, &parallel_recording(violated.clone()), PLACED, 1);
-    let item = parallel_incremental("replay-predicate-both-violated", &both, &violated);
+    let item = parallel_incremental_uncovered("replay-predicate-both-violated", &both, &violated);
     assert_prefix_verdicts(&item, PLACED, &[None, Some("pending"), Some("violated")]);
 }
 
@@ -2260,14 +2329,15 @@ fn a_predicate_over_one_branch_cancels_and_enables_by_that_branch_alone() {
     let cancel = predicate_join_protocol("left_only", "left", "cancel");
     assert_enabled(&cancel, &parallel_recording(late.clone()), PLACED, 1);
     assert_unexpected(&cancel, &parallel_recording(late.clone()), RIGHT_STEP, 2);
-    let item = parallel_incremental("replay-predicate-left-cancel", &cancel, &late);
+    let item = parallel_incremental_uncovered("replay-predicate-left-cancel", &cancel, &late);
     assert_prefix_verdicts(&item, PLACED, &[None, Some("satisfied"), Some("satisfied")]);
     assert_prefix_verdicts(&item, RIGHT_STEP, &[None, None, Some("violated")]);
     let keep = predicate_join_protocol("left_only", "left", "continue");
     assert_enabled(&keep, &parallel_recording(late.clone()), RIGHT_STEP, 2);
     let right_first = json!([right(), placed()]);
     assert_unexpected(&keep, &parallel_recording(right_first.clone()), PLACED, 1);
-    let item = parallel_incremental("replay-predicate-left-unfinished", &keep, &right_first);
+    let item =
+        parallel_incremental_uncovered("replay-predicate-left-unfinished", &keep, &right_first);
     assert_prefix_verdicts(&item, PLACED, &[None, Some("pending")]);
 }
 
@@ -2485,7 +2555,8 @@ fn a_branch_step_is_after_the_cancel_only_once_a_step_after_the_parallel_precede
 
         let after = json!([left(), placed(), right()]);
         assert_unexpected(&source, &parallel_recording(after.clone()), RIGHT_STEP, 2);
-        let item = parallel_incremental(&format!("replay-cancel-after-{name}"), &source, &after);
+        let item =
+            parallel_incremental_uncovered(&format!("replay-cancel-after-{name}"), &source, &after);
         assert_prefix_verdicts(&item, RIGHT_STEP, &[None, None, Some("violated")]);
 
         // `R` by `Seller` is unordered with `Placed`: no step after the
@@ -2644,7 +2715,7 @@ fn a_predicate_that_is_never_true_leaves_the_join_unreached() {
         branch_event("left", "Left", "L"),
         observation("send", "Placed", "Buyer", "m-1")
     ]);
-    let item = parallel_incremental("replay-predicate-never", &source, &observations);
+    let item = parallel_incremental_uncovered("replay-predicate-never", &source, &observations);
     assert_prefix_verdicts(&item, PLACED, &[None, Some("pending")]);
     let closed = parallel_recording(observations);
     assert_unexpected(&source, &closed, PLACED, 1);
@@ -2806,26 +2877,20 @@ fn cancel_in_repeat_item(
     seller: &[usize],
     correlations: &[(usize, usize)],
 ) -> Value {
-    let mut recording = repeat_recording(
-        observations,
-        json!(seller),
-        json!(buyer),
-        Value::Array(
-            correlations
-                .iter()
-                .map(|(send, receive)| json!({"send": send, "receive": receive}))
-                .collect(),
-        ),
-    );
-    recording["closure"] = json!({"state": "open", "premises": []});
-    replay_with_origin(
-        name,
-        &cancel_in_repeat_protocol(),
-        &recording,
-        json!({"file": "recording.json", "identity": recording_identity()}),
-        assessed_item("incremental"),
-    )
-    .item(0)
+    let recording = nested_cancel_recording(observations, buyer, seller, correlations);
+    incremental_item(name, &cancel_in_repeat_protocol(), &recording, true)
+}
+
+/// [`cancel_in_repeat_item`] of a recording no native prefix covers.
+fn cancel_in_repeat_item_uncovered(
+    name: &str,
+    observations: Value,
+    buyer: &[usize],
+    seller: &[usize],
+    correlations: &[(usize, usize)],
+) -> Value {
+    let recording = nested_cancel_recording(observations, buyer, seller, correlations);
+    incremental_item(name, &cancel_in_repeat_protocol(), &recording, false)
 }
 
 const BODY_LEFT: &str = "Flow::Main::Loop::Body::Both::left::Left::L";
@@ -2865,7 +2930,9 @@ fn a_cancel_in_a_repeat_body_cancels_per_iteration() {
         &[4, 5, 10, 11],
         &[(3, 4), (9, 10)],
     );
-    let prefixes = item["prefixes"].as_array().expect("prefixes");
+    let prefixes = item["prefixes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("prefixes: {item}"));
     assert_eq!(prefixes.len(), 12, "{item}");
     for prefix in prefixes {
         for node in [BODY_LEFT, BODY_RIGHT] {
@@ -2901,7 +2968,7 @@ fn a_cancel_in_a_repeat_body_cancels_per_iteration() {
         looped("receive", "Got", "Seller", "m-2"),
         looped_case("yes"),
     ]);
-    let item = cancel_in_repeat_item(
+    let item = cancel_in_repeat_item_uncovered(
         "replay-cancel-repeat-violated",
         after_own_placed,
         &[0, 1, 2, 3, 6, 7, 8, 9],
@@ -2988,14 +3055,20 @@ fn nested_cancel_item(
     correlations: &[(usize, usize)],
 ) -> Value {
     let recording = nested_cancel_recording(observations, buyer, seller, correlations);
-    replay_with_origin(
-        name,
-        source,
-        &recording,
-        json!({"file": "recording.json", "identity": recording_identity()}),
-        assessed_item("incremental"),
-    )
-    .item(0)
+    incremental_item(name, source, &recording, true)
+}
+
+/// [`nested_cancel_item`] of a recording no native prefix covers.
+fn nested_cancel_item_uncovered(
+    name: &str,
+    source: &str,
+    observations: Value,
+    buyer: &[usize],
+    seller: &[usize],
+    correlations: &[(usize, usize)],
+) -> Value {
+    let recording = nested_cancel_recording(observations, buyer, seller, correlations);
+    incremental_item(name, source, &recording, false)
 }
 
 /// The open causal recording used by [`nested_cancel_item`].
@@ -3038,7 +3111,9 @@ fn a_cancel_in_nested_repeats_cancels_per_iteration_of_each() {
     let placed = |message: &str| looped("send", "Placed", "Buyer", message);
     let got = |message: &str| looped("receive", "Got", "Seller", message);
     let assert_all_satisfied = |item: &Value, count: usize| {
-        let prefixes = item["prefixes"].as_array().expect("prefixes");
+        let prefixes = item["prefixes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("prefixes: {item}"));
         assert_eq!(prefixes.len(), count, "{item}");
         for prefix in prefixes {
             for node in [NESTED_LEFT, NESTED_RIGHT] {
@@ -3168,7 +3243,9 @@ fn a_cancel_in_nested_repeats_cancels_per_iteration_of_each() {
 /// Every `nodes` verdict of the `count` prefixes of `item` is `satisfied`,
 /// verdicts only advance, and the last prefix is the batch assessment.
 fn assert_nodes_satisfied(item: &Value, nodes: &[&str], count: usize) {
-    let prefixes = item["prefixes"].as_array().expect("prefixes");
+    let prefixes = item["prefixes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("prefixes: {item}"));
     assert_eq!(prefixes.len(), count, "{item}");
     for prefix in prefixes {
         for node in nodes {
@@ -3269,7 +3346,7 @@ fn a_step_inside_an_inner_repeat_does_not_count_toward_the_iteration() {
     for outstanding in ["cancel", "continue"] {
         let source = second_repeat_cancel_protocol()
             .replace("outstanding cancel", &format!("outstanding {outstanding}"));
-        let item = nested_cancel_item(
+        let item = nested_cancel_item_uncovered(
             &format!("replay-inner-repeat-step-{outstanding}"),
             &source,
             observations(),
@@ -3317,7 +3394,7 @@ fn a_choice_before_an_inner_repeat_does_not_count_toward_the_iteration() {
             "choice Pick by Buyer visible () { case a when { true } sequence CA { event A by Buyer as (a: Ack) { true }; } case b when { false } sequence CB { event B by Buyer as (b: Ack) { true }; } } ",
         )
         .replace("outstanding cancel", &format!("outstanding {outstanding}"));
-        let item = nested_cancel_item(
+        let item = nested_cancel_item_uncovered(
             &format!("replay-choice-before-repeat-{outstanding}"),
             &source,
             Value::Array(all.clone()),
@@ -3415,7 +3492,7 @@ fn an_unobserved_choice_predecessor_stays_undecided_open_and_closed() {
             ]);
             json!({"state": "closed", "premises": premises})
         };
-        let item = replay_with_origin(
+        let item = replay_uncovered_with(
             &format!("unobserved-choice-predecessor-{name}"),
             &source,
             &recording,
@@ -3466,7 +3543,7 @@ fn nested_repeat_control_counts_are_scoped_to_each_outer_iteration() {
             json!((0..count).collect::<Vec<_>>()),
             json!([]),
         );
-        let item = replay_with_origin(
+        let item = replay_uncovered_with(
             name,
             &source,
             &recording,
@@ -3603,7 +3680,7 @@ fn counters_that_disagree_leave_the_iteration_not_determined() {
         observations.push(looped("send", "Placed", "Buyer", "m-1"));
         observations.push(loop_event("Both::right::Right::R"));
         let buyer: Vec<usize> = (0..observations.len()).collect();
-        nested_cancel_item(name, &source, Value::Array(observations), &buyer, &[], &[])
+        nested_cancel_item_uncovered(name, &source, Value::Array(observations), &buyer, &[], &[])
     };
     let control = run("replay-disagree-control", true);
     assert_eq!(
@@ -3717,7 +3794,7 @@ fn a_cross_role_counter_fixes_the_iteration_of_a_cancelled_parallel_step() {
         looped_case("yes"),
         body_event("right::Right::R"),
     ]);
-    let item = nested_cancel_item(
+    let item = nested_cancel_item_uncovered(
         "replay-cross-role-counted-cancel-step",
         &source,
         observations,

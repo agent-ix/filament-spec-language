@@ -37,12 +37,24 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
-/// The output owner of a request with the published limits. The engine meter
-/// bounds the search only, so a test that stops the engine keeps its output.
-fn request_output_admission() -> fsl_foundation::budget::OutputAdmission {
-    crate::analyze_cli_support::output_admission_for_limits(&AnalyzeLimits::published(
-        DeadlineSupply::Unbounded,
-    ))
+/// The output owner of a request: at least the published limits, and more
+/// when its engine meter allows more. The engine meter bounds the search
+/// only, so a test that stops the engine keeps its output.
+fn request_output_admission(
+    request: &RealizabilityRequest<'_>,
+) -> fsl_foundation::budget::OutputAdmission {
+    let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let simulation = &request.subject.model.simulation;
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: simulation
+            .meter
+            .work_units
+            .max(published.accounting.work_units),
+        output_bytes: simulation
+            .emit
+            .output_bytes
+            .max(published.emit.output_bytes),
+    })
 }
 
 const RECORDS: &str = "record Ack { ok: Boolean; }\nrecord PickMsg { ok: Boolean; }\n\
@@ -237,7 +249,7 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
-        let mut output_admission = request_output_admission();
+        let mut output_admission = request_output_admission(&request);
         realize(
             &self.admitted,
             request,
@@ -372,7 +384,7 @@ fn the_hidden_choice_refutes_by_indistinguishable_histories() {
 fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let request = fixture.request(64);
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     let found = witness(
         realize(
             &fixture.admitted,
@@ -551,7 +563,7 @@ fn a_premise_that_holds_a_fact_is_refused() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut request = fixture.request(64);
     request.environment = Some(Some(BTreeSet::from(["loss".to_owned()])));
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     assert!(matches!(
         realize(
             &fixture.admitted,
@@ -732,7 +744,7 @@ fn two_runs_on_one_key_return_one_result() {
         worked("exactly-once-premise", PICK, ""),
     ] {
         let request = fixture.request(64);
-        let mut owner = request_output_admission();
+        let mut owner = request_output_admission(&request);
         let first = realize(&fixture.admitted, request, &Cancel::new(), &mut owner)
             .expect("the original first request admits");
         let second = fixture.run();
@@ -864,7 +876,7 @@ fn replay(
     counterexample: &RealizabilityCounterexample,
 ) -> Result<(), RealizabilityDisagreement> {
     let request = fixture.request(64);
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     replay_counterexample(
         &fixture.admitted,
         request,
@@ -1203,7 +1215,7 @@ fn a_history_ending_at_a_finding_is_refused() {
         obligation: finish,
     };
     let request = tight();
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     assert_eq!(
         replay_counterexample(&costly.admitted, request, &claim, &mut output_admission)
             .expect("admitted")
@@ -1363,12 +1375,12 @@ fn to_two_sends(fixture: &Fixture) -> (Play, fsl_replay::protocol_analysis::Play
 fn the_engine_settles_an_edited_refutation_inconclusive() {
     let hidden = worked("exactly-once-premise", PICK, "");
     let request = hidden.request(64);
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     let untouched =
         realize_tampered(&hidden.admitted, request, &|_| {}, &mut output_admission).unwrap();
     assert!(matches!(untouched.outcome, AnalysisOutcome::Refuted(_)));
     let request = hidden.request(64);
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     let edited = realize_tampered(
         &hidden.admitted,
         request,
@@ -1388,7 +1400,7 @@ fn the_engine_settles_an_edited_refutation_inconclusive() {
     assert_eq!(inconclusive(edited), InconclusiveCause::ReplayDisagreed);
     let lossy = worked("at-most-once", PICK, CANCELLED);
     let request = lossy.request(64);
-    let mut output_admission = request_output_admission();
+    let mut output_admission = request_output_admission(&request);
     let edited = realize_tampered(
         &lossy.admitted,
         request,
@@ -1618,9 +1630,9 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &open.admitted,
         open.request(64),
     ));
-    // One owner covers all 13 items, which measure 1,291,984 output work.
+    // One owner covers all 13 items, so it gets one published allowance each.
     let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    output_limits.accounting.work_units = 1_291_984;
+    output_limits.accounting.work_units *= 13;
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
@@ -2000,7 +2012,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
     };
     let decided = |capacities: &[(&str, u64)]| {
         let request = bound(capacities);
-        let mut output_admission = request_output_admission();
+        let mut output_admission = request_output_admission(&request);
         realize(
             &fixture.admitted,
             request,

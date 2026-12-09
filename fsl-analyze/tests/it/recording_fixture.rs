@@ -80,8 +80,8 @@ pub(crate) enum NoPrefix {
 /// explicit typed workflow-instance identities. Every prefix step and
 /// observation binding comes from the selected checked protocol's real
 /// successor relation, matched on kind, node, role and record (FSpec FR-737
-/// "Closed scope and causal coverage"). Claimed local order and correlations
-/// remain untouched; they do not choose native prefix chronology.
+/// "Closed scope and causal coverage"), in an order consistent with local
+/// order and correlations.
 pub(crate) fn complete_litmus_origin_document(
     recording: Value,
     source: &str,
@@ -183,10 +183,13 @@ fn origin_prefix(
         .enumerate()
         .filter_map(|(index, observation)| (observation["kind"] != "case").then_some(index))
         .collect::<BTreeSet<_>>();
+    let preds = causal_predecessors(&recording)?;
+    let observations = recording["observations"].as_array()?;
     if !match_native_successors(
         &system,
         initial,
         observations,
+        &preds,
         remaining,
         &mut prefix,
         &mut bindings,
@@ -208,10 +211,34 @@ fn origin_prefix(
     Some(Some(recording))
 }
 
+/// Each observation's immediate predecessors under local order and
+/// correlations, looking through `case` rows, which bind no step.
+fn causal_predecessors(recording: &Value) -> Option<Vec<Vec<usize>>> {
+    let observations = recording["observations"].as_array()?;
+    let mut preds = vec![Vec::new(); observations.len()];
+    for order in recording["local_order"].as_object()?.values() {
+        let mut previous = None;
+        for index in order.as_array()? {
+            let index = usize::try_from(index.as_u64()?).ok()?;
+            preds.get_mut(index)?.extend(previous);
+            if observations.get(index)?["kind"] != "case" {
+                previous = Some(index);
+            }
+        }
+    }
+    for pair in recording["correlations"].as_array()? {
+        let send = usize::try_from(pair["send"].as_u64()?).ok()?;
+        let receive = usize::try_from(pair["receive"].as_u64()?).ok()?;
+        preds.get_mut(receive)?.push(send);
+    }
+    Some(preds)
+}
+
 fn match_native_successors(
     system: &ProtocolSystem<'_, Sc>,
     state: ProtocolState<Sc>,
     observations: &[Value],
+    preds: &[Vec<usize>],
     remaining: BTreeSet<usize>,
     prefix: &mut Vec<Value>,
     bindings: &mut Vec<Value>,
@@ -232,6 +259,12 @@ fn match_native_successors(
         let transition_index = prefix.len();
         let mut matching = Vec::new();
         for observation_index in &remaining {
+            if preds[*observation_index]
+                .iter()
+                .any(|pred| remaining.contains(pred))
+            {
+                continue;
+            }
             let observation = observations.get(*observation_index)?;
             let kind = observation.get("kind")?.as_str()?;
             let row_kinds = match kind {
@@ -272,6 +305,7 @@ fn match_native_successors(
                     system,
                     next.clone(),
                     observations,
+                    preds,
                     next_remaining,
                     prefix,
                     bindings,
@@ -291,6 +325,7 @@ fn match_native_successors(
                 system,
                 next,
                 observations,
+                preds,
                 remaining.clone(),
                 prefix,
                 bindings,

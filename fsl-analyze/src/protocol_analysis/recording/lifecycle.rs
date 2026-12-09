@@ -372,6 +372,7 @@ pub(super) fn preserve_causality(
         let Some(right) = document.observations.get(to) else {
             return Ok(());
         };
+        super::charge_comparison(left, Some(right), charge)?;
         let original_left = original_indices[from];
         let original_right = original_indices[to];
         let (Some(a), Some(b)) = (
@@ -418,6 +419,7 @@ pub(super) fn preserve_causality(
     // local-order edge connects its two admitted occurrences.
     for (right, observation) in document.observations.iter().enumerate() {
         for (left, previous) in document.observations[..right].iter().enumerate() {
+            super::charge_comparison(previous, Some(observation), charge)?;
             if replay(previous, observation) {
                 let a = prepared.by_observation[original_indices[left]];
                 let b = prepared.by_observation[original_indices[right]];
@@ -2102,7 +2104,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::compared_units(
+                            &document.observations[label].keys.get("registration"),
+                            &document.observations[position].keys.get("registration"),
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2110,7 +2115,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                         }
                     }
                     if let Some(previous) = activation {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::observation_units(
+                            &document.observations[previous],
+                            Some(&document.observations[position]),
+                        ))?;
                         if !replay(
                             &document.observations[previous],
                             &document.observations[position],
@@ -2149,7 +2157,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                     return Ok(incomplete());
                 };
                 if let Some(label) = generation.registration_label {
-                    prefix.admit_work(document.input_bytes as u128)?;
+                    prefix.admit_work(super::compared_units(
+                        &document.observations[label].keys.get("registration"),
+                        &Some(offered),
+                    ))?;
                     if document.observations[label].keys.get("registration") != Some(offered) {
                         return evidence_invalid_at(
                             prefix,
@@ -2190,7 +2201,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::compared_units(
+                            &document.observations[label].keys.get("registration"),
+                            &document.observations[position].keys.get("registration"),
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2198,7 +2212,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                         }
                     }
                     if let Some(previous) = recovery {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::observation_units(
+                            &document.observations[previous],
+                            Some(&document.observations[position]),
+                        ))?;
                         if !replay(
                             &document.observations[previous],
                             &document.observations[position],
@@ -2233,7 +2250,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 let Some(label) = generation.registration_label else {
                     return Ok(incomplete());
                 };
-                prefix.admit_work(document.input_bytes as u128)?;
+                prefix.admit_work(super::compared_units(
+                    &document.observations[label].keys.get("registration"),
+                    &Some(offered),
+                ))?;
                 if document.observations[label].keys.get("registration") != Some(offered) {
                     return evidence_invalid_at(
                         prefix,
@@ -2281,7 +2301,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 let Some(label) = generation.registration_label else {
                     return Ok(incomplete());
                 };
-                prefix.admit_work(document.input_bytes as u128)?;
+                prefix.admit_work(super::compared_units(
+                    &observation.keys.get("registration"),
+                    &document.observations[label].keys.get("registration"),
+                ))?;
                 if observation.keys.get("registration")
                     != document.observations[label].keys.get("registration")
                 {
@@ -2315,7 +2338,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 if attempt.retry_of().is_some() && retry.is_none() {
                     return Ok(incomplete());
                 }
-                prefix.admit_work(document.input_bytes as u128)?;
+                prefix.admit_work(super::compared_units(
+                    &observation.keys.get("retry_of"),
+                    &retry,
+                ))?;
                 if observation.keys.get("retry_of") != retry {
                     return evidence_invalid_at(prefix, "/observations", original, "keys/retry_of");
                 }
@@ -2354,7 +2380,10 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         let mut replayed = false;
         for previous in 0..covered.len() {
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            prefix.admit_work(super::observation_units(
+                &document.observations[previous],
+                Some(&document.observations[position]),
+            ))?;
             if covered[previous]
                 && replay(
                     &document.observations[previous],
@@ -2377,7 +2406,10 @@ fn inspect_origin<'p, M: MemoryModel>(
             else {
                 continue;
             };
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            prefix.admit_work(super::compared_units(
+                &document.observations[a].keys.get("registration"),
+                &document.observations[b].keys.get("registration"),
+            ))?;
             if generation.registration.template_index() == other.registration.template_index()
                 && document.observations[a].keys.get("registration")
                     == document.observations[b].keys.get("registration")
@@ -3140,8 +3172,10 @@ fn inspect_communications<M: MemoryModel>(
                 return Ok(Some(incomplete()));
             };
             let same_message = same_message(prefix, message, previous_message)?;
-            // Original admitted input bytes bound both JSON key comparisons.
-            prefix.admit_work(document.input_bytes as u128 * 2 + 1)?;
+            prefix.admit_work(super::compared_units(
+                &observation.keys.get("message"),
+                &previous.keys.get("message"),
+            ))?;
             if (observation.keys.get("message") == previous.keys.get("message")) != same_message {
                 return Ok(Some(evidence_invalid_at(
                     prefix,
@@ -3249,7 +3283,7 @@ fn inspect_effect_sources<M: MemoryModel>(
         };
         let mut covered = false;
         for (candidate, attempt) in document.observations.iter().enumerate() {
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            prefix.admit_work(super::observation_units(attempt, Some(observation)))?;
             if attempt.kind == ObservationKind::Attempt
                 && prepared.by_observation[indices[candidate]] == Some(original_attempt)
                 && attempt.checked_node == Some(source)
@@ -4016,27 +4050,6 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     let Some(prepared) = facts.lifecycle.as_mut() else {
         return Ok(());
     };
-    let causal_work = (document.input_bytes as u128 + 1)
-        .checked_mul((document.observations.len() as u128 + 1).pow(2));
-    let Some(causal_work) = causal_work else {
-        facts.authority = NativeAuthority::OwnerRefused(RecordingRefusal::native_prefix_failure(
-            NativeProtocolPrefixRefusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-            ),
-        ));
-        return Ok(());
-    };
-    if let Err(error) = fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        NativeJoinChargeKind::Work,
-        causal_work,
-        locus,
-    ) {
-        facts.authority = NativeAuthority::OriginalStopped(error);
-        return Ok(());
-    }
     let mut charge = |kind, amount| {
         fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,

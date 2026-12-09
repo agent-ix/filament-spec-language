@@ -693,6 +693,45 @@ type RecordingPrefixPublication = (
     fsl_replay::outcome::RecordingDiagnosticStorage,
 );
 
+/// The encoded length of the longest string token of `recording`, charged
+/// before the scan against the original native operation.
+#[implements("FR-895-AC-56", "FR-895-AC-58")]
+fn longest_string_token<M: fsl_eval::simulation::protocol::MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    recording: &[u8],
+) -> Result<usize, fsl_replay::NativeProtocolPrefixRefusal> {
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        recording.len() as u128 + 1,
+        locus,
+    )?;
+    let (mut longest, mut current, mut inside, mut escaped) = (0_usize, 0_usize, false, false);
+    for byte in recording {
+        if !inside {
+            inside = *byte == b'"';
+            current = 0;
+        } else if escaped {
+            escaped = false;
+            current += 1;
+        } else if *byte == b'\\' {
+            escaped = true;
+            current += 1;
+        } else if *byte == b'"' {
+            inside = false;
+            longest = longest.max(current);
+        } else {
+            current += 1;
+        }
+    }
+    Ok(longest)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "The native entry consumes the actual original selected inputs without a context DTO."
@@ -763,12 +802,27 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         ));
     };
-    // Original text member tokens cannot exceed their original encoded input.
-    // Separately selected indexed members add the fixed invocation path and at
-    // most three usize decimal spellings (the bit width bounds those lengths).
-    let pointer_capacity = match recording.len().checked_add(
-        "/request/items//workflow_bindings/entries//activation".len() + 3 * usize::BITS as usize,
-    ) {
+    // A text member token is one string of the original encoded input, so the
+    // longest string token bounds it, doubled for RFC 6901 escaping. Separately
+    // selected indexed members add the fixed invocation path and at most three
+    // usize decimal spellings (the bit width bounds those lengths). The scan is
+    // charged before it runs and the reservation is charged before it grows.
+    let token_bound = match longest_string_token(system, original, cancel, locus, recording) {
+        Ok(longest) => longest,
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
+    let pointer_capacity = match token_bound.checked_mul(2).and_then(|bound| {
+        bound.checked_add(
+            "/request/items//workflow_bindings/entries//activation".len()
+                + 3 * usize::BITS as usize,
+        )
+    }) {
         Some(capacity) => capacity,
         None => return internal_fault(),
     };
@@ -1436,40 +1490,51 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
         )
         .map_err(super::recording::RecordingRefusal::native_prefix_failure)
     };
-    let (bytes, semantic, kept, position) =
-        super::recording::recording_counterexample_retained_funded(
-            assessment,
-            admitted,
-            Some(deciding),
-            system,
-            original,
-            cancel,
-            locus,
-        )?;
-    // This is the actual raw candidate replay, over the same original model
-    // input and its spent controls. It grants no native lifecycle authority.
-    let (replayed, same_deciding) = super::recording::assess_selected_recording_against_decision(
-        system.model().input(),
-        system.protocol_name(),
-        &bytes,
-        population,
-        capacities,
-        compensation_limits,
-        execution,
-        bindings,
-        deciding,
-        cancel,
-    )?;
-    if replayed.global.label != "refuted"
-        || replayed.trace_position != position
-        || !same_deciding
-        || (position.is_none() && !replayed.absence_is_eligible())
-    {
-        return Err(super::recording::RecordingRefusal::fault(
-            "recording-causal-counterexample-parity",
-            "the original causal subset must reproduce its actual checked deciding association",
-        ));
-    }
+    // The shortest causal-order cut that holds the deciding observation and
+    // its witnesses and in which the same row is still violated (FR-895).
+    let mut at_least = 0;
+    let (bytes, semantic, kept, position) = loop {
+        let (bytes, semantic, kept, position) =
+            super::recording::recording_counterexample_retained_funded(
+                assessment,
+                admitted,
+                Some(deciding),
+                system,
+                original,
+                cancel,
+                locus,
+                at_least,
+            )?;
+        // This is the actual raw candidate replay, over the same original model
+        // input and its spent controls. It grants no native lifecycle authority.
+        let (replayed, same_deciding) =
+            super::recording::assess_selected_recording_against_decision(
+                system.model().input(),
+                system.protocol_name(),
+                &bytes,
+                population,
+                capacities,
+                compensation_limits,
+                execution,
+                bindings,
+                deciding,
+                cancel,
+            )?;
+        if replayed.global.label == "refuted"
+            && replayed.trace_position == position
+            && same_deciding
+            && (position.is_some() || replayed.absence_is_eligible())
+        {
+            break (bytes, semantic, kept, position);
+        }
+        if position.is_none() || kept.len() >= admitted.observation_count() {
+            return Err(super::recording::RecordingRefusal::fault(
+                "recording-causal-counterexample-parity",
+                "the original causal subset must reproduce its actual checked deciding association",
+            ));
+        }
+        at_least = kept.len() + 1;
+    };
     // Pinned Exact's NodeKey clone is an Arc-handle retention, not a key walk.
     admit(K::Work, 1)?;
     admit(

@@ -30,6 +30,7 @@ pub(crate) use result_read::read_original_entry as read_original_result_entry;
 mod causal_prefix;
 use causal_prefix::causal_prefix_order_core;
 use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_prefix_bytes_funded};
+use causal_prefix::{charge_comparison, compared_units, observation_units};
 pub(crate) use causal_prefix::{
     recording_counterexample_funded, recording_counterexample_payload_funded,
     recording_counterexample_retained_funded,
@@ -2472,9 +2473,9 @@ fn assess_admitted_input<'tables>(
     validate_local_order(protocol, &document)?;
     validate_correlations(&document)?;
     validate_identities(protocol, &document)?;
-    classify_forward_replays(&mut document, input_bytes, charge)?;
-    let closure_scope_complete = closure_scope_complete
-        && workflow_closure_scope_complete(protocol, &document, input_bytes, charge)?;
+    classify_forward_replays(&mut document, charge)?;
+    let closure_scope_complete =
+        closure_scope_complete && workflow_closure_scope_complete(protocol, &document, charge)?;
     validate_observed_population_members(protocol, &document, population)?;
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
@@ -2484,7 +2485,6 @@ fn assess_admitted_input<'tables>(
         &document,
         capacities,
         closure_scope_complete,
-        input_bytes,
         match clock_charge {
             Some(original) => original,
             None => charge,
@@ -3182,7 +3182,6 @@ fn validate_closure_premises(
 fn workflow_closure_scope_complete(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument<'_>,
-    input_bytes: usize,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -3221,23 +3220,7 @@ fn workflow_closure_scope_complete(
             {
                 continue;
             }
-            // Both documents' exact input bytes bound payload/opaque-key equality;
-            // the held map lengths additionally bound each original key lookup.
-            let lookups = previous.keys.len() as u128
-                + observation.keys.len() as u128
-                + previous.clocks.len() as u128
-                + observation.clocks.len() as u128
-                + 12;
-            let work = (input_bytes as u128 + 1)
-                .checked_mul(lookups)
-                .ok_or_else(|| {
-                    RecordingRefusal::native_prefix_failure(
-                        fsl_replay::NativeProtocolPrefixRefusal::Key(
-                            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                        ),
-                    )
-                })?;
-            charge(Work, work)?;
+            charge_comparison(previous, Some(observation), charge)?;
             if previous.instance == observation.instance
                 && !lifecycle::replay(previous, observation)
             {
@@ -3254,7 +3237,6 @@ fn workflow_closure_scope_complete(
 #[implements("FR-895-AC-42", "FSpec-FR-737-AC-14", "FR-895-AC-62")]
 fn classify_forward_replays(
     document: &mut RecordingDocument<'_>,
-    input_bytes: usize,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -3278,7 +3260,7 @@ fn classify_forward_replays(
             if observation.kind.protocol_node_kind().is_none() {
                 continue;
             }
-            charge(Work, input_bytes as u128 + 1)?;
+            charge_comparison(observation, None, charge)?;
             if lifecycle::replay_identity(observation).is_none() {
                 continue;
             }
@@ -3295,21 +3277,7 @@ fn classify_forward_replays(
                 {
                     continue;
                 }
-                let lookups = earlier.keys.len() as u128
-                    + observation.keys.len() as u128
-                    + earlier.clocks.len() as u128
-                    + observation.clocks.len() as u128
-                    + 12;
-                let work = (input_bytes as u128 + 1)
-                    .checked_mul(lookups)
-                    .ok_or_else(|| {
-                        RecordingRefusal::native_prefix_failure(
-                            fsl_replay::NativeProtocolPrefixRefusal::Key(
-                                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                            ),
-                        )
-                    })?;
-                charge(Work, work)?;
+                charge_comparison(earlier, Some(observation), charge)?;
                 if lifecycle::replay(earlier, observation) {
                     replay_of = Some(*previous);
                     break;
@@ -3892,7 +3860,6 @@ fn assess_obligations(
     document: &RecordingDocument,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     closure_scope_complete: bool,
-    input_bytes: usize,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -3903,8 +3870,8 @@ fn assess_obligations(
     correlation_obligations(protocol, document, &mut obligations)?;
     compiled_edge_obligations(protocol, document, &mut obligations)?;
     control_obligations(package, protocol, document, &mut obligations)?;
-    compensation_window_obligations(protocol, document, &mut obligations, input_bytes, charge)?;
-    await_window_obligations(protocol, document, &mut obligations, input_bytes, charge)?;
+    compensation_window_obligations(protocol, document, &mut obligations, charge)?;
+    await_window_obligations(protocol, document, &mut obligations, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(package, protocol, document, &mut obligations)?;
     channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
@@ -4547,7 +4514,6 @@ fn compensation_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     obligations: &mut Vec<RecordingObligation>,
-    input_bytes: usize,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -4565,7 +4531,7 @@ fn compensation_window_obligations(
             if observation.kind != ObservationKind::CompensationAttempt
                 || observation.compensation_definition != Some(template_index)
                 || observation.node != effect_name
-                || recording_window_replayed(document, position, input_bytes, charge)?
+                || recording_window_replayed(document, position, charge)?
             {
                 continue;
             }
@@ -4616,7 +4582,6 @@ fn await_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     obligations: &mut Vec<RecordingObligation>,
-    input_bytes: usize,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -4668,7 +4633,7 @@ fn await_window_obligations(
                 });
             }
             for (position, observation) in observed {
-                if recording_window_replayed(document, position, input_bytes, charge)? {
+                if recording_window_replayed(document, position, charge)? {
                     continue;
                 }
                 let reading = recording_clock_within(
@@ -9695,7 +9660,6 @@ mod exact_clock_funding_tests {
 fn recording_window_replayed(
     document: &RecordingDocument<'_>,
     position: usize,
-    input_bytes: usize,
     charge: &mut dyn FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
@@ -9703,7 +9667,7 @@ fn recording_window_replayed(
 ) -> Result<bool, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
     let observation = &document.observations[position];
-    charge(Work, input_bytes as u128 + 1)?;
+    charge_comparison(observation, None, charge)?;
     if lifecycle::replay_identity(observation).is_none() {
         return Ok(false);
     }
@@ -9719,21 +9683,7 @@ fn recording_window_replayed(
         {
             continue;
         }
-        let lookups = previous.keys.len() as u128
-            + observation.keys.len() as u128
-            + previous.clocks.len() as u128
-            + observation.clocks.len() as u128
-            + 12;
-        let work = (input_bytes as u128 + 1)
-            .checked_mul(lookups)
-            .ok_or_else(|| {
-                RecordingRefusal::native_prefix_failure(
-                    fsl_replay::NativeProtocolPrefixRefusal::Key(
-                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                    ),
-                )
-            })?;
-        charge(Work, work)?;
+        charge_comparison(previous, Some(observation), charge)?;
         if lifecycle::replay(previous, observation) {
             return Ok(true);
         }
