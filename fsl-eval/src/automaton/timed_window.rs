@@ -253,12 +253,6 @@ pub enum WindowAtomStop {
     Letter(Box<crate::model_subject::AtomStop>),
 }
 
-impl From<crate::model_subject::AtomStop> for WindowAtomStop {
-    fn from(stop: crate::model_subject::AtomStop) -> Self {
-        Self::Letter(Box::new(stop))
-    }
-}
-
 /// The reading of atom `atom` for the instance of index `instance` at the
 /// position being read.
 pub type Atoms<'f> = dyn FnMut(usize, FormulaNodeId) -> Result<AtomReading, WindowAtomStop> + 'f;

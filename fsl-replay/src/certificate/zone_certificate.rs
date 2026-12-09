@@ -2494,7 +2494,7 @@ impl<O> Checker<'_, '_, O> {
             claim
                 .letters
                 .atom(atom, instance, state, &mut Meter::new(limits))
-                .map_err(WindowAtomStop::from)
+                .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let mut automaton = window.claim.borrow_mut();
         let read = match from {

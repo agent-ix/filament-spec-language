@@ -26,6 +26,7 @@ pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::timed_claim::PositionAutomaton",
     "fsl_eval::automaton::timed_window::Read",
     "fsl_eval::automaton::timed_window::Stamp",
+    "fsl_eval::automaton::timed_window::WindowAtomStop",
     "fsl_eval::automaton::timed_window::WindowClaim",
     "fsl_eval::automaton::timed_window::WindowClaim::new",
     "fsl_eval::automaton::timed_window::WindowRefusal",

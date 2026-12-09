@@ -2450,7 +2450,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             claim
                 .letters
                 .atom(atom, instance, state, &mut Meter::new(limits))
-                .map_err(WindowAtomStop::from)
+                .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let read = match from {
             None => window.initial(&mut atoms),
