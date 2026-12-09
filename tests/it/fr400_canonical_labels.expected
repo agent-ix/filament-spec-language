@@ -1,0 +1,5 @@
+{"p0":"holds(let q = sequence[c.versionNumber, c.versionNumber] in count<ix://test:s1-16:unit.native/Small>(x in q: x > 1) >= 1)"}
+{"p0":"holds(let q = sequence[c.versionNumber, c.versionNumber] in count<ix://test:s1-16:unit.native/Small>(x in q: x > 1) >= 1)"}
+{"p0":"holds(count<ix://test:s1-16:unit.native/Small>(x in c.xs: x > 1) >= 1)"}
+{"p0":"holds(sum<Int[0, 36]>(x in c.xs: x) <= 9)"}
+{"p0":"holds(sum<ix://example/config-version/D>(x in c.ds: x) >= rational(0, 1) ix://test:s1-16:unit.native/ms and count<Int[0, 4]>(x in c.xs: x > 1) >= 1)"}

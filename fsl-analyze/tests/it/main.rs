@@ -32,6 +32,7 @@ mod fill;
 mod finite_hyper_proof_certification;
 mod fixture_ids;
 mod fr114_process_attempt;
+mod fr400_clause_claims;
 mod hyper;
 mod hyper_identity_limit;
 mod hyper_projected;

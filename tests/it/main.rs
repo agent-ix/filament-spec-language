@@ -98,6 +98,7 @@ mod extension_s1_parse;
 mod family_outcome_layering;
 mod first_rule_readme;
 mod float_member_literals;
+mod fr400_canonical_labels;
 mod formal_source;
 mod formatter_identity;
 mod forms_package_contracts;

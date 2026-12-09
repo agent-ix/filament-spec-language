@@ -12,7 +12,7 @@ fn emitted_compensation_unit() -> (Emission, Value, Read) {
 
 /// The unit with `declarations` before `Flow`, whose `Partial` template's
 /// trigger guard is `guard` and retry relation is `retry`.
-fn unit_text(declarations: &str, guard: &str, retry: &str) -> String {
+pub(super) fn unit_text(declarations: &str, guard: &str, retry: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -137,7 +137,7 @@ fn checked_graph(unit: &str) -> Result<fsl_semantics::CheckedGraph, Vec<Semantic
     checked_prepared(unit).map(|(graph, _owner)| graph)
 }
 
-fn checked_prepared(
+pub(super) fn checked_prepared(
     unit: &str,
 ) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), Vec<SemanticCheckRefusal>> {
     let document =

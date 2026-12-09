@@ -62,7 +62,7 @@ pub(crate) fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, V
 
 /// [`run`] over the model document `model` in place of the spine model when
 /// one is given.
-fn run_with(
+pub(crate) fn run_with(
     unit: &str,
     with_model: bool,
     member: (&str, Value),
@@ -3569,7 +3569,7 @@ fn case_binders_print_under_their_declared_names_without_a_model_read() {
 
 /// The `Low` unit with `declarations` before its clause and `leaf` under
 /// `always`.
-fn declaring_low(declarations: &str, leaf: &str) -> String {
+pub(crate) fn declaring_low(declarations: &str, leaf: &str) -> String {
     shape_low(leaf).replacen("union Shape", &format!("{declarations}\nunion Shape"), 1)
 }
 
@@ -3617,14 +3617,14 @@ fn a_seq_source_inside_a_clause_emits_a_package_the_strict_read_admits() {
 }
 
 /// The units the model's alias `D` needs.
-const MS_UNITS: &str =
+pub(crate) const MS_UNITS: &str =
     "dimension Time;\nunit s : Time = rational(1, 1);\nunit ms : Time = rational(1, 1000) * s;\n";
 
 /// The spine model with `ConfigVersion` also holding `xs: Sequence<Digit>[0, 4]`
 /// (FR-931-AC-16's fixture, `Digit` being `Int[0, 9]`) and `ds: Sequence<D>[0, 2]`
 /// with `D` an alias of the unit `ms`, and the scalars `Quad` (`Int[0, 4]`) and
 /// `Total` (`Int[0, 36]`).
-fn model_with_xs() -> Vec<u8> {
+pub(crate) fn model_with_xs() -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples/config-version/model.semantic-ir.json");
     let mut model: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
