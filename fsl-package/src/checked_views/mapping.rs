@@ -16,7 +16,7 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedSelection,
 };
 
-use super::subject::{Activation, OperatorDirection, TemporalSubjectView};
+use super::subject::{ActivationArgument, OperatorDirection, TemporalSubjectView};
 
 /// The surrounding-execution closure a mapping request names. It selects the
 /// TL row of FR-045's future rows; decision-scope closure is a separate axis
@@ -133,7 +133,7 @@ pub struct Retained {
     /// The lock row of the selected temporal profile.
     pub profile: CheckedSelection,
     /// The clause's activation.
-    pub activation: Activation,
+    pub activation: ActivationArgument,
     /// The unique temporal-clause name, when this declaration has one
     /// uniquely named occurrence. Shared declarations retain no single name.
     pub name: Option<Box<str>>,

@@ -22,7 +22,7 @@ use filament_eval::CallFailure;
 use filament_exact::Meter;
 use fsl_package::checked_views::{
     activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
-    Activation as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
+    ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
     TemporalSubjectView, ViewRefusal,
 };
 use fsl_package::{

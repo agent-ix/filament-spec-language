@@ -127,7 +127,7 @@ pub struct PortRef {
 
 /// One edge of the derived causal relation.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct CausalEdge {
+pub struct ProtocolCausalEdge {
     /// The source port.
     pub from: PortRef,
     /// The target port.
@@ -140,12 +140,12 @@ pub struct CausalEdge {
 /// duplicates, the `repeat` back edges included.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CausalRelation {
-    edges: Vec<CausalEdge>,
+    edges: Vec<ProtocolCausalEdge>,
 }
 
 impl CausalRelation {
     /// The edges, strictly ascending by source port, target port and kind.
-    pub fn edges(&self) -> &[CausalEdge] {
+    pub fn edges(&self) -> &[ProtocolCausalEdge] {
         &self.edges
     }
 }
@@ -1081,7 +1081,7 @@ pub(crate) fn relation_over(
 
 struct Derive<'a, 'p> {
     index: &'a Index<'p>,
-    edges: Vec<CausalEdge>,
+    edges: Vec<ProtocolCausalEdge>,
 }
 
 fn port(node: &CheckedNodeId, port: Port) -> PortRef {
@@ -1093,7 +1093,7 @@ fn port(node: &CheckedNodeId, port: Port) -> PortRef {
 
 impl Derive<'_, '_> {
     fn edge(&mut self, kind: EdgeKind, from: PortRef, to: PortRef) {
-        self.edges.push(CausalEdge { from, to, kind });
+        self.edges.push(ProtocolCausalEdge { from, to, kind });
     }
 
     fn control(&mut self, node: &Node) -> Result<(), ViewRefusal> {

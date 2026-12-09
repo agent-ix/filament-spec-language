@@ -1823,7 +1823,7 @@ fn conformance_typed_timed_model_writer_emits_an_admitted_package() {
             "timed_model",
         ]
     );
-    let round_tripped = super::timed_model::CheckedTimedModel::from_nodes(&emitted_nodes)
+    let round_tripped = super::timed_model::TimedModelNodes::from_nodes(&emitted_nodes)
         .expect("writer output reconstructs as the same typed model");
     assert_eq!(round_tripped, timed_models);
 
@@ -2148,14 +2148,14 @@ fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
         for (expected, actual) in expected.urgencies.iter_mut().zip(&actual.urgencies) {
             match (expected, actual) {
                 (
-                    super::timed_model::CheckedUrgency::When { metadata, .. },
-                    super::timed_model::CheckedUrgency::When {
+                    super::timed_model::UrgencyNode::When { metadata, .. },
+                    super::timed_model::UrgencyNode::When {
                         metadata: actual, ..
                     },
                 )
                 | (
-                    super::timed_model::CheckedUrgency::Operation { metadata, .. },
-                    super::timed_model::CheckedUrgency::Operation {
+                    super::timed_model::UrgencyNode::Operation { metadata, .. },
+                    super::timed_model::UrgencyNode::Operation {
                         metadata: actual, ..
                     },
                 ) => *metadata = actual.clone(),
@@ -2673,7 +2673,7 @@ fn assert_admitted_binder_round_trip(
         .collect::<Vec<_>>();
     assert!(!expected_binders.is_empty(), "{id} publishes binders");
 
-    let projected = super::timed_model::CheckedTimedModel::from_admitted(admitted)
+    let projected = super::timed_model::TimedModelNodes::from_admitted(admitted)
         .unwrap_or_else(|failure| panic!("{id}: typed timed model projects: {failure}"));
     let model = match id {
         "CL-57" | "CL-65" | "CL-66" => projected
@@ -2747,7 +2747,7 @@ fn assert_admitted_binder_round_trip(
         vec![expected_binders.clone()],
         "{id} writer preserves the exact ordered binders"
     );
-    let round_tripped = super::timed_model::CheckedTimedModel::from_nodes(&written)
+    let round_tripped = super::timed_model::TimedModelNodes::from_nodes(&written)
         .unwrap_or_else(|failure| panic!("{id}: typed writer round-trips: {failure}"));
     assert_eq!(
         round_tripped,
@@ -2798,14 +2798,14 @@ fn assert_family_guard_refuses_missing_binders_or_constraints(
         |member| !matches!(member, CheckedTerm::Binding { name, .. } if name.as_ref() == "binders"),
     );
     assert!(
-        super::timed_model::CheckedTimedModel::from_nodes(&missing_binders).is_err(),
+        super::timed_model::TimedModelNodes::from_nodes(&missing_binders).is_err(),
         "{id}: a quantified family part without binders is refused"
     );
 
     let mut missing_constraints = nodes.to_vec();
     part_members(&mut missing_constraints).truncate(3);
     assert!(
-        super::timed_model::CheckedTimedModel::from_nodes(&missing_constraints).is_err(),
+        super::timed_model::TimedModelNodes::from_nodes(&missing_constraints).is_err(),
         "{id}: a quantified family part without constraints is refused"
     );
 }

@@ -31,7 +31,7 @@ use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
-use crate::{BarePackage, BareStatePredicate, CheckedTimedModel};
+use crate::{BarePackage, BareStatePredicate, TimedModelNodes};
 use ix_trace_rs::{implements, string_edge};
 
 mod projection;
@@ -579,7 +579,7 @@ impl BarePackage<'_> {
         let ProbabilisticExact::Quantity { unit, magnitude } = &bound.value else {
             return None;
         };
-        let roots = CheckedTimedModel::from_admitted(self.package()).ok()?;
+        let roots = TimedModelNodes::from_admitted(self.package()).ok()?;
         let mut matching_roots = roots
             .iter()
             .filter(|root| root.model.package == subject.package);

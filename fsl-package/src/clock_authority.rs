@@ -60,7 +60,7 @@ impl ClockDeclarations {
     /// retain their existing unsupported boundary and acquire no encoding.
     pub fn table(
         &self,
-        models: &[crate::CheckedTimedModel],
+        models: &[crate::TimedModelNodes],
     ) -> Result<ClockDeclarationTable, ClockDeclarationTableError> {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();

@@ -71,11 +71,11 @@ pub use terminal::{
 };
 pub(crate) use timed_model::ClockPlaces;
 pub use timed_model::{
-    CheckedClockConstraint, CheckedClockGuard, CheckedClockPlace, CheckedClockReset,
-    CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget,
-    CheckedTimeInvariant, CheckedTimeSource, CheckedTimeSourceKind, CheckedTimedModel,
-    CheckedUrgency, ClockComparison, ClockPathStep, ResolvedClockPathStep, TimedLiteralTypes,
-    TimedModelError, TimedNodeMetadata,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
+    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
+    ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, ResolvedClockPathStep,
+    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedNodeMetadata,
+    UrgencyNode,
 };
 
 /// A test's view of one [`read_checked_package_v2`] outcome, T-4's
@@ -94,7 +94,7 @@ pub(crate) enum Read {
         /// The complete IR-admitted graph retained by the reader.
         admitted: Arc<CheckedPackageV2>,
         /// Typed timed-model projections reconstructed from the admitted graph.
-        timed_models: Vec<CheckedTimedModel>,
+        timed_models: Vec<TimedModelNodes>,
     },
     /// `StageFailure::Refused`.
     Refused(V2ReadRefusal),
@@ -907,7 +907,7 @@ pub(crate) struct V2Read {
     /// `dependency_selections` name it.
     pub(crate) admitted: Arc<CheckedPackageV2>,
     /// Typed timed-model projections reconstructed from the admitted graph.
-    pub(crate) timed_models: Vec<CheckedTimedModel>,
+    pub(crate) timed_models: Vec<TimedModelNodes>,
 }
 
 /// Debug writes every node key of the import view and the source map under
@@ -996,7 +996,7 @@ pub(crate) fn read_checked_package_v2_at(
                     Err(fault) => refused(V2ReadRefusal::Fault(fault)),
                 };
             }
-            let timed_models = match CheckedTimedModel::from_admitted(&package) {
+            let timed_models = match TimedModelNodes::from_admitted(&package) {
                 Ok(models) => models,
                 Err(invariant) => {
                     return refused(V2ReadRefusal::Fault(InternalFault::new(

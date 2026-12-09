@@ -17,9 +17,9 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{CheckedOperationInterval, CheckedProtocolActivation};
 use filament_walk::{walk, Arena, Children, Id, Walk};
 use fsl_package::checked_views::{
-    temporal_subject, Activation, FormulaNodeUse, FormulaOperation, OperatorDirection,
+    temporal_subject, ActivationArgument, FormulaNodeUse, FormulaOperation, OperatorDirection,
 };
-use fsl_package::{CheckedTimeSourceKind, CheckedTimedModel};
+use fsl_package::{CheckedTimeSourceKind, TimedModelNodes};
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
 use std::rc::Rc;
@@ -506,7 +506,7 @@ pub(super) fn read(
     graph: &Graph<'_>,
     name: &str,
     position: usize,
-    timed_models: &[CheckedTimedModel],
+    timed_models: &[TimedModelNodes],
     target: Target,
 ) -> Lower<ClauseRead> {
     let node = graph.node(position);
@@ -544,7 +544,7 @@ pub(super) fn read(
             "a protocol-required temporal clause that this build does not lower",
         );
     }
-    if let Activation::Each { trigger, .. } = view.activation() {
+    if let ActivationArgument::Each { trigger, .. } = view.activation() {
         return defer_at(
             at_node(graph, trigger)?,
             "temporal/activation",

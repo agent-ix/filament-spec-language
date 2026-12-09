@@ -39,7 +39,7 @@ use crate::bare_slot::{
     BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
 };
 use crate::checked_v2::{wire_graph, wire_graph_with};
-use crate::checked_views::{temporal_subject, Activation, FormulaOperation};
+use crate::checked_views::{temporal_subject, ActivationArgument, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
@@ -264,7 +264,7 @@ impl From<crate::checked_views::ClauseBodyRefusal> for BareClauseFormRefusal {
 
 struct FormParts<'a, 'p> {
     over: &'p CheckedNodeId,
-    activation: &'a Activation,
+    activation: &'a ActivationArgument,
     captures: &'a [CheckedNodeId],
     capture_names: &'a [String],
     capture_parameters: &'a [Option<&'p CheckedNodeId>],
@@ -1085,8 +1085,8 @@ impl<'p> BarePackage<'p> {
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(clause.clone()));
         let subject = temporal_subject(package, clause_id).map_err(|_| malformed())?;
         let (trigger, guard) = match subject.activation() {
-            Activation::Origin => (None, None),
-            Activation::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
+            ActivationArgument::Origin => (None, None),
+            ActivationArgument::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
         };
         let clause_index = if locate {
             Some(declaration_index(package, clause_id, "temporal_clause").ok_or_else(malformed)?)
@@ -2716,8 +2716,10 @@ impl<'p> BarePackage<'p> {
             };
         let over = binder(parts.over)?;
         let (activation, trigger) = match parts.activation {
-            Activation::Origin => (filament_checked::model::temporal::Activation::Origin, None),
-            Activation::Each { trigger, guard } => (
+            ActivationArgument::Origin => {
+                (filament_checked::model::temporal::Activation::Origin, None)
+            }
+            ActivationArgument::Each { trigger, guard } => (
                 filament_checked::model::temporal::Activation::Each {
                     guarded: guard.is_some(),
                 },
