@@ -50,7 +50,7 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
-    Combined, CounterexampleKind, InstanceFold, InstanceRecordStep, InstanceVerdict, Lasso,
+    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep, InstanceVerdict, Lasso,
     NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
@@ -579,8 +579,8 @@ impl From<ExpansionStop> for Halt {
 }
 
 impl From<DbmError> for Halt {
-    fn from(error: DbmError) -> Self {
-        Self::Refusal(error.into())
+    fn from(_error: DbmError) -> Self {
+        Self::Refusal(ZoneCheckRefusal::Fault("dbm-shape"))
     }
 }
 
@@ -1104,7 +1104,9 @@ fn renamed_zone(
     let images = subject
         .place_images(permutation)
         .ok_or(ZoneCheckRefusal::Fault("clock-image"))?;
-    Ok(zone.renamed(&images)?)
+    Ok(zone
+        .renamed(&images)
+        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?)
 }
 
 /// A run's outcome before its certificate names the item's obligation.
@@ -3108,7 +3110,7 @@ pub(super) fn uncovered(zone: &Dbm, covers: &[Dbm]) -> Result<Vec<Dbm>, DbmError
             distinct.push(cover.clone());
         }
     }
-    subtract(zone, &distinct, &mut |_| Ok(()))
+    subtract(zone, &distinct, &mut |_| Ok(()), |error| error)
 }
 
 /// What [`subtract`] reports before it goes on, for its caller to charge,
@@ -3127,10 +3129,11 @@ pub(super) enum Split {
 /// list, not on the call stack, so any number of covers can be read; `meter`
 /// stops the subtraction by returning an error.
 #[implements("FR-852-AC-33")]
-pub(super) fn subtract<E: From<DbmError>>(
+pub(super) fn subtract<E>(
     zone: &Dbm,
     covers: &[Dbm],
     meter: &mut impl FnMut(Split) -> Result<(), E>,
+    dbm_fault: impl Fn(DbmError) -> E,
 ) -> Result<Vec<Dbm>, E> {
     let mut parts = Vec::new();
     // Each piece with the position of the first cover it has not read; the
@@ -3145,11 +3148,11 @@ pub(super) fn subtract<E: From<DbmError>>(
             continue;
         };
         meter(Split::Read)?;
-        if cover.includes(&piece)? {
+        if cover.includes(&piece).map_err(&dbm_fault)? {
             continue;
         }
         let mut meet = piece.clone();
-        intersect(&mut meet, cover)?;
+        intersect(&mut meet, cover).map_err(&dbm_fault)?;
         if meet.is_empty() {
             pending.push((piece, next + 1));
             continue;
@@ -3160,10 +3163,12 @@ pub(super) fn subtract<E: From<DbmError>>(
                 if i == j {
                     continue;
                 }
-                let Bound::Finite { value, strict } = cover.bound(i, j)? else {
+                let Bound::Finite { value, strict } = cover.bound(i, j).map_err(&dbm_fault)? else {
                     continue;
                 };
-                if piece.bound(i, j)? <= cover.bound(i, j)? {
+                if piece.bound(i, j).map_err(&dbm_fault)?
+                    <= cover.bound(i, j).map_err(&dbm_fault)?
+                {
                     continue;
                 }
                 // Outside `x_i - x_j ≺ value`: `x_j - x_i ≺' -value`.
@@ -3173,7 +3178,9 @@ pub(super) fn subtract<E: From<DbmError>>(
                 } else {
                     Bound::lt(-value)
                 };
-                outside.constrain(j, i, negation)?;
+                outside
+                    .constrain(j, i, negation)
+                    .map_err(&dbm_fault)?;
                 if outside.is_empty() {
                     continue;
                 }

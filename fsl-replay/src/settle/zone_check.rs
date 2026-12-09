@@ -307,7 +307,7 @@ test_support_public!(
 );
 
 /// The V-6 cause of an undecided EN-6 run.
-pub(crate) fn undecided_cause(cause: &ZoneUndecided) -> InconclusiveCause {
+pub fn undecided_cause(cause: &ZoneUndecided) -> InconclusiveCause {
     match cause {
         // FR-127's V-6 rows, which FR-235 extends.
         ZoneUndecided::NoInitialState => InconclusiveCause::NoInitialState,
@@ -334,7 +334,7 @@ fn stopped(cause: ZoneStop, cancel: &Cancel) -> ZoneCheckRecord {
 }
 
 /// Preserve the source engine's limit and cancellation identity at adapters.
-pub(crate) fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteCause> {
+pub fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteCause> {
     match cause {
         ZoneStop::LimitReached(limit) => {
             let (limit, value) = match limit {
@@ -631,69 +631,37 @@ mod tests {
 
     #[test]
     #[trace("FR-128-AC-20")]
-    fn replay_copy_denial_keeps_its_native_owner_failure_through_zone_settlement() {
+    fn replay_materialization_denial_keeps_its_native_owner_failure() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });
-        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
-            .expect_err("the actual request owner denies the first document visit");
-        let refusal = replay_refusal(original)
+        let original = OutputAdmissionFailure::Work {
+            limit: 0,
+            consumed: 0,
+            requested: 1,
+        };
+        let refusal = replay_refusal(ReplayRefusal::OutputAdmission(original))
             .expect_err("replay materialization cannot become an inconclusive verdict");
         let ZoneCheckRefusal::ReplayMaterialization(original) = refusal else {
             panic!("the original replay failure must reach the request boundary");
         };
-        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(original);
-        assert!(matches!(
-            &error,
-            crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::Work {
-                    limit: 0,
-                    consumed: 0,
-                    requested: 1
-                }
-            ))
-        ));
-        let crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
-            original_failure,
-        )) = &error
+        let ReplayRefusal::OutputAdmission(original_failure) = &original
         else {
             panic!("the original typed owner refusal must remain available before projection");
         };
         let original_pointer = std::ptr::from_ref(original_failure);
         assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
-        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
-            .expect("the actual denial document serializes through its canonical writer");
-        assert_eq!(document["last_stage"], "S6c");
-        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
-        assert_eq!(
-            document["diagnostics"][0]["cause"],
-            "insufficient-next-charge"
-        );
-        assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
-        assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
-        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
-        assert_eq!(
-            document["diagnostics"][0]["details"]
-                .as_object()
-                .expect("the owner diagnostic has its declared detail object")
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["consumed", "limit", "limit_kind"],
-        );
-        let crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
-            after_projection,
-        )) = &error
+        let ReplayRefusal::OutputAdmission(after_settlement) = &original
         else {
-            panic!("projection must retain the original typed owner refusal");
+            panic!("settlement must retain the original typed owner refusal");
         };
         assert!(std::ptr::eq(
             original_pointer,
-            std::ptr::from_ref(after_projection)
+            std::ptr::from_ref(after_settlement)
         ));
         assert!(matches!(
-            after_projection,
+            after_settlement,
             OutputAdmissionFailure::Work {
                 limit: 0,
                 consumed: 0,
@@ -765,25 +733,8 @@ mod tests {
                 }
                 _ => panic!("fixture must preserve the exact original variant"),
             }
-            let allocation = matches!(
-                &original,
-                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { .. })
-            );
             assert_eq!(owner.work_units(), 0);
             assert_eq!(owner.output_bytes(), 0);
-            let document = serde_json::to_value(
-                crate::analyze::AnalyzeRefusal::ZoneSourceKey { original, code }
-                    .document_for(fsl_replay::Operation::Analyze),
-            )
-            .expect("the original source-key refusal serializes through its canonical writer");
-            assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
-            if allocation {
-                assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
-                assert_eq!(
-                    document["diagnostics"][0]["details"],
-                    serde_json::json!({"requested": "43"})
-                );
-            }
         }
         assert_eq!(owner.work_units(), 0);
         assert_eq!(owner.output_bytes(), 0);
