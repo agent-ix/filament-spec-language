@@ -4,9 +4,10 @@
 use super::*;
 use crate::certificate::closed_form::outcome::ClosedFormEvidence;
 use crate::{
-    Arrival, Criticality, ExactRational, JobIterates, QualifiedName, ClosedFormScheduleClaim,
-    SchedulingPolicy, ClosedFormTask, TaskFixpoint, TaskSet, Wcet,
+    ClosedFormScheduleClaim, ClosedFormTask, ExactRational, JobIterates, QualifiedName,
+    TaskFixpoint, TaskSet,
 };
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Identifier, Integer, Rational};
 use fsl_foundation::budget::OutputAdmissionLimits;
 use ix_trace_rs::trace;

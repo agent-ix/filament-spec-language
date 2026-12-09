@@ -355,11 +355,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         emit: compiled.emit_limits(),
     };
     let system = ModelSystem::new(simulation.clone()).expect("the source system admits");
-    let claim = checked
-        .graph()
-        .probabilistic_model()
-        .claim("TooLikely")
-        .expect("the actual every-scheduler claim");
+    let claim = crate::claims::claim_ref(checked.graph(), "TooLikely");
     let engines = Engines::fsl().expect("linked engines");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
@@ -479,8 +475,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         )
         .expect("the actual supply joins");
     let world = bare.world().expect("the authenticated enum world reads");
-    assert!(matches!(claim.form, ProbForm::Reach { .. }));
-    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
+    assert!(matches!(claim.form(), ProbForm::Reach { .. }));
+    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_claim(claim.form())
         .expect("an eventuality has a claim bound");
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
@@ -638,15 +634,11 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());
 
     let checked = compiled.checked();
-    let claim = checked
-        .graph()
-        .probabilistic_model()
-        .claim("TooLikely")
-        .expect("the refuted claim is checked");
+    let claim = crate::claims::claim_ref(checked.graph(), "TooLikely");
     let ProbForm::Reach {
         target: ReachTarget::Eventually(predicate),
         ..
-    } = &claim.form
+    } = claim.form()
     else {
         panic!("the fixture is an exact eventuality");
     };

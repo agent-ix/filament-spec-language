@@ -949,11 +949,14 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
 /// [`AxisError`] when the claim does not complete.
 #[implements("FR-191-AC-6")]
 pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
-    let claim = world
-        .package
-        .graph()
+    let graph = world.package.graph();
+    let claim = graph
         .probabilistic_model()
-        .claim("P95")
+        .claims()
+        .iter()
+        .zip(graph.probabilistic_facts().claims())
+        .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
+        .find(|claim| claim.name() == "P95")
         .ok_or_else(|| fail("claim", "P95 is not checked"))?;
     let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
         .map_err(|e| fail("sampler", e))?;
