@@ -15,6 +15,8 @@
 //! `fsl-route` is tracked by QSL-1046, "Wire settle_hyper_form into
 //! negotiation (CG) and fsl-route".
 
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::hyper::HyperUnsupported;
 use filament_exact::{Cancel, Origin, Role, Undefined};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::Category;
@@ -36,7 +38,7 @@ use fsl_replay::{
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::{Capability, HyperForm, HyperUnsupported, RequirementRecord};
+use fsl_semantics::check::{Capability, RequirementRecord};
 use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
 use ix_trace_rs::trace;
 
@@ -648,7 +650,7 @@ fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_che
     let refused = settle(HyperOutcome::Reduction {
         cause: HyperReductionCause::NotPreserving {
             reduction: ReductionKind::PartialOrder,
-            form: fsl_semantics::check::HyperForm::ProjectionAligned,
+            form: filament_checked::model::hyper::HyperForm::ProjectionAligned,
         },
         stats: RunStats::default(),
     });

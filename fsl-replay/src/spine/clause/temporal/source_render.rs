@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-283: caller text at an original checked atom's exact source span.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, Span};
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, TemporalClauseNode};
+use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::RunRefusal;

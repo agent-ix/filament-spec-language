@@ -17,13 +17,14 @@ use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 use super::{
-    CaptureOwner, CaptureStage, CheckedActivation, ObligationCause, ObligationOwner,
-    ObligationStage, ReadClass, Site, Universe,
+    CheckedActivation, ObligationCause, ObligationOwner, ObligationStage, ReadClass, Site, Universe,
 };
 use crate::check::refusal::{ObservationReason, SlotKind};
 use crate::check::{
     CheckCause, FslCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
 };
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::CaptureStage;
 
 mod recorded;
 mod reserved_slot;

@@ -40,6 +40,8 @@ use filament_contract_model::{
     ScalarTypeForm, StateForm, ValueForm,
 };
 
+use filament_checked::model::task::Arrival;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -50,12 +52,11 @@ use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
-    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
-    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, CheckedRefinement,
+    CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies, FrameScope,
+    FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm,
+    NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode,
+    SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -6887,8 +6888,8 @@ fn schedulability_claim_body(
                 Wcet::Dual { lo, hi } => (lo, claim_quantity(&unit_type, hi)?),
             };
             let criticality = match task.criticality {
-                fsl_semantics::check::Criticality::Lo => "lo",
-                fsl_semantics::check::Criticality::Hi => "hi",
+                filament_checked::model::task::Criticality::Lo => "lo",
+                filament_checked::model::task::Criticality::Hi => "hi",
             };
             let priority = match task.priority {
                 Some(value) => {
@@ -7233,8 +7234,8 @@ fn append_schedulability_claims(
 }
 
 /// The wire comparison of a checked clock comparison.
-fn clock_comparison(op: fsl_semantics::check::ClockOp) -> ClockComparison {
-    use fsl_semantics::check::ClockOp;
+fn clock_comparison(op: filament_checked::model::task::ClockOp) -> ClockComparison {
+    use filament_checked::model::task::ClockOp;
     match op {
         ClockOp::Less => ClockComparison::Lt,
         ClockOp::LessOrEqual => ClockComparison::Le,
@@ -7341,7 +7342,7 @@ fn write_clauses(
     regions: &mut BTreeMap<CheckedNodeId, Vec<(u64, u64)>>,
 ) -> Result<(), EmitRefusal> {
     use fsl_semantics::check::{ConstraintTargetNodes, ResetTargetNodes};
-    let place = |clock: fsl_semantics::check::ClockId| {
+    let place = |clock: filament_checked::model::timed::ClockId| {
         places
             .get(clock.index())
             .cloned()
@@ -11843,9 +11844,9 @@ fn union_member_rows(
 /// The temporal profile `clock`'s alternative configures.
 fn clock_profile(
     clock: &filament_contract_model::ClockConfiguration,
-) -> fsl_semantics::check::TemporalProfile {
+) -> filament_checked::model::temporal::TemporalProfile {
+    use filament_checked::model::temporal::TemporalProfile;
     use filament_contract_model::ClockConfiguration;
-    use fsl_semantics::check::TemporalProfile;
 
     match clock {
         ClockConfiguration::EventPosition { .. } => TemporalProfile::EventPositionFalseExtension,
@@ -11859,7 +11860,7 @@ fn clock_profile(
 
 /// The definition a lock's `profile_selections` row names for `profile`.
 fn profile_definition(
-    profile: fsl_semantics::check::TemporalProfile,
+    profile: filament_checked::model::temporal::TemporalProfile,
 ) -> filament_contract_model::CheckedArtifactRef {
     filament_contract_model::CheckedArtifactRef {
         authority: "agent-ix".into(),
@@ -11873,7 +11874,7 @@ fn profile_definition(
 fn check_selected_definition(
     source_ref: &RawSourceRef,
     span: fsl_foundation::Span,
-    profile: fsl_semantics::check::TemporalProfile,
+    profile: filament_checked::model::temporal::TemporalProfile,
     selection: &TemporalClockSelection,
 ) -> Result<(), EmitRefusal> {
     if clock_profile(&selection.clock) != profile {
@@ -12494,7 +12495,7 @@ fn temporal_binding_rows(
     selections: &[TemporalClockSelection],
     capture: Option<&mut AnalysisGraphCapture>,
 ) -> Result<WrittenTemporalRows, EmitRefusal> {
-    use fsl_semantics::check::TemporalProfile;
+    use filament_checked::model::temporal::TemporalProfile;
 
     #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
     enum MissingClockKind {

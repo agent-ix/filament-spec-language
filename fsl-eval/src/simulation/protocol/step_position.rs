@@ -38,12 +38,12 @@ pub fn protocol_step_position(
             .controls
             .iter()
             .find(|control| control.path.join("/") == path)
-            .map(|control| control.node.0),
+            .map(|control| control.node.index()),
         ProtocolDefinition::Package(protocol) => protocol
             .controls
             .iter()
             .find(|control| control.path.join("/") == path)
-            .map(|control| control.id.0),
+            .map(|control| control.id.index()),
     };
 
     let mut position = StepPosition::none(protocol_index);

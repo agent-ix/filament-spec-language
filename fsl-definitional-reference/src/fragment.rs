@@ -4,20 +4,21 @@
 //! Every construct is refused unless a rule here admits it, so a construct
 //! the language gains later is refused until the reference defines it.
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use filament_contract_model::CheckedFrameModification;
 use filament_exact::{Presence, Value};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::{
-    BoundedMeasure, ClaimActivation, DelayDistribution, Event, HybridTerm, ReachTarget,
-    TerminalDeclaration,
+    BoundedMeasure, ClaimActivation, Event, HybridTerm, ReachTarget, TerminalDeclaration,
 };
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
 use fsl_semantics::source::{
-    BinaryTemporal, CheckedFormula, CheckedNode, CheckedStatePredicate, FormulaNode, ProbForm,
-    StateGraphForm, TimedModel, UnaryTemporal,
+    CheckedFormula, CheckedNode, CheckedStatePredicate, FormulaNode, ProbForm, StateGraphForm,
+    TimedModel, UnaryTemporal,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

@@ -1730,7 +1730,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 if let Some(reason) = reason {
                     requirements = fsl_semantics::family::Requirements::hyper_form(
                         self.claim_extent(row_index)?,
-                        &fsl_semantics::check::HyperForm::Other { reason },
+                        &filament_checked::model::hyper::HyperForm::Other { reason },
                     );
                 }
             } else {
@@ -2049,13 +2049,13 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 }
             })?;
         let profile = &subject.profile().definition.identity;
-        let profile = fsl_semantics::check::TemporalProfile::from_identity(profile).ok_or(
+        let profile = fsl_semantics::check::temporal_profile_from_identity(profile).ok_or(
             GeneratePackageItemError::RouteContextUnavailable {
                 row_index,
                 field: "recognized temporal profile identity",
             },
         )?;
-        let timed = profile == fsl_semantics::check::TemporalProfile::Timed;
+        let timed = profile == filament_checked::model::temporal::TemporalProfile::Timed;
         let fairness = view
             .temporal_clause_fairness_with_budget(&row.claim, budget)
             .map_err(|failure| {

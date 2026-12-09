@@ -7293,9 +7293,7 @@ impl PackageDeclarations {
             .profiles
             .iter()
             .map(|profile| super::temporal_clause::TemporalSelection {
-                profile: super::profile::TemporalProfile::from_identity(
-                    &profile.selection.identity,
-                ),
+                profile: crate::check::temporal_profile_from_identity(&profile.selection.identity),
                 identity: profile.selection.identity.clone(),
                 alias: profile.selection.alias.clone(),
                 span: profile.span,

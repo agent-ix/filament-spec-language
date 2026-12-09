@@ -20,6 +20,7 @@ use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
@@ -38,7 +39,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
-    ReachTarget, StatePredicate, TemporalProfile, Workload,
+    ReachTarget, StatePredicate, Workload,
 };
 use ix_trace_rs::implements;
 
@@ -167,7 +168,7 @@ fn admit<'a>(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if !claim.fairness.is_empty()
-        || TemporalProfile::from_identity(claim.profile.identity())
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
             != Some(TemporalProfile::InfiniteTrace)
         || !matches!(
             TimedSystem::for_subject(system, &claim.subject),

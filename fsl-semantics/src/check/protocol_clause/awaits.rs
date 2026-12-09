@@ -12,10 +12,11 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::refusal;
-use super::types::{CheckedAwait, ProtocolNodeId};
-use crate::check::profile::TemporalProfile;
+use super::types::CheckedAwait;
 use crate::check::protocol_obligation::CheckedDeadline;
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 
 /// The profile selections an `await` reads: the selected protocol
 /// profile's identity, which an awaited-form refusal names, and whether the
@@ -99,7 +100,7 @@ pub(super) fn check(
         };
         if let Some(within) = within {
             checked.push(CheckedAwait {
-                node: ProtocolNodeId(form.declaration),
+                node: ProtocolNodeId::new(form.declaration),
                 name: form.name.name.clone(),
                 span: form.span,
                 clock: form.clock.text.clone(),

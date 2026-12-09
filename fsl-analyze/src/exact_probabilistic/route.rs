@@ -7,6 +7,9 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Cancel, CancelCause, IntegerDecimalBudget, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
@@ -18,9 +21,9 @@ use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use fsl_semantics::check::{
-    BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
-    CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode,
-    FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
+    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula,
+    ClaimActivation, Event, FormulaNode, FractionMeasure, ProbForm, ProbScheduler, ReachTarget,
+    UnaryTemporal,
 };
 use ix_trace_rs::implements;
 use num_traits::Zero;
@@ -451,7 +454,7 @@ fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
 pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     let formula = formula.formula();
     let nodes = formula.nodes();
-    let holds = |id: fsl_semantics::check::FormulaNodeId| {
+    let holds = |id: filament_checked::model::temporal::FormulaNodeId| {
         matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
     };
     let shape = |interval: &Option<CheckedInterval>| match interval {

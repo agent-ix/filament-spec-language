@@ -19,6 +19,8 @@
 //! back in source order.
 
 use crate::check::Edge;
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::CaptureStage;
 use filament_checked::node::NodeKind;
 mod cause;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -49,37 +51,18 @@ use super::facts::Definedness;
 use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
 use super::observation::Observations;
-use super::protocol_clause::{CheckedProtocol, ProtocolNodeId};
+use super::protocol_clause::CheckedProtocol;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{population_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
 use super::type_form::resolve_form;
 use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
 use crate::model::operation::OperationLookup;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// A slot no local carries: a protocol has no `self`, so a `self` written in
 /// one of its expressions finds no binding.
 const NO_SLOT: usize = usize::MAX;
-
-/// Which stage list a capture belongs to (FR-381 Outputs).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CaptureStage {
-    /// A capture of the protocol.
-    Protocol,
-    /// A capture of a template written before `activate`.
-    Registration,
-    /// A capture of a template written in the activation block.
-    Activation,
-}
-
-/// What a capture belongs to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CaptureOwner {
-    /// The protocol clause.
-    Protocol,
-    /// The template at this index of [`CheckedObligations::compensations`].
-    Compensation(usize),
-}
 
 /// One capture S3 checked (FR-381 Outputs): `CheckedCapture{name,
 /// declared_type, stage, initializer, owner}`.
@@ -190,7 +173,7 @@ pub struct CheckedCompensation {
     pub clock: String,
     /// The temporal profile selected by the template's `using` alias, for
     /// the package lock row required when this template is emitted.
-    pub temporal_profile: Option<super::profile::TemporalProfile>,
+    pub temporal_profile: Option<filament_checked::model::temporal::TemporalProfile>,
     /// The one forward `effect` node it registers for.
     pub effect: ProtocolNodeId,
     /// The index of the `by` role among the protocol's roles.
@@ -897,7 +880,7 @@ impl Checker<'_, '_> {
     /// The record type of the `effect` node `effect`: the type of its `as`
     /// binder.
     fn effect_type(&self, effect: ProtocolNodeId) -> Option<ValueType> {
-        let binder = super::protocol_clause::record_binder(self.protocol, effect.0)?;
+        let binder = super::protocol_clause::record_binder(self.protocol, effect.index())?;
         self.resolve(&binder.value_type)
     }
 
@@ -919,7 +902,7 @@ impl Checker<'_, '_> {
         let name = |node: ProtocolNodeId| {
             self.protocol
                 .declarations
-                .get(node.0)
+                .get(node.index())
                 .map(|declaration| declaration.name.name.clone())
                 .unwrap_or_default()
         };

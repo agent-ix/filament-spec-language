@@ -629,11 +629,11 @@ fn replay_probabilistic_witness_impl(
     };
     let fair_unbounded_eventual = !claim.fairness.is_empty()
         && matches!(target, ReachTarget::Eventually(_))
-        && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace);
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace);
     if !matches!(target, ReachTarget::Eventually(_))
-        && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !claim.fairness.is_empty() && !fair_unbounded_eventual
     {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());

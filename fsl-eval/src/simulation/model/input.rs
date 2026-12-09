@@ -1440,7 +1440,7 @@ impl<'p> PackageModelInput<'p> {
                 .package
                 .temporal_clause_profile(clause)
                 .map_err(PendingClauseForm::Read)?
-                == fsl_semantics::source::TemporalProfile::Timed
+                == filament_checked::model::temporal::TemporalProfile::Timed
         {
             return Err(PendingClauseForm::BudgetUnavailable);
         }
@@ -1470,8 +1470,8 @@ impl<'p> PackageModelInput<'p> {
         };
         if !matches!(
             form.profile,
-            fsl_semantics::source::TemporalProfile::InfiniteTrace
-                | fsl_semantics::source::TemporalProfile::Timed
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+                | filament_checked::model::temporal::TemporalProfile::Timed
         ) {
             return Err(pending("profile")?);
         }
@@ -1479,7 +1479,7 @@ impl<'p> PackageModelInput<'p> {
             form.populations = self.model.overlapping_populations(object.clone());
         }
         let source = match form.profile {
-            fsl_semantics::source::TemporalProfile::Timed => {
+            filament_checked::model::temporal::TemporalProfile::Timed => {
                 let Some(source) = self.time_sources.iter().find(|source| {
                     matches!(&form.over.1, ValueType::Reference(object)
                         if self.model.direct_dense_model_context(&source.model_node).as_ref() == Some(object))

@@ -58,9 +58,9 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
                         matches!(
                             template.temporal_profile,
                             Some(
-                                fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                                    | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                                    | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                                    | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                             )
                         )
                     })
@@ -73,9 +73,9 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
                                 matches!(
                                     awaited.profile,
                                     Some(
-                                        fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                                            | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                                            | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                                        filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                                            | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                                            | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                                     )
                                 )
                             })

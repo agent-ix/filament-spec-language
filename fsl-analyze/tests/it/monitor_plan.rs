@@ -2,13 +2,14 @@
 //! FR-251/FR-252 monitor plan producer tests over QSL-580's checked timed
 //! front end.
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor_plan::produce;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::CheckedPackage;
 use fsl_replay::{MonitorPlanRefusal, MonitorTarget, TimingObligation, TimingObligationSettings};
-use fsl_semantics::check::{ModelTimeSource, PackageDeclarations, TemporalProfile, TimeSourceKind};
+use fsl_semantics::check::{ModelTimeSource, PackageDeclarations, TimeSourceKind};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
@@ -197,11 +198,15 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
         "producer and constructor agree on the no-read identity"
     );
     let reads = fsl_semantics::source::ClauseStepReads {
-        message: std::collections::BTreeSet::from([fsl_semantics::check::ProtocolNodeId(1)]),
+        message: std::collections::BTreeSet::from([
+            filament_checked::model::protocol::ProtocolNodeId::new(1),
+        ]),
         ..Default::default()
     };
     let other_reads = fsl_semantics::source::ClauseStepReads {
-        message: std::collections::BTreeSet::from([fsl_semantics::check::ProtocolNodeId(2)]),
+        message: std::collections::BTreeSet::from([
+            filament_checked::model::protocol::ProtocolNodeId::new(2),
+        ]),
         ..Default::default()
     };
     assert_ne!(

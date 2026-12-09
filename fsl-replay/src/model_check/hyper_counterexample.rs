@@ -8,10 +8,10 @@
 //! engines return. The `step-tuple` arm joins with the engine that returns it
 //! (FR-179).
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_semantics::check::FormulaNodeId;
 
 use crate::model_check::counterexample::ModelStep;
 use crate::witness::FamilyPayload;

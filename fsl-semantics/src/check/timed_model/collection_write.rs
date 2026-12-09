@@ -17,9 +17,10 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{self_path, ClockId, Clocks, Located, RecordWrite, ResetCut};
+use super::{self_path, Clocks, Located, RecordWrite, ResetCut};
 use crate::check::lowering::PlaceStep;
 use crate::check::refusal::TemporalCause;
+use filament_checked::model::timed::ClockId;
 
 /// What a clock collection write writes (FR-230 `Provenance`, read over
 /// the written expression): each occurrence carried from its pre-state

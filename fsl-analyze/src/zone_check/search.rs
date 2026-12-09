@@ -35,7 +35,11 @@ use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::task::ClockOp as EvaluatorClockOp;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -53,9 +57,7 @@ use fsl_replay::{
     InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryBrokenCause, SymmetryRefusal,
     TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    CheckedTemporalClause, ClockOp, FormulaNodeId, TemporalProfile, TimedPropertyForm,
-};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 

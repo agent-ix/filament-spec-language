@@ -143,7 +143,7 @@ pub(super) fn equivalent_instances(
 #[implements("FR-226-AC-11", "FR-226-AC-13")]
 pub(super) fn fold_commit(
     state: &mut State,
-    node: fsl_semantics::source::ProtocolNodeId,
+    node: filament_checked::model::protocol::ProtocolNodeId,
     program: &crate::simulation::protocol::program::Program<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {

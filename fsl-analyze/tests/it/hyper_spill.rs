@@ -2,12 +2,12 @@
 //! FR-126-AC-34: the hyper product routes use the shared bounded frontier and
 //! exact-key spill index without changing canonical results.
 
+use filament_checked::model::hyper::HyperForm;
 use fsl_analyze::model_check::{
     inject_spill_failure_once, FingerprintBits, FingerprintOptions, FingerprintSeed,
     ModelCheckRefusal,
 };
 use fsl_replay::ModelCheckLimits;
-use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 
 use crate::hyper_projected_support::{aligned, IDLE};

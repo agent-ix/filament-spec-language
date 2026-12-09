@@ -96,9 +96,9 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
             .filter(|temporal| {
                 matches!(
                     temporal.clause().profile(),
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             })
             .map(|temporal| {
@@ -312,9 +312,9 @@ fn a_missing_await_clock_names_the_await() {
             .filter(|temporal| {
                 matches!(
                     temporal.clause().profile(),
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             })
             .map(|temporal| {

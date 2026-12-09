@@ -16,7 +16,7 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
-use super::profile::TemporalProfile;
+use filament_checked::model::temporal::TemporalProfile;
 
 mod callee;
 mod cause;

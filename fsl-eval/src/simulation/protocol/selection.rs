@@ -13,10 +13,11 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::protocol_view::{ControlOperation, ProtocolExecutionView};
-use fsl_semantics::source::{CheckedProtocol, ProtocolNodeId};
+use fsl_semantics::source::CheckedProtocol;
 
 use crate::simulation::model::ProtocolDefinition;
 

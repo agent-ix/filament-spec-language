@@ -110,7 +110,9 @@ use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CopyGroup;
+use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -148,7 +150,7 @@ use fsl_replay::{
     IncompleteCause, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckLimit,
     ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats, UndecidedCause,
 };
-use fsl_semantics::check::{CheckedHyperClause, FormulaNodeId, HyperForm};
+use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use super::check::{
@@ -468,7 +470,8 @@ fn check_hyper_inner(
 /// Whether the clause is decided over closed finite execution tuples rather
 /// than an infinite lockstep product. Both execute eligible HP-2 reductions.
 fn uses_closed_executions(clause: &CheckedHyperClause) -> bool {
-    clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+    clause.profile()
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
 }
 
 /// FR-174 "Key symmetry" and "State constraint": admit the selected symmetry

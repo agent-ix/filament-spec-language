@@ -73,7 +73,7 @@ pub(super) fn run(
             fraction.timed_window.is_some()
                 && matches!(
                     fraction.weight,
-                    Some(fsl_semantics::check::Weighting::Delay)
+                    Some(filament_checked::model::probabilistic::Weighting::Delay)
                 )
         }
         _ => false,
@@ -93,7 +93,7 @@ pub(super) fn run(
     if matches!(
         &claim.form,
         fsl_semantics::check::ProbForm::LongRunFraction {
-            weight: Some(fsl_semantics::check::Weighting::Delay),
+            weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
             ..
         }
     ) {

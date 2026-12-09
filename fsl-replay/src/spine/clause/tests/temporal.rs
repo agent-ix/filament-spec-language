@@ -1679,7 +1679,9 @@ fn observed_replay_request(
                 .operators()
                 .iter()
                 .find_map(|operator| match operator.interval.as_ref() {
-                    Some(fsl_semantics::check::CheckedInterval::Steps(interval)) => Some(*interval),
+                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
+                        Some(*interval)
+                    }
                     _ => None,
                 }),
             crate::ObservedTemporalKind::UndefinedEvaluation { .. } => None,
@@ -1992,7 +1994,7 @@ fn a_clause_run_over_a_trace_settles_no_item() {
 /// (exit 21), and a broken invariant is an internal failure (exit 30).
 #[test]
 fn a_temporal_refusal_takes_its_category_from_its_catalog_code() {
-    use fsl_semantics::check::TemporalProfile;
+    use filament_checked::model::temporal::TemporalProfile;
     let category = |refusal| ClauseDisposition::TemporalRefusal(refusal).category();
     assert_eq!(category(TemporalTraceRefusal::EmptyLoop), Category::Refusal);
     assert_eq!(
@@ -2900,7 +2902,7 @@ fn snapshot_window_report(
                     .support
                     .iter()
                     .map(|pair| {
-                        let atom = super::super::temporal::source_formula_node_id(pair.atom);
+                        let atom = pair.atom;
                         crate::spine::FiniteWindowSupport {
                             position: pair.position.index(),
                             atom: report

@@ -2011,7 +2011,7 @@ pub(crate) fn package_global_behavior_item<'a>(
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
@@ -2204,7 +2204,7 @@ fn global_recording_item_in<'a>(
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
@@ -2273,7 +2273,7 @@ pub(crate) fn recording_subject_refusal<'a>(
     crate::analyze::AnalyzeItem::new(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |_| match &refusal {
@@ -2293,7 +2293,7 @@ pub(crate) fn missing_role_item(
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |_cancel, _engine, _claim, _diagnostic, _output_owner| {
@@ -2340,7 +2340,7 @@ pub(crate) fn global_behavior_item<'a>(
     crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
-        Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {

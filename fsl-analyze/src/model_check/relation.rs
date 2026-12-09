@@ -886,7 +886,7 @@ fn certificate(
         });
     }
     Ok(fsl_replay::ProductClosureCertificate {
-        form: fsl_semantics::check::HyperForm::StepRelation,
+        form: filament_checked::model::hyper::HyperForm::StepRelation,
         instance: Vec::new(),
         reduction: None,
         closure: fsl_replay::ProductClosure::Relation(subjects),

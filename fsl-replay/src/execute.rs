@@ -19,6 +19,7 @@
 //! settles `inconclusive` with its typed cause and is never repaired
 //! ([`crate::ReplayResult`]).
 
+use filament_checked::model::temporal::CheckedInterval;
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
@@ -41,7 +42,7 @@ use fsl_eval::value::{
 };
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{Capability, CheckedInterval};
+use fsl_semantics::check::Capability;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::environment_stage::{membership_failure_cause, membership_failure_code};
@@ -1239,7 +1240,9 @@ fn replay_observed_temporal(
             // FR-331-AC-9: an observed packet names an undefined atom only.
             evaluation.undefined.and_then(|first| match first.locus {
                 fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(
-                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                        atom.index(),
+                    ),
                 ),
                 fsl_eval::temporal::ObservedLocus::Activation
                 | fsl_eval::temporal::ObservedLocus::Capture(_) => None,

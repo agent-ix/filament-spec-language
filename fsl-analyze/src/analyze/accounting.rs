@@ -102,7 +102,7 @@ fn capture(
 pub(crate) fn hyper_parameters(
     accounting: &mut ItemAccounting,
     hyper: &fsl_replay::HyperRecord,
-    form: Option<&fsl_semantics::check::HyperForm>,
+    form: Option<&filament_checked::model::hyper::HyperForm>,
     used_reductions: bool,
 ) -> Result<(), AccountingError> {
     let method = if hyper.method == fsl_replay::K_INDUCTION {
@@ -126,7 +126,7 @@ pub(crate) fn hyper_parameters(
             fsl_replay::ModelCheckLimit::MaxWitnessSet
                 if !matches!(
                     form,
-                    Some(fsl_semantics::check::HyperForm::ForallExistsSafety)
+                    Some(filament_checked::model::hyper::HyperForm::ForallExistsSafety)
                 ) =>
             {
                 continue;

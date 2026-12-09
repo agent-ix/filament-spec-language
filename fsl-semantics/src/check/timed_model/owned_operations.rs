@@ -68,11 +68,11 @@ impl fmt::Debug for QuantifiedFamily {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        CheckedTimedPredicate, ClockConstraint, ClockId, ClockOp, ElementBinding, SlotRef,
-    };
+    use super::super::{CheckedTimedPredicate, ClockConstraint, ElementBinding, SlotRef};
     use super::*;
     use core::fmt::Write;
+    use filament_checked::model::task::ClockOp;
+    use filament_checked::model::timed::ClockId;
     use filament_exact::{Integer, Rational};
     use fsl_foundation::Span;
     use ix_trace_rs::trace;
@@ -155,9 +155,15 @@ mod tests {
             vec!["nested".into()],
             SlotRef::Family,
         );
-        part.presences = vec![(ClockId(seed), true), (ClockId(seed + 17), false)];
-        part.element_presences =
-            vec![(ClockId(seed + 255), binding.clone(), seed.is_multiple_of(2))];
+        part.presences = vec![
+            (ClockId::from_index(seed), true),
+            (ClockId::from_index(seed + 17), false),
+        ];
+        part.element_presences = vec![(
+            ClockId::from_index(seed + 255),
+            binding.clone(),
+            seed.is_multiple_of(2),
+        )];
         part.elements = vec![binding.clone()];
         part.binders = vec![binding.clone()];
         part.empty_collection_branch = seed.is_multiple_of(2);
@@ -172,7 +178,7 @@ mod tests {
             });
         }
         part.clocks = vec![ClockConstraint::from_parts(
-            ClockId(seed),
+            ClockId::from_index(seed),
             vec![],
             vec![SlotRef::Held(17), SlotRef::Family],
             Some(binding),

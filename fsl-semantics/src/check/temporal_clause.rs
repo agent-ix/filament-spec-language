@@ -49,6 +49,13 @@
 //! v2 temporal clause node.
 
 use crate::check::Edge;
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CaptureSite;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,7 +90,6 @@ use ix_trace_rs::implements;
 
 use super::check::SourceScope;
 use super::lowering::AdmittedModel;
-use super::profile::TemporalProfile;
 use super::refusal::{CheckCause, SemanticCheckRefusal, TemporalCause, TimeUnitCause};
 use super::state_clause::{populations_overlapping, PopulationDomain};
 use super::Scope;
@@ -92,6 +98,7 @@ use crate::family::requirements::{classify_domains, ClassifyFailure};
 use crate::family::requirements::{ClaimExtent, Requirements, UnsupportedItem};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use crate::model::operation::OperationLookup;
+use filament_checked::model::temporal::TemporalProfile;
 
 pub(crate) mod condition;
 mod evaluator_view;
@@ -99,7 +106,7 @@ pub(crate) mod timed;
 
 pub use timed::{
     ModelTimeBinding, ModelTimeSource, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
-    TimeSourceKind, TimedPropertyForm,
+    TimeSourceKind,
 };
 
 /// The stage name this module's faults report.
@@ -228,17 +235,6 @@ pub(crate) struct TimedContext<'a> {
 /// §15.2, FR-326).
 pub struct TemporalTraceFamily;
 
-/// A checked operator's interval: a step interval (FR-326, ADR-014 TR-3)
-/// or, under the timed profile, a timed interval (FR-234). The two never
-/// share a representation, and a clause holds only one kind.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum CheckedInterval {
-    /// A step interval `[a, b]` or `[a, *]`.
-    Steps(TemporalInterval),
-    /// A timed interval in the clause binding's time unit.
-    Timed(TimedInterval),
-}
-
 fn evaluator_interval(
     interval: &CheckedInterval,
 ) -> filament_checked::model::temporal::CheckedInterval {
@@ -305,24 +301,6 @@ pub struct CheckedOperator {
     pub written_interval: bool,
 }
 
-/// A node of a [`CheckedFormula`], by its index in the formula's arena.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct FormulaNodeId(usize);
-
-impl FormulaNodeId {
-    /// The id of the node at `index` in an arena a caller built from a
-    /// checked package's `formula_graph()` (FR-532): such an arena is no
-    /// [`CheckedFormula`], so its nodes are named by position.
-    pub const fn from_arena_index(index: usize) -> Self {
-        Self(index)
-    }
-
-    /// The node's index in the formula's arena.
-    pub fn index(self) -> usize {
-        self.0
-    }
-}
-
 /// A unary temporal operator (ADR-014 TR-3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnaryTemporal {
@@ -334,19 +312,6 @@ pub enum UnaryTemporal {
     Once,
     /// `historically`.
     Historically,
-}
-
-/// A binary temporal operator (ADR-014 TR-3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BinaryTemporal {
-    /// `until`.
-    Until,
-    /// `release`.
-    Release,
-    /// `since`.
-    Since,
-    /// `triggered`.
-    Triggered,
 }
 
 /// One node of a [`CheckedFormula`].
@@ -396,34 +361,15 @@ pub enum FormulaNode {
     },
 }
 
-/// A checked aggregate kind (FR-194 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AggregateKind {
-    /// `count`.
-    Count,
-    /// `sum`.
-    Sum,
-    /// `min`.
-    Min,
-    /// `max`.
-    Max,
-    /// `fraction holds(P)`.
-    Fraction,
-    /// `quantile q`, with its exact level `0 < q < 1`.
-    Quantile(Rational),
-}
-
-impl AggregateKind {
-    /// The kind's FR-337 wire spelling.
-    pub(crate) const fn spelling(&self) -> &'static str {
-        match self {
-            Self::Count => "count",
-            Self::Sum => "sum",
-            Self::Min => "min",
-            Self::Max => "max",
-            Self::Fraction => "fraction",
-            Self::Quantile(_) => "quantile",
-        }
+/// The kind's FR-337 wire spelling.
+pub(crate) const fn aggregate_spelling(kind: &AggregateKind) -> &'static str {
+    match kind {
+        AggregateKind::Count => "count",
+        AggregateKind::Sum => "sum",
+        AggregateKind::Min => "min",
+        AggregateKind::Max => "max",
+        AggregateKind::Fraction => "fraction",
+        AggregateKind::Quantile(_) => "quantile",
     }
 }
 
@@ -605,31 +551,8 @@ impl CheckedFormula {
 
     /// The id of the node at arena `index`, when the arena has one.
     pub fn node_id(&self, index: usize) -> Option<FormulaNodeId> {
-        (index < self.nodes.len()).then_some(FormulaNodeId(index))
+        (index < self.nodes.len()).then_some(FormulaNodeId::from_arena_index(index))
     }
-}
-
-/// Where a clause fixes its captures (FR-337 "Capture observation").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CaptureSite {
-    /// The clause declares no capture.
-    Never,
-    /// An `on origin` clause: at position 0.
-    Origin,
-    /// An `on each` clause: at each position its guard admits.
-    Activations,
-}
-
-/// How a clause activates (FR-325 "Outputs").
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Activation {
-    /// `on origin`: the clause is evaluated at position 0.
-    Origin,
-    /// `on each`: the clause is evaluated at every activating position.
-    Each {
-        /// Whether the activation has a `when` condition.
-        guarded: bool,
-    },
 }
 
 /// The `temporal-satisfaction` claim of a clause (ADR-014 §4), before the
@@ -972,14 +895,14 @@ pub enum CheckedProtocolTarget {
     /// An attempt node, by its checked control identity.
     AttemptNode {
         /// The node's checked declaration identity.
-        node: super::ProtocolNodeId,
+        node: filament_checked::model::protocol::ProtocolNodeId,
     },
     /// The protocol's root thread.
     Root,
     /// A branch of a `parallel`.
     Branch {
         /// The `parallel` node's checked declaration identity.
-        parallel: super::ProtocolNodeId,
+        parallel: filament_checked::model::protocol::ProtocolNodeId,
         /// The branch label.
         branch: String,
     },
@@ -2535,7 +2458,7 @@ pub(crate) fn build_formula(
     form: &TemporalFormulaForm,
     intervals: &BTreeMap<TemporalNodeId, Option<CheckedInterval>>,
 ) -> Result<CheckedFormula, StageFailure<SemanticCheckRefusal>> {
-    let node = |id: &TemporalNodeId| FormulaNodeId(id.index());
+    let node = |id: &TemporalNodeId| FormulaNodeId::from_arena_index(id.index());
     let mut nodes = Vec::with_capacity(form.nodes().len());
     for (id, written) in form.iter() {
         let checked = match written {
@@ -2602,16 +2525,16 @@ pub(crate) fn build_formula(
         };
         nodes.push(checked);
     }
-    let root = FormulaNodeId(form.root().index());
+    let root = FormulaNodeId::from_arena_index(form.root().index());
     for (index, node) in nodes.iter().enumerate() {
         if node
             .operands()
-            .any(|operand| operand.0 <= index || operand.0 >= nodes.len())
+            .any(|operand| operand.index() <= index || operand.index() >= nodes.len())
         {
             return Err(fault("operands-follow-operator"));
         }
     }
-    if root.0 >= nodes.len() {
+    if root.index() >= nodes.len() {
         return Err(fault("root-in-arena"));
     }
     Ok(CheckedFormula { nodes, root })
@@ -3227,7 +3150,7 @@ impl CheckedFormula {
         let mut operators = Vec::new();
         for (index, node) in formula.iter().enumerate() {
             provision.work(Some(index))?;
-            let id = |operand: &usize| FormulaNodeId(*operand);
+            let id = |operand: &usize| FormulaNodeId::from_arena_index(*operand);
             let (checked, operator) = match node {
                 PackageFormulaNode::Constant(value) => (FormulaNode::Constant(*value), None),
                 PackageFormulaNode::Holds { span } => (FormulaNode::Holds { span: *span }, None),
@@ -3288,7 +3211,7 @@ impl CheckedFormula {
             };
             for operand in checked.operands() {
                 provision.work(Some(index))?;
-                if operand.0 <= index || operand.0 >= formula.len() {
+                if operand.index() <= index || operand.index() >= formula.len() {
                     return Err(PackageClauseRefusal::Arena.into());
                 }
             }
@@ -3315,7 +3238,7 @@ impl CheckedFormula {
         Ok((
             Self {
                 nodes,
-                root: FormulaNodeId(0),
+                root: FormulaNodeId::from_arena_index(0),
             },
             operators,
         ))
@@ -3332,19 +3255,19 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
             FormulaNode::Constant(_)
             | FormulaNode::Holds { .. }
             | FormulaNode::Aggregate { .. } => return None,
-            FormulaNode::Not(operand) => (vec![operand.0], None),
+            FormulaNode::Not(operand) => (vec![operand.index()], None),
             FormulaNode::And(left, right)
             | FormulaNode::Or(left, right)
-            | FormulaNode::Implies(left, right) => (vec![left.0, right.0], None),
+            | FormulaNode::Implies(left, right) => (vec![left.index(), right.index()], None),
             FormulaNode::Unary {
                 interval, operand, ..
-            } => (vec![operand.0], interval.as_ref()),
+            } => (vec![operand.index()], interval.as_ref()),
             FormulaNode::Binary {
                 interval,
                 left,
                 right,
                 ..
-            } => (vec![left.0, right.0], interval.as_ref()),
+            } => (vec![left.index(), right.index()], interval.as_ref()),
         };
         let own = match interval {
             Some(CheckedInterval::Steps(steps)) => match steps.upper() {
@@ -3638,21 +3561,24 @@ mod package_property_budget_tests {
     #[test]
     fn property_budget_matches_source_classifier_and_independent_property_forms() {
         let source = CheckedFormula {
-            root: FormulaNodeId(0),
+            root: FormulaNodeId::from_arena_index(0),
             nodes: vec![
                 FormulaNode::Unary {
                     operator: UnaryTemporal::Always,
                     interval: None,
-                    operand: FormulaNodeId(1),
+                    operand: FormulaNodeId::from_arena_index(1),
                 },
-                FormulaNode::Implies(FormulaNodeId(2), FormulaNodeId(3)),
+                FormulaNode::Implies(
+                    FormulaNodeId::from_arena_index(2),
+                    FormulaNodeId::from_arena_index(3),
+                ),
                 FormulaNode::Holds {
                     span: Span { start: 0, end: 1 },
                 },
                 FormulaNode::Unary {
                     operator: UnaryTemporal::Eventually,
                     interval: Some(closed()),
-                    operand: FormulaNodeId(4),
+                    operand: FormulaNodeId::from_arena_index(4),
                 },
                 FormulaNode::Holds {
                     span: Span { start: 0, end: 1 },

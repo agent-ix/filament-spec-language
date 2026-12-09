@@ -4839,7 +4839,8 @@ fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, lab
             assert_eq!(support.len(), labels.len());
             for ((position, atom_index), label) in support.zip(labels) {
                 assert_eq!(position, 1);
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
+                let atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
                 assert_eq!(
                     report.atom_names.get(&atom).map(String::as_str),
                     Some(*label)

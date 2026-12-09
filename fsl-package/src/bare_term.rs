@@ -87,11 +87,11 @@ enum ProtocolFairnessOwner {
     },
     Attempt {
         protocol: String,
-        id: fsl_semantics::check::ProtocolNodeId,
+        id: filament_checked::model::protocol::ProtocolNodeId,
     },
     Branch {
         protocol: String,
-        id: fsl_semantics::check::ProtocolNodeId,
+        id: filament_checked::model::protocol::ProtocolNodeId,
         labels: BTreeSet<String>,
     },
     Compensation {
@@ -2175,7 +2175,7 @@ impl<'p> BarePackage<'p> {
     pub fn temporal_clause_profile(
         &self,
         clause: &NodeKey,
-    ) -> Result<fsl_semantics::check::TemporalProfile, BareClauseRefusal> {
+    ) -> Result<filament_checked::model::temporal::TemporalProfile, BareClauseRefusal> {
         let node = self.temporal_clause_semantic_node(clause)?;
         let CheckedTerm::Application { operation, .. } = &node.body else {
             return Err(fault("clause-profile-is-admitted").into());
@@ -2188,7 +2188,7 @@ impl<'p> BarePackage<'p> {
             .iter()
             .find(|law| law.role == filament_contract_model::LawRole::TemporalProfile)
             .and_then(|law| {
-                fsl_semantics::check::TemporalProfile::from_identity(&law.definition.identity)
+                fsl_semantics::check::temporal_profile_from_identity(&law.definition.identity)
             })
             .ok_or_else(|| fault("clause-profile-is-admitted"))?;
         Ok(profile)
@@ -2658,7 +2658,8 @@ impl<'p> BarePackage<'p> {
             work,
             ..
         } = resolution;
-        use fsl_semantics::check::{BinaryTemporal, PackageFormulaNode, UnaryTemporal};
+        use filament_checked::model::temporal::BinaryTemporal;
+        use fsl_semantics::check::{PackageFormulaNode, UnaryTemporal};
         let package = self.package();
         work.text(row.name.as_ref())?;
         let name = row.name.as_ref().to_owned();
@@ -2712,9 +2713,9 @@ impl<'p> BarePackage<'p> {
             };
         let over = binder(parts.over)?;
         let (activation, trigger) = match parts.activation {
-            Activation::Origin => (fsl_semantics::check::Activation::Origin, None),
+            Activation::Origin => (filament_checked::model::temporal::Activation::Origin, None),
             Activation::Each { trigger, guard } => (
-                fsl_semantics::check::Activation::Each {
+                filament_checked::model::temporal::Activation::Each {
                     guarded: guard.is_some(),
                 },
                 Some(binder(trigger)?),
@@ -2813,7 +2814,7 @@ impl<'p> BarePackage<'p> {
                 },
             });
         }
-        let profile = fsl_semantics::check::TemporalProfile::from_identity(
+        let profile = fsl_semantics::check::temporal_profile_from_identity(
             &parts.profile.definition.identity,
         )
         .ok_or_else(malformed)?;
@@ -2842,7 +2843,7 @@ impl<'p> BarePackage<'p> {
 #[implements("FR-940-AC-39", "FR-940-AC-58")]
 pub(crate) fn checked_interval(
     interval: &crate::CheckedOperationInterval,
-) -> Option<fsl_semantics::check::CheckedInterval> {
+) -> Option<filament_checked::model::temporal::CheckedInterval> {
     use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 
     match interval {
@@ -2851,7 +2852,7 @@ pub(crate) fn checked_interval(
                 None => TemporalUpper::Open,
                 Some(upper) => TemporalUpper::Finite(upper.to_u64()?),
             };
-            Some(fsl_semantics::check::CheckedInterval::Steps(
+            Some(filament_checked::model::temporal::CheckedInterval::Steps(
                 TemporalInterval::new(lower.to_u64()?, upper).ok()?,
             ))
         }
@@ -2879,7 +2880,9 @@ pub(crate) fn checked_interval(
                 }
             }
             .ok()?;
-            Some(fsl_semantics::check::CheckedInterval::Timed(interval))
+            Some(filament_checked::model::temporal::CheckedInterval::Timed(
+                interval,
+            ))
         }
     }
 }

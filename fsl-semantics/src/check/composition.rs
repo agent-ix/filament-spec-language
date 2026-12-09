@@ -43,7 +43,7 @@ use fsl_foundation::{Code, Span};
 use ix_trace_rs::implements;
 
 use super::abstraction::name_parts;
-use super::capability::{Capability, DeclarationFamily};
+use super::capability::Capability;
 use super::guarantee::{
     granularity_spelling, kind_spelling, ClauseConstraint, EnvironmentMember, ExtentClass,
     ItemKind, ReadEnvironment, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
@@ -54,6 +54,7 @@ use super::node_key::{
     PremiseEntry, SourceOwner, SuppliesEntry, SupplyEntry,
 };
 use super::FslCheckedGraph;
+use filament_checked::model::capability::DeclarationFamily;
 
 /// The profile that authorizes native assume-guarantee fixed-point settlement.
 pub const GUARANTEE_POWERSET_COMPOSITION_PROFILE: &str =

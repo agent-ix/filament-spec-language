@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection through the admitted package formula constructor.
 use super::*;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::{bound::TimedInterval, provenance::OccurrenceKey};
 use fsl_semantics::check::{
-    CheckedInterval, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode, UnaryTemporal,
+    CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode, UnaryTemporal,
 };
 use ix_trace_rs::trace;
 
@@ -15,7 +16,9 @@ fn prior_window_written<'a>(
     base: u64,
     predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
 ) -> Option<residual::Written> {
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use fsl_semantics::check::{FormulaNode, UnaryTemporal};
     use residual::{Span, Written};
     let span = |interval: &filament_semantic_value::bound::TimedInterval| {
         Some(Span {
@@ -25,7 +28,7 @@ fn prior_window_written<'a>(
             to_included: interval.upper_closed(),
         })
     };
-    let sub = |at: fsl_semantics::check::FormulaNodeId,
+    let sub = |at: filament_checked::model::temporal::FormulaNodeId,
                predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>| {
         prior_window_written(formula, at.index(), base, predicates).map(Box::new)
     };
@@ -133,7 +136,7 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
 #[trace("FR-204-AC-21")]
 #[test]
 fn window_written_preserves_checked_predicate_order_and_option_failures() {
-    use fsl_semantics::check::BinaryTemporal;
+    use filament_checked::model::temporal::BinaryTemporal;
     let fixtures = [
         vec![PackageFormulaNode::And(1, 2), holds(), holds()],
         vec![PackageFormulaNode::Or(1, 2), holds(), holds()],

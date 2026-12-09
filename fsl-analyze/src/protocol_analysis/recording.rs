@@ -14,13 +14,13 @@ use super::recording_input::{
 use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use crate::analyze::document::{ActivatedRoleMember, ActivatedRolePopulation};
 use filament_canonical::FixedShape;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::WorkflowInstanceKey;
-use fsl_semantics::check::ProtocolNodeId;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -2653,7 +2653,7 @@ fn check_recording_compensation_limits(
             .compensations
             .iter()
             .filter(|template| {
-                protocol_node_name(protocol, template.effect().0) == observation.node
+                protocol_node_name(protocol, template.effect().index()) == observation.node
             })
             .count();
         if definitions > 0 {
@@ -2894,7 +2894,8 @@ fn validate_population(
             protocol.owners.iter().filter_map(move |owner| {
                 let role = protocol.roles.get(owner.role)?;
                 (role.replicated
-                    && protocol_node_name(protocol, owner.node.0).starts_with(&format!("{node}::")))
+                    && protocol_node_name(protocol, owner.node.index())
+                        .starts_with(&format!("{node}::")))
                 .then_some(role.name.as_str())
             })
         })
@@ -3005,7 +3006,8 @@ fn fanout_roles_under<'p>(protocol: &'p CheckedProtocol, node: &str) -> BTreeSet
         .filter_map(|owner| {
             let role = protocol.roles.get(owner.role)?;
             if !role.replicated
-                || !protocol_node_name(protocol, owner.node.0).starts_with(&format!("{node}::"))
+                || !protocol_node_name(protocol, owner.node.index())
+                    .starts_with(&format!("{node}::"))
             {
                 return None;
             }
@@ -3152,11 +3154,9 @@ fn validate_closure_premises(
         if observation.kind != ObservationKind::Effect {
             continue;
         }
-        let Some(template) =
-            protocol.obligations.compensations.iter().find(|template| {
-                protocol_node_name(protocol, template.effect().0) == observation.node
-            })
-        else {
+        let Some(template) = protocol.obligations.compensations.iter().find(|template| {
+            protocol_node_name(protocol, template.effect().index()) == observation.node
+        }) else {
             continue;
         };
         if !observation.keys.contains_key("registration") {
@@ -3524,7 +3524,7 @@ fn duplicate_deliveries(
 fn channel_for_send<'a>(protocol: &'a CheckedProtocol, send: &Observation) -> Option<&'a str> {
     let via = protocol.vias.iter().find(|via| {
         send.node
-            .ends_with(&protocol_node_name(protocol, via.node.0))
+            .ends_with(&protocol_node_name(protocol, via.node.index()))
     })?;
     Some(via.channel.as_str())
 }
@@ -3669,7 +3669,7 @@ fn validate_identities(
         .obligations
         .compensations
         .iter()
-        .map(|template| protocol_node_name(protocol, template.effect().0))
+        .map(|template| protocol_node_name(protocol, template.effect().index()))
         .collect::<BTreeSet<_>>();
     let mut registration_effects =
         BTreeMap::<(Option<WorkflowInstanceKey>, String), serde_json::Value>::new();
@@ -4035,8 +4035,8 @@ fn compiled_edge_obligations(
         ) {
             continue;
         }
-        let source_name = protocol_node_name(protocol, edge.from.node.0);
-        let target_name = protocol_node_name(protocol, edge.to.node.0);
+        let source_name = protocol_node_name(protocol, edge.from.node.index());
+        let target_name = protocol_node_name(protocol, edge.to.node.index());
         let instances = recording_instances(document);
         for instance in instances {
             let instance_filter = instance.as_ref();
@@ -4554,7 +4554,7 @@ fn compensation_window_obligations(
 ) -> Result<(), RecordingRefusal> {
     let closure_closed = document.closure.state == "closed";
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
-        let effect_name = protocol_node_name(protocol, template.effect().0);
+        let effect_name = protocol_node_name(protocol, template.effect().index());
         let mut attempts = document.observations.iter().enumerate();
         loop {
             charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
@@ -4622,7 +4622,7 @@ fn await_window_obligations(
 ) -> Result<(), RecordingRefusal> {
     let closure_closed = document.closure.state == "closed";
     for await_clause in &protocol.awaits {
-        let node = protocol_node_name(protocol, await_clause.node().0);
+        let node = protocol_node_name(protocol, await_clause.node().index());
         for instance in recording_instances(document) {
             let path_enabled = control_path_enabled(protocol, document, &node, instance.as_ref());
             if path_enabled == Some(false) {
@@ -4723,7 +4723,7 @@ fn compensation_registration_obligations(
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
-        let effect_name = protocol_node_name(protocol, template.effect().0);
+        let effect_name = protocol_node_name(protocol, template.effect().index());
         let mut registrations = BTreeMap::<
             (Option<WorkflowInstanceKey>, String),
             (
@@ -4841,7 +4841,7 @@ fn compensation_registration_obligations(
             let commit_position = match template.commit() {
                 fsl_semantics::check::CheckedCommit::Never => None,
                 fsl_semantics::check::CheckedCommit::Node(node) => {
-                    let commit_name = protocol_node_name(protocol, node.0);
+                    let commit_name = protocol_node_name(protocol, node.index());
                     document
                         .observations
                         .iter()
@@ -5396,7 +5396,7 @@ fn constraint_obligations(
     let mut finish_absence = None;
     let instances = recording_instances(document);
     for body in &protocol.slots.bodies {
-        let node = protocol_node_name(protocol, body.node.0);
+        let node = protocol_node_name(protocol, body.node.index());
         for instance in &instances {
             let path_enabled = control_path_enabled(protocol, document, &node, instance.as_ref());
             if path_enabled == Some(false) {
@@ -5568,7 +5568,8 @@ fn add_fanout_control_obligations(
             .filter_map(|owner| {
                 let role = protocol.roles.get(owner.role)?;
                 (role.replicated
-                    && protocol_node_name(protocol, owner.node.0).starts_with(&format!("{node}::")))
+                    && protocol_node_name(protocol, owner.node.index())
+                        .starts_with(&format!("{node}::")))
                 .then_some(role.name.as_str())
             })
             .collect::<BTreeSet<_>>();
@@ -6356,7 +6357,7 @@ fn evaluate_body_value_with_meter<'a>(
         } else {
             None
         };
-        let node_name = protocol_node_name(protocol, node.0);
+        let node_name = protocol_node_name(protocol, node.index());
         let source_position = order
             .iter()
             .copied()
@@ -6662,11 +6663,11 @@ fn recording_predicate(
             .slots
             .bodies
             .iter()
-            .find(|body| protocol_node_name(&protocol, body.node.0) == node)
+            .find(|body| protocol_node_name(&protocol, body.node.index()) == node)
             .map(|body| &body.body)
             .or_else(|| {
                 protocol.slots.choices.iter().find_map(|choice| {
-                    let name = protocol_node_name(&protocol, choice.node.0);
+                    let name = protocol_node_name(&protocol, choice.node.index());
                     choice
                         .cases
                         .iter()
@@ -6731,7 +6732,7 @@ fn branch_completion(
         .filter_map(|owner| {
             let role = protocol.roles.get(owner.role)?;
             if !role.replicated
-                || !protocol_node_name(protocol, owner.node.0)
+                || !protocol_node_name(protocol, owner.node.index())
                     .starts_with(&format!("{branch_node}::"))
             {
                 return None;
@@ -8147,13 +8148,13 @@ fn protocol_node_name(protocol: &CheckedProtocol, node: usize) -> String {
         .controls
         .controls
         .iter()
-        .find(|control| control.node.0 == node)
+        .find(|control| control.node.index() == node)
         .map(|control| control.path.join("::"))
         .or_else(|| {
             protocol
                 .finish
                 .as_ref()
-                .filter(|(finish, _)| finish.0 == node)
+                .filter(|(finish, _)| finish.index() == node)
                 .map(|(_, name)| name.clone())
         })
         .unwrap_or_default();
@@ -8775,11 +8776,11 @@ mod walk_tests {
     /// A control named `n<node>` (qualified `P::n<node>`).
     fn control(node: usize, kind: ProtocolNodeKind, children: Vec<usize>) -> CheckedControl {
         CheckedControl {
-            node: ProtocolNodeId(node),
+            node: ProtocolNodeId::new(node),
             kind,
             name: format!("n{node}"),
             path: vec![format!("n{node}")],
-            children: children.into_iter().map(ProtocolNodeId).collect(),
+            children: children.into_iter().map(ProtocolNodeId::new).collect(),
             observe_only: false,
         }
     }
@@ -8861,8 +8862,10 @@ mod walk_tests {
                     for _ in 0..rng.below(3) {
                         inner_children.push(child(rng, controls, budget));
                     }
-                    controls[at].children =
-                        inner_children.into_iter().map(ProtocolNodeId).collect();
+                    controls[at].children = inner_children
+                        .into_iter()
+                        .map(ProtocolNodeId::new)
+                        .collect();
                     children.push(at);
                 }
             }
@@ -8873,7 +8876,7 @@ mod walk_tests {
             }
             _ => {}
         }
-        controls[node].children = children.into_iter().map(ProtocolNodeId).collect();
+        controls[node].children = children.into_iter().map(ProtocolNodeId::new).collect();
         node
     }
 
@@ -8919,8 +8922,8 @@ mod walk_tests {
                 .iter()
                 .map(|control| control.node)
                 .collect();
-            nodes.push(ProtocolNodeId(usize::MAX));
-            let root = ProtocolNodeId(0);
+            nodes.push(ProtocolNodeId::new(usize::MAX));
+            let root = ProtocolNodeId::new(0);
             for position in 0..document.observations.len() {
                 for node in &nodes {
                     assert_eq!(
@@ -9007,7 +9010,7 @@ mod walk_tests {
     fn a_deep_sequence_chain_walks_on_a_small_stack() {
         on_small_stack(|| {
             let (tree, recording) = deep_chain(ProtocolNodeKind::Sequence);
-            let root = ProtocolNodeId(0);
+            let root = ProtocolNodeId::new(0);
             let mut out = Vec::new();
             collect_predecessors(&tree, &recording, 0, root, Some(1), &mut out);
             assert_eq!(out, [Predecessor::Last(format!("P::n{TREE_DEPTH}"), 1)]);
@@ -9019,7 +9022,7 @@ mod walk_tests {
             assert!(control_path(
                 &tree,
                 root,
-                ProtocolNodeId(TREE_DEPTH),
+                ProtocolNodeId::new(TREE_DEPTH),
                 &mut path
             ));
             assert_eq!(path.len(), TREE_DEPTH + 1);
@@ -9027,7 +9030,7 @@ mod walk_tests {
             assert!(!control_path(
                 &tree,
                 root,
-                ProtocolNodeId(usize::MAX),
+                ProtocolNodeId::new(usize::MAX),
                 &mut path
             ));
             assert!(path.is_empty());
@@ -9073,7 +9076,14 @@ mod walk_tests {
             controls.push(control(TREE_DEPTH, ProtocolNodeKind::Event, Vec::new()));
             let repeats = protocol(controls);
             let mut out = Vec::new();
-            collect_predecessors(&repeats, &recording, 0, ProtocolNodeId(0), None, &mut out);
+            collect_predecessors(
+                &repeats,
+                &recording,
+                0,
+                ProtocolNodeId::new(0),
+                None,
+                &mut out,
+            );
             assert_eq!(out.len(), TREE_DEPTH / 2);
             assert!(out
                 .iter()
@@ -9088,7 +9098,14 @@ mod walk_tests {
                 }
             });
             let mut out = Vec::new();
-            collect_predecessors(&parallels, &recording, 0, ProtocolNodeId(0), None, &mut out);
+            collect_predecessors(
+                &parallels,
+                &recording,
+                0,
+                ProtocolNodeId::new(0),
+                None,
+                &mut out,
+            );
             assert_eq!(out, [Predecessor::Node(step.clone())]);
 
             // Choice, case, choice, case, ..., the step; every case observed.
@@ -9105,7 +9122,7 @@ mod walk_tests {
                 .collect();
             let taken = document(&cases);
             let mut out = Vec::new();
-            collect_predecessors(&choices, &taken, 0, ProtocolNodeId(0), None, &mut out);
+            collect_predecessors(&choices, &taken, 0, ProtocolNodeId::new(0), None, &mut out);
             assert_eq!(out.len(), TREE_DEPTH / 2 + 1);
             assert_eq!(out.last(), Some(&Predecessor::Node(step)));
         });

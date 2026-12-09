@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ValueType;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_analyze::analyze::document::{
@@ -19,7 +20,7 @@ use fsl_replay::planner::{
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
 use fsl_semantics::check::{
-    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode, TemporalProfile,
+    AbstractSide, CheckedRefinement, StepClass, StepTarget, TemporalClauseNode,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{

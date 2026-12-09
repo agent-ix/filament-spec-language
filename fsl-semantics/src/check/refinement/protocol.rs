@@ -32,7 +32,7 @@ use super::{
 };
 use crate::check::check::ScopedHistory;
 use crate::check::lowering::AdmittedModel;
-use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol, ProtocolNodeId};
+use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol};
 use crate::check::protocol_obligation::CheckedActivation;
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
@@ -40,6 +40,7 @@ use crate::family::CheckContext;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -417,7 +418,7 @@ fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: 
                 let operation = clause
                     .attempts
                     .iter()
-                    .find(|bound| bound.declaration == node.0)
+                    .find(|bound| bound.declaration == node.index())
                     .and_then(|bound| concrete.operation_key(&bound.operation))
                     .cloned();
                 plain(
@@ -1085,7 +1086,7 @@ fn applied_operation(
             let bound = clause
                 .attempts
                 .iter()
-                .find(|bound| bound.declaration == node.0)?;
+                .find(|bound| bound.declaration == node.index())?;
             Some((bound.receiver.clone(), bound.operation.declaration.clone()))
         }
         StepClass::CompensationAttempt(name) => {

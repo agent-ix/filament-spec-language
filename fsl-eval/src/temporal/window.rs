@@ -35,11 +35,10 @@
 
 use std::cmp::Ordering;
 
+use filament_checked::model::temporal::AggregateKind as CheckedKind;
 use filament_exact::{Charge, ChargePoint, ComparisonOperator, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::source::{
-    AggregateComparison, AggregateKind as CheckedKind, AggregateWindow, CheckedAggregate,
-};
+use fsl_semantics::source::{AggregateComparison, AggregateWindow, CheckedAggregate};
 
 use super::finite_window::Valuation;
 use super::letters::{AtomReading, LetterStop, UndefinedCause};

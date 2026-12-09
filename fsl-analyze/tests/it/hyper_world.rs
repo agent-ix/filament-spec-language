@@ -20,6 +20,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
@@ -49,7 +50,7 @@ use fsl_replay::{
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{
-    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, FormulaNode, FormulaNodeId,
+    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, FormulaNode,
     PackageDeclarations,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

@@ -551,7 +551,7 @@ impl Lowering<'_> {
         )?;
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
-            definition: clause.profile().definition(),
+            definition: crate::check::temporal_profile_definition(clause.profile()),
         };
         let kind = self.text_literal("origin", &wrapper_at)?;
         let clock = self.text_literal("model-steps", &wrapper_at)?;

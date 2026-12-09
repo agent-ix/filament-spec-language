@@ -468,8 +468,8 @@ fn reward_subject(
     };
     if !matches!(claim.scheduler, ProbScheduler::Every)
         || !claim.fairness.is_empty()
-        || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
             TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
@@ -620,8 +620,8 @@ fn subject(
     };
     if !matches!(claim.scheduler, ProbScheduler::Every)
         || !claim.fairness.is_empty() && !cx.fair_mdp
-        || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
             TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })

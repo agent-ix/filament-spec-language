@@ -12,6 +12,7 @@ use std::cell::Cell;
 
 use crate::graph_world::{config_version, World, CONFIG_CONTRACT, REACHES_TWO};
 use crate::provider_test_support::CountingUnknownProvider;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -27,7 +28,7 @@ use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
-use fsl_semantics::check::{Capability, DeclarationFamily, NegotiationOutcome};
+use fsl_semantics::check::{Capability, NegotiationOutcome};
 use ix_trace_rs::trace;
 
 const PROBE: &str = "probe";

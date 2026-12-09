@@ -7,6 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -19,7 +20,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::footprint::{
     derive_atom_reads, derive_footprint, FootprintObject, SymbolicFootprint, SymbolicLocation,
 };
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{FormulaNode, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::intake::{admit_unit, meaning};

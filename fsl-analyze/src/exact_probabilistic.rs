@@ -360,6 +360,7 @@ pub(crate) fn window_run(
     )
 }
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -373,7 +374,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
-use fsl_semantics::check::{CheckedProbabilisticClaim, FormulaNodeId};
+use fsl_semantics::check::CheckedProbabilisticClaim;
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;
 

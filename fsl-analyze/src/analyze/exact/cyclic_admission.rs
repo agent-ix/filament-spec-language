@@ -13,6 +13,8 @@
 //! from the targets fits a rank. The expected-reward reading is the
 //! cyclic-DTMC profile of the producer's reward admission.
 
+#[cfg(feature = "test-support")]
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Rational;
 #[cfg(feature = "test-support")]
 use filament_exact::{Cancel, ObjectReference};
@@ -27,7 +29,7 @@ use fsl_replay::{
     ProbabilityDocumentLimits,
 };
 #[cfg(feature = "test-support")]
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ReachTarget, TemporalProfile};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ReachTarget};
 
 use super::model_graph::Built;
 #[cfg(feature = "test-support")]
@@ -72,7 +74,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
 ) -> Result<(), ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     poll(cancel)?;
-    let infinite = TemporalProfile::from_identity(claim.profile.identity())
+    let infinite = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
         == Some(TemporalProfile::InfiniteTrace);
     let untimed = matches!(
         TimedSystem::for_subject(system, &claim.subject),

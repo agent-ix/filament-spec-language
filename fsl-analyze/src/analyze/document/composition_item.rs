@@ -23,6 +23,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
@@ -38,7 +39,7 @@ use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
 use fsl_route::Registry;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{Capability, CheckedComposition, ComponentPackages, DeclarationFamily};
+use fsl_semantics::check::{Capability, CheckedComposition, ComponentPackages};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};

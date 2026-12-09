@@ -5,11 +5,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm,
     ClaimForm, ClockConfiguration, ExecutionPoint, ProtocolForm, TemporalForm,
 };
-use fsl_semantics::check::{Activation, TemporalProfile};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 

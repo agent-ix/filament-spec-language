@@ -36,7 +36,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
-                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
@@ -54,7 +54,7 @@ fn emitted(clause: &str) -> (Emission, Vec<u8>) {
                 .iter()
                 .filter(|template| {
                     template.temporal_profile
-                        == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
+                        == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
                 .map(|template| {
                     crate::emit::TemporalClockSelection::new(

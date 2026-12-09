@@ -4,15 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::CheckedNode as EvaluatorCheckedNode;
 use filament_checked::node::NodeKind;
 use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::state::{StateModel, StatePopulation};
-use fsl_semantics::source::{
-    CheckedLifetime, CheckedNode, FormulaNode, FormulaNodeId, TemporalClauseNode,
-};
+use fsl_semantics::source::{CheckedLifetime, CheckedNode, FormulaNode, TemporalClauseNode};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

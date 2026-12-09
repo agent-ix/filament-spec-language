@@ -6,9 +6,9 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::source::ControlStep;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::admission::ProjectionStop;
 use crate::simulation::protocol::program::{Cursor, Program, Rest};

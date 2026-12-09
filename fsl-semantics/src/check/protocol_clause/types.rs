@@ -6,17 +6,11 @@
 use crate::check::protocol_controls::CheckedChannel;
 use crate::check::protocol_obligation::CheckedObligations;
 use crate::check::state_clause::{ClauseOperation, PopulationDomain};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 use ix_trace_rs::implements;
-
-/// The identity of one static protocol node: its index into the
-/// declaration's own [`ProtocolDeclarationForm::declarations`](fsl_forms::ProtocolDeclarationForm::declarations) (FR-113
-/// Outputs: "recorded on the checked protocol by that node's identity"). No
-/// later stage recovers a target from a name.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ProtocolNodeId(pub usize);
 
 /// FR-390's checked identity map for one emitted protocol. The S3 checked
 /// bodies remain authoritative; these keys only connect the S4 node
@@ -622,7 +616,7 @@ pub struct CheckedAwait {
     /// FR-464 "Profiles and laws"): the one its `using` alias names when that
     /// is a temporal profile, otherwise the unit's first. `None` only when
     /// the header selects none, which the check refuses.
-    pub profile: Option<crate::check::profile::TemporalProfile>,
+    pub profile: Option<filament_checked::model::temporal::TemporalProfile>,
 }
 
 /// One port of a control (FR-218 "Outputs", FSpec FR-464 "Derived causal

@@ -21,10 +21,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::node::NodeKind;
 
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{
-    CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
-};
+use fsl_semantics::check::{CheckedOperator, CheckedTemporalClause};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::{CheckedBody, CheckedGraph};
 use ix_trace_rs::implements;
@@ -295,7 +295,7 @@ pub fn produce(
     let mut atoms = Vec::new();
     for (index, formula_node) in formula.nodes().iter().enumerate() {
         if matches!(formula_node, FormulaNode::Holds) {
-            let id = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+            let id = filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
             let (body, slots) = node
                 .condition(id)
                 .ok_or(MonitorPlanRefusal::MissingAtomBody { index })?;

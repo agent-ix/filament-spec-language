@@ -2411,7 +2411,7 @@ pub(crate) fn package_composition_provider_item<'a>(
 
 /// What [`package_composition_provider_item`] builds an item from.
 pub(crate) struct PackageCompositionProviderInput<'a> {
-    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
@@ -2421,7 +2421,7 @@ pub(crate) struct PackageCompositionProviderInput<'a> {
 
 /// What [`package_provider_item`] builds an item from.
 pub(crate) struct PackageProviderInput<'a> {
-    pub(crate) family: Option<fsl_semantics::check::DeclarationFamily>,
+    pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,

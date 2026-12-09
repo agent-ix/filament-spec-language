@@ -15,6 +15,7 @@
 //! undefined value is.
 
 use crate::counter::CounterStarts as _;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, CancelCause, Undefined};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
@@ -35,7 +36,7 @@ use fsl_replay::{
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 

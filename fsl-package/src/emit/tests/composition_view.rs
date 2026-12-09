@@ -995,7 +995,8 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     ));
     let world = bare.world().expect("owning world");
     let mut bounded = form.clone();
-    bounded.profile = fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+    bounded.profile =
+        filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
     assert!(
         matches!(
             fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
@@ -1004,7 +1005,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
                 1_000_000
             ),
             Err(fsl_semantics::check::PackageClauseRefusal::Profile(
-                fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
             ))
         ),
         "read-back does not admit operation fairness under a bounded profile"

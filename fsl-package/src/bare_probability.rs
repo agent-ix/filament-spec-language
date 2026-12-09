@@ -2,6 +2,8 @@
 //! Exact probability claims and predicates read from admitted package nodes.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedOccurrenceRole, CheckedSelectionRole,
     ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
@@ -14,9 +16,8 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
-    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, Confidence,
-    PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler,
-    TemporalProfile, UnaryTemporal,
+    Bound, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, UnaryTemporal,
 };
 use std::collections::BTreeMap;
 
@@ -291,7 +292,8 @@ impl BarePackage<'_> {
         let profile = if bounded_formula.is_some() {
             self.bounded_probability_profile(&node.node_id)?
         } else {
-            let definition = TemporalProfile::InfiniteTrace.definition();
+            let definition =
+                fsl_semantics::check::temporal_profile_definition(TemporalProfile::InfiniteTrace);
             DefinitionRef::new(definition.authority, definition.identity)
                 .map_err(|_| malformed())?
         };
@@ -503,11 +505,11 @@ impl BarePackage<'_> {
                     )
                     .map_err(|_| malformed())
                 };
-                Ok::<_, BareSelectionFailure>(Confidence {
-                    alpha: rational(&stated.alpha)?,
-                    beta: rational(&stated.beta)?,
-                    indifference: rational(&stated.indifference)?,
-                })
+                Ok::<_, BareSelectionFailure>(fsl_semantics::check::admit_confidence(
+                    rational(&stated.alpha)?,
+                    rational(&stated.beta)?,
+                    rational(&stated.indifference)?,
+                ))
             })
             .transpose()?;
         Ok(PackageProbabilityClaimForm {

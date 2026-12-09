@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::SessionLimits;
 use filament_exact::NodeKey;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
@@ -12,7 +13,6 @@ use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, Pro
 use fsl_package::{BareSlot, BareWorld, ReaderProtocolProjection};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;

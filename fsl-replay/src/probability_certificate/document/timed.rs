@@ -3242,7 +3242,7 @@ fn deadline_event(
     let root = formula.formula().root();
     let fsl_semantics::check::FormulaNode::Unary {
         operator: fsl_semantics::check::UnaryTemporal::Eventually,
-        interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+        interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
         operand,
     } = formula.formula().nodes().get(root.index())?
     else {
@@ -3287,7 +3287,9 @@ fn window_written<'a>(
     base: u64,
     predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>,
 ) -> Option<residual::Written> {
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use fsl_semantics::check::{FormulaNode, UnaryTemporal};
     use residual::{Span, Written};
     let span = |interval: &filament_semantic_value::bound::TimedInterval| {
         Some(Span {
@@ -3401,9 +3403,11 @@ mod window_written_tests;
 /// the `["deadline",kind,phase]` one with its own tail table (FR-196-AC-22);
 /// every other bounded-window formula takes the window monitor.
 fn plain_window(formula: &fsl_semantics::check::CheckedTemporalFormula) -> bool {
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, FormulaNode, UnaryTemporal};
+    use filament_checked::model::temporal::BinaryTemporal;
+    use filament_checked::model::temporal::CheckedInterval;
+    use fsl_semantics::check::{FormulaNode, UnaryTemporal};
     let nodes = formula.formula().nodes();
-    let holds = |id: &fsl_semantics::check::FormulaNodeId| {
+    let holds = |id: &filament_checked::model::temporal::FormulaNodeId| {
         matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
     };
     // One closed `[0, D]` window: an open end or a later start is a window
@@ -3543,8 +3547,9 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
         return None;
     };
     let checked = formula.formula();
+    use filament_checked::model::temporal::CheckedInterval;
     use fsl_eval::probabilistic::{DeadlineKind, DeadlinePhase, TimedOperatorState};
-    use fsl_semantics::check::{CheckedInterval, FormulaNode, UnaryTemporal};
+    use fsl_semantics::check::{FormulaNode, UnaryTemporal};
 
     let root_index = checked.root().index();
     let root = checked.nodes().get(root_index)?;
@@ -3591,7 +3596,7 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             vec![direct_holds(operand.index())?],
         ),
         FormulaNode::Binary {
-            operator: fsl_semantics::check::BinaryTemporal::Until,
+            operator: filament_checked::model::temporal::BinaryTemporal::Until,
             interval: Some(CheckedInterval::Timed(interval)),
             left,
             right,
@@ -6276,7 +6281,7 @@ fn time_bound(
     };
     let root = formula.formula().root();
     let Some(fsl_semantics::check::FormulaNode::Unary {
-        interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+        interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
         ..
     }) = formula.formula().nodes().get(root.index())
     else {
@@ -9541,9 +9546,10 @@ fn region_route(
     clock_constraints(timed).into_iter().any(|constraint| {
         matches!(
             constraint.op(),
-            fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater
+            filament_checked::model::task::ClockOp::Less
+                | filament_checked::model::task::ClockOp::Greater
         )
-    }) || matches!(&claim.form, fsl_semantics::check::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater))))
+    }) || matches!(&claim.form, fsl_semantics::check::ProbForm::MeanTime { until, .. } if until.clock_parts().into_iter().flatten().any(|part| part.clocks().iter().any(|constraint| matches!(constraint.op(), filament_checked::model::task::ClockOp::Less | filament_checked::model::task::ClockOp::Greater))))
         || elapsed::query(claim).is_some_and(|query| matches!(query.bound, Bound::AtLeast(_)))
         || matches!(
             &claim.form,
@@ -9552,11 +9558,11 @@ fn region_route(
                 ..
             } if formula.formula().nodes().iter().any(|node| match node {
                 fsl_semantics::check::FormulaNode::Unary {
-                    interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+                    interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
                     ..
                 }
                 | fsl_semantics::check::FormulaNode::Binary {
-                    interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+                    interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
                     ..
                 } => !interval.upper_closed() || !interval.lower_closed(),
                 _ => false,

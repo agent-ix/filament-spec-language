@@ -39,8 +39,9 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
+use filament_checked::model::timed::ClockId;
 use fsl_semantics::source::{
-    CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, ModelTimeSource, PlaceStep,
+    CheckedTimedPredicate, ClockConstraint, ElementBinding, ModelTimeSource, PlaceStep,
     QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
 };
 
@@ -353,13 +354,13 @@ pub struct PlaceConstraint {
     bound: Rational,
 }
 
-fn evaluator_clock_op(op: fsl_semantics::source::ClockOp) -> ClockOp {
+fn evaluator_clock_op(op: filament_checked::model::task::ClockOp) -> ClockOp {
     match op {
-        fsl_semantics::source::ClockOp::Less => ClockOp::Less,
-        fsl_semantics::source::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
-        fsl_semantics::source::ClockOp::Equal => ClockOp::Equal,
-        fsl_semantics::source::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
-        fsl_semantics::source::ClockOp::Greater => ClockOp::Greater,
+        filament_checked::model::task::ClockOp::Less => ClockOp::Less,
+        filament_checked::model::task::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        filament_checked::model::task::ClockOp::Equal => ClockOp::Equal,
+        filament_checked::model::task::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        filament_checked::model::task::ClockOp::Greater => ClockOp::Greater,
     }
 }
 
@@ -4831,7 +4832,7 @@ impl TimedBehaviour {
     pub fn clause_reading(
         &self,
         system: &TimedSystem<'_, '_>,
-        profile: fsl_semantics::source::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     ) -> Result<BehaviourReading, MoveRefusal> {
         let len = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         if profile.is_bounded() {
@@ -4840,7 +4841,7 @@ impl TimedBehaviour {
             ));
         }
         let timed = self.timed_trace(system, true)?;
-        if profile == fsl_semantics::source::TemporalProfile::Timed {
+        if profile == filament_checked::model::temporal::TemporalProfile::Timed {
             return Ok(BehaviourReading::Timed(Box::new(timed)));
         }
         Ok(BehaviourReading::Untimed(

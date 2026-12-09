@@ -47,6 +47,7 @@
 //! layout states, naming the node and the member, and never returns a partial
 //! view or relation.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
@@ -60,7 +61,7 @@ use ix_trace_rs::implements;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
-pub use fsl_semantics::check::{EdgeKind, Port, ProtocolNodeId};
+pub use fsl_semantics::check::{EdgeKind, Port};
 
 mod preparation;
 pub(crate) use preparation::ControlSiteFailure;
@@ -829,7 +830,10 @@ pub fn protocol_execution_view<'p>(
             .copied()
             .ok_or_else(|| missing(view.clause, "run"))?;
         controls.push(ProtocolControlView {
-            id: ordinals.get(*id).copied().unwrap_or(ProtocolNodeId(index)),
+            id: ordinals
+                .get(*id)
+                .copied()
+                .unwrap_or(ProtocolNodeId::new(index)),
             node,
             operation: control_operation(node)?,
             path: paths.get(*id).cloned().ok_or_else(|| missing(id, "run"))?,
@@ -905,7 +909,7 @@ fn declaration_ordinals(
         .into_iter()
         .enumerate()
         .filter_map(|(index, (_, _, _, node))| {
-            node.map(|node| (node, ProtocolNodeId(view.compensations.len() + index)))
+            node.map(|node| (node, ProtocolNodeId::new(view.compensations.len() + index)))
         })
         .collect())
 }

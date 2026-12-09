@@ -161,9 +161,9 @@ fn checked_dispatch(
             if matches!(
                 template.temporal_profile,
                 Some(
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
                 selections.push(fsl_package::TemporalClockSelection::new(
@@ -177,9 +177,9 @@ fn checked_dispatch(
             if matches!(
                 awaited.profile,
                 Some(
-                    fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                        | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                        | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                        | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                 )
             ) {
                 selections.push(fsl_package::TemporalClockSelection::new(
@@ -193,9 +193,9 @@ fn checked_dispatch(
     for temporal in graph.temporal_clauses() {
         if matches!(
             temporal.clause().profile(),
-            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
         ) {
             selections.push(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),
@@ -207,9 +207,9 @@ fn checked_dispatch(
     for hyper in graph.hyper_clauses() {
         if matches!(
             hyper.profile(),
-            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                | fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
-                | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
+                | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
         ) {
             selections.push(fsl_package::TemporalClockSelection::new(
                 graph.source().clone(),

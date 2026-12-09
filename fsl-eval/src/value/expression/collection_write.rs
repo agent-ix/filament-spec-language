@@ -10,6 +10,7 @@
 //! Which occurrence each slot of the result is, the caller decides by value
 //! (see [`WrittenCollection::Computed`]).
 
+use filament_checked::model::timed::ClockId;
 use filament_checked::node::{Connective, NodeKind, Visit};
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
@@ -17,7 +18,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::{ClockId, Written};
+use fsl_semantics::source::Written;
 use fsl_semantics::CheckedGraph;
 use fsl_semantics::CheckedNode;
 use std::marker::PhantomData;

@@ -88,7 +88,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
-        if kind.applies_to_declaration(fsl_semantics::check::DeclarationFamily::Probabilistic) {
+        if kind.applies_to_declaration(
+            filament_checked::model::capability::DeclarationFamily::Probabilistic,
+        ) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
@@ -145,7 +147,7 @@ pub(super) fn item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Probabilistic),
+            Some(filament_checked::model::capability::DeclarationFamily::Probabilistic),
         );
     };
     let binding = binding.clone();
@@ -155,7 +157,7 @@ pub(super) fn item<'a>(
     super::AnalyzeItem::new(
         item.request_index,
         Capability::ProbabilisticSatisfaction,
-        Some(fsl_semantics::check::DeclarationFamily::Probabilistic),
+        Some(filament_checked::model::capability::DeclarationFamily::Probabilistic),
         fsl_route::Mode::Unbounded,
         crate::exact_probabilistic::manifest::BACKEND_ID,
         move |cancel| {

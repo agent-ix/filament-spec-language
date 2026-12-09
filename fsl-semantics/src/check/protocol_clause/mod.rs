@@ -41,6 +41,7 @@ mod tests;
 use crate::check::Edge;
 pub(super) use awaits::Selections;
 pub(super) use coverage::{content, profile_uses};
+use filament_checked::model::protocol::ProtocolNodeId;
 pub(crate) use graph::{dominates, repeat_body};
 use types::PendingPredicateJoin;
 pub use types::{
@@ -48,7 +49,7 @@ pub use types::{
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
     CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolExpressionBindings,
     CheckedProtocolNodeKeys, CheckedRecommendation, CheckedRole, CheckedVia, ControlStep, EdgeKind,
-    Port, PortRef, ProtocolNodeId,
+    Port, PortRef,
 };
 pub(crate) use types::BoundAttempt;
 
@@ -251,7 +252,7 @@ pub(super) fn check(
                 joined.push(label.name.clone());
             }
         }
-        let node = ProtocolNodeId(parallel.declaration);
+        let node = ProtocolNodeId::new(parallel.declaration);
         let outstanding = parallel.outstanding.as_ref().map(|rule| match rule.value {
             fsl_forms::Outstanding::Continue => CheckedOutstanding::Continue,
             fsl_forms::Outstanding::Cancel => CheckedOutstanding::Cancel,
@@ -278,7 +279,7 @@ pub(super) fn check(
         };
         if let Some(policy) = policy {
             parallels.push(CheckedParallel {
-                node: ProtocolNodeId(parallel.declaration),
+                node: ProtocolNodeId::new(parallel.declaration),
                 policy,
                 joined,
                 outstanding,
@@ -293,7 +294,7 @@ pub(super) fn check(
         .find(|(_, declaration)| {
             declaration.kind == filament_semantic_value::protocol::ProtocolNodeKind::Finish
         })
-        .map(|(index, declaration)| (ProtocolNodeId(index), declaration.name.name.clone()));
+        .map(|(index, declaration)| (ProtocolNodeId::new(index), declaration.name.name.clone()));
 
     let vias = protocol
         .declarations
@@ -301,7 +302,7 @@ pub(super) fn check(
         .enumerate()
         .filter_map(|(index, declaration)| {
             declaration.channel.as_ref().map(|channel| CheckedVia {
-                node: ProtocolNodeId(index),
+                node: ProtocolNodeId::new(index),
                 channel: channel.name.clone(),
             })
         })
@@ -376,7 +377,7 @@ fn observe_only_refusals(
                         anchor.owner == index && anchor.site == AnchorSite::EffectOf
                     })
                     .and_then(|(anchor_index, _)| resolved.get(anchor_index))
-                    .and_then(|target| protocol.declarations.get(target.0))
+                    .and_then(|target| protocol.declarations.get(target.index()))
                     .and_then(|target| target.role.as_ref())
                     .map(|role| role.name.as_str());
                 Some(("effect", role))
@@ -592,7 +593,7 @@ pub(crate) fn owners(
     for index in 0..protocol.declarations.len() {
         if let Some(role) = written_owner(protocol, index).and_then(role_of) {
             owners.push(CheckedOwner {
-                node: ProtocolNodeId(index),
+                node: ProtocolNodeId::new(index),
                 role,
             });
         }
@@ -610,7 +611,7 @@ pub(crate) fn owners(
     for (declaration, owner) in decided {
         if let Some(role) = role_of(&owner.name) {
             owners.push(CheckedOwner {
-                node: ProtocolNodeId(declaration),
+                node: ProtocolNodeId::new(declaration),
                 role,
             });
         }

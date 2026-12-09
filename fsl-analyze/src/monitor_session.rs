@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
@@ -32,7 +33,7 @@ use fsl_replay::spine::{
     TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
     TimestampedWindow, TraceBinding, TraceInput,
 };
-use fsl_semantics::check::{FormulaNode, TemporalClauseNode, TemporalProfile};
+use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, document_reference, AdmissionFailure,

@@ -46,6 +46,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use fsl_foundation::budget::OutputAdmission;
 
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -66,7 +68,7 @@ use fsl_replay::{
     ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
 };
-use fsl_semantics::check::{CheckedHyperClause, HyperForm, TemporalProfile};
+use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use super::{
@@ -1454,9 +1456,11 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         let state = self.product.state_at(at)?;
         let (locus, transition, cause) = match &state.property {
             Property::Undefined { atom, cause, .. } => (
-                UndefinedLocus::Atom(fsl_semantics::source::FormulaNodeId::from_arena_index(
-                    atom.index(),
-                )),
+                UndefinedLocus::Atom(
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                        atom.index(),
+                    ),
+                ),
                 None,
                 cause.clone(),
             ),
@@ -1749,7 +1753,7 @@ fn decide_closed(
                                     position: found.position,
                                     state_key,
                                     locus: UndefinedLocus::Atom(
-                                        fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(
                                             atom.index(),
                                         ),
                                     ),

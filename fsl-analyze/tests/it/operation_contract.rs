@@ -11,6 +11,7 @@ mod false_claim;
 
 use std::num::NonZeroU64;
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{
@@ -27,7 +28,7 @@ use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
     ReportedInconclusiveCause, TerminalValue, UnavailabilityCause,
 };
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{document_reference, DocumentProvision};
 use ix_trace_rs::trace;
 

@@ -32,12 +32,13 @@ use crate::check::node_key::{
 use crate::check::probabilistic::{
     Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
     CheckedTemporalFormula, ClaimActivation, ClaimClockPart, Event, FractionMeasure, ProbForm,
-    ReachTarget, Reward, Statement, Weighting,
+    ReachTarget, Reward, Statement,
 };
 use crate::check::refusal::SemanticCheckRefusal;
-use crate::check::timed_model::ClockOp;
 use crate::check::timed_model::{clock_fields, ClockField};
 use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::task::ClockOp;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// What lowering wrote for one reward: the node of the object type that
@@ -545,15 +546,15 @@ impl Lowering<'_> {
                 Statement::Aggregate(vec![
                     (
                         "alpha",
-                        Statement::rational(rational.clone(), &confidence.alpha),
+                        Statement::rational(rational.clone(), &confidence.alpha()),
                     ),
                     (
                         "beta",
-                        Statement::rational(rational.clone(), &confidence.beta),
+                        Statement::rational(rational.clone(), &confidence.beta()),
                     ),
                     (
                         "indifference",
-                        Statement::rational(rational, &confidence.indifference),
+                        Statement::rational(rational, &confidence.indifference()),
                     ),
                 ])
             }
@@ -1203,7 +1204,7 @@ mod stack_safe_tests {
         ModelSubjectRef, OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
         ProbScheduler,
     };
-    use crate::check::timed_model::{ClockConstraint, ClockId};
+    use crate::check::timed_model::ClockConstraint;
     use crate::check::{AdmittedModel, OccurrenceKey};
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::DomainPackage;
@@ -1214,6 +1215,7 @@ mod stack_safe_tests {
     use crate::small_stack::on_small_stack;
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
+    use filament_checked::model::timed::ClockId;
     use filament_exact::{Meter, Origin, Role};
     use filament_semantic_value::selection::DefinitionRef;
     use ix_trace_rs::trace;

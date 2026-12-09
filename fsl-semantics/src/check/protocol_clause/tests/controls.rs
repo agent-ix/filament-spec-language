@@ -4,11 +4,12 @@
 use ix_trace_rs::trace;
 
 use super::{checks, recovery_flow, refusals};
-use crate::check::protocol_clause::{CheckedControl, ControlStep, ProtocolNodeId};
+use crate::check::protocol_clause::{CheckedControl, ControlStep};
+use filament_checked::model::protocol::ProtocolNodeId;
 
 fn control(kind: filament_semantic_value::protocol::ProtocolNodeKind) -> CheckedControl {
     CheckedControl {
-        node: ProtocolNodeId(usize::MAX),
+        node: ProtocolNodeId::new(usize::MAX),
         kind,
         name: kind.label().to_owned(),
         path: Vec::new(),

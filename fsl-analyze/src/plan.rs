@@ -480,9 +480,9 @@ fn consumes_initial(package: &CheckedPackage, node: &VerificationPlanNode) -> bo
         .is_some_and(|family| {
             matches!(
                 family,
-                fsl_semantics::check::DeclarationFamily::StateModel
-                    | fsl_semantics::check::DeclarationFamily::TemporalTrace
-                    | fsl_semantics::check::DeclarationFamily::RelationClaim
+                filament_checked::model::capability::DeclarationFamily::StateModel
+                    | filament_checked::model::capability::DeclarationFamily::TemporalTrace
+                    | filament_checked::model::capability::DeclarationFamily::RelationClaim
             )
         });
     let frame_subject = node.method.name == "model_based_test" && selected_frame(package, node);

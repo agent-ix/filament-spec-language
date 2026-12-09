@@ -3971,7 +3971,7 @@ fn write_document(
                                 .map_err(crate::CauseCodecError::OutputAdmission)?;
                             let atom = window
                                 .atom_names
-                                .get(&fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                .get(&filament_checked::model::temporal::FormulaNodeId::from_arena_index(
                                     pair.atom.index(),
                                 ))
                                 .ok_or(NativeRunResultError::Counterexample)?;

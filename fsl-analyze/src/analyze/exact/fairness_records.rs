@@ -12,6 +12,7 @@
 //! record. It does no round-based analysis.
 
 use filament_canonical::{Encode, Sink, Writer};
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
@@ -22,7 +23,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler, ReachTarget,
-    TemporalProfile, UnaryTemporal,
+    UnaryTemporal,
 };
 use ix_trace_rs::implements;
 
@@ -40,7 +41,7 @@ test_support_public!(pub(super),
 fn admit_fair_profile(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProbabilityDocumentError> {
-    let profile = TemporalProfile::from_identity(claim.profile.identity());
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity());
     let fair = !claim.fairness.is_empty() && matches!(claim.scheduler, ProbScheduler::Every);
     let admitted = match &claim.form {
         ProbForm::MeanTime { .. }
@@ -66,7 +67,7 @@ fn admit_fair_profile(
             fair && profile.is_some_and(|profile| {
                 fsl_eval::automaton::QualifiedBoundedMonitor::supports(
                     &formula.formula().evaluator_view(),
-                    fsl_semantics::evaluator::temporal_profile(profile),
+                    profile,
                 )
             }) && matches!(
                 formula

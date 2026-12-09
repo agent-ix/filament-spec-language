@@ -29,6 +29,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -40,7 +41,7 @@ use fsl_replay::value_check::ValueTarget;
 use fsl_replay::TerminalRecord;
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{CandidateOutcome, Registry};
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 use serde_json::{json, Map};
 
@@ -3476,8 +3477,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             .map_err(|_| fault())?;
         if !matches!(
             profile,
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
-                | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+                | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         ) || unsupported_form.is_some()
         {
             return Ok(Resolution::Settled(ResolvedItem::Settled {
@@ -5260,7 +5261,7 @@ fn append_protocol_defaults(
         .iter()
         .filter(|control| control.operation == fsl_package::protocol_view::ControlOperation::Repeat)
         .collect::<Vec<_>>();
-    repeats.sort_by_key(|repeat| repeat.id.0);
+    repeats.sort_by_key(|repeat| repeat.id.index());
     for repeat in repeats {
         let name = format!("{protocol}::{}", repeat.path.join("::"));
         if protocol_proof_repeat_name(view, &name).is_none() {

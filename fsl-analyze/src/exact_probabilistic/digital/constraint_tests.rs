@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Nested guard constraints retain their recursive pre-order.
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::source::Span;
-use fsl_semantics::check::{ClockConstraint, ClockId, ClockOp, ConvexPart, QuantifiedFamily};
+use fsl_semantics::check::{ClockConstraint, ConvexPart, QuantifiedFamily};
 use ix_trace_rs::trace;
 
 fn part(label: usize, children: Vec<Vec<ConvexPart>>) -> ConvexPart {

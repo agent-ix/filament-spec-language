@@ -177,8 +177,7 @@ impl<'a> SourcePlan<'a> {
     )]
     pub fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
-            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
-                == TemporalProfile::InfiniteTrace
+            && node.clause().profile() == TemporalProfile::InfiniteTrace
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.

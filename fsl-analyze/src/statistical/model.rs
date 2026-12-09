@@ -23,7 +23,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
@@ -53,7 +55,6 @@ use fsl_replay::{
 use fsl_semantics::check::{
     Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-    TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
 
@@ -530,17 +531,18 @@ fn open<'s, 'a, 'c>(
         .probabilistic
         .workload(name)
         .ok_or_else(|| crate::statistical::internal_refusal("claim-workload-is-declared"))?;
-    let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
-        == Some(TemporalProfile::Timed)
-    {
-        Some(
-            TimedSystem::for_subject(system, &claim.subject).map_err(|_| {
-                crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
-            })?,
-        )
-    } else {
-        None
-    };
+    let timed_system =
+        if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(TemporalProfile::Timed)
+        {
+            Some(
+                TimedSystem::for_subject(system, &claim.subject).map_err(|_| {
+                    crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
+                })?,
+            )
+        } else {
+            None
+        };
     let bindings = bindings(system, claim)?;
     let initial = system
         .try_initial()
@@ -606,7 +608,8 @@ fn open_worker<'s, 'a, 'c>(
         .workload(name)
         .ok_or_else(|| crate::statistical::internal_refusal("claim-workload-is-declared"))?;
     let timed_system =
-        if TemporalProfile::from_identity(claim.profile.identity()) == Some(TemporalProfile::Timed)
+        if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(TemporalProfile::Timed)
         {
             Some(TimedSystem::new(system, &claim.subject.alias).map_err(|_| {
                 crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
@@ -968,7 +971,7 @@ fn compile<'c>(
     meter: filament_exact::Meter,
 ) -> Result<Compiled<'c>, SampleHalt> {
     let evaluator_formula = formula.formula().evaluator_view();
-    let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+    let evaluator_profile = profile;
     let automaton = translate_body(
         &evaluator_formula,
         evaluator_profile,
@@ -985,7 +988,9 @@ fn compile<'c>(
                 .map(|predicate| {
                     (
                         UndefinedLocus::Atom(
-                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
                         ),
                         predicate,
                     )
@@ -1111,9 +1116,9 @@ fn reduce(
         .as_ref()
         .ok_or(StatisticalRefusal::MissingConfidence)?;
     let confidence = Confidence::new(
-        confidence.alpha.clone(),
-        confidence.beta.clone(),
-        confidence.indifference.clone(),
+        confidence.alpha().clone(),
+        confidence.beta().clone(),
+        confidence.indifference().clone(),
     )
     .map_err(|_| {
         crate::statistical::internal_refusal("checked-confidence-is-in-the-unit-interval")
@@ -1127,10 +1132,12 @@ fn reduce(
                     horizon,
                     timed_horizon,
                 } => {
-                    let profile = TemporalProfile::from_identity(claim.profile.identity())
-                        .ok_or_else(|| {
-                            crate::statistical::internal_refusal("claim-profile-is-temporal")
-                        })?;
+                    let profile = fsl_semantics::check::temporal_profile_from_identity(
+                        claim.profile.identity(),
+                    )
+                    .ok_or_else(|| {
+                        crate::statistical::internal_refusal("claim-profile-is-temporal")
+                    })?;
                     Reading::Formula {
                         formula,
                         profile,
@@ -1208,8 +1215,8 @@ fn reduce(
             return Err(StatisticalRefusal::ExactOnlyForm);
         }
     };
-    let is_timed =
-        TemporalProfile::from_identity(claim.profile.identity()) == Some(TemporalProfile::Timed);
+    let is_timed = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        == Some(TemporalProfile::Timed);
     let timed_horizon = match &reading {
         Reading::Formula { timed_horizon, .. } => timed_horizon.clone(),
         Reading::Measure { measure, .. } => measure.timed_within.clone(),

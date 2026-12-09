@@ -34,15 +34,15 @@ use fsl_foundation::walk::{fold as walk_fold, Entered as Opened, Flow, Fold, Kid
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{
-    timed, ClockConstraint, ClockId, ClockOp, Clocks, DataLiteral, Dnf, Located, PartBudget,
-};
+use super::{timed, ClockConstraint, Clocks, DataLiteral, Dnf, Located, PartBudget};
 use crate::check::assemble::{ClockReadingDeclaration, ClockSlot};
 use crate::check::lowering::AdmittedModel;
 use crate::check::lowering::PlaceStep;
 use crate::check::model_spelling::ModelSpellings;
 use crate::check::refusal::{CheckCause, TemporalCause, TimeUnitCause, TimedConstruct};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 
 /// The places a place expression can denote, each with the data literals
 /// that select it.
@@ -602,7 +602,7 @@ pub(crate) fn check_declaration(
                 operator,
                 left,
                 right,
-            } if ClockOp::of(*operator).is_some()
+            } if crate::check::timed_model::clock_op_of(*operator).is_some()
                 && (body.is_place(*left, declarations) || body.is_place(*right, declarations)) =>
             {
                 let (place, bound) = if body.is_place(*left, declarations) {
@@ -2316,7 +2316,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                                 .model
                                 .conforms(holder.clone(), clock.owner.clone())
                     })
-                    .map(ClockId)
+                    .map(ClockId::from_index)
                     .ok_or_else(not_a_place)?;
                 Ok(PlacesStep::Done(vec![(
                     Vec::new(),
@@ -2489,7 +2489,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
             }) if body.is_place(*left, self.declarations)
                 || body.is_place(*right, self.declarations) =>
             {
-                let Some(op) = ClockOp::of(*operator) else {
+                let Some(op) = crate::check::timed_model::clock_op_of(*operator) else {
                     return Err(timed(TemporalCause::ClockReadOutsideConstraint {
                         span: body.span(id),
                     }));
@@ -2497,7 +2497,11 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 let (place, bound, op) = if body.is_place(*left, self.declarations) {
                     (*left, *right, op)
                 } else {
-                    (*right, *left, op.mirrored())
+                    (
+                        *right,
+                        *left,
+                        crate::check::timed_model::clock_op_mirrored(op),
+                    )
                 };
                 Ok(Step::Compare { place, bound, op })
             }
@@ -2573,7 +2577,7 @@ pub(super) fn constraints(places: Places, op: ClockOp, bound: &Rational, span: S
     let negative = places
         .iter()
         .flat_map(|(literals, place)| {
-            op.negated()
+            crate::check::timed_model::clock_op_negated(op)
                 .into_iter()
                 .map(move |negated| (literals.clone(), vec![constraint(place, negated)]))
         })
@@ -3908,7 +3912,7 @@ mod tests {
                                         .model
                                         .conforms(holder.clone(), clock.owner.clone())
                             })
-                            .map(ClockId)
+                            .map(ClockId::from_index)
                             .ok_or_else(not_a_place)?;
                         Ok(OldPlacesStep::Done(vec![(
                             Vec::new(),
@@ -4179,7 +4183,7 @@ mod tests {
                     }) if body.is_place(*left, self.declarations)
                         || body.is_place(*right, self.declarations) =>
                     {
-                        let Some(op) = ClockOp::of(*operator) else {
+                        let Some(op) = crate::check::timed_model::clock_op_of(*operator) else {
                             return Err(timed(TemporalCause::ClockReadOutsideConstraint {
                                 span: body.span(id),
                             }));
@@ -4187,7 +4191,11 @@ mod tests {
                         let (place, bound, op) = if body.is_place(*left, self.declarations) {
                             (*left, *right, op)
                         } else {
-                            (*right, *left, op.mirrored())
+                            (
+                                *right,
+                                *left,
+                                crate::check::timed_model::clock_op_mirrored(op),
+                            )
                         };
                         let places = self.places_old(frame, place, stack, budget)?;
                         let bound = self.bound(frame, bound)?;
@@ -4397,7 +4405,7 @@ mod tests {
         located.clock = vec![None; form.expression.len()];
         located.first = vec![None; form.expression.len()];
         for read in &reads {
-            located.clock[read.index()] = Some(ClockId(0));
+            located.clock[read.index()] = Some(ClockId::from_index(0));
             located.first[read.index()] = Some(point(read.index()));
         }
         let x = fixture.place("x", vec![PlaceStep::Field("x".to_owned())]);

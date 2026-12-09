@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
 use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
 use fsl_eval::temporal::{
@@ -24,7 +25,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
     check_clauses, CheckedTemporalClause, FormulaNode, ModelTimeSource, PackageDeclarations,
-    TemporalProfile, TimeSourceKind, SCALAR_LIMITS_UNLIMITED,
+    TimeSourceKind, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -1331,7 +1332,7 @@ fn evaluator_refutes(
 ) -> bool {
     let each = matches!(
         fixture.source_clause.activation(),
-        fsl_semantics::check::Activation::Each { .. }
+        filament_checked::model::temporal::Activation::Each { .. }
     );
     let copies = if each { 12 / period + 2 } else { 0 };
     let (mut long_stamps, mut long_levels) = (stamps.to_vec(), levels.to_vec());

@@ -68,6 +68,8 @@
 // file (`check.rs`, holding `Typer`/`Scope`/`bind_parameters` -- name
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 mod abstraction;
@@ -323,15 +325,15 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
-    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
-    Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
-    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
-    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
-    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    admit_confidence, weighting_reward, weighting_reward_name, ActivationGuard, Bound,
+    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
+    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
+    ClaimReadFault, ClaimReads, ConfidenceFault, Delay, DelayFault, Event, FairnessRead,
+    FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation, PackageGuard,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite, ProbForm,
+    ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
+    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -341,8 +343,8 @@ pub use probabilistic::{
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
-    Arrival, CheckedScheduleClaim, CheckedTaskSets, Criticality, ModeSwitch, Release,
-    ScheduleClaim, SchedulingPolicy, Task, TaskSet, TaskSetDeclaration, TaskSetUnit, Wcet,
+    CheckedScheduleClaim, CheckedTaskSets, ModeSwitch, Release, ScheduleClaim, SchedulingPolicy,
+    Task, TaskSet, TaskSetDeclaration, TaskSetUnit, Wcet,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;
@@ -411,7 +413,8 @@ pub use claims::{
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use profile::{
-    integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
+    integer_division_role, resolve_integer_division, resolve_profiles, temporal_profile_definition,
+    temporal_profile_from_identity, ProfileCause, ProfileRefusal,
 };
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
@@ -662,9 +665,7 @@ pub use assemble::{
     DimensionEquivalence, EquivalenceClasses, EquivalenceFault, EquivalenceRetained,
     SourceObjectFault, TimedDeclaration, TopologyFault, TopologyRetained, DEFAULT_DECIMAL_SCALE,
 };
-pub use capability::{
-    Capability, DeclarationFamily, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel,
-};
+pub use capability::{Capability, NegotiationCause, NegotiationOutcome, UnknownCapabilityLabel};
 pub use check::{
     DecimalLiteralLimits, DispatchOperation, EnumBinding, ModelRecords, PackageDeclarations,
     ResolvedSignatures, VariantCaseDeclaration, VariantTypeDeclaration,
@@ -717,11 +718,11 @@ pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::check_hyper_clauses;
 pub use hyper_clause::{
-    decodable_argument, operation_text, ArgumentRead, AtomSlot, CheckedFiniteHyperClause,
-    CheckedFiniteTraceQuantifier, CheckedHyper, CheckedHyperClause, CheckedModelRelation,
-    CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperCause,
-    HyperDeclaration, HyperDeclarations, HyperForm, HyperIdentity, HyperTraceFamily,
-    HyperUnsupported, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
+    classify_package_hyper_facts, decodable_argument, hyper_unsupported_reason, operation_text,
+    ArgumentRead, AtomSlot, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, CheckedHyper,
+    CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate,
+    CopyGenerator, CopyGroup, HyperCause, HyperDeclaration, HyperDeclarations, HyperIdentity,
+    HyperTraceFamily, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
     PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
     PackageMatchConjunct, StepRead, STUTTER_TEXT,
 };
@@ -735,12 +736,12 @@ pub use ir::{
 };
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-pub use profile::{AssuranceProfile, TemporalProfile};
+pub use profile::AssuranceProfile;
 pub use protocol_clause::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedControl, CheckedControlTree,
     CheckedJoinPolicy, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,
     CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolNodeKeys, CheckedRole, CheckedVia,
-    ControlStep, EdgeKind, Port, PortRef, ProtocolNodeId,
+    ControlStep, EdgeKind, Port, PortRef,
 };
 
 /// Convert a checker-owned protocol control identity to the checked-term
@@ -750,7 +751,7 @@ pub use protocol_clause::{
 pub fn checked_protocol_node_id(
     node: ProtocolNodeId,
 ) -> filament_checked::model::protocol::ProtocolNodeId {
-    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
+    filament_checked::model::protocol::ProtocolNodeId::new(node.index())
 }
 
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
@@ -758,9 +759,9 @@ pub use protocol_memory::{
     AccessClass, CheckedAccess, CheckedFence, CheckedMemory, CheckedParallelMemory,
 };
 pub use protocol_obligation::{
-    CaptureOwner, CaptureStage, CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit,
-    CheckedCompensation, CheckedDeadline, CheckedObligations, CheckedRecovery, CheckedRetry,
-    ObligationCause, ObligationOwner, ObligationStage, ReadClass,
+    CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit, CheckedCompensation,
+    CheckedDeadline, CheckedObligations, CheckedRecovery, CheckedRetry, ObligationCause,
+    ObligationOwner, ObligationStage, ReadClass,
 };
 pub use protocol_relationship::CheckedRelationship;
 pub use protocol_requirement::CheckedRequirement;
@@ -788,6 +789,7 @@ pub use state_graph_claim::{
     PackageStateGraphKind, PackageStatePredicate, StateGraphClaim, StateGraphDeclaration,
     StateGraphFamily, StateGraphForm, StatePredicate,
 };
+pub(crate) use temporal_clause::aggregate_spelling;
 #[cfg(any(test, feature = "test-support"))]
 pub use temporal_clause::check_clauses;
 
@@ -798,20 +800,19 @@ pub use lowering::{
     SourceClockEntry, SourceClockMembers,
 };
 pub use temporal_clause::{
-    Activation, AggregateKind, AggregateWindow, BinaryTemporal, CaptureSite, CheckedAggregate,
-    CheckedFormula, CheckedInterval, CheckedOperator, CheckedProtocolFairness,
+    AggregateWindow, CheckedAggregate, CheckedFormula, CheckedOperator, CheckedProtocolFairness,
     CheckedProtocolTarget, CheckedTemporalClause, ClockUnitSelection, DurationWindow, FormulaNode,
-    FormulaNodeId, ModelTimeBinding, ModelTimeSource, TemporalClaim, TemporalDeclaration,
-    TemporalDeclarations, TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode,
-    TimeNominalOrigin, TimeSourceKind, TimedPropertyForm, UnaryTemporal, DEFAULT_CLOCK_ROLE,
+    ModelTimeBinding, ModelTimeSource, TemporalClaim, TemporalDeclaration, TemporalDeclarations,
+    TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
+    TimeSourceKind, UnaryTemporal, DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
     PackagePropertyRefusal,
 };
 pub use timed_model::{
-    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId,
-    ClockOp, ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
+    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard,
+    ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
     ConstraintTargetNodes, ConvexPart, ElementBinding, GuardNodes, InvariantNodes, PartNodes,
     QuantifiedFamily, ResetNodes, ResetTargetNodes, SlotRef, SlotSelection, StateAlternative,
     TimeInvariant, TimedClauseNodes, TimedModel, TimedSite, Urgency, Written,
@@ -1986,7 +1987,7 @@ impl TemporalClauseNode {
                     filament_checked::node::StepIdentityField::Delivery => &mut reads.delivery,
                     filament_checked::node::StepIdentityField::Effect => &mut reads.effect,
                 };
-                set.insert(ProtocolNodeId(read.node.index()));
+                set.insert(ProtocolNodeId::new(read.node.index()));
             }
         }
         reads
@@ -5626,7 +5627,7 @@ fn register_protocol_sites(
         );
     }
     for control in &checked.controls.controls {
-        if let Some(declaration) = protocol.declarations.get(control.node.0) {
+        if let Some(declaration) = protocol.declarations.get(control.node.index()) {
             type_spans.insert(
                 protocol_site(name, ProtocolSite::Control(&control.path)),
                 declaration.name.span,
@@ -5660,9 +5661,12 @@ fn register_protocol_sites(
         }
     }
     for body in &protocol.bodies {
-        if let Some(control) = checked
-            .controls
-            .control(protocol_clause::ProtocolNodeId(body.owner))
+        if let Some(control) =
+            checked
+                .controls
+                .control(filament_checked::model::protocol::ProtocolNodeId::new(
+                    body.owner,
+                ))
         {
             site_spans.insert(
                 protocol_site(name, ProtocolSite::ControlBody(&control.path)),
@@ -5698,7 +5702,7 @@ fn register_protocol_sites(
     {
         let Some(control) = checked
             .controls
-            .control(protocol_clause::ProtocolNodeId(node))
+            .control(filament_checked::model::protocol::ProtocolNodeId::new(node))
         else {
             continue;
         };
@@ -5712,9 +5716,12 @@ fn register_protocol_sites(
         }
     }
     for choice in &protocol.choices {
-        let Some(control) = checked
-            .controls
-            .control(protocol_clause::ProtocolNodeId(choice.declaration))
+        let Some(control) =
+            checked
+                .controls
+                .control(filament_checked::model::protocol::ProtocolNodeId::new(
+                    choice.declaration,
+                ))
         else {
             continue;
         };
@@ -5731,13 +5738,17 @@ fn register_protocol_sites(
     let Some((finish, finish_name)) = &checked.finish else {
         return;
     };
-    if let Some(declaration) = protocol.declarations.get(finish.0) {
+    if let Some(declaration) = protocol.declarations.get(finish.index()) {
         type_spans.insert(
             protocol_site(name, ProtocolSite::Finish(finish_name)),
             declaration.name.span,
         );
     }
-    if let Some(body) = protocol.bodies.iter().find(|body| body.owner == finish.0) {
+    if let Some(body) = protocol
+        .bodies
+        .iter()
+        .find(|body| body.owner == finish.index())
+    {
         site_spans.insert(
             protocol_site(name, ProtocolSite::FinishBody(finish_name)),
             body.expression.spans.clone(),

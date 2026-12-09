@@ -47,11 +47,10 @@ use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, MemberTerm,
     NodeTag, Operation, OperationLaw, Operator, StepReadTerm, TupleMember, TupleTerm,
 };
-use crate::check::protocol_clause::{CheckedProtocol, ProtocolNodeId};
+use crate::check::protocol_clause::CheckedProtocol;
 use crate::check::protocol_controls::{CheckedChannel, CheckedOrdering};
 use crate::check::protocol_obligation::{
-    CaptureOwner, CaptureStage, CheckedActivation, CheckedCapture, CheckedCommit,
-    CheckedCompensation,
+    CheckedActivation, CheckedCapture, CheckedCommit, CheckedCompensation,
 };
 use crate::check::protocol_slots::{
     CheckedLifetime, CheckedNodeBody, CheckedScheduling, CheckedSlotBinder, CheckedTerminalMember,
@@ -64,6 +63,9 @@ use crate::check::refusal::{
     CheckCause, KeyFault, ProtocolConstruct, ProtocolReferenceCause, SemanticCheckRefusal,
 };
 use crate::value::member::Member;
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::CaptureStage;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// The `Origin::TypeDeclaration` name a protocol's declaration is located
 /// under. Spaced, so it names no declared type.
@@ -286,7 +288,7 @@ impl ProtocolInput<'_> {
                 ProtocolNodeKind::Parallel => !form
                     .parallels
                     .iter()
-                    .any(|parallel| parallel.declaration == control.node.0),
+                    .any(|parallel| parallel.declaration == control.node.index()),
                 _ => false,
             };
             if refused && !kinds.contains(&control.kind) {
@@ -304,7 +306,7 @@ impl ProtocolInput<'_> {
             control.kind == ProtocolNodeKind::Attempt
                 || (control.kind == ProtocolNodeKind::Event
                     && self.form.attempts.iter().any(|attempt| {
-                        attempt.declaration == control.node.0 && attempt.recommendation
+                        attempt.declaration == control.node.index() && attempt.recommendation
                     }))
         })
     }
@@ -988,7 +990,10 @@ impl Lowering<'_> {
                     })
                 })
                 .ok_or_else(unchecked)?;
-            nodes.insert(ProtocolNodeId(declaration), NodeRef::Admitted(key.clone()));
+            nodes.insert(
+                ProtocolNodeId::new(declaration),
+                NodeRef::Admitted(key.clone()),
+            );
         }
         let run = run.root;
 
@@ -2234,7 +2239,7 @@ impl Lowering<'_> {
             .protocol_names
             .get(protocol)
             .and_then(|name| self.protocol_members.get(name))
-            .and_then(|members| members.nodes.get(&ProtocolNodeId(step)))
+            .and_then(|members| members.nodes.get(&ProtocolNodeId::new(step)))
             .cloned()
             .ok_or_else(|| {
                 fault(

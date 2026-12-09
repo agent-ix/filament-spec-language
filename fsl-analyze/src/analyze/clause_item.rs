@@ -1794,7 +1794,7 @@ impl<'a> PackageProtocolWork<'a> {
             | fsl_route::request::ItemKind::LoopInvariant
             | fsl_route::request::ItemKind::LoopTermination
             | fsl_route::request::ItemKind::RaceFreedom => {
-                Some(fsl_semantics::check::DeclarationFamily::Protocol)
+                Some(filament_checked::model::capability::DeclarationFamily::Protocol)
             }
             _ => None,
         };
@@ -2098,7 +2098,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         &self,
         trace: &ProtocolTraceSubject,
         payload: &TemporalCounterexample<ProtocolTransition>,
-        loop_repeat: Option<fsl_semantics::check::ProtocolNodeId>,
+        loop_repeat: Option<filament_checked::model::protocol::ProtocolNodeId>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
@@ -2141,7 +2141,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 self.key.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
-                    u64::try_from(repeat.0)
+                    u64::try_from(repeat.index())
                         .map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
                 ),
             ),

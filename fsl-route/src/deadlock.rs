@@ -194,7 +194,7 @@ pub enum ObligationKind {
     /// A protocol repeat's invariant obligation, keyed by its checked node.
     ProtocolLoopInvariant {
         /// The repeat node within its checked protocol.
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
         /// The checked protocol clause that owns the repeat.
         protocol: Option<filament_exact::NodeKey>,
         /// The checked terminal member of the protocol subject.
@@ -205,7 +205,7 @@ pub enum ObligationKind {
     /// A protocol repeat's termination obligation, keyed by its checked node.
     ProtocolLoopTermination {
         /// The repeat node within its checked protocol.
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
         /// The checked protocol clause that owns the repeat.
         protocol: Option<filament_exact::NodeKey>,
         /// The checked terminal member of the protocol subject.
@@ -278,17 +278,20 @@ struct ProtocolReading {
     /// gives the subject its race-freedom item (FR-224, FSpec FR-438).
     races: bool,
     /// Each repeat with an authored loop proof, in checked source order.
-    loop_proofs: Vec<fsl_semantics::check::ProtocolNodeId>,
+    loop_proofs: Vec<filament_checked::model::protocol::ProtocolNodeId>,
     /// Proof-carrying repeats that need a variant proof rather than a maximum.
-    unbounded_loop_proofs: BTreeSet<fsl_semantics::check::ProtocolNodeId>,
+    unbounded_loop_proofs: BTreeSet<filament_checked::model::protocol::ProtocolNodeId>,
 }
 
 impl ProtocolReading {
     /// The synthetic source-map occurrence for one checked repeat node.
-    fn repeat_anchor(&self, repeat: fsl_semantics::check::ProtocolNodeId) -> Option<OccurrenceKey> {
+    fn repeat_anchor(
+        &self,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
+    ) -> Option<OccurrenceKey> {
         Some(OccurrenceKey::new(
             self.node.clone()?,
-            Origin::new(Role::new("repeat"), u64::try_from(repeat.0).ok()?),
+            Origin::new(Role::new("repeat"), u64::try_from(repeat.index()).ok()?),
         ))
     }
 }
@@ -384,7 +387,7 @@ impl SubjectReading {
     }
 
     /// The checked repeat nodes whose loop proofs derive obligations.
-    pub fn protocol_loop_proofs(&self) -> &[fsl_semantics::check::ProtocolNodeId] {
+    pub fn protocol_loop_proofs(&self) -> &[filament_checked::model::protocol::ProtocolNodeId] {
         self.protocol
             .as_ref()
             .map_or(&[], |protocol| protocol.loop_proofs.as_slice())
@@ -394,7 +397,7 @@ impl SubjectReading {
     /// proof: a repeat with a maximum terminates by that maximum (FR-730).
     pub fn protocol_loop_termination_required(
         &self,
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
     ) -> bool {
         self.protocol
             .as_ref()
@@ -404,7 +407,7 @@ impl SubjectReading {
     /// The checked-node occurrence used to key a loop-proof item.
     pub fn protocol_loop_anchor(
         &self,
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
     ) -> Option<OccurrenceKey> {
         self.protocol.as_ref()?.repeat_anchor(repeat)
     }

@@ -56,17 +56,20 @@ pub(super) fn run_in_scope(
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
         return not_yet(NOT_YET);
     };
-    let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
+    let delay_weight = matches!(
+        weight,
+        Some(filament_checked::model::probabilistic::Weighting::Delay)
+    );
     let weight = match weight {
-        Some(fsl_semantics::check::Weighting::Reward(name)) => Some(name),
-        Some(fsl_semantics::check::Weighting::Delay) => None,
+        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => Some(name),
+        Some(filament_checked::model::probabilistic::Weighting::Delay) => None,
         None => None,
     };
     if !matches!(
-        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
         Some(
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
-                | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+                | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
     ) {
         return not_yet(NOT_YET);
@@ -601,7 +604,7 @@ fn every_scheduler(
     };
     let weight = match &claim.form {
         ProbForm::LongRunFraction {
-            weight: Some(fsl_semantics::check::Weighting::Reward(name)),
+            weight: Some(filament_checked::model::probabilistic::Weighting::Reward(name)),
             ..
         } => Some(name.as_str()),
         _ => None,

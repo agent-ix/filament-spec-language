@@ -34,22 +34,21 @@ pub(crate) use exact::{value as exact_value, ExactFault};
 mod model;
 mod node_key;
 
+pub use claim::{admit_confidence, weighting_reward, weighting_reward_name};
 pub use claim::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
-    Confidence, Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation,
-    PackageGuard, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbForm,
-    ProbScheduler, ReachTarget, Weighting,
+    Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageEachActivation, PackageGuard,
+    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbForm, ProbScheduler, ReachTarget,
 };
 pub(crate) use model::{
     check, precondition_reads, site_spans, PreconditionRead, ProbabilisticInput, Unresolved,
 };
 pub use model::{
-    CheckedProbabilisticModel, Delay, DelayDistribution, PackageDelay, PackageDelayFamily,
-    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter,
-    PackageReward, PackageSupport, PackageWeight, PackageWorkload, PreconditionSite,
-    ProbabilisticFeature, ProbabilisticOperation, RandomParameter, ReadReward, Reward,
-    SupportValue, Workload,
+    CheckedProbabilisticModel, Delay, PackageDelay, PackageDelayFamily, PackageLiteral,
+    PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
+    PackageSupport, PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
+    ProbabilisticOperation, RandomParameter, ReadReward, Reward, SupportValue, Workload,
 };
 pub use node_key::{ClaimReadFault, ClaimReads, FairnessRead, SchedulerRead, Statement};
 

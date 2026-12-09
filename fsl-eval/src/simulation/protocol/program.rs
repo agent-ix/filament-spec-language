@@ -16,14 +16,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::protocol::{
     AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
 };
 use fsl_semantics::source::{
-    CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
-    CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
-    ControlStep, EdgeKind, Port, ProtocolNodeId,
+    CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy, CheckedLifetime,
+    CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember, ControlStep,
+    EdgeKind, Port,
 };
 use ix_trace_rs::implements;
 
@@ -1004,7 +1006,7 @@ impl<'a> Program<'a> {
 
         let mut attempts = BTreeMap::new();
         for attempt in &protocol.attempts {
-            let node = ProtocolNodeId(attempt.declaration);
+            let node = ProtocolNodeId::new(attempt.declaration);
             let binder = binder_of.get(&node).copied();
             let binds = binder.filter(|slot| {
                 protocol.slots.binders.get(*slot).is_some_and(|binder| {
@@ -1026,7 +1028,7 @@ impl<'a> Program<'a> {
 
         let mut recommendations = BTreeMap::new();
         for recommendation in &protocol.recommendations {
-            let node = ProtocolNodeId(recommendation.declaration);
+            let node = ProtocolNodeId::new(recommendation.declaration);
             recommendations.insert(
                 node,
                 Recommendation {
@@ -1488,7 +1490,7 @@ impl<'a> Program<'a> {
         // body, so settling and parent walks follow the same native topology.
         let mut next_synthetic_id = controls
             .keys()
-            .map(|node| node.0)
+            .map(|node| node.index())
             .max()
             .unwrap_or(0)
             .saturating_add(1);
@@ -1504,7 +1506,7 @@ impl<'a> Program<'a> {
                 parallel.operation == fsl_package::protocol_view::ControlOperation::Choice;
             let mut branch_ids = Vec::with_capacity(parallel.branches.len());
             for (label, body) in &parallel.branches {
-                let branch = ProtocolNodeId(next_synthetic_id);
+                let branch = ProtocolNodeId::new(next_synthetic_id);
                 next_synthetic_id = next_synthetic_id.saturating_add(1);
                 let body_control = controls
                     .get_mut(body)
@@ -1760,7 +1762,7 @@ impl<'a> Program<'a> {
             );
         }
 
-        let finish_node = ProtocolNodeId(next_synthetic_id);
+        let finish_node = ProtocolNodeId::new(next_synthetic_id);
         let finish_slot = slots.len();
         slots.push(Some(finish_node));
         package_binders.push(Some(package.finish_binder.clone()));

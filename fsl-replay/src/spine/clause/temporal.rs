@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Meter, Rational, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
@@ -17,7 +18,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
-use fsl_semantics::check::{FormulaNode, TemporalProfile};
+use fsl_semantics::check::FormulaNode;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, AdmissionRecord,
@@ -3582,7 +3583,7 @@ fn run_window(
             };
             let regions = std::cell::RefCell::new(BTreeMap::new());
             let named_region = std::cell::RefCell::new(None);
-            let names = |atom: fsl_semantics::check::FormulaNodeId| {
+            let names = |atom: filament_checked::model::temporal::FormulaNodeId| {
                 let rendered = source_render::atom_name(run.package, run.sources, node, atom)?;
                 regions.borrow_mut().insert(atom, rendered.region.clone());
                 *named_region.borrow_mut() = Some(rendered.region);
@@ -3597,23 +3598,19 @@ fn run_window(
                 visits,
                 undefined_atom,
             } = evaluation;
-            let verdict = match window_verdict(
-                verdict,
-                &names,
-                guard_location(node),
-                undefined_atom.map(source_formula_node_id),
-            ) {
-                Ok(Some(verdict)) => verdict,
-                Ok(None) => {
-                    return WindowRun::stopped(ClauseDisposition::EvaluateFault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "temporal",
-                            "named-window-evaluation-retains-its-attribution",
-                        ),
-                    ));
-                }
-                Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
-            };
+            let verdict =
+                match window_verdict(verdict, &names, guard_location(node), undefined_atom) {
+                    Ok(Some(verdict)) => verdict,
+                    Ok(None) => {
+                        return WindowRun::stopped(ClauseDisposition::EvaluateFault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "temporal",
+                                "named-window-evaluation-retains-its-attribution",
+                            ),
+                        ));
+                    }
+                    Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
+                };
             let mut report =
                 match finite_window_report(run, node, (basis, support, premises, identity)) {
                     Ok(report) => report,
@@ -3647,7 +3644,7 @@ fn shared_window_run(
 ) -> WindowRun {
     let regions = std::cell::RefCell::new(BTreeMap::new());
     let named_region = std::cell::RefCell::new(None);
-    let names = |atom: fsl_semantics::check::FormulaNodeId| {
+    let names = |atom: filament_checked::model::temporal::FormulaNodeId| {
         let rendered = source_render::atom_name(run.package, run.sources, node, atom)?;
         regions.borrow_mut().insert(atom, rendered.region.clone());
         *named_region.borrow_mut() = Some(rendered.region);
@@ -3675,7 +3672,7 @@ fn shared_window_run(
     for (_, atom_index) in
         SharedWindowEvaluation::from_arc(std::sync::Arc::clone(&evaluation)).support_positions()
     {
-        let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom_index);
+        let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
         if atom_names.contains_key(&atom) {
             continue;
         }
@@ -3941,7 +3938,7 @@ pub(super) fn decisive_over(
         ))
     };
     let position = atom.position.index();
-    let source_atom = source_formula_node_id(atom.atom);
+    let source_atom = atom.atom;
     let named = fsl_eval::value::HoldsAtom::of_source(node, atom.atom)
         .ok_or_else(|| fault("decisive-atom-is-a-formula-use"))?;
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
@@ -4053,7 +4050,9 @@ pub(super) fn step_interval(
         .operators()
         .iter()
         .find_map(|operator| match operator.interval.as_ref() {
-            Some(fsl_semantics::check::CheckedInterval::Steps(interval)) => Some(*interval),
+            Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
+                Some(*interval)
+            }
             _ => None,
         })
 }
@@ -4172,13 +4171,16 @@ fn atom_classes(
             if !matches!(nodes.get(index), Some(FormulaNode::Holds { .. })) {
                 return index;
             }
-            let key =
-                node.formula_node_key(fsl_semantics::check::FormulaNodeId::from_arena_index(index));
+            let key = node.formula_node_key(
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
+            );
             key.and_then(|key| {
                 (0..index).find(|earlier| {
-                    node.formula_node_key(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                        *earlier,
-                    )) == Some(key)
+                    node.formula_node_key(
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                            *earlier,
+                        ),
+                    ) == Some(key)
                 })
             })
             .unwrap_or(index)
@@ -4225,45 +4227,6 @@ fn finite_window_report(
     Ok(report)
 }
 
-pub(super) trait FormulaNodeArenaIndex {
-    fn arena_index(self) -> usize;
-}
-
-impl FormulaNodeArenaIndex for fsl_semantics::check::FormulaNodeId {
-    fn arena_index(self) -> usize {
-        self.index()
-    }
-}
-
-impl FormulaNodeArenaIndex for filament_checked::model::temporal::FormulaNodeId {
-    fn arena_index(self) -> usize {
-        self.index()
-    }
-}
-
-pub(super) fn source_formula_node_id(
-    id: impl FormulaNodeArenaIndex,
-) -> fsl_semantics::check::FormulaNodeId {
-    fsl_semantics::check::FormulaNodeId::from_arena_index(id.arena_index())
-}
-
-fn source_temporal_profile(
-    profile: filament_checked::model::temporal::TemporalProfile,
-) -> fsl_semantics::check::TemporalProfile {
-    use filament_checked::model::temporal::TemporalProfile as EvaluatorProfile;
-    use fsl_semantics::check::TemporalProfile as SourceProfile;
-
-    match profile {
-        EvaluatorProfile::EventPositionFalseExtension => SourceProfile::EventPositionFalseExtension,
-        EvaluatorProfile::FixedSampleFalseExtension => SourceProfile::FixedSampleFalseExtension,
-        EvaluatorProfile::TimestampedEventFiniteWindow => {
-            SourceProfile::TimestampedEventFiniteWindow
-        }
-        EvaluatorProfile::InfiniteTrace => SourceProfile::InfiniteTrace,
-        EvaluatorProfile::Timed => SourceProfile::Timed,
-    }
-}
-
 fn finite_window_report_named<E>(
     (basis, support, premises, identity): (
         fsl_eval::temporal::Basis,
@@ -4272,7 +4235,7 @@ fn finite_window_report_named<E>(
         fsl_eval::temporal::ResultIdentity,
     ),
     key: super::correction::EvidenceKey,
-    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
 ) -> Result<FiniteWindowReport, E> {
     use fsl_eval::temporal::{Assessment, Basis, ClockCover, LowerBoundary};
     Ok(FiniteWindowReport {
@@ -4290,7 +4253,7 @@ fn finite_window_report_named<E>(
             .map(|pair| {
                 Ok(FiniteWindowSupport {
                     position: pair.position.index(),
-                    atom: names(source_formula_node_id(pair.atom))?,
+                    atom: names(pair.atom)?,
                 })
             })
             .collect::<Result<_, E>>()?,
@@ -4356,7 +4319,7 @@ pub(super) fn atom_name(
     package: &fsl_package::CheckedPackage,
     sources: &[Source],
     node: &fsl_semantics::check::TemporalClauseNode,
-    atom: fsl_semantics::check::FormulaNodeId,
+    atom: filament_checked::model::temporal::FormulaNodeId,
 ) -> Result<String, Box<RunRefusal>> {
     source_render::atom_name(package, sources, node, atom).map(|rendered| rendered.name)
 }
@@ -4440,9 +4403,9 @@ pub fn name_clause_atom(
 /// (FR-100-AC-8).
 fn window_verdict<E>(
     verdict: fsl_eval::temporal::WindowVerdict,
-    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
     guard: Option<filament_semantic_value::location::ExpressionLocation>,
-    undefined_atom: Option<fsl_semantics::check::FormulaNodeId>,
+    undefined_atom: Option<filament_checked::model::temporal::FormulaNodeId>,
 ) -> Result<Option<TemporalVerdict>, E> {
     use fsl_eval::temporal::{IndeterminateReason, WindowVerdict};
     Ok(Some(match verdict {
@@ -4465,7 +4428,7 @@ fn window_verdict<E>(
                 IndeterminateReason::MissingValuation { position, atom } => {
                     TemporalIndeterminateReason::MissingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(atom))?,
+                        atom: names(atom)?,
                         instance: None,
                         also_held_by: Vec::new(),
                     }
@@ -4473,7 +4436,7 @@ fn window_verdict<E>(
                 IndeterminateReason::ConflictingValuation { position, atom } => {
                     TemporalIndeterminateReason::ConflictingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(atom))?,
+                        atom: names(atom)?,
                     }
                 }
                 IndeterminateReason::IncompleteInput => {
@@ -4529,7 +4492,7 @@ fn verdict_of_undefined(undefined: UndefinedEvaluation) -> TemporalVerdict {
 #[implements("FR-100-AC-8")]
 fn shared_window_verdict<E>(
     evaluation: &std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
-    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
     guard: Option<filament_semantic_value::location::ExpressionLocation>,
 ) -> Result<Option<TemporalVerdict>, E> {
     use fsl_eval::temporal::{IndeterminateReason, WindowVerdict};
@@ -4551,7 +4514,7 @@ fn shared_window_verdict<E>(
                 IndeterminateReason::MissingValuation { position, atom } => {
                     TemporalIndeterminateReason::MissingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(*atom))?,
+                        atom: names(*atom)?,
                         instance: None,
                         also_held_by: Vec::new(),
                     }
@@ -4559,7 +4522,7 @@ fn shared_window_verdict<E>(
                 IndeterminateReason::ConflictingValuation { position, atom } => {
                     TemporalIndeterminateReason::ConflictingValuation {
                         position: position.index(),
-                        atom: names(source_formula_node_id(*atom))?,
+                        atom: names(*atom)?,
                     }
                 }
                 IndeterminateReason::IncompleteInput => {
@@ -4573,7 +4536,7 @@ fn shared_window_verdict<E>(
             at,
             cause: UndefinedCause::InsufficientData(data),
         }) => {
-            let Some(atom) = evaluation.undefined_atom.map(source_formula_node_id) else {
+            let Some(atom) = evaluation.undefined_atom else {
                 return Ok(None);
             };
             names(atom)?;
@@ -4682,7 +4645,7 @@ pub struct FiniteWindowReport {
     pub support: Vec<FiniteWindowSupport>,
     /// Actual source regions of the named checked atoms, keyed by producer formula id.
     pub atom_regions: BTreeMap<
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_foundation::source::provenance::SourceRegion,
     >,
     /// Region of the atom named by an indeterminate verdict, when one is named.
@@ -4722,10 +4685,10 @@ pub struct SharedFiniteWindowReport {
     /// The original support, premises, identity and terminal cause.
     pub evaluation: SharedWindowEvaluation,
     /// Names already resolved for this report, indexed by producer formula id.
-    pub atom_names: BTreeMap<fsl_semantics::check::FormulaNodeId, String>,
+    pub atom_names: BTreeMap<filament_checked::model::temporal::FormulaNodeId, String>,
     /// Source regions already resolved for the named atoms.
     pub atom_regions: BTreeMap<
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_foundation::source::provenance::SourceRegion,
     >,
     /// Region of the atom named by an indeterminate verdict.
@@ -4853,7 +4816,7 @@ impl FiniteWindowReportView {
     pub fn atom_regions(
         &self,
     ) -> &BTreeMap<
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_foundation::source::provenance::SourceRegion,
     > {
         match self {
@@ -5015,14 +4978,10 @@ pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
         TemporalRefusal::EmptyLoop => TemporalTraceRefusal::EmptyLoop,
         TemporalRefusal::TraceTooLong => TemporalTraceRefusal::TraceTooLong,
         TemporalRefusal::LassoUnderBoundedProfile { profile } => {
-            TemporalTraceRefusal::LassoUnderBoundedProfile {
-                profile: source_temporal_profile(profile),
-            }
+            TemporalTraceRefusal::LassoUnderBoundedProfile { profile: profile }
         }
         TemporalRefusal::ProfileNotEvaluated { profile } => {
-            TemporalTraceRefusal::ProfileNotEvaluated {
-                profile: source_temporal_profile(profile),
-            }
+            TemporalTraceRefusal::ProfileNotEvaluated { profile: profile }
         }
         TemporalRefusal::Position(position) => TemporalTraceRefusal::Position(match position {
             PositionRefusal::NotDecimal => TemporalPositionRefusal::NotDecimal,

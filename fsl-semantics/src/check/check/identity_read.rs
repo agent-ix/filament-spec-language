@@ -16,11 +16,11 @@ use ix_trace_rs::implements;
 
 use super::{node, Typer};
 use crate::check::ir::Node;
-use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::step_read::{
     identity_of_field, identity_value_type, ResolvedStep, TargetRefusal,
 };
+use filament_checked::model::protocol::ProtocolNodeId;
 
 impl Typer<'_> {
     /// The read of `field` that `call` writes, over `arguments`.
@@ -86,7 +86,7 @@ impl Typer<'_> {
                 }
                 ResolvedStep {
                     protocol: 0,
-                    node: ProtocolNodeId(0),
+                    node: ProtocolNodeId::new(0),
                 }
             }
             Err(TargetRefusal::Kind(node_kind)) => {
@@ -100,7 +100,7 @@ impl Typer<'_> {
             NodeKind::StepRead {
                 field,
                 protocol: step.protocol,
-                node: filament_checked::model::protocol::ProtocolNodeId::new(step.node.0),
+                node: filament_checked::model::protocol::ProtocolNodeId::new(step.node.index()),
             },
             ValueType::Option(std::sync::Arc::new(identity)),
             location,

@@ -74,10 +74,11 @@ use fsl_eval::temporal::{
 };
 use std::collections::BTreeSet;
 
+use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{CheckedHyperClause, HyperForm};
+use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -367,7 +368,7 @@ fn replay_hyper_trace_on(
         ));
     }
     let closed_profile = replay.clause.profile()
-        == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
     if let HyperCounterexampleKind::Undefined(claimed) = &counterexample.kind {
         // An event-position clause is read over tuples of closed finite
         // executions of any lengths, `align skip` or not, with the producer's
@@ -1368,7 +1369,9 @@ fn undefined(
                     found = Some(Found {
                         position: joint,
                         locus: HyperLocus::Atom(
-                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
                         ),
                         components: (0..executed.len()).collect(),
                         transition: None,
@@ -1778,7 +1781,8 @@ fn projected(
             "is of a clause that is not a projection-aligned hyperproperty",
         ));
     }
-    if replay.clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+    if replay.clause.profile()
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
     {
         return Err(shape_error(
             "is a projected counterexample, which stutter-extends a terminal state, of an event-position clause, whose counterexamples are closed",
@@ -1993,7 +1997,9 @@ fn closed(
             ));
         }
     };
-    if clause.profile() != fsl_semantics::check::TemporalProfile::EventPositionFalseExtension {
+    if clause.profile()
+        != filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+    {
         return Err(shape_error(
             "is of a clause that is not read under the event-position profile",
         ));

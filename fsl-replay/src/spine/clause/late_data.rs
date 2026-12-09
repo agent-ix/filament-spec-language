@@ -11,8 +11,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::Activation;
 use fsl_eval::temporal::{ClockCover, LateObservation, Lateness, StampInterval};
-use fsl_semantics::check::Activation;
 
 use super::progress::ProgressAssertion;
 use super::temporal::{

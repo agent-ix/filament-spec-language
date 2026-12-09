@@ -1953,7 +1953,7 @@ pub enum TemporalCause {
         /// The clock role, as written.
         role: String,
         /// The clause's profile.
-        profile: super::profile::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
         /// The clock string's span.
         span: Span,
     },
@@ -1983,7 +1983,7 @@ pub enum TemporalCause {
         /// The clause's declared name.
         declaration: String,
         /// The clause's profile.
-        profile: super::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
         /// The clock argument's span.
         span: Span,
     },

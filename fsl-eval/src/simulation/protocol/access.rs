@@ -23,12 +23,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
-use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedProtocol, ControlStep};
 use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
@@ -1858,7 +1859,7 @@ mod tests {
     impl Tree {
         fn id(&mut self) -> ProtocolNodeId {
             self.next += 1;
-            ProtocolNodeId(self.next)
+            ProtocolNodeId::new(self.next)
         }
 
         fn control(&mut self, step: ControlStep, children: Vec<ProtocolNodeId>) -> ProtocolNodeId {
@@ -1935,7 +1936,7 @@ mod tests {
                 .enumerate()
                 .map(|(at, (class, location))| AttemptInstance {
                     transition: ModelTransition::new(
-                        format!("\"op{}x{at}\"", id.0),
+                        format!("\"op{}x{at}\"", id.index()),
                         None,
                         Vec::new(),
                         filament_canonical::Limits::new(4096),
@@ -1951,7 +1952,7 @@ mod tests {
             self.accesses.attempts.insert(
                 id,
                 WeakAttempt {
-                    node: format!("n{}", id.0),
+                    node: format!("n{}", id.index()),
                     parallel: String::new(),
                     ordering,
                     instances,
@@ -2059,7 +2060,7 @@ mod tests {
     /// ordering, loop or await), so the walk's refusals are exercised too.
     fn random(rng: &mut Rng, tree: &mut Tree, depth: usize, budget: &mut usize) -> ProtocolNodeId {
         if rng.below(200) == 0 {
-            return ProtocolNodeId(usize::MAX - rng.below(4));
+            return ProtocolNodeId::new(usize::MAX - rng.below(4));
         }
         let leaf = depth == 0 || *budget == 0;
         *budget = budget.saturating_sub(1);
@@ -2297,7 +2298,7 @@ mod tests {
     fn a_deep_broken_reference_is_refused_on_a_small_stack() {
         on_small_stack(|| {
             let mut tree = Tree::default();
-            let mut inner = ProtocolNodeId(usize::MAX);
+            let mut inner = ProtocolNodeId::new(usize::MAX);
             let steps = [
                 ControlStep::Sequence,
                 ControlStep::Parallel,

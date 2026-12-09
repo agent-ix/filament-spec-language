@@ -27,6 +27,8 @@
 //! one object type the model's populations range over.
 
 use crate::check::Edge;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
@@ -77,22 +79,6 @@ mod reading;
 mod stack_safe_fixture;
 
 pub(crate) use reading::site as clock_reading_site;
-
-/// The index of a clock field in [`TimedModel::clocks`].
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ClockId(usize);
-
-impl ClockId {
-    /// The clock field's position in a normalized timed-model table.
-    pub const fn from_index(index: usize) -> Self {
-        Self(index)
-    }
-
-    /// The field's position in [`TimedModel::clocks`].
-    pub const fn index(self) -> usize {
-        self.0
-    }
-}
 
 /// One clock place of a timed model's object type (FR-230 `ClockField`,
 /// "Places"): an object's clock field, or a clock below one of its fields
@@ -173,79 +159,49 @@ impl ClockField {
     }
 }
 
-/// The comparison of an atomic clock constraint `x ~ c` (FR-230
-/// `ClockOp`).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ClockOp {
-    /// `x < c`.
-    Less,
-    /// `x <= c`.
-    LessOrEqual,
-    /// `x = c`.
-    Equal,
-    /// `x >= c`.
-    GreaterOrEqual,
-    /// `x > c`.
-    Greater,
+/// The comparison a written operator denotes, `None` for an operator that
+/// is no clock comparison.
+fn clock_op_of(operator: BinaryOperator) -> Option<ClockOp> {
+    Some(match operator {
+        BinaryOperator::Less => ClockOp::Less,
+        BinaryOperator::LessOrEqual => ClockOp::LessOrEqual,
+        BinaryOperator::Equal => ClockOp::Equal,
+        BinaryOperator::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        BinaryOperator::Greater => ClockOp::Greater,
+        BinaryOperator::Add
+        | BinaryOperator::Subtract
+        | BinaryOperator::Multiply
+        | BinaryOperator::Divide
+        | BinaryOperator::IntegerDiv
+        | BinaryOperator::IntegerRem
+        | BinaryOperator::IntegerMod
+        | BinaryOperator::NotEqual
+        | BinaryOperator::And
+        | BinaryOperator::Or
+        | BinaryOperator::Implies => return None,
+    })
 }
 
-impl ClockOp {
-    /// The comparison a written operator denotes, `None` for an operator
-    /// that is no clock comparison.
-    fn of(operator: BinaryOperator) -> Option<Self> {
-        Some(match operator {
-            BinaryOperator::Less => Self::Less,
-            BinaryOperator::LessOrEqual => Self::LessOrEqual,
-            BinaryOperator::Equal => Self::Equal,
-            BinaryOperator::GreaterOrEqual => Self::GreaterOrEqual,
-            BinaryOperator::Greater => Self::Greater,
-            BinaryOperator::Add
-            | BinaryOperator::Subtract
-            | BinaryOperator::Multiply
-            | BinaryOperator::Divide
-            | BinaryOperator::IntegerDiv
-            | BinaryOperator::IntegerRem
-            | BinaryOperator::IntegerMod
-            | BinaryOperator::NotEqual
-            | BinaryOperator::And
-            | BinaryOperator::Or
-            | BinaryOperator::Implies => return None,
-        })
+/// `c ~ x` read as `x ~' c`.
+const fn clock_op_mirrored(op: ClockOp) -> ClockOp {
+    match op {
+        ClockOp::Less => ClockOp::Greater,
+        ClockOp::LessOrEqual => ClockOp::GreaterOrEqual,
+        ClockOp::Equal => ClockOp::Equal,
+        ClockOp::GreaterOrEqual => ClockOp::LessOrEqual,
+        ClockOp::Greater => ClockOp::Less,
     }
+}
 
-    /// `c ~ x` read as `x ~' c`.
-    const fn mirrored(self) -> Self {
-        match self {
-            Self::Less => Self::Greater,
-            Self::LessOrEqual => Self::GreaterOrEqual,
-            Self::Equal => Self::Equal,
-            Self::GreaterOrEqual => Self::LessOrEqual,
-            Self::Greater => Self::Less,
-        }
-    }
-
-    /// The convex constraints whose union is `not (x ~ c)`: one, except for
-    /// `=`, whose negation is `x < c` or `x > c`.
-    fn negated(self) -> Vec<Self> {
-        match self {
-            Self::Less => vec![Self::GreaterOrEqual],
-            Self::LessOrEqual => vec![Self::Greater],
-            Self::Equal => vec![Self::Less, Self::Greater],
-            Self::GreaterOrEqual => vec![Self::Less],
-            Self::Greater => vec![Self::LessOrEqual],
-        }
-    }
-
-    /// Whether `value ~ bound`.
-    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
-        let order = value.cmp(bound);
-        match self {
-            Self::Less => order.is_lt(),
-            Self::LessOrEqual => order.is_le(),
-            Self::Equal => order.is_eq(),
-            Self::GreaterOrEqual => order.is_ge(),
-            Self::Greater => order.is_gt(),
-        }
+/// The convex constraints whose union is `not (x ~ c)`: one, except for
+/// `=`, whose negation is `x < c` or `x > c`.
+fn clock_op_negated(op: ClockOp) -> Vec<ClockOp> {
+    match op {
+        ClockOp::Less => vec![ClockOp::GreaterOrEqual],
+        ClockOp::LessOrEqual => vec![ClockOp::Greater],
+        ClockOp::Equal => vec![ClockOp::Less, ClockOp::Greater],
+        ClockOp::GreaterOrEqual => vec![ClockOp::Less],
+        ClockOp::Greater => vec![ClockOp::LessOrEqual],
     }
 }
 
@@ -2022,7 +1978,7 @@ impl TimedModel {
         self.clocks
             .iter()
             .enumerate()
-            .map(|(index, field)| (ClockId(index), field))
+            .map(|(index, field)| (ClockId::from_index(index), field))
     }
 
     /// The static clock dimension of one object of type `owner` (FR-230
@@ -2042,7 +1998,7 @@ impl TimedModel {
 
     /// The clock field `id` names.
     pub fn clock(&self, id: ClockId) -> Option<&ClockField> {
-        self.clocks.get(id.0)
+        self.clocks.get(id.index())
     }
 
     /// Each precondition's guard, in clause order.
@@ -2265,7 +2221,7 @@ impl TimedModel {
         self.claim_constraints.push((
             ConstraintNodes {
                 target: ConstraintTargetNodes::Place {
-                    clock: ClockId(index),
+                    clock: ClockId::from_index(index),
                     owner: claim.owner.clone(),
                     slots: Vec::new(),
                 },
@@ -2544,7 +2500,7 @@ impl Clocks<'_> {
                     && clock.guarded == bit
                     && self.model.conforms(context.clone(), clock.owner.clone())
             })
-            .map(ClockId)
+            .map(ClockId::from_index)
     }
 
     /// The clock place of an element selected by literal positions,
@@ -2565,7 +2521,7 @@ impl Clocks<'_> {
                     && !clock.guarded
                     && self.model.conforms(context.clone(), clock.owner.clone())
             })
-            .map(|at| (ClockId(at), slots))
+            .map(|at| (ClockId::from_index(at), slots))
     }
 
     /// The `Option<Clock>` place the path `self.v` names at `id` of `form`,
@@ -2580,7 +2536,7 @@ impl Clocks<'_> {
                     && same_place(&clock.path, &path)
                     && self.model.conforms(context.clone(), clock.owner.clone())
             })
-            .map(ClockId)
+            .map(ClockId::from_index)
     }
 
     /// The collection operand of `id` of `form` when it is `forall(e in
@@ -3115,7 +3071,7 @@ pub(crate) fn claim_clock_parts(
                     && constraint.parameter.is_none()
                     && clocks
                         .fields
-                        .get(constraint.clock.0)
+                        .get(constraint.clock.index())
                         .is_some_and(|field| !field.bit && !field.guarded)
             });
         if !own {
@@ -3715,7 +3671,7 @@ impl<'f> Located<'f> {
                 .iter()
                 .enumerate()
                 .filter(|(_, field)| field.guarded)
-                .map(|(index, _)| ClockId(index))
+                .map(|(index, _)| ClockId::from_index(index))
                 .collect(),
             parameter,
             parameters,
@@ -4062,7 +4018,7 @@ fn clock_atom(
     else {
         return Ok(None);
     };
-    let Some(op) = ClockOp::of(*operator) else {
+    let Some(op) = clock_op_of(*operator) else {
         return Ok(None);
     };
     let span = located.span(id);
@@ -4072,7 +4028,7 @@ fn clock_atom(
     ) {
         (Some(_), Some(_)) => return Err(timed(TemporalCause::ClockComparison { span })),
         (Some(places), None) => (places, op, *right),
-        (None, Some(places)) => (places, op.mirrored(), *left),
+        (None, Some(places)) => (places, clock_op_mirrored(op), *left),
         (None, None) => return Ok(None),
     };
     if located.reads_clock(constant) {
@@ -4715,7 +4671,7 @@ fn resets(
         if let Some(clock) = located.option(*left) {
             let in_frame = clocks
                 .fields
-                .get(clock.0)
+                .get(clock.index())
                 .is_some_and(|field| written.contains(&field.field));
             // A second write of the place, a reset and a drop or two
             // resets, gives it no one presence and value.
@@ -4745,7 +4701,7 @@ fn resets(
             };
             let in_frame = clocks
                 .fields
-                .get(clock.0)
+                .get(clock.index())
                 .is_some_and(|field| written.contains(&field.field));
             if !in_frame {
                 return Err(TemporalCause::ClockWrite { span });
@@ -4793,7 +4749,7 @@ fn resets(
             };
             let in_frame = clocks
                 .fields
-                .get(clock.0)
+                .get(clock.index())
                 .is_some_and(|field| written.contains(&field.field));
             if !in_frame {
                 return Err(TemporalCause::ClockWrite { span });
@@ -4822,7 +4778,7 @@ fn resets(
         };
         let in_frame = clocks
             .fields
-            .get(clock.0)
+            .get(clock.index())
             .is_some_and(|field| written.contains(&field.field));
         if !in_frame {
             return Err(TemporalCause::ClockWrite { span });
@@ -4867,7 +4823,7 @@ fn union_write<'c>(
                 && matches!(clock.path.last(), Some(PlaceStep::Union(_)))
                 && clocks.model.conforms(context.clone(), clock.owner.clone())
         })
-        .map(|(index, clock)| (ClockId(index), clock))
+        .map(|(index, clock)| (ClockId::from_index(index), clock))
         .collect();
     let (_, first) = cases.first()?;
     let span = located.span(right);
@@ -5089,7 +5045,8 @@ impl<'f> Fold for ComponentWalk<'_, '_, 'f, '_> {
                         return Err(TemporalCause::ClockWrite { span: write.span });
                     }
                     self.cut.removed.insert(*value);
-                    self.out.push((ClockId(index), constant, value_span));
+                    self.out
+                        .push((ClockId::from_index(index), constant, value_span));
                     Ok(Entered::Done(()))
                 } else if bears {
                     kids.push(ComponentNode::Record(Rc::new(below), *value));
@@ -5218,7 +5175,7 @@ fn clock_parameters(
                 .iter()
                 .enumerate()
                 .filter(|(_, field)| !reset || written.contains(&field.field))
-                .map(|(index, _)| ClockId(index))
+                .map(|(index, _)| ClockId::from_index(index))
                 .collect();
             let receiver = if reset {
                 range
@@ -5227,7 +5184,7 @@ fn clock_parameters(
                     .filter(|clock| {
                         clocks
                             .fields
-                            .get(clock.0)
+                            .get(clock.index())
                             .is_some_and(|field| !effect.modifies.contains(&field.field))
                     })
                     .collect()
@@ -5403,7 +5360,7 @@ fn read_clause(
             if let Some(reset) = cut.resets.iter().find(|reset| {
                 let Some(first) = clocks
                     .fields
-                    .get(reset.clock.0)
+                    .get(reset.clock.index())
                     .and_then(|clock| clock.path.first())
                 else {
                     return false;
@@ -5549,7 +5506,7 @@ fn time_invariant(
     if let Some(unproved) = bounds.iter().find(|bound| {
         clocks
             .fields
-            .get(bound.clock.0)
+            .get(bound.clock.index())
             .is_some_and(|field| field.guarded)
             && alternatives
                 .iter()
@@ -5688,7 +5645,7 @@ fn clock_bounds(
                 .or_default()
                 .push(ClockConstraint {
                     parameter: None,
-                    clock: ClockId(index),
+                    clock: ClockId::from_index(index),
                     via: Vec::new(),
                     slots,
                     binding: None,
@@ -6257,7 +6214,7 @@ fn prepare_models(
                         .iter()
                         .flat_map(|part| &part.clocks)
                         .next()
-                        .and_then(|constraint| clocks.fields.get(constraint.clock.0));
+                        .and_then(|constraint| clocks.fields.get(constraint.clock.index()));
                     if let (Some(key), Some(clock)) = (&clause.operation_key, first) {
                         guarded
                             .entry(key.clone())
@@ -7366,7 +7323,7 @@ mod tests {
     /// A constraint of the clock `clock` at `at`.
     fn constraint(clock: usize, at: usize) -> ClockConstraint {
         ClockConstraint::from_parts(
-            ClockId(clock),
+            ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
@@ -7399,14 +7356,14 @@ mod tests {
     fn templates(depth: usize) -> Vec<Template> {
         let mut all: Vec<Template> = vec![
             (
-                vec![(DataLiteral::Presence(ClockId(0)), true)],
+                vec![(DataLiteral::Presence(ClockId::from_index(0)), true)],
                 vec![constraint(0, 11)],
             ),
             (
                 vec![
-                    (DataLiteral::Presence(ClockId(1)), false),
-                    (DataLiteral::Presence(ClockId(1)), true),
-                    (DataLiteral::Presence(ClockId(1)), false),
+                    (DataLiteral::Presence(ClockId::from_index(1)), false),
+                    (DataLiteral::Presence(ClockId::from_index(1)), true),
+                    (DataLiteral::Presence(ClockId::from_index(1)), false),
                 ],
                 vec![constraint(1, 12)],
             ),
@@ -7457,7 +7414,7 @@ mod tests {
         tree.push(ExprNode::Boolean(true));
         let form = tree.form();
         let mut located = located(&form);
-        located.bits = vec![ClockId(0)];
+        located.bits = vec![ClockId::from_index(0)];
         body(&located)
     }
 
@@ -7496,7 +7453,10 @@ mod tests {
     #[test]
     fn stack_safe_draft_part_deep() {
         on_small_stack(|| {
-            let mut part: Template = (vec![(DataLiteral::Presence(ClockId(1)), true)], Vec::new());
+            let mut part: Template = (
+                vec![(DataLiteral::Presence(ClockId::from_index(1)), true)],
+                Vec::new(),
+            );
             for _ in 0..DEEP {
                 part = (
                     vec![(family(true, "g", vec![part], Vec::new()), true)],
@@ -7517,7 +7477,7 @@ mod tests {
                 levels += 1;
             }
             assert_eq!(levels, DEEP);
-            assert_eq!(at.presences, [(ClockId(1), true)]);
+            assert_eq!(at.presences, [(ClockId::from_index(1), true)]);
         });
     }
 
@@ -7616,7 +7576,7 @@ mod tests {
     /// A constraint of the element `binding`.
     fn element_constraint(slot: u64, at: usize) -> ClockConstraint {
         ClockConstraint::from_parts(
-            ClockId(0),
+            ClockId::from_index(0),
             Vec::new(),
             vec![SlotRef::Held(slot)],
             Some(binding(slot)),
@@ -7633,7 +7593,7 @@ mod tests {
     fn drafts(depth: usize) -> Vec<PartDraft> {
         let leaf = |presence: bool, elements: Vec<usize>, clocks: Vec<ClockConstraint>| PartDraft {
             data: None,
-            presences: vec![(ClockId(0), presence)],
+            presences: vec![(ClockId::from_index(0), presence)],
             element_presences: Vec::new(),
             elements: elements
                 .into_iter()
@@ -7809,7 +7769,7 @@ mod tests {
     fn stack_safe_check_part_deep() {
         on_small_stack(|| {
             let mut part = draft(Vec::new());
-            part.presences = vec![(ClockId(0), true)];
+            part.presences = vec![(ClockId::from_index(0), true)];
             for _ in 0..DEEP {
                 part = draft(vec![(vec!["g".to_owned()], true, vec![part])]);
             }
@@ -7836,7 +7796,7 @@ mod tests {
                 levels += 1;
             }
             assert_eq!(levels, DEEP);
-            assert_eq!(at.presences, [(ClockId(0), true)]);
+            assert_eq!(at.presences, [(ClockId::from_index(0), true)]);
         });
     }
 
@@ -7933,7 +7893,7 @@ mod tests {
                     return Err(TemporalCause::ClockWrite { span: write.span });
                 }
                 cut.removed.insert(*value);
-                out.push((ClockId(index), constant, value_span));
+                out.push((ClockId::from_index(index), constant, value_span));
             } else if bears {
                 components_recursive(write, below, *value, cut, out)?;
             }

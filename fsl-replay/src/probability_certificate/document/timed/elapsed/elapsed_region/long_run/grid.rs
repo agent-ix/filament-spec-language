@@ -2,9 +2,10 @@
 //! Independent full-LCD and constraint-cap reconstruction from original input.
 
 use super::{reset_long_run, unavailable, Budget, Error};
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, Weighting};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm};
 use ix_trace_rs::implements;
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;

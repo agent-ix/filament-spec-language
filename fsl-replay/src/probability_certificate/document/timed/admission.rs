@@ -11,13 +11,16 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RegionCause,
     RouteChoice, RouteConditions,
 };
 use fsl_semantics::check::{
-    BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
-    Event, FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
+    BoundedMeasure, CheckedTemporalFormula, ClaimActivation, Event, FormulaNode, FractionMeasure,
+    ProbForm, ReachTarget, UnaryTemporal,
 };
 
 use super::region::CheckerRegion;

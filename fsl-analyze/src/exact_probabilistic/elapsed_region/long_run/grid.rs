@@ -2,12 +2,13 @@
 //! Original authored constants and carry-closed region caps.
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{IntegerDecimalBudget, Rational, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
     ExactProbLimits, ModelCheckLimit, ProbabilityDocumentError, ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, Weighting};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;

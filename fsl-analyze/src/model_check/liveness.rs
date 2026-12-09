@@ -104,7 +104,9 @@ use std::sync::Arc;
 
 use filament_canonical as canonical_api;
 use filament_canonical::{Encode, Sink, Writer};
+use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
@@ -145,9 +147,7 @@ use fsl_replay::{
     Proviso, ReachedLimit, ReductionCause, RunStats, StepSite, TemporalCounterexample,
     UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,
-};
+use fsl_semantics::check::CheckedTemporalClause;
 use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};

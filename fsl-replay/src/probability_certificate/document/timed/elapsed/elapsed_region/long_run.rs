@@ -21,14 +21,13 @@ pub(in crate::probability_certificate) use undefined_prefix::first_free_undefine
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Integer, ObjectReference, Rational};
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, GuardedSteps, ModelSimState, ScheduledIdentity, TimedState,
     TimedSystem,
 };
-use fsl_semantics::check::{
-    CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler, Weighting,
-};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 

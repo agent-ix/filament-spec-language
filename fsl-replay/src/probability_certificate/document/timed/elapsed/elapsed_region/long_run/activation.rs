@@ -3,9 +3,10 @@
 
 use super::{unavailable, Budget, Error, Frame};
 use crate::{ActivationPhase, ClaimPredicate, UndefinedLocus};
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{ObjectReference, Value, ValueType};
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedState, TimedSystem};
-use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation, ProbForm, Weighting};
+use fsl_semantics::check::{CheckedProbabilisticClaim, ClaimActivation, ProbForm};
 use ix_trace_rs::implements;
 
 /// Resolve through the original ModelSystem instance owner. The original

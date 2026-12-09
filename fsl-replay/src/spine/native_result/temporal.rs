@@ -1977,25 +1977,24 @@ fn trace_refusal(
                 "trace refusal variant needs exactly its position",
             )),
         };
-    let profiled =
-        |refusal: fn(fsl_semantics::check::TemporalProfile) -> TemporalTraceRefusal| match (
-            expected, found, profile, position,
-        ) {
-            (None, None, Some(identity), None) => {
-                fsl_semantics::check::TemporalProfile::from_identity(identity)
-                    .map(refusal)
-                    .ok_or_else(|| {
-                        invalid(
-                            "disposition.temporal.profile",
-                            "unknown temporal profile identity",
-                        )
-                    })
-            }
-            _ => Err(invalid(
-                "disposition.temporal.profile",
-                "trace refusal variant needs exactly its profile",
-            )),
-        };
+    let profiled = |refusal: fn(
+        filament_checked::model::temporal::TemporalProfile,
+    ) -> TemporalTraceRefusal| match (expected, found, profile, position) {
+        (None, None, Some(identity), None) => {
+            fsl_semantics::check::temporal_profile_from_identity(identity)
+                .map(refusal)
+                .ok_or_else(|| {
+                    invalid(
+                        "disposition.temporal.profile",
+                        "unknown temporal profile identity",
+                    )
+                })
+        }
+        _ => Err(invalid(
+            "disposition.temporal.profile",
+            "trace refusal variant needs exactly its profile",
+        )),
+    };
     match variant {
         "empty-trace" => none(TemporalTraceRefusal::EmptyTrace),
         "tuple-arity" => match (expected, found, profile, position) {

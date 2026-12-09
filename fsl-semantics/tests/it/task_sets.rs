@@ -372,7 +372,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     assert_eq!(set.unit.as_ref().map(|unit| unit.name.as_str()), Some("us"));
     assert_eq!(
         set.tasks[0].arrival,
-        fsl_semantics::check::Arrival::Periodic { period: int(4000) }
+        filament_checked::model::task::Arrival::Periodic { period: int(4000) }
     );
     assert_eq!(set.tasks[0].deadline, int(4000));
     assert_eq!(set.tasks[0].bcet, int(0));
@@ -380,13 +380,13 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     assert_eq!(set.tasks[0].priority, Some(1));
     assert_eq!(
         set.tasks[0].criticality,
-        fsl_semantics::check::Criticality::Lo
+        filament_checked::model::task::Criticality::Lo
     );
     assert_eq!(set.tasks[0].jitter, int(0));
     assert_eq!(set.tasks[0].blocking, int(0));
     assert_eq!(
         set.tasks[1].arrival,
-        fsl_semantics::check::Arrival::Periodic { period: int(6000) }
+        filament_checked::model::task::Arrival::Periodic { period: int(6000) }
     );
     assert_eq!(set.tasks[1].deadline, int(6000));
     assert_eq!(set.tasks[1].bcet, int(0));
@@ -394,13 +394,13 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     assert_eq!(set.tasks[1].priority, Some(2));
     assert_eq!(
         set.tasks[1].criticality,
-        fsl_semantics::check::Criticality::Lo
+        filament_checked::model::task::Criticality::Lo
     );
     assert_eq!(set.tasks[1].jitter, int(0));
     assert_eq!(set.tasks[1].blocking, int(0));
     assert_eq!(
         set.tasks[2].arrival,
-        fsl_semantics::check::Arrival::Periodic {
+        filament_checked::model::task::Arrival::Periodic {
             period: int(12_000)
         }
     );
@@ -410,7 +410,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     assert_eq!(set.tasks[2].priority, Some(3));
     assert_eq!(
         set.tasks[2].criticality,
-        fsl_semantics::check::Criticality::Lo
+        filament_checked::model::task::Criticality::Lo
     );
     assert_eq!(set.tasks[2].jitter, int(0));
     assert_eq!(set.tasks[2].blocking, int(0));

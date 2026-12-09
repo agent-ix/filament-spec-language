@@ -478,9 +478,11 @@ impl Fixture {
             .iter()
             .map(|atom| {
                 let (condition, _) = node
-                    .condition(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                        atom.index(),
-                    ))
+                    .condition(
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                            atom.index(),
+                        ),
+                    )
                     .expect("a `holds` atom");
                 system.atom_reads(clause.over(), condition)
             })

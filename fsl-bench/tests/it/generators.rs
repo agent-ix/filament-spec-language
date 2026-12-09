@@ -191,7 +191,7 @@ fn trace_generator_respects_profile() {
                 fsl_eval::temporal::TemporalTrace::Lasso { prefix, loop_len } => {
                     proptest::prop_assert_eq!(
                         input.profile,
-                        fsl_semantics::check::TemporalProfile::InfiniteTrace
+                        filament_checked::model::temporal::TemporalProfile::InfiniteTrace
                     );
                     proptest::prop_assert!(prefix < len && loop_len > 0);
                 }

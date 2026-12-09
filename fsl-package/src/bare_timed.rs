@@ -3,14 +3,16 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, ValueForm,
 };
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_semantics::check::{
-    CheckedTimedPredicate, ClauseOperation, ClockConstraint, ClockGuard, ClockId, ClockOp,
-    ClockReset, ClockResets, ConvexPart, ModelTimeSource, PackagePredicate, StateAlternative,
-    TimeInvariant, TimeSourceKind, TimedModel,
+    CheckedTimedPredicate, ClauseOperation, ClockConstraint, ClockGuard, ClockReset, ClockResets,
+    ConvexPart, ModelTimeSource, PackagePredicate, StateAlternative, TimeInvariant, TimeSourceKind,
+    TimedModel,
 };
 use fsl_semantics::model::state::StateModel;
 use std::str::FromStr;

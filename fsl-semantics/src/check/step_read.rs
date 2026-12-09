@@ -19,7 +19,8 @@ use filament_exact::{NodeKey, PathSegment, ValueType};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::implements;
 
-use super::protocol_clause::{CheckedProtocol, ProtocolNodeId};
+use super::protocol_clause::CheckedProtocol;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// The reserved call spelling of a step identity read.
 #[ix_trace_rs::string_edge]

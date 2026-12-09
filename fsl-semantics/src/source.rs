@@ -13,24 +13,22 @@ pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
 pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{AbstractionKey, NodeId};
-pub use crate::check::{Activation, ClockOp, TemporalProfile};
 pub use crate::check::{
-    AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,
-    BinaryTemporal, BodyTerm, Bound, CaptureOwner, CaptureSite, CheckedActivation,
-    CheckedAggregate, CheckedAggregateConditionsRef, CheckedCommit, CheckedExpression,
-    CheckedFormula, CheckedHyperClause, CheckedInterval, CheckedJoinPolicy, CheckedLifetime,
+    AggregateComparison, AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
+    CheckedActivation, CheckedAggregate, CheckedAggregateConditionsRef, CheckedCommit,
+    CheckedExpression, CheckedFormula, CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime,
     CheckedLoopProof, CheckedModelRelation, CheckedNode, CheckedOperationClause, CheckedOrdering,
     CheckedOutstanding, CheckedPlan, CheckedPredicateBody, CheckedProbabilisticModel,
     CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement, CheckedRow, CheckedScheduling,
     CheckedStateClause, CheckedStateGraphClaim, CheckedStatePredicate, CheckedTemporalClause,
     CheckedTerminalMember, CheckedTerminalPredicate, CheckedTimedPredicate, ClauseStepReads,
-    ClockConstraint, ClockId, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
-    EnumBinding, FormulaNode, FormulaNodeId, ModelTimeBinding, ModelTimeSource, Operator,
-    PackageStateGraphForm, PlaceStep, Port, PredicateRole, ProbForm, ProtocolNodeId,
-    QuantifiedFamily, ReachTarget, ReadReward, RefinementV2EncodingError, Reward, Scope, SlotRef,
-    StateAlternative, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget,
-    TemporalClauseNode, TerminalKeys, TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm,
-    UnaryTemporal, Urgency, VariantTypeDeclaration, Written,
+    ClockConstraint, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding,
+    EnumBinding, FormulaNode, ModelTimeBinding, ModelTimeSource, Operator, PackageStateGraphForm,
+    PlaceStep, Port, PredicateRole, ProbForm, QuantifiedFamily, ReachTarget, ReadReward,
+    RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative, StateGraphForm,
+    StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode, TerminalKeys,
+    TimeSourceKind, TimeUnitCause, TimedModel, UnaryTemporal, Urgency, VariantTypeDeclaration,
+    Written,
 };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
@@ -102,7 +100,9 @@ pub fn temporal_condition(
     clause: &TemporalClauseNode,
     formula_index: usize,
 ) -> Option<(CheckedNode<'_>, usize)> {
-    clause.condition(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause.condition(
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+    )
 }
 
 /// Resolve one temporal aggregate's checked source expressions by the
@@ -111,7 +111,9 @@ pub fn temporal_aggregate_conditions(
     clause: &TemporalClauseNode,
     formula_index: usize,
 ) -> Option<CheckedAggregateConditionsRef<'_>> {
-    clause.aggregate_conditions(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause.aggregate_conditions(
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+    )
 }
 
 /// Resolve the source-owned aggregate window for a provider formula index.
@@ -124,7 +126,9 @@ pub fn temporal_aggregate(
 
 /// Whether a source atom reads one of the clause's captures.
 pub fn temporal_atom_reads_captures(clause: &TemporalClauseNode, formula_index: usize) -> bool {
-    clause.atom_reads_captures(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause.atom_reads_captures(
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+    )
 }
 
 /// The source-owned property classification paired with a temporal clause's
@@ -146,7 +150,9 @@ pub fn hyper_condition<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?;
-    clause.condition(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause.condition(
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+    )
 }
 
 /// The source-owned component selection for a hyper atom, keyed by checked
@@ -162,7 +168,9 @@ pub fn hyper_component_reads<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?;
-    clause.component_reads(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause.component_reads(
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+    )
 }
 
 /// The source-owned component routing for one checked hyper atom.
@@ -171,7 +179,9 @@ pub fn hyper_node_component_reads(
     formula_index: usize,
 ) -> Option<&std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>>
 {
-    clause.component_reads(crate::check::FormulaNodeId::from_arena_index(formula_index))
+    clause.component_reads(
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
+    )
 }
 
 /// Source-bearing formula nodes for a hyper clause, used only to retain its

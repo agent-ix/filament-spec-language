@@ -7,6 +7,8 @@
 //! initial state `h = 1`, `l = 0`, whose `step(i)` sets `l = i` for `i` in
 //! `{0, 1}` and which have no terminal state.
 
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
     settle_hyper_check, ExistentialOutcome, HyperCounterexampleKind, HyperOutcome, HyperStep,
@@ -14,7 +16,6 @@ use fsl_replay::{
     TerminalValue,
 };
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::{HyperForm, TemporalProfile};
 use ix_trace_rs::trace;
 
 use crate::hyper_support::refuted;

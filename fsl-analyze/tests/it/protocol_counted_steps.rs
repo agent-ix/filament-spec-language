@@ -3399,7 +3399,7 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
             .find(|control| control.kind == kind)
             .expect("the node checks")
             .node
-            .0
+            .index()
     };
     let send = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Send);
     let receive = node_of(filament_semantic_value::protocol::ProtocolNodeKind::Receive);

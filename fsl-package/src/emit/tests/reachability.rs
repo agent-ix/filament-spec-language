@@ -194,7 +194,7 @@ pub(super) fn lower_package(
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
-                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
@@ -212,7 +212,7 @@ pub(super) fn lower_package(
                 .iter()
                 .filter(|template| {
                     template.temporal_profile
-                        == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
+                        == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
                 })
                 .map(|template| {
                     crate::emit::TemporalClockSelection::new(
@@ -232,30 +232,30 @@ pub(super) fn lower_package(
                     matches!(
                         awaited.profile,
                         Some(
-                            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
-                                | fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+                            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                                | filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
                         )
                     )
                 })
                 .map(|awaited| {
                     let clock = match awaited.profile {
                         Some(
-                            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension,
+                            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,
                         ) => filament_contract_model::ClockConfiguration::EventPosition {
                             sequence_authority: "test-order-events".into(),
                         },
                         Some(
-                            fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow,
+                            filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow,
                         ) => filament_contract_model::ClockConfiguration::TimestampedEvent {
                             timestamp_unit: "test-rfc3339".into(),
                         },
-                        Some(fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension) => {
+                        Some(filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension) => {
                             unreachable!("the filter selected a clocked temporal profile")
                         }
-                        Some(fsl_semantics::check::TemporalProfile::InfiniteTrace) => {
+                        Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace) => {
                             unreachable!("the filter selected a clocked temporal profile")
                         }
-                        Some(fsl_semantics::check::TemporalProfile::Timed) => {
+                        Some(filament_checked::model::temporal::TemporalProfile::Timed) => {
                             unreachable!("the filter selected a clocked temporal profile")
                         }
                         None => unreachable!("the filter selected a clocked temporal profile"),

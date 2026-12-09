@@ -76,9 +76,9 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
             .expect("named repeat")
             .node
     };
-    let zulu = u64::try_from(repeat("Zulu").0).expect("repeat ordinal");
-    let alpha = u64::try_from(repeat("Alpha").0).expect("repeat ordinal");
-    let bounded = u64::try_from(repeat("Bounded").0).expect("repeat ordinal");
+    let zulu = u64::try_from(repeat("Zulu").index()).expect("repeat ordinal");
+    let alpha = u64::try_from(repeat("Alpha").index()).expect("repeat ordinal");
+    let bounded = u64::try_from(repeat("Bounded").index()).expect("repeat ordinal");
     let occurrence = crate::model_settle_support::protocol_anchor(&checked, "P").1;
     let item = ProtocolTemporalItem {
         occurrence: &occurrence,
@@ -948,7 +948,7 @@ fn package_protocol_forms_default_loop_items_follow_tree_order_and_maximum_rules
                 .iter()
                 .find(|control| control.name == name)
                 .expect("named repeat");
-            u64::try_from(control.node.0).expect("repeat ordinal")
+            u64::try_from(control.node.index()).expect("repeat ordinal")
         };
         let loop_items = document["items"]
             .as_array()

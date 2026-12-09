@@ -10,8 +10,9 @@ use fsl_foundation::SourceIdentity;
 use super::super::{
     CheckCause, FslCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
-use super::{CheckedProtocol, ProtocolNodeId};
+use super::CheckedProtocol;
 use crate::check::refusal::ProtocolAnchorCause;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 
@@ -121,7 +122,10 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
         // temporal profile, as the fixtures' units would select one.
         super::Selections {
             protocol: None,
-            temporal: &[("t", crate::check::profile::TemporalProfile::InfiniteTrace)],
+            temporal: &[(
+                "t",
+                filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
+            )],
             profiles: &[],
         },
     );
@@ -259,7 +263,7 @@ fn declaration_id(
                 protocol.declarations
             )
         });
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
 }
 
 /// The indices of every scoped anchor at `site`, in source order.

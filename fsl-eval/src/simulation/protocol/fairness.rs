@@ -31,10 +31,11 @@
 use std::collections::BTreeMap;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep};
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath};
 use super::memory::MemoryBranch;
@@ -515,7 +516,7 @@ pub(super) fn fairness_set<'t>(
         let target = match constraint.target() {
             filament_checked::model::protocol::CheckedProtocolTarget::Root => ProtocolTarget::Root,
             filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
-                let node = fsl_semantics::source::ProtocolNodeId(node.index());
+                let node = filament_checked::model::protocol::ProtocolNodeId::new(node.index());
                 let control = protocol.controls.control(node).ok_or_else(|| {
                     ProtocolFairnessError::UnknownProtocolTarget {
                         name: constraint.protocol().to_owned(),
@@ -529,7 +530,8 @@ pub(super) fn fairness_set<'t>(
                 parallel,
                 branch,
             } => {
-                let parallel = fsl_semantics::source::ProtocolNodeId(parallel.index());
+                let parallel =
+                    filament_checked::model::protocol::ProtocolNodeId::new(parallel.index());
                 let control = protocol.controls.control(parallel).ok_or_else(|| {
                     ProtocolFairnessError::UnknownProtocolTarget {
                         name: constraint.protocol().to_owned(),

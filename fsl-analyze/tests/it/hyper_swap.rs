@@ -16,6 +16,7 @@
 //! unreduced product has the 10 states `crate::hyper` explains rather than the
 //! 14 the criterion halves.
 
+use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Undefined};
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
@@ -27,7 +28,6 @@ use fsl_replay::{
     HyperReductionCause, ModelCheckLimits, ModelTraceSettlement,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
-use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 
 use crate::hyper_projected_support::{aligned, IDLE};
@@ -440,7 +440,8 @@ impl HyperLetters for UndefinedForTheCopyAhead<'_> {
         states: &[&ModelSimState],
         meter: &mut Meter,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
-        let source_atom = fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index());
+        let source_atom =
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
         let own = if self.world.atom_text(source_atom).contains("@ a") {
             0
         } else {
@@ -516,9 +517,11 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
                 .iter()
                 .position(|variable| {
                     self.0
-                        .atom_text(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                            atom.index(),
-                        ))
+                        .atom_text(
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
+                        )
                         .contains(variable)
                 })
                 .expect("an atom reads a copy");

@@ -504,7 +504,7 @@ pub fn value_item<'a>(
 #[implements("FR-621-AC-37")]
 pub(crate) fn value_item_in<'a>(
     index: RequestIndex,
-    family: Option<fsl_semantics::check::DeclarationFamily>,
+    family: Option<filament_checked::model::capability::DeclarationFamily>,
     selection: Result<ValueRequest<'a>, ValueCheckSelection>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_engine(

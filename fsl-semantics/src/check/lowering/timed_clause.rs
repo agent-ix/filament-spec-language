@@ -33,11 +33,13 @@ use crate::check::node_key::{
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseOperation;
 use crate::check::timed_model::{
-    CheckedTimedPredicate, ClockConstraint, ClockField, ClockId, ClockOp, ConstraintNodes,
-    ConstraintTargetNodes, ElementBinding, GuardNodes, InvariantNodes, PartNodes, ResetNodes,
-    ResetTargetNodes, SlotRef, StateAlternative, TimedClauseNodes, TimedModel,
+    CheckedTimedPredicate, ClockConstraint, ClockField, ConstraintNodes, ConstraintTargetNodes,
+    ElementBinding, GuardNodes, InvariantNodes, PartNodes, ResetNodes, ResetTargetNodes, SlotRef,
+    StateAlternative, TimedClauseNodes, TimedModel,
 };
 use crate::value::member::{AcceptedPoint, Member};
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 
 /// What [`Lowering::timed_clauses`] reads beside the model.
 pub(crate) struct TimedClauseInput<'a> {

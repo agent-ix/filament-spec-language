@@ -22,8 +22,9 @@ use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::catalog::{RefinementCatalogClass, RefinementCatalogNode};
 use super::protocol::MemoryStepKind;
-use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol, ProtocolNodeId};
+use crate::check::protocol_clause::{BoundAttempt, CheckedProtocol};
 use crate::check::protocol_slots::CheckedLifetime;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// Which kind of abstract step a class is (ADR-027 ST-1 to ST-18).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -525,7 +526,7 @@ impl ProtocolClasses {
             records.insert(declaration.name.name.clone(), record);
         }
         for (index, declaration) in form.declarations.iter().enumerate() {
-            let node = ProtocolNodeId(index);
+            let node = ProtocolNodeId::new(index);
             let binder_type = match declaration.kind {
                 ProtocolNodeKind::Effect
                 | ProtocolNodeKind::Event
@@ -580,7 +581,7 @@ impl ProtocolClasses {
             nodes.entry(declaration.name.name.clone()).or_insert(class);
             node_ids
                 .entry(declaration.name.name.clone())
-                .or_insert(ProtocolNodeId(index));
+                .or_insert(ProtocolNodeId::new(index));
         }
         let channels = checked
             .channels

@@ -5,6 +5,8 @@ use super::ProjectedProbabilityForm;
 use crate::bare_term::BareClauseRefusal;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
     ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
@@ -15,7 +17,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckedPredicate, Event, FractionMeasure, PackageProbabilityClaimBody,
-    ProbForm, ReachTarget, TemporalProfile, Weighting,
+    ProbForm, ReachTarget,
 };
 use ix_trace_rs::implements;
 
@@ -163,7 +165,8 @@ impl BarePackage<'_> {
         } else if matches!(form, ProbForm::LongRunFraction { .. }) {
             reader.long_run_profile()?
         } else {
-            let profile = TemporalProfile::InfiniteTrace.definition();
+            let profile =
+                fsl_semantics::check::temporal_profile_definition(TemporalProfile::InfiniteTrace);
             DefinitionRef::new(profile.authority, profile.identity)
                 .map_err(|_| reader.pending("probabilistic-claim-profile"))?
         };
@@ -532,7 +535,7 @@ impl Reader<'_, '_> {
 fn is_long_run_profile(authority: &str, identity: &str) -> bool {
     authority == "agent-ix"
         && matches!(
-            TemporalProfile::from_identity(identity),
+            fsl_semantics::check::temporal_profile_from_identity(identity),
             Some(TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace)
         )
 }

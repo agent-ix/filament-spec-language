@@ -53,33 +53,11 @@
 //! [FR-075]: https://github.com/agent-ix/filament-spec-language/blob/main/spec/functional/FR-075-compute-candidates-from-registered-backends.md
 //! [#185]: https://github.com/agent-ix/filament-spec-language/issues/185
 
+use filament_checked::model::capability::DeclarationFamily;
 use std::fmt;
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::BackendId;
-
-/// The declaration family that owns a claim in the checked package.
-///
-/// This is the FR-290 declaration-family axis. It is deliberately separate
-/// from [`crate::family::FamilyKind`] (the semantic checking families) and
-/// from [`Capability::fr290_family`] (a kind-group projection).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum DeclarationFamily {
-    /// A value declaration or a pure Boolean claim.
-    Value,
-    /// A state declaration or an operation contract.
-    StateModel,
-    /// A temporal-trace claim.
-    TemporalTrace,
-    /// A relation clause or model refinement claim.
-    RelationClaim,
-    /// A protocol declaration claim.
-    Protocol,
-    /// A probabilistic claim.
-    Probabilistic,
-    /// A real-time task-set claim.
-    RealTime,
-}
 
 macro_rules! capability_kinds {
     ($($(#[$doc:meta])* $variant:ident => $wire:literal, $family:literal),+ $(,)?) => {

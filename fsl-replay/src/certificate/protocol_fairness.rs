@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
@@ -26,7 +27,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
 use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
-use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep};
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
@@ -450,13 +451,13 @@ fn route_target(
             let control_path = match route {
                 ProtocolRoute::Source(protocol) => protocol
                     .controls
-                    .control(ProtocolNodeId(node.index()))
+                    .control(ProtocolNodeId::new(node.index()))
                     .map(|control| control.path.join("/")),
                 ProtocolRoute::Package { view, .. } => {
                     let control = view
                         .controls
                         .iter()
-                        .find(|control| control.id.0 == node.index());
+                        .find(|control| control.id.index() == node.index());
                     if control.is_some_and(|control| {
                         control.operation != fsl_package::protocol_view::ControlOperation::Attempt
                     }) {
@@ -472,13 +473,13 @@ fn route_target(
             let parallel_path = match route {
                 ProtocolRoute::Source(protocol) => protocol
                     .controls
-                    .control(ProtocolNodeId(parallel.index()))
+                    .control(ProtocolNodeId::new(parallel.index()))
                     .map(|control| control.path.join("/")),
                 ProtocolRoute::Package { view, .. } => {
                     let control = view
                         .controls
                         .iter()
-                        .find(|control| control.id.0 == parallel.index())
+                        .find(|control| control.id.index() == parallel.index())
                         .ok_or_else(unknown)?;
                     let ControlBody::Parallel { branches, .. } = &control.body else {
                         return Err(unknown());

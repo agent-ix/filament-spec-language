@@ -43,11 +43,14 @@ use crate::check::node_key::{
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::temporal_clause::condition::{family, Family, TypedCondition, TypedConditions};
 use crate::check::temporal_clause::{
-    AggregateKind, AggregateWindow, BinaryTemporal, CheckedAggregate, CheckedFairnessMember,
-    CheckedFormula, CheckedInterval, CheckedTemporalClause, DurationWindow, FormulaNode,
-    FormulaNodeId, TimeNominalOrigin, UnaryTemporal,
+    AggregateWindow, CheckedAggregate, CheckedFairnessMember, CheckedFormula,
+    CheckedTemporalClause, DurationWindow, FormulaNode, TimeNominalOrigin, UnaryTemporal,
 };
 use crate::value::member::{FairnessTarget, Member, TimedMember};
+use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId;
 
 type CapturedAggregate = (MemberTerm, Vec<(FormulaPart, Option<usize>)>);
 
@@ -380,7 +383,7 @@ impl Lowering<'_> {
                 aggregates: &aggregates,
                 root_site: &claim,
                 tick_intervals: clause.profile()
-                    == crate::check::TemporalProfile::TimestampedEventFiniteWindow,
+                    == filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow,
                 interval_site: Some(&|node| {
                     temporal_location(input.index, TemporalSite::Interval(node))
                 }),
@@ -480,7 +483,7 @@ impl Lowering<'_> {
 
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
-            definition: clause.profile().definition(),
+            definition: crate::check::temporal_profile_definition(clause.profile()),
         };
         let mut activation = Vec::new();
         match trigger {
@@ -723,7 +726,10 @@ impl Lowering<'_> {
     ) -> Result<CapturedAggregate, SemanticCheckRefusal> {
         let term = aggregate.term;
         let mut parts = Vec::new();
-        let mut members = vec![("kind", self.text_literal(term.kind.spelling(), location)?)];
+        let mut members = vec![(
+            "kind",
+            self.text_literal(crate::check::aggregate_spelling(&term.kind), location)?,
+        )];
         if let AggregateKind::Quantile(level) = &term.kind {
             members.push(("q", self.rational_literal(level, location)?));
         }

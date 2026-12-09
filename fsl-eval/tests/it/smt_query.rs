@@ -8,6 +8,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelSubject;
@@ -16,7 +17,7 @@ use fsl_eval::smt::{
     encode_smt_query, Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtItem, SmtQueryKind,
 };
-use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
+use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::ObservationLimits;

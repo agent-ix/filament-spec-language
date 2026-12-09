@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{ClockConfiguration, ClockExactNumber};
 use filament_exact::ValueType;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
@@ -22,7 +23,6 @@ use fsl_package::{
     clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
     ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal, TemporalClockSelection,
 };
-use fsl_semantics::check::TemporalProfile;
 use ix_trace_rs::implements;
 
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};

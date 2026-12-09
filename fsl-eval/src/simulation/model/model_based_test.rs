@@ -4812,7 +4812,8 @@ fn temporal_result(
     })?;
     let mut failing = None;
     let mut discarded = false;
-    let infinite = node.clause().profile() == fsl_semantics::source::TemporalProfile::InfiniteTrace;
+    let infinite = node.clause().profile()
+        == filament_checked::model::temporal::TemporalProfile::InfiniteTrace;
     // An infinite-trace clause reads a trace that ends at a terminal state as
     // the lasso whose loop is the one terminal stutter step, and a trace cut
     // at a state with successors as a prefix of an unknown continuation.
@@ -4983,7 +4984,7 @@ pub fn read_clause(
             selected_activation: None,
         };
         let outcome = if closed
-            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
+            && node.clause().profile()
                 == filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         {
             crate::temporal::evaluate(
@@ -5072,9 +5073,9 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         meter: &mut Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
-            fsl_semantics::source::CaptureSite::Origin => 0,
-            fsl_semantics::source::CaptureSite::Never => position.index(),
-            fsl_semantics::source::CaptureSite::Activations => {
+            filament_checked::model::temporal::CaptureSite::Origin => 0,
+            filament_checked::model::temporal::CaptureSite::Never => position.index(),
+            filament_checked::model::temporal::CaptureSite::Activations => {
                 self.selected_activation.unwrap_or_else(|| position.index())
             }
         };

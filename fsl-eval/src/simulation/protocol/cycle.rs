@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
 
 use super::identity::{DeliveryIdentity, MessageOccurrence, ProtocolTransition, ThreadPath};

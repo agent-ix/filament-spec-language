@@ -19,8 +19,9 @@ use fsl_forms::{JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
 use super::footprint::{FootprintRefusal, SymbolicFootprint, SymbolicLocation};
-use super::protocol_clause::{BoundAttempt, CheckedControlTree, CheckedProtocol, ProtocolNodeId};
+use super::protocol_clause::{BoundAttempt, CheckedControlTree, CheckedProtocol};
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -141,7 +142,7 @@ pub(crate) fn check_models(
     let parallels: BTreeMap<ProtocolNodeId, &fsl_forms::ParallelForm> = protocol
         .parallels
         .iter()
-        .map(|form| (ProtocolNodeId(form.declaration), form))
+        .map(|form| (ProtocolNodeId::new(form.declaration), form))
         .collect();
     let outermost = |node: ProtocolNodeId| {
         ancestors(&parent, node)
@@ -153,7 +154,7 @@ pub(crate) fn check_models(
     let mut refusals: Vec<(Span, SemanticCheckRefusal)> = Vec::new();
     let mut memory = CheckedMemory::default();
     for form in &protocol.parallels {
-        let node = ProtocolNodeId(form.declaration);
+        let node = ProtocolNodeId::new(form.declaration);
         let declared = form.memory.as_ref();
         let model = declared.map_or(MemoryModelName::Sc, |declared| declared.value);
         memory.parallels.push(CheckedParallelMemory {
@@ -206,7 +207,7 @@ pub(crate) fn check_models(
         .fences
         .iter()
         .map(|fence| CheckedFence {
-            node: ProtocolNodeId(fence.declaration),
+            node: ProtocolNodeId::new(fence.declaration),
             ordering: fence.ordering.value,
         })
         .collect();
@@ -339,7 +340,7 @@ pub(crate) fn classify(
         if form.recommendation {
             continue;
         }
-        let node = ProtocolNodeId(form.declaration);
+        let node = ProtocolNodeId::new(form.declaration);
         let Some(name) = protocol
             .declarations
             .get(form.declaration)

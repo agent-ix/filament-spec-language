@@ -4,6 +4,8 @@
 //! executed, keep the verdict and report `HoldsReduced`; a "yes" selection on
 //! an ineligible form settles V-8 before any expansion.
 
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::ReductionKind;
@@ -12,7 +14,6 @@ use fsl_replay::{
     RunStats, SymmetryBrokenCause, SymmetryRefusal,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
-use fsl_semantics::check::{HyperForm, TemporalProfile};
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;

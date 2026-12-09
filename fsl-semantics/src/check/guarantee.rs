@@ -37,16 +37,17 @@ use super::abstraction::{
     name_parts, AbstractionKey, AbstractionNodeRefusal, CheckedAbstractionRelation, CheckedBinding,
     OperationKey, RustPath,
 };
-use super::capability::{Capability, DeclarationFamily};
+use super::capability::Capability;
 use super::lowering::SemanticNode;
 use super::node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
-use super::profile::TemporalProfile;
 use super::rust_syntax::path_defect;
 use super::temporal_clause::{CheckedFormula, FormulaNode};
 use super::FslCheckedGraph;
 use super::TemporalClauseNode;
+use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::temporal::TemporalProfile;
 
 /// What a refused name was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -623,7 +624,9 @@ impl CheckedImplementationGuarantee {
     /// unbounded one, spelled `operator[lower,upper]`. The checked formula
     /// has no previous operator, so none is named.
     pub fn fragment_operator(&self) -> Option<String> {
-        use super::temporal_clause::{BinaryTemporal, CheckedInterval, UnaryTemporal};
+        use super::temporal_clause::UnaryTemporal;
+        use filament_checked::model::temporal::BinaryTemporal;
+        use filament_checked::model::temporal::CheckedInterval;
         use filament_semantic_value::bound::TemporalUpper;
         let nodes = self.clause.formula.nodes();
         let mut under = vec![false; nodes.len()];

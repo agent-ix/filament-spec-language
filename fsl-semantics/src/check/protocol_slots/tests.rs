@@ -11,9 +11,9 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::{CheckedLifetime, CheckedTerminalMember};
-use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::refusal::{ProtocolAnchorCause, ProtocolReferenceCause, SlotKind};
 use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use filament_checked::model::protocol::ProtocolNodeId;
 
 mod fixture {
     use crate as semantics;
@@ -369,7 +369,7 @@ fn node_id(text: &str, name: &str) -> ProtocolNodeId {
         .iter()
         .position(|declaration| declaration.name.name == name)
         .unwrap_or_else(|| panic!("a node {name}"));
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
 }
 
 /// FR-218 "Scopes" and FSpec FR-465 "Role": FR-208-AC-1's replicated role

@@ -27,10 +27,10 @@ use super::{
     HybridTerm, LogicOp, ModeIndex, TransitionIndex, VariableIndex,
 };
 use crate::check::probabilistic::{exact_value, ExactFault};
-use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{CheckingLimitKind, SemanticCheckRefusal};
 use crate::check::time_units::TimeUnits;
 use crate::check::Scope;
+use filament_checked::model::temporal::TemporalProfile;
 
 /// A hybrid claim as the assembler hands it to the check: the `temporal`
 /// clause S2 built, its whole-declaration span, and the profile selection its
@@ -167,7 +167,9 @@ fn check_claim(
     let model_index = *inputs.index.get(&model_name.name)?;
     let model = inputs.models.get(model_index.get())?;
 
-    let profile = match TemporalProfile::from_identity(&declaration.selection.selection.identity) {
+    let profile = match crate::check::temporal_profile_from_identity(
+        &declaration.selection.selection.identity,
+    ) {
         Some(profile) => profile,
         None => {
             stops.push(cause(HybridCause::NotTemporalProfile {

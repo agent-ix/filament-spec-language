@@ -958,7 +958,9 @@ impl Letters {
             .iter()
             .map(|atom| {
                 let source_atom =
-                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index());
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                        atom.index(),
+                    );
                 let (condition, _) = node.condition(source_atom).expect("a `holds` atom");
                 system.atom_reads(clause.over(), condition)
             })

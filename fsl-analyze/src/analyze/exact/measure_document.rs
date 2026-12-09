@@ -17,6 +17,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Reservation, ReservationDenied};
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
@@ -32,7 +34,6 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckedProbabilisticClaim, Event, ProbForm, ProbScheduler,
-    TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
 
@@ -71,9 +72,11 @@ fn measure_objective(
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     poll(cancel)?;
     let timed_profile =
-        TemporalProfile::from_identity(claim.profile.identity()) == Some(TemporalProfile::Timed);
-    let event_position_profile = TemporalProfile::from_identity(claim.profile.identity())
-        == Some(TemporalProfile::EventPositionFalseExtension);
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(TemporalProfile::Timed);
+    let event_position_profile =
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(TemporalProfile::EventPositionFalseExtension);
     let timed_subject = TimedSystem::for_subject(system, &claim.subject);
     if !(timed_profile && timed_subject.is_ok())
         && !(event_position_profile

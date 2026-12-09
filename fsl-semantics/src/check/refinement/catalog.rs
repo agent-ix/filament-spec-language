@@ -15,7 +15,7 @@ use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::memory::MemoryModelName;
 
 use super::protocol::MemoryStepKind;
-use super::ProtocolNodeId;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// The checked identity that owns one declared refinement step class.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]

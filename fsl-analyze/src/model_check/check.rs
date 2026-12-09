@@ -87,7 +87,11 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -136,9 +140,7 @@ use fsl_replay::{
     SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    Activation, CaptureSite, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
-};
+use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
@@ -602,12 +604,12 @@ enum Item<'a> {
     /// FR-730's repeat-invariant obligation.
     LoopInvariant {
         /// The checked repeat node.
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
     },
     /// FR-730's repeat-termination obligation.
     LoopTermination {
         /// The checked repeat node.
-        repeat: fsl_semantics::check::ProtocolNodeId,
+        repeat: filament_checked::model::protocol::ProtocolNodeId,
     },
 }
 
@@ -5320,7 +5322,7 @@ where
                     };
                     return Err(Finish::violated(
                         CounterexampleKind::LoopProof(fsl_replay::LoopProofCounterexample {
-                            repeat: violation.repeat.0,
+                            repeat: violation.repeat.index(),
                             obligation: target.1,
                             failure,
                         }),

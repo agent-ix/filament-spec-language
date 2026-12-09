@@ -1233,7 +1233,8 @@ fn holds(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<bool, ProbabilityDocumentError> {
-    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm, Weighting};
+    use filament_checked::model::probabilistic::Weighting;
+    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm};
 
     charge_work(meter, cancel, 1)?;
     // The claim clock's kind and whether it runs are all the key writer takes

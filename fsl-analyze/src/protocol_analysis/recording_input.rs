@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::NodeKey;
 use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{
@@ -10,7 +11,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
-use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNodeId};
+use fsl_semantics::check::{self, CheckedControl, CheckedControlTree};
 use fsl_semantics::CheckedBody;
 
 use super::obligation_order::{Member, NodeSubject};
@@ -631,18 +632,18 @@ impl<'a> Protocol<'a> {
             while let Some((id, parent_case)) = pending.pop() {
                 let control = program.controls.get(&id)?;
                 if let Some(DeclaringCase { path, subject }) = parent_case {
-                    let case_id = ProtocolNodeId(controls.len());
+                    let case_id = ProtocolNodeId::new(controls.len());
                     order_keys.controls.insert(case_id, subject);
                     controls.push(CheckedControl {
                         node: case_id,
                         kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
                         name: path.last()?.clone(),
                         path,
-                        children: vec![ProtocolNodeId(controls.len() + 1)],
+                        children: vec![ProtocolNodeId::new(controls.len() + 1)],
                         observe_only: false,
                     });
                 }
-                let node = ProtocolNodeId(controls.len());
+                let node = ProtocolNodeId::new(controls.len());
                 ids.insert(id, node);
                 let Some(anchor) = source_controls.get(&id).cloned() else {
                     return Some(Err(missing_key()));
@@ -817,7 +818,7 @@ impl<'a> Protocol<'a> {
             for (control, children) in controls.iter_mut().zip(children) {
                 control.children = children;
             }
-            let finish_id = ProtocolNodeId(controls.len());
+            let finish_id = ProtocolNodeId::new(controls.len());
             order_keys.controls.insert(
                 finish_id,
                 NodeSubject {

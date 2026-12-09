@@ -5,8 +5,9 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
-use fsl_semantics::source::{CheckedProtocol, ProtocolNodeId};
+use fsl_semantics::source::CheckedProtocol;
 
 use super::package_program::PackageProtocolProgram;
 use super::program::Program;

@@ -3,6 +3,7 @@
 //! the function's own stage comments (QSL-4184).
 
 use super::*;
+use filament_checked::model::temporal::TemporalProfile;
 
 mod cx;
 use crate::check::timed_model::TimedDrafts;
@@ -2388,7 +2389,7 @@ pub(super) fn stage_refinements_and_protocols(
         .filter_map(|selection| {
             Some((
                 selection.selection.alias.as_str(),
-                TemporalProfile::from_identity(&selection.selection.identity)?,
+                crate::check::temporal_profile_from_identity(&selection.selection.identity)?,
             ))
         })
         .collect();
@@ -5444,7 +5445,9 @@ pub(super) fn stage_assemble_lowered(
                 outstanding: pending.outstanding,
             });
         }
-        checked.parallels.sort_by_key(|parallel| parallel.node.0);
+        checked
+            .parallels
+            .sort_by_key(|parallel| parallel.node.index());
     }
     checkin!(cx; checked_protocols,occurrences,protocol_bindings,protocol_places,regions,site_spans,state_clause_forms,binders,checked_node_keys,dispatch_producer_decisions,equality_producer_data,equality_producer_identities,identities,lowered_clause_keys,lowered_protocol_members,model_correspondence,operation_frames,parameter_spans,semantic_graph,settled_attempts,settled_clauses,settled_templates,source_parameter_nodes,use_captures);
     Ok(())

@@ -14,6 +14,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
@@ -29,8 +31,8 @@ use fsl_replay::statistical::{
     StatisticalVerdict, TimedSampling, WitnessReplay,
 };
 use fsl_semantics::check::{
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClockConstraint, ClockId, ClockOp,
-    Event, FormulaNode, FractionMeasure, ProbForm,
+    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClockConstraint, Event,
+    FormulaNode, FractionMeasure, ProbForm,
 };
 use ix_trace_rs::trace;
 

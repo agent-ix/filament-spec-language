@@ -568,12 +568,13 @@ pub struct TemporalValuation {
     pub clause: fsl_semantics::check::CheckedTemporalClause,
     /// Actual producer keys of the formula's `holds` nodes, retained from
     /// lowering so source and package atom numbering agree under sharing.
-    pub atom_identities: BTreeMap<fsl_semantics::check::FormulaNodeId, filament_exact::NodeKey>,
+    pub atom_identities:
+        BTreeMap<filament_checked::model::temporal::FormulaNodeId, filament_exact::NodeKey>,
     /// The checked Boolean condition of each `holds` atom, keyed by the
     /// formula node whose valuation the clause report carries. These views
     /// let command adapters render a package-independent canonical label.
     pub checked_conditions: Vec<(
-        fsl_semantics::check::FormulaNodeId,
+        filament_checked::model::temporal::FormulaNodeId,
         fsl_semantics::CheckedBody,
     )>,
     /// Alias-free declaration spellings referenced by the checked conditions.
@@ -632,7 +633,7 @@ impl TemporalValuation {
             .collect::<Vec<_>>();
         for index in clause.aggregates().keys() {
             if let Some(parts) = node.aggregate_conditions(
-                fsl_semantics::check::FormulaNodeId::from_arena_index(*index),
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(*index),
             ) {
                 roots.extend(
                     [parts.value, parts.filter, parts.predicate]
@@ -1464,14 +1465,14 @@ pub enum TemporalTraceRefusal {
     #[error("a lasso is read under the infinite-trace profile only, not {profile:?}")]
     LassoUnderBoundedProfile {
         /// The clause's profile.
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     },
     /// The profile reads timestamped instants, which a position trace does
     /// not carry.
     #[error("{profile:?} reads timestamped instants, which this trace does not carry")]
     ProfileNotEvaluated {
         /// The clause's profile.
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: filament_checked::model::temporal::TemporalProfile,
     },
     /// A position is outside the represented trace (FR-327 "Positions").
     #[error(transparent)]

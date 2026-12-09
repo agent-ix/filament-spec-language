@@ -1908,7 +1908,7 @@ fn inapplicable_kind(
     index: RequestIndex,
     name: Option<&str>,
     kind: Capability,
-    family: Option<fsl_semantics::check::DeclarationFamily>,
+    family: Option<filament_checked::model::capability::DeclarationFamily>,
 ) -> ResolvedItem {
     let diagnostic = DispositionDiagnostic {
         code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
@@ -2990,7 +2990,8 @@ fn resolve_one_at_occurrence(
         .filter(|_| kind == Capability::TemporalSatisfaction)
     {
         Some(clause)
-            if clause.profile() != fsl_semantics::check::TemporalProfile::InfiniteTrace
+            if clause.profile()
+                != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
                 && clause.form().is_none() =>
         {
             // FR-173-AC-3 / FR-182 V-8: a profile with no decided form
@@ -3000,7 +3001,7 @@ fn resolve_one_at_occurrence(
         }
         Some(clause) => match clause
             .form()
-            .filter(|form| form.unsupported_reason().is_some())
+            .filter(|form| fsl_semantics::check::hyper_unsupported_reason(form).is_some())
         {
             Some(form) => fsl_route::request::requirement_candidates(
                 &fsl_semantics::family::Requirements::hyper_form(
@@ -3206,7 +3207,7 @@ fn resolve_one_at_occurrence(
         clause.assembled_occurrence() == Some(&claim)
             && matches!(
                 clause.form(),
-                Some(fsl_semantics::check::HyperForm::SingleExistential)
+                Some(filament_checked::model::hyper::HyperForm::SingleExistential)
             )
     });
     let item = ClaimItem {
@@ -4674,7 +4675,7 @@ fn protocol_derived_items(
                 Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
                     let repeat = usize::try_from(item.occurrence().origin().ordinal())
                         .ok()
-                        .map(fsl_semantics::check::ProtocolNodeId);
+                        .map(filament_checked::model::protocol::ProtocolNodeId::new);
                     let node = repeat
                         .and_then(|repeat| {
                             graph
@@ -6512,7 +6513,10 @@ struct ItemReads<'r> {
     /// identity names.
     owner: &'r dyn Fn(&OccurrenceKey) -> Option<String>,
     /// The declaration family of an item's claim (FR-507).
-    family: &'r dyn Fn(ItemKind, &OccurrenceKey) -> Option<fsl_semantics::check::DeclarationFamily>,
+    family: &'r dyn Fn(
+        ItemKind,
+        &OccurrenceKey,
+    ) -> Option<filament_checked::model::capability::DeclarationFamily>,
     /// The engine bounds the caller set, put on each item after its echo.
     engines: super::EngineBounds,
 }

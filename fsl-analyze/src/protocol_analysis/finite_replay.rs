@@ -33,10 +33,11 @@ use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::RequestIndex;
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::Capability;
 
 use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 

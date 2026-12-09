@@ -6,13 +6,13 @@
 //! from them. An item over an untimed subject keeps its candidates.
 
 use crate::dense_route_support::{ids, registry};
+use filament_checked::model::temporal::TimedPropertyForm;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_replay::node_occurrence;
 use fsl_route::deadlock::ModelTemporalItem;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::ItemKind;
-use fsl_semantics::check::TimedPropertyForm;
 use ix_trace_rs::trace;
 
 use crate::derived_request_support::derived_items;

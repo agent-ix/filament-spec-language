@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use ix_trace_rs::implements;
 
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{
     Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Reservation, Value,
 };
@@ -26,7 +27,6 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler,
-    Weighting,
 };
 
 use super::super::super::super::{

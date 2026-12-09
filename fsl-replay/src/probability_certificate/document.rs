@@ -2267,8 +2267,8 @@ fn subject_graph_with_identity(
                     | ReachTarget::Always(_),
                 ..
             } | ProbForm::ExpectedReward { .. }
-        ) || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace))
+        ) || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -2313,8 +2313,8 @@ fn subject_graph_with_identity(
             reward: name,
             until,
         } => {
-            if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
@@ -2373,8 +2373,8 @@ fn subject_graph_with_identity(
             bound,
             target: target @ (ReachTarget::Until(..) | ReachTarget::Always(_)),
         } => {
-            if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
             {
                 return Err(ProbabilityDocumentError::Unsupported);
             }

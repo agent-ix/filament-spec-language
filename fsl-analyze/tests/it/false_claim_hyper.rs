@@ -106,7 +106,7 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         .collect::<Vec<_>>();
     members.sort();
     let forged = ProductClosureCertificate {
-        form: fsl_semantics::check::HyperForm::Universal,
+        form: filament_checked::model::hyper::HyperForm::Universal,
         instance: instance
             .iter()
             .map(|binding| (binding.parameter.clone(), binding.instance.key.clone()))

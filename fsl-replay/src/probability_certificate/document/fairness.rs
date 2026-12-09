@@ -167,8 +167,8 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     if matches!(claim.form, ProbForm::MeanTime { .. }) {
         return if !claim.fairness.is_empty()
             && matches!(claim.scheduler, ProbScheduler::Every)
-            && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         {
             Ok(())
         } else {
@@ -184,8 +184,8 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     ) {
         return if !claim.fairness.is_empty()
             && matches!(claim.scheduler, ProbScheduler::Every)
-            && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         {
             Ok(())
         } else {
@@ -203,8 +203,10 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     ) {
         return if !claim.fairness.is_empty()
             && matches!(claim.scheduler, ProbScheduler::Every)
-            && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                == Some(
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,
+                )
         {
             Ok(())
         } else {
@@ -223,13 +225,13 @@ pub(super) fn admit(claim: &CheckedProbabilisticClaim) -> Result<(), Probability
     else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     if claim.fairness.is_empty()
         || !matches!(claim.scheduler, ProbScheduler::Every)
         || !super::super::bounded_monitor::BoundedMonitor::supports(
             &formula.formula().evaluator_view(),
-            fsl_semantics::evaluator::temporal_profile(profile),
+            profile,
         )
         || !matches!(
             formula

@@ -3621,10 +3621,10 @@ pub fn state_key_wire(
 
 #[cfg(test)]
 mod tests {
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::{Integer, Origin, Role, Undefined};
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::simulation::StateKey;
-    use fsl_semantics::check::FormulaNodeId;
     use ix_trace_rs::trace;
 
     use super::*;

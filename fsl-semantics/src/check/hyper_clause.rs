@@ -15,6 +15,8 @@
 //! claim.
 
 use crate::check::Edge;
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::hyper::HyperUnsupported;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -43,10 +45,8 @@ use ix_trace_rs::implements;
 use super::abstraction::{AbstractionKey, CheckedAbstractionRelation, OperationKey};
 use super::check::{HyperTyping, Signatures, Typer};
 use super::ir::{CheckedBody, CheckedNode};
-use super::profile::TemporalProfile;
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
 use super::state_clause::{populations_overlapping, PopulationDomain};
-use super::temporal_clause::FormulaNodeId;
 use super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedFormula,
     CheckedOperator, IntervalReading, TemporalClaim, TemporalDeclarations,
@@ -57,6 +57,8 @@ use crate::family::requirements::{classify_domains, ClaimExtent, ClassifyFailure
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use crate::model::operation::OperationLookup;
 use crate::model::state::StateModel;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 
 pub(crate) mod emission;
 mod evaluator_view;
@@ -342,64 +344,29 @@ impl CheckedStepPredicate {
     }
 }
 
-/// The form ADR-023 section 3 classifies a clause into.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HyperForm {
-    /// HP-1: a `relation` over model executions.
-    StepRelation,
-    /// HP-2: every quantifier universal, aligned in lockstep.
-    Universal,
-    /// HP-3: universal quantifiers, then existential ones, over a safety body.
-    ForallExistsSafety,
-    /// HP-4: a form negotiation settles V-8.
-    Other {
-        /// The rule that placed the clause here.
-        reason: HyperUnsupported,
-    },
-    /// HP-5: exactly one existential quantifier.
-    SingleExistential,
-    /// HP-6: every quantifier universal, aligned on a projection.
-    ProjectionAligned,
-}
-
-impl HyperForm {
-    /// The HP-4 classification reason, if this form is unsupported by every
-    /// negotiation arm (FR-396, FR-399).
-    pub const fn unsupported_reason(&self) -> Option<HyperUnsupported> {
-        match self {
-            Self::Other { reason } => Some(*reason),
-            Self::StepRelation
-            | Self::Universal
-            | Self::ForallExistsSafety
-            | Self::SingleExistential
-            | Self::ProjectionAligned => None,
-        }
-    }
-
-    /// Classify package-read quantifier facts with the same HP-4 rule used by
-    /// source checking. Each pair is the quantifier kind and whether that
-    /// quantifier has a non-empty fairness set.
-    #[implements("FR-173-AC-5")]
-    pub fn classify_package_facts(
-        quantifiers: &[(QuantifierKind, bool)],
-        aligned: bool,
-        safety: bool,
-    ) -> Self {
-        classify_facts(quantifiers, aligned, safety)
+/// The HP-4 classification reason, if `form` is unsupported by every
+/// negotiation arm (FR-396, FR-399).
+pub const fn hyper_unsupported_reason(form: &HyperForm) -> Option<HyperUnsupported> {
+    match form {
+        HyperForm::Other { reason } => Some(*reason),
+        HyperForm::StepRelation
+        | HyperForm::Universal
+        | HyperForm::ForallExistsSafety
+        | HyperForm::SingleExistential
+        | HyperForm::ProjectionAligned => None,
     }
 }
 
-/// Which rule of ADR-023 section 3 places a clause in HP-4.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum HyperUnsupported {
-    /// An `exists` before a `forall`.
-    ExistentialBeforeUniversal,
-    /// An `exists` beside another quantifier, over a body outside the safety
-    /// fragment or with a non-empty fairness set.
-    ExistentialOutsideSafety,
-    /// `align skip` with an `exists`, or over a body outside the safety
-    /// fragment.
-    ProjectionOutsideSafety,
+/// Classify package-read quantifier facts with the same HP-4 rule used by
+/// source checking. Each pair is the quantifier kind and whether that
+/// quantifier has a non-empty fairness set.
+#[implements("FR-173-AC-5")]
+pub fn classify_package_hyper_facts(
+    quantifiers: &[(QuantifierKind, bool)],
+    aligned: bool,
+    safety: bool,
+) -> HyperForm {
+    classify_facts(quantifiers, aligned, safety)
 }
 
 /// The classes of universal variables that can be swapped without changing the
@@ -898,7 +865,7 @@ impl CheckedHyperClause {
         );
         filament_checked::construct::checked_hyper_clause(
             self.name.clone(),
-            self.profile.evaluator_view(),
+            self.profile,
             quantifiers,
             parameters,
             align_skip,

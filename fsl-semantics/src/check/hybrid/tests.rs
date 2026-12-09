@@ -14,9 +14,9 @@ use crate::check::{
     ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedHybridClaim,
     CheckedHybridModel, CompareOp, FslCheckedGraph, HybridActivation, HybridCause, HybridClock,
     HybridFormula, HybridHorizon, HybridInterval, HybridTerm, ModeIndex, PackageDeclarations,
-    ResetConstraint, SemanticCheckRefusal, TemporalProfile, TransitionIndex, VariableClass,
-    VariableIndex,
+    ResetConstraint, SemanticCheckRefusal, TransitionIndex, VariableClass, VariableIndex,
 };
+use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

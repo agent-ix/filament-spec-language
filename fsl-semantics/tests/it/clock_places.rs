@@ -2,12 +2,13 @@
 //! FR-230 "Places": a clock below an object's field, through a package
 //! record or a clock alias, read and reset by its path.
 
+use filament_checked::model::task::ClockOp;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, ClockOp, CollectionShape, LeafTerm, LiteralValue, MemberTerm, NodeRef,
-    NodeTag, PlaceStep, SlotRef,
+    BindingValue, BodyTerm, CollectionShape, LeafTerm, LiteralValue, MemberTerm, NodeRef, NodeTag,
+    PlaceStep, SlotRef,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -2023,7 +2024,7 @@ fn a_clock_parameter_ranges_over_the_places_it_may_write() {
     let graph = check(&clock_parameter_document(clock, Some(clock), &["x"]), &post)
         .unwrap_or_else(|refusals| panic!("bump(c: Clock): Clock checks: {refusals:?}"));
     let model = timed(&graph);
-    let names = |clock: fsl_semantics::check::ClockId| {
+    let names = |clock: filament_checked::model::timed::ClockId| {
         model.clock(clock).expect("a clock").name().to_owned()
     };
     let [range] = model.clock_parameters() else {

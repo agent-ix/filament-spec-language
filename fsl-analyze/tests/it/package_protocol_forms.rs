@@ -423,18 +423,18 @@ fn nested_loop_proofs_keep_source_ordinals_after_templates_and_reverse_authored_
                 .find(|control| control.name == name)
                 .expect("authored repeat")
         });
-        assert!(repeats[0].node.0 < repeats[1].node.0);
-        first_ordinals.push(repeats[0].node.0);
+        assert!(repeats[0].node.index() < repeats[1].node.index());
+        first_ordinals.push(repeats[0].node.index());
         let expected = repeats
             .iter()
             .flat_map(|repeat| {
                 [
                     (
-                        u64::try_from(repeat.node.0).expect("ordinal"),
+                        u64::try_from(repeat.node.index()).expect("ordinal"),
                         "loop-invariant",
                     ),
                     (
-                        u64::try_from(repeat.node.0).expect("ordinal"),
+                        u64::try_from(repeat.node.index()).expect("ordinal"),
                         "loop-termination",
                     ),
                 ]

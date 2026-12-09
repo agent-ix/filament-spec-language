@@ -27,6 +27,8 @@
 //! sampling; unsupported time windows and activation forms remain refused.
 
 use crate::check::Edge;
+use filament_checked::model::probabilistic::Confidence;
+use filament_checked::model::probabilistic::Weighting;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -62,12 +64,12 @@ use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::ir::{CheckedBody, CheckedNode};
 use super::super::observation::Observations;
-use super::super::profile::{TemporalProfile, CLAUSE_PROFILE_AUTHORITY};
+use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::state_graph_claim::StatePredicate;
 use super::super::temporal_clause::{
-    build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, CheckedInterval,
-    FormulaNode, HorizonFault, IntervalReading,
+    build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, FormulaNode,
+    HorizonFault, IntervalReading,
 };
 use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{literal, site_location, Pass, Site};
@@ -76,6 +78,8 @@ use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::TemporalProfile;
 
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -549,31 +553,27 @@ pub struct FractionMeasure {
     pub weight: Option<Weighting>,
 }
 
-/// What weights positions in a probabilistic fraction (FR-186).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Weighting {
-    /// FSpec FR-407 delay weighting: each position weighs the delay of the
-    /// step that leaves it (ADR-026 SS-1).
-    Delay,
-    /// A reward declared by the subject model.
-    Reward(Identifier),
+/// Admit stated confidence parameters as the checked record. The one
+/// constructor the package route and the checker share, so no consumer
+/// reaches the provider's sealed constructors.
+#[must_use]
+pub fn admit_confidence(alpha: Rational, beta: Rational, indifference: Rational) -> Confidence {
+    filament_checked::construct::confidence(alpha, beta, indifference)
 }
 
-impl Weighting {
-    /// The reward this weighting reads, `None` for [`Weighting::Delay`].
-    #[must_use]
-    pub fn reward(&self) -> Option<&Identifier> {
-        match self {
-            Self::Delay => None,
-            Self::Reward(name) => Some(name),
-        }
+/// The reward `weighting` reads, `None` for [`Weighting::Delay`].
+#[must_use]
+pub fn weighting_reward(weighting: &Weighting) -> Option<&Identifier> {
+    match weighting {
+        Weighting::Delay => None,
+        Weighting::Reward(name) => Some(name),
     }
+}
 
-    /// The name of the reward this weighting reads.
-    #[must_use]
-    pub fn reward_name(&self) -> Option<&str> {
-        self.reward().map(Identifier::as_str)
-    }
+/// The name of the reward `weighting` reads.
+#[must_use]
+pub fn weighting_reward_name(weighting: &Weighting) -> Option<&str> {
+    weighting_reward(weighting).map(Identifier::as_str)
 }
 
 /// A bounded measure (ADR-024 PF-3, PF-4).
@@ -691,17 +691,6 @@ pub enum ProbForm {
         /// The target predicate.
         until: CheckedPredicate,
     },
-}
-
-/// The confidence parameters of a claim (ADR-024 PF-10).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Confidence {
-    /// The greatest probability of rejecting a claim whose bound holds.
-    pub alpha: Rational,
-    /// The greatest probability of accepting a claim whose bound fails.
-    pub beta: Rational,
-    /// The indifference half-width.
-    pub indifference: Rational,
 }
 
 /// A claim's `over (p: T)` parameter.
@@ -1467,7 +1456,7 @@ fn fraction_type(ceiling: u64) -> Option<ValueType> {
 /// Whether the profile a claim's `using` alias selected is the infinite-trace
 /// profile; a claim whose profile was refused is not.
 fn is_infinite(profile: Option<&DefinitionRef>) -> bool {
-    profile.and_then(|profile| TemporalProfile::from_identity(profile.identity()))
+    profile.and_then(|profile| crate::check::temporal_profile_from_identity(profile.identity()))
         == Some(TemporalProfile::InfiniteTrace)
 }
 
@@ -1569,7 +1558,8 @@ impl Pass<'_, '_> {
         let profile = keep(refusals, self.profile(form));
         let subject = subject?;
         if profile.as_ref().is_some_and(|profile| {
-            TemporalProfile::from_identity(profile.identity()) == Some(TemporalProfile::Timed)
+            crate::check::temporal_profile_from_identity(profile.identity())
+                == Some(TemporalProfile::Timed)
         }) && self
             .input
             .time_source(&subject.alias, &subject.package.identity)
@@ -1930,14 +1920,14 @@ impl Pass<'_, '_> {
                     span,
                 })
             })?;
-        let profile =
-            TemporalProfile::from_identity(&selection.selection.identity).ok_or_else(|| {
-                refusal(ProbabilisticCause::NotTemporalProfile {
-                    claim: claim.clone(),
-                    profile: selection.selection.identity.clone(),
-                    span,
-                })
-            })?;
+        let profile = crate::check::temporal_profile_from_identity(&selection.selection.identity)
+            .ok_or_else(|| {
+            refusal(ProbabilisticCause::NotTemporalProfile {
+                claim: claim.clone(),
+                profile: selection.selection.identity.clone(),
+                span,
+            })
+        })?;
         DefinitionRef::new(CLAUSE_PROFILE_AUTHORITY, profile.identity())
             .map_err(|_| broken("profile-identity-valid"))
     }
@@ -2060,11 +2050,11 @@ impl Pass<'_, '_> {
                 .ok_or_else(|| broken("confidence-states-every-parameter"))?;
             self.exact(claim, &item.value)
         };
-        Ok(Some(Confidence {
-            alpha: value(Alpha)?,
-            beta: value(Beta)?,
-            indifference: value(Indifference)?,
-        }))
+        Ok(Some(admit_confidence(
+            value(Alpha)?,
+            value(Beta)?,
+            value(Indifference)?,
+        )))
     }
 
     /// `value` reduced under the written-value bound (FR-185 "Exact values").
@@ -2290,13 +2280,13 @@ impl Pass<'_, '_> {
             EventForm::Temporal(formula) => {
                 // A claim whose profile was refused is refused for that alone.
                 let timed = profile.and_then(|profile| {
-                    (TemporalProfile::from_identity(profile.identity())
+                    (crate::check::temporal_profile_from_identity(profile.identity())
                         == Some(TemporalProfile::Timed))
                     .then_some(())
                 });
                 let bounded = timed.is_some()
                     || profile.is_none_or(|profile| {
-                        TemporalProfile::from_identity(profile.identity())
+                        crate::check::temporal_profile_from_identity(profile.identity())
                             .is_some_and(TemporalProfile::is_bounded)
                     });
                 let reader = if timed.is_some() {
@@ -3268,9 +3258,9 @@ impl Pass<'_, '_> {
                 node_bytes(
                     b"confidence",
                     &[
-                        rational_bytes(&confidence.alpha),
-                        rational_bytes(&confidence.beta),
-                        rational_bytes(&confidence.indifference),
+                        rational_bytes(&confidence.alpha()),
+                        rational_bytes(&confidence.beta()),
+                        rational_bytes(&confidence.indifference()),
                     ],
                 )
             },

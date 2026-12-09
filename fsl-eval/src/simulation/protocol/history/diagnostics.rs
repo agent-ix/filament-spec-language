@@ -595,11 +595,17 @@ fn visit_program_source_bodies<'a>(
     visit_program_rows::<_, _, super::native::Stop>(
         owner,
         || program.choices.values(),
-        &mut |choices: &Vec<(fsl_semantics::source::ProtocolNodeId, ChoiceGuard<'_>)>| {
+        &mut |choices: &Vec<(
+            filament_checked::model::protocol::ProtocolNodeId,
+            ChoiceGuard<'_>,
+        )>| {
             visit_program_rows::<_, _, super::native::Stop>(
                 owner,
                 || choices.iter(),
-                &mut |row: &(fsl_semantics::source::ProtocolNodeId, ChoiceGuard<'_>)| match &row.1 {
+                &mut |row: &(
+                    filament_checked::model::protocol::ProtocolNodeId,
+                    ChoiceGuard<'_>,
+                )| match &row.1 {
                     ChoiceGuard::Source(body) => add(body),
                     ChoiceGuard::Package(_) => Err(source_program_point_fault()),
                 },

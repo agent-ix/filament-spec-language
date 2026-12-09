@@ -4,7 +4,7 @@
 use super::*;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
-use fsl_semantics::check::{DelayDistribution, Event};
+use fsl_semantics::check::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
     serde_json::from_slice::<serde_json::Value>(key.as_bytes())
@@ -1043,7 +1043,7 @@ fn timed_formula<'a>(
             operator:
                 operator @ (fsl_semantics::check::UnaryTemporal::Eventually
                 | fsl_semantics::check::UnaryTemporal::Always),
-            interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+            interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             operand,
         }) if atom == operand
             && matches!(
@@ -1062,8 +1062,8 @@ fn timed_formula<'a>(
             )))
         }
         Some(fsl_semantics::check::FormulaNode::Binary {
-            operator: fsl_semantics::check::BinaryTemporal::Until,
-            interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+            operator: filament_checked::model::temporal::BinaryTemporal::Until,
+            interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             left,
             right,
         }) if (atom == left || atom == right)
@@ -1117,11 +1117,11 @@ fn formula_timed_interval(claim: &CheckedProbabilisticClaim) -> Option<&TimedInt
     let root = formula.formula().root();
     match formula.formula().nodes().get(root.index())? {
         fsl_semantics::check::FormulaNode::Unary {
-            interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+            interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             ..
         }
         | fsl_semantics::check::FormulaNode::Binary {
-            interval: Some(fsl_semantics::check::CheckedInterval::Timed(interval)),
+            interval: Some(filament_checked::model::temporal::CheckedInterval::Timed(interval)),
             ..
         } => Some(interval),
         _ => None,

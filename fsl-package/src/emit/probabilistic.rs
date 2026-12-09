@@ -18,12 +18,13 @@ use filament_contract_model::{
 };
 use fsl_semantics::check::BuiltinScalar;
 
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{NodeKey, Rational, UnitId, Value};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{
-    ClaimReadFault, Delay, DelayDistribution, ProbScheduler, ProbabilisticFeature, RandomParameter,
-    Reward, SchedulerRead, Statement, Workload,
+    ClaimReadFault, Delay, ProbScheduler, ProbabilisticFeature, RandomParameter, Reward,
+    SchedulerRead, Statement, Workload,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -509,7 +510,7 @@ fn delay_node(
     let time = |value: &Rational| literal(&unit, LiteralKind::Quantity, &spelling(value));
     let (family, parameters) = match delay.distribution() {
         DelayDistribution::Uniform => ("uniform", claim_aggregate(Vec::new())),
-        DelayDistribution::UniformRange { a, b } => (
+        DelayDistribution::UniformRange { lower: a, upper: b } => (
             "uniform_interval",
             claim_aggregate(vec![
                 claim_binding("lower", time(a)?),

@@ -857,10 +857,10 @@ fn subject(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if !matches!(
-        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
         Some(
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
-                | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+                | filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
         TimedSystem::for_subject(system, &claim.subject),
@@ -892,10 +892,10 @@ fn subject(
     let objective = match weight {
         // FR-186 delay weighting reads a timed subject, which the guard above
         // already refused: this certificate covers untimed workloads only.
-        Some(fsl_semantics::check::Weighting::Delay) => {
+        Some(filament_checked::model::probabilistic::Weighting::Delay) => {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        Some(fsl_semantics::check::Weighting::Reward(name)) => {
+        Some(filament_checked::model::probabilistic::Weighting::Reward(name)) => {
             #[cfg(feature = "test-support")]
             cx.phase(LongRunProbabilityPhase::Unit)?;
             cx.work(1)?;

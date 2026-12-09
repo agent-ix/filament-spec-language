@@ -12,11 +12,13 @@ use super::{
     ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
     obligation_causes, only, other, refusals, BASE,
 };
-use crate::check::protocol_clause::ProtocolNodeId;
 use crate::check::{
-    CaptureOwner, CaptureStage, CheckCause, CheckedActivation, CheckedCommit, FslCheckedGraph,
-    ObligationCause, ProtocolAnchorCause,
+    CheckCause, CheckedActivation, CheckedCommit, FslCheckedGraph, ObligationCause,
+    ProtocolAnchorCause,
 };
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::CaptureStage;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// The protocol profile FR-381-AC-11's refusal names.
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
@@ -31,7 +33,7 @@ fn node(declarations: &str, name: &str, kind: ProtocolNodeKind) -> ProtocolNodeI
         .iter()
         .position(|declaration| declaration.name.name == name && declaration.kind == kind)
         .unwrap_or_else(|| panic!("a {kind:?} node {name}"));
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
 }
 
 /// FR-381-AC-1, the recorded half: TC-1057's refund template checks as a

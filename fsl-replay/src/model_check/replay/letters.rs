@@ -128,9 +128,11 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         if matches!(&reading, AtomReading::Undefined(cause) if !matches!(cause, UndefinedCause::InsufficientData(_)))
         {
             self.note(position, || {
-                UndefinedLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
-                    atom.index(),
-                ))
+                UndefinedLocus::Atom(
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                        atom.index(),
+                    ),
+                )
             });
         }
         Ok(reading)

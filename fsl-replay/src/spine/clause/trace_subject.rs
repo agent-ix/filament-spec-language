@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
     Cancel, Meter, Origin, Outcome, Rational, Role, ScalarLimits, Value, ValueType,
@@ -19,8 +22,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_semantics::check::{
-    CheckedAggregateConditionsRef, CheckedInterval, CheckedNode, FormulaNode,
-    FormulaNodeId as SourceFormulaNodeId, StatePredicate, TemporalClauseNode, TemporalProfile,
+    CheckedAggregateConditionsRef, CheckedNode, FormulaNode, StatePredicate, TemporalClauseNode,
     UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
@@ -333,11 +335,11 @@ pub(crate) fn read_subject_letter(
     let at = TemporalPosition::new(position);
     let clause = node.clause();
     let activates = match clause.activation() {
-        fsl_semantics::check::Activation::Origin => position == 0,
-        fsl_semantics::check::Activation::Each { .. } => true,
+        filament_checked::model::temporal::Activation::Origin => position == 0,
+        filament_checked::model::temporal::Activation::Each { .. } => true,
     };
     let activation = match clause.activation() {
-        fsl_semantics::check::Activation::Each { guarded: true } => {
+        filament_checked::model::temporal::Activation::Each { guarded: true } => {
             match letters.activation(at, meter).ok()? {
                 AtomReading::True => Some(true),
                 AtomReading::False => Some(false),
@@ -352,7 +354,7 @@ pub(crate) fn read_subject_letter(
     if captured
         && !matches!(
             clause.activation(),
-            fsl_semantics::check::Activation::Origin
+            filament_checked::model::temporal::Activation::Origin
         )
     {
         return None;
@@ -976,7 +978,8 @@ fn temporal_clock_selections(
             let selected = profiles
                 .iter()
                 .find(|profile| profile.selection.alias == clause.profile.alias)?;
-            let profile = TemporalProfile::from_identity(&selected.selection.identity)?;
+            let profile =
+                fsl_semantics::check::temporal_profile_from_identity(&selected.selection.identity)?;
             let clock = match profile {
                 TemporalProfile::EventPositionFalseExtension => ClockConfiguration::EventPosition {
                     sequence_authority: "caller-supplied-trace".into(),

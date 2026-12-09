@@ -224,9 +224,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             ));
         }
         if formula == "always holds(c.phase = 0)" {
-            use fsl_semantics::check::{
-                CheckedTemporalClause, PackageClauseRefusal, TemporalProfile,
-            };
+            use filament_checked::model::temporal::TemporalProfile;
+            use fsl_semantics::check::{CheckedTemporalClause, PackageClauseRefusal};
             let mut form = bare
                 .temporal_clause_run_form(&claim)
                 .expect("canonical form");

@@ -9,15 +9,16 @@ pub use projection::BareHyperTerm;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedOccurrenceRole, CheckedOperationInterval,
     CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    AtomSlot, BinaryTemporal, HyperForm, PackageAlignSkip, PackageFormulaNode, PackageHyperForm,
-    PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct, StepRead, TemporalProfile,
-    UnaryTemporal,
+    AtomSlot, PackageAlignSkip, PackageFormulaNode, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct, StepRead, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 
@@ -176,7 +177,9 @@ impl BarePackage<'_> {
                     .iter()
                     .find(|law| law.role == filament_contract_model::LawRole::TemporalProfile)
             })
-            .and_then(|law| TemporalProfile::from_identity(&law.definition.identity))
+            .and_then(|law| {
+                fsl_semantics::check::temporal_profile_from_identity(&law.definition.identity)
+            })
             .ok_or_else(|| malformed(claim))
     }
 
@@ -187,7 +190,7 @@ impl BarePackage<'_> {
     pub fn hyper_clause_hp4_reason(
         &self,
         claim: &OccurrenceKey,
-    ) -> Result<Option<fsl_semantics::check::HyperUnsupported>, BareClauseRefusal> {
+    ) -> Result<Option<filament_checked::model::hyper::HyperUnsupported>, BareClauseRefusal> {
         let package = self.package();
         let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
         let node = self
@@ -213,9 +216,10 @@ impl BarePackage<'_> {
             .and_then(members)
             .ok_or_else(|| malformed(claim))?
             .is_empty();
-        let preliminary = HyperForm::classify_package_facts(&quantifiers, aligned, true);
-        if preliminary.unsupported_reason().is_some() {
-            return Ok(preliminary.unsupported_reason());
+        let preliminary =
+            fsl_semantics::check::classify_package_hyper_facts(&quantifiers, aligned, true);
+        if let Some(reason) = fsl_semantics::check::hyper_unsupported_reason(&preliminary) {
+            return Ok(Some(reason));
         }
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
@@ -235,7 +239,9 @@ impl BarePackage<'_> {
         let safety = self.hyper_clause_profile(claim)?
             == TemporalProfile::EventPositionFalseExtension
             || package_body_is_safety(&formula, claim)?;
-        Ok(HyperForm::classify_package_facts(&quantifiers, aligned, safety).unsupported_reason())
+        Ok(fsl_semantics::check::hyper_unsupported_reason(
+            &fsl_semantics::check::classify_package_hyper_facts(&quantifiers, aligned, safety),
+        ))
     }
 
     /// Read the admitted universal hyper form at its exact claim occurrence.

@@ -23,6 +23,8 @@
 //! its bound to the time dimension's root unit, and the claim is never
 //! observable because the set is refused.
 
+use filament_checked::model::task::Arrival;
+use filament_checked::model::task::Criticality;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::BTreeMap;
 
@@ -97,21 +99,6 @@ impl TaskSetDeclaration {
     }
 }
 
-/// How a checked task arrives (FSL FR-246).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Arrival {
-    /// Periodic with this period.
-    Periodic {
-        /// The period.
-        period: Rational,
-    },
-    /// Sporadic with this minimum inter-arrival time.
-    Sporadic {
-        /// The minimum inter-arrival time.
-        min_interarrival: Rational,
-    },
-}
-
 /// A checked task's budgets (FSL FR-246).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Wcet {
@@ -124,15 +111,6 @@ pub enum Wcet {
         /// `C(HI)`.
         hi: Rational,
     },
-}
-
-/// A task's criticality.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Criticality {
-    /// `lo`.
-    Lo,
-    /// `hi`.
-    Hi,
 }
 
 /// One checked task; every time value is in its task set's unit.

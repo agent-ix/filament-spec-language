@@ -2027,7 +2027,8 @@ mod tests {
     #[test]
     fn an_hp4_hyper_form_is_unsupported_and_has_no_route_candidate() {
         use crate::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
-        use fsl_semantics::check::{HyperForm, HyperUnsupported};
+        use filament_checked::model::hyper::HyperForm;
+        use filament_checked::model::hyper::HyperUnsupported;
 
         let mut registry = Registry::new();
         registry

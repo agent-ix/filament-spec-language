@@ -94,13 +94,13 @@ mod tests {
             &model,
             &binding,
             &finite_replay,
-            Some(fsl_semantics::check::DeclarationFamily::TemporalTrace),
+            Some(filament_checked::model::capability::DeclarationFamily::TemporalTrace),
         ));
         assert!(claim_requires_function_invocation(
             &model,
             &binding,
             &finite_replay,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         ));
     }
 

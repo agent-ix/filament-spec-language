@@ -4,6 +4,8 @@
 //! engine's layer-6 settlement map, or classifies its refusal by FR-281's
 //! "Engine refusals" table.
 
+use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::hyper::HyperForm;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -29,9 +31,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
-use fsl_semantics::check::{
-    Capability, CheckedTemporalClause, DeclarationFamily, HyperForm, TerminalKeys, TerminalMismatch,
-};
+use fsl_semantics::check::{Capability, CheckedTemporalClause, TerminalKeys, TerminalMismatch};
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -2190,7 +2190,7 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::FormNotDecided { form: Some(_) }
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
-            form: Some(fsl_semantics::check::HyperForm::Other { .. }),
+            form: Some(filament_checked::model::hyper::HyperForm::Other { .. }),
         }) => Refusal::Unsupported(NOT_YET),
         // Characterization only: FR-337-AC-12 requires CaptureRead to produce
         // no engine verdict. These assertions document the current mapping of
@@ -2813,7 +2813,7 @@ mod tests {
         // the spec defines and no engine builds.
         for fault in [
             ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
-                form: Some(fsl_semantics::check::HyperForm::StepRelation),
+                form: Some(filament_checked::model::hyper::HyperForm::StepRelation),
             }),
             ModelCheckRefusal::Hyper(HyperRefusal::NotSingleExistential { form: None }),
         ] {
@@ -2828,8 +2828,9 @@ mod tests {
                 form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),
             },
             ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
-                form: Some(fsl_semantics::check::HyperForm::Other {
-                    reason: fsl_semantics::check::HyperUnsupported::ExistentialBeforeUniversal,
+                form: Some(filament_checked::model::hyper::HyperForm::Other {
+                    reason:
+                        filament_checked::model::hyper::HyperUnsupported::ExistentialBeforeUniversal,
                 }),
             }),
         ] {

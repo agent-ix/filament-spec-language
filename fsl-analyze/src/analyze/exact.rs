@@ -43,6 +43,8 @@ mod undefined;
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
@@ -68,8 +70,8 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{
-    Bound, Capability, CheckedInterval, CheckedProbabilisticClaim, DeclarationFamily, Event,
-    FormulaNode, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal,
+    Bound, Capability, CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler,
+    ReachTarget, UnaryTemporal,
 };
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -3245,7 +3247,7 @@ fn run(
             &request.claim.form,
             ProbForm::MeanTime { .. }
                 | ProbForm::LongRunFraction {
-                    weight: Some(fsl_semantics::check::Weighting::Delay),
+                    weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
                     ..
                 }
         )
@@ -3370,7 +3372,7 @@ fn run(
         if matches!(
             &request.claim.form,
             ProbForm::LongRunFraction {
-                weight: Some(fsl_semantics::check::Weighting::Delay),
+                weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
                 ..
             }
         ) {
@@ -3597,8 +3599,8 @@ impl<'a> Shape<'a> {
         );
         let expected_reward = matches!(&claim.form, ProbForm::ExpectedReward { .. });
         if (state_predicate || expected_reward)
-            && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+            && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         {
             return stop(not_yet(NOT_YET));
         }
@@ -3686,8 +3688,8 @@ struct Admitted<'a> {
 /// probabilistic/claim.rs), so a checked claim has one.
 fn temporal_profile_of(
     claim: &CheckedProbabilisticClaim,
-) -> Step<fsl_semantics::check::TemporalProfile> {
-    match fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity()) {
+) -> Step<filament_checked::model::temporal::TemporalProfile> {
+    match fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()) {
         Some(profile) => Ok(profile),
         None => stop(broken()),
     }
@@ -3776,7 +3778,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
         let profile = temporal_profile_of(claim)?;
         if !fsl_eval::automaton::QualifiedBoundedMonitor::supports_observations(
             &formula.formula().evaluator_view(),
-            fsl_semantics::evaluator::temporal_profile(profile),
+            profile,
         ) {
             return stop(not_yet(NOT_YET));
         }
@@ -4011,7 +4013,7 @@ fn prepare(
         let profile = temporal_profile_of(claim)?;
         if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
             &formula.formula().evaluator_view(),
-            fsl_semantics::evaluator::temporal_profile(profile),
+            profile,
         ) {
             return stop(not_yet(NOT_YET));
         }

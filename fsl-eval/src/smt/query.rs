@@ -19,14 +19,14 @@
 use std::collections::HashSet;
 use std::ops::Not;
 
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::source::{
-    Activation, CheckedNode, CheckedTemporalClause, FormulaNodeId, TemporalClauseNode,
-    TemporalProfile,
-};
+use fsl_semantics::source::{CheckedNode, CheckedTemporalClause, TemporalClauseNode};
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::model_subject::ModelSubject;

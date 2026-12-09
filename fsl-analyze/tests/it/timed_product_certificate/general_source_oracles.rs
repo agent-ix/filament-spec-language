@@ -650,8 +650,8 @@ fn timed_profile_persistent_offset_replays_both_directional_refutations() {
     ] {
         let original = request(&world, name);
         assert_eq!(
-            fsl_semantics::check::TemporalProfile::from_identity(original.claim.profile.identity()),
-            Some(fsl_semantics::check::TemporalProfile::Timed)
+            fsl_semantics::check::temporal_profile_from_identity(original.claim.profile.identity()),
+            Some(filament_checked::model::temporal::TemporalProfile::Timed)
         );
         let (proof, initial_key) = general_refutation_with_initial_key(&world, name);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(

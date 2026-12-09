@@ -2,9 +2,9 @@
 //! Re-derive capture-bearing closure states from the checker's own clause.
 
 use super::*;
+use filament_checked::model::temporal::Activation;
 use filament_exact::{RankedNode, RankedSegment, Value, ValueType};
 use fsl_eval::automaton::{CaptureBound, CaptureVector, CapturedLane};
-use fsl_semantics::check::Activation;
 use fsl_semantics::model::object_environment::StepPosition;
 
 pub(super) fn keyable(ty: &ValueType) -> bool {

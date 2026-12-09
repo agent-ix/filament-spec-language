@@ -28,6 +28,7 @@
 //! holding a punctual interval records that interval's span: the request
 //! writer disposes its item `Unsupported`, `PunctualInterval` (DF-5).
 
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_contract_model::ClockConfiguration;
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::bound::TimedInterval;
@@ -39,8 +40,8 @@ use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Setting, Span};
 
 use super::{
-    in_safety_fragment, is_temporal_node, located, Activation, CheckedFormula, CheckedInterval,
-    FormulaNode, TemporalDeclarations, UnaryTemporal,
+    in_safety_fragment, is_temporal_node, located, CheckedFormula, FormulaNode,
+    TemporalDeclarations, UnaryTemporal,
 };
 use crate::check::lowering::AdmittedModel;
 use crate::check::probabilistic::{exact_value, ExactFault};
@@ -48,6 +49,8 @@ use crate::check::refusal::{
     ClockSelectionFault, SemanticCheckRefusal, TemporalCause, TimeUnitCause,
 };
 use crate::check::time_units::TimeScale;
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedInterval;
 
 /// The clock role that binds `model-time` (ADR-026 CB-1).
 pub(crate) const MODEL_TIME: &str = "model-time";
@@ -297,24 +300,6 @@ pub struct ModelTimeBinding {
     pub unit: String,
 }
 
-/// A timed clause's property form (FR-234 "Forms"; ADR-026 DF-4, TT-1 to
-/// TT-4).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum TimedPropertyForm {
-    /// TT-1: `always holds(I)`.
-    TimedInvariant,
-    /// TT-2: activation `on origin` with only interval operators; `horizon`
-    /// is the sum of the formula's upper bounds, in the binding's unit.
-    BoundedWindow {
-        /// The sum of the formula's upper bounds.
-        horizon: Rational,
-    },
-    /// TT-3: a formula in ADR-014 A-4's safety fragment.
-    TimedSafety,
-    /// TT-4: any other admitted formula.
-    TimedLiveness,
-}
-
 /// What the timed check reads of the package beyond the clause.
 pub(crate) struct TimedReader<'a> {
     pub(crate) declarations: Option<&'a TemporalDeclarations<'a>>,
@@ -445,7 +430,7 @@ fn role_binding(
             // steps to bind.
             return Err(TemporalCause::ClockRoleSpellsTick {
                 role: role.to_owned(),
-                profile: super::TemporalProfile::Timed,
+                profile: filament_checked::model::temporal::TemporalProfile::Timed,
                 span: clock.span,
             });
         }
@@ -461,7 +446,7 @@ fn role_binding(
         fault,
         clock: role.to_owned(),
         declaration: name.to_owned(),
-        profile: super::TemporalProfile::Timed,
+        profile: filament_checked::model::temporal::TemporalProfile::Timed,
         span: clock.span,
     };
     let unit = match selection {

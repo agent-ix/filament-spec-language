@@ -665,7 +665,10 @@ fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
             .collect::<Vec<_>>(),
         [
             ("v", None),
-            ("t", Some(crate::check::TemporalProfile::InfiniteTrace))
+            (
+                "t",
+                Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
+            )
         ]
     );
 

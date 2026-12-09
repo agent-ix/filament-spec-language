@@ -11,13 +11,14 @@ use super::context::{
     TranslationRefusal,
 };
 use filament_canonical::{Node, NodeRef};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::CapturedLane;
 pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
-use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
+use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::implements;
 use serde_json::Value as Enc;
 

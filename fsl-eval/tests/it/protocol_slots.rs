@@ -431,7 +431,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         writeln!(
             facts,
             "protocol-key|kind=run-node|id={}|key={}",
-            id.0,
+            id.index(),
             fr400_ac8_node_key(key)
         )
         .expect("writing to a string succeeds");

@@ -1344,10 +1344,10 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
     let world = world(CONTRACT, &[("c", 0)]);
     for item in [
         ModelCheckItem::LoopInvariant {
-            repeat: fsl_semantics::check::ProtocolNodeId(7),
+            repeat: filament_checked::model::protocol::ProtocolNodeId::new(7),
         },
         ModelCheckItem::LoopTermination {
-            repeat: fsl_semantics::check::ProtocolNodeId(7),
+            repeat: filament_checked::model::protocol::ProtocolNodeId::new(7),
         },
     ] {
         let refused = check_model(
@@ -2635,7 +2635,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         .collect::<Vec<_>>();
     closure.sort();
     let mut proof = ProductClosureCertificate {
-        form: fsl_semantics::check::HyperForm::ProjectionAligned,
+        form: filament_checked::model::hyper::HyperForm::ProjectionAligned,
         instance: instance
             .iter()
             .map(|binding| (binding.parameter.clone(), binding.instance.key.clone()))

@@ -181,7 +181,7 @@ fn an_observed_temporal_replay_writes_its_row() {
                 filament_exact::Undefined::DivisionByZero,
             ),
         }),
-        Some(fsl_semantics::check::FormulaNodeId::from_arena_index(4)),
+        Some(filament_checked::model::temporal::FormulaNodeId::from_arena_index(4)),
         charges(),
     ));
     let written = row(&undefined);

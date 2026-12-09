@@ -9,6 +9,8 @@
 //! (FSpec FR-322) and is sampled (FR-254-AC-11, AC-12, AC-14); the reads
 //! with no package form are refused (FR-254-AC-13, AC-15).
 
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_exact::{
     Cancel, Integer, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
 };
@@ -28,8 +30,8 @@ use fsl_replay::statistical::{
 };
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{
-    BoundedMeasure, CheckCause, CheckedPredicate, CheckedProbabilisticClaim, ClockId, ClockOp,
-    Event, ProbForm, TemporalCause, TimedConstruct,
+    BoundedMeasure, CheckCause, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
+    TemporalCause, TimedConstruct,
 };
 use ix_trace_rs::trace;
 

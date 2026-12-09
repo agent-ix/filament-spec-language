@@ -1267,7 +1267,8 @@ pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, CanonicalAtomError>
 /// positional clause binders. Source slices are deliberately not involved.
 pub fn source_labels(
     valuation: &crate::spine::TemporalValuation,
-) -> Result<BTreeMap<fsl_semantics::check::FormulaNodeId, String>, CanonicalAtomError> {
+) -> Result<BTreeMap<filament_checked::model::temporal::FormulaNodeId, String>, CanonicalAtomError>
+{
     let clause = &valuation.clause;
     let mut binders = vec![clause.over().0.clone()];
     if let Some((trigger, _)) = clause.trigger() {

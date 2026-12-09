@@ -11,6 +11,7 @@
 //! replays through `replay_model_trace` naming the invariant as its
 //! `state_clause` target (FR-128).
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
@@ -19,7 +20,6 @@ use fsl_replay::{
     CertificateRequest, ModelCheckItem, QualifiedName, ReplayTargetMembers, RequestTargetWire,
     TemporalCounterexample,
 };
-use fsl_semantics::check::DeclarationFamily;
 use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};

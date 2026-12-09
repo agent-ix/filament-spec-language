@@ -2,8 +2,9 @@
 //! Aggregate facts and consuming components of an admitted temporal owner.
 
 use super::*;
+use filament_checked::model::temporal::AggregateKind;
 use filament_contract_model::{CheckedLiteralValue, CheckedUseLocationSlot as Slot};
-use fsl_semantics::check::{AggregateKind, AggregateWindow, CheckedAggregate};
+use fsl_semantics::check::{AggregateWindow, CheckedAggregate};
 
 #[implements("FR-531-AC-76", "FR-531-AC-77")]
 pub(super) fn component(slot: &Slot) -> Option<(usize, &'static str)> {

@@ -141,21 +141,21 @@ impl TaskQueueBound {
             .iter()
             .map(|task| {
                 let (arrival, interarrival) = match &task.arrival {
-                    fsl_semantics::check::Arrival::Periodic { period } => {
+                    filament_checked::model::task::Arrival::Periodic { period } => {
                         (TaskArrivalKind::Periodic, period.clone())
                     }
-                    fsl_semantics::check::Arrival::Sporadic { min_interarrival } => {
+                    filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
                         (TaskArrivalKind::Sporadic, min_interarrival.clone())
                     }
                 };
                 let work_upper = match (&task.wcet, task.criticality) {
                     (
                         fsl_semantics::check::Wcet::Single(wcet),
-                        fsl_semantics::check::Criticality::Lo,
+                        filament_checked::model::task::Criticality::Lo,
                     ) => wcet.clone(),
                     (
                         fsl_semantics::check::Wcet::Dual { hi, .. },
-                        fsl_semantics::check::Criticality::Hi,
+                        filament_checked::model::task::Criticality::Hi,
                     ) => hi.clone(),
                     _ => return None,
                 };

@@ -1081,7 +1081,8 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
-) -> Result<Vec<(fsl_semantics::check::ClockId, &'m Rational)>, ProbabilityDocumentError> {
+) -> Result<Vec<(filament_checked::model::timed::ClockId, &'m Rational)>, ProbabilityDocumentError>
+{
     let mut cx = ScaleAdmission {
         limits,
         cancel,
@@ -1104,7 +1105,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
         cx.work(1)?;
         next += 1;
         cx.reserve(part.clocks().len().saturating_mul(std::mem::size_of::<(
-            fsl_semantics::check::ClockId,
+            filament_checked::model::timed::ClockId,
             &Rational,
         )>()))?;
         values.extend(
@@ -1128,7 +1129,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
                 .bounds()
                 .len()
                 .saturating_mul(std::mem::size_of::<(
-                    fsl_semantics::check::ClockId,
+                    filament_checked::model::timed::ClockId,
                     &Rational,
                 )>()),
         )?;
@@ -1143,7 +1144,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
     for resets in model.resets() {
         cx.work(1)?;
         cx.reserve(resets.resets().len().saturating_mul(std::mem::size_of::<(
-            fsl_semantics::check::ClockId,
+            filament_checked::model::timed::ClockId,
             &Rational,
         )>()))?;
         values.extend(
@@ -1170,7 +1171,7 @@ pub(super) fn source_clock_constants_with_budget<'m>(
         match written {
             Written::Fresh(constants) => {
                 cx.reserve(constants.len().saturating_mul(std::mem::size_of::<(
-                    fsl_semantics::check::ClockId,
+                    filament_checked::model::timed::ClockId,
                     &Rational,
                 )>()))?;
                 values.extend(constants.iter().map(|(clock, value)| (*clock, value)));
@@ -3168,7 +3169,7 @@ fn checked_subject(
     let ProbForm::LongRunFraction {
         bound,
         predicate,
-        weight: Some(fsl_semantics::check::Weighting::Delay),
+        weight: Some(filament_checked::model::probabilistic::Weighting::Delay),
     } = &claim.form
     else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);

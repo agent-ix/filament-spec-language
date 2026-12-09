@@ -6,6 +6,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -14,7 +15,7 @@ use fsl_foundation::budget::{DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, LoadBufferingWarning};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::model::observation::Observation;
-use fsl_semantics::source::{CheckedBody, CheckedJoinPolicy, CheckedProtocol, ProtocolNodeId};
+use fsl_semantics::source::{CheckedBody, CheckedJoinPolicy, CheckedProtocol};
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;

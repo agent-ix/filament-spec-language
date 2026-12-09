@@ -126,12 +126,16 @@ fn convert_task(task: &checked::Task) -> Result<Task, CertificateRefusal> {
     Ok(Task {
         name,
         arrival: match &task.arrival {
-            checked::Arrival::Periodic { period } => crate::Arrival::Periodic {
-                period: period.clone(),
-            },
-            checked::Arrival::Sporadic { min_interarrival } => crate::Arrival::Sporadic {
-                min_interarrival: min_interarrival.clone(),
-            },
+            filament_checked::model::task::Arrival::Periodic { period } => {
+                crate::Arrival::Periodic {
+                    period: period.clone(),
+                }
+            }
+            filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
+                crate::Arrival::Sporadic {
+                    min_interarrival: min_interarrival.clone(),
+                }
+            }
         },
         deadline: task.deadline.clone(),
         wcet: match &task.wcet {
@@ -143,8 +147,8 @@ fn convert_task(task: &checked::Task) -> Result<Task, CertificateRefusal> {
         },
         priority: task.priority,
         criticality: match task.criticality {
-            checked::Criticality::Lo => crate::Criticality::Lo,
-            checked::Criticality::Hi => crate::Criticality::Hi,
+            filament_checked::model::task::Criticality::Lo => crate::Criticality::Lo,
+            filament_checked::model::task::Criticality::Hi => crate::Criticality::Hi,
         },
         jitter: task.jitter.clone(),
         blocking: task.blocking.clone(),

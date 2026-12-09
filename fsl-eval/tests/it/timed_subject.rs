@@ -2023,7 +2023,10 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     assert_eq!(
         behaviour
-            .clause_reading(&timed, fsl_semantics::check::TemporalProfile::InfiniteTrace,)
+            .clause_reading(
+                &timed,
+                filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
+            )
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
             prefix: 2,

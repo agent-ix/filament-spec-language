@@ -636,10 +636,10 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     let target_granularity = filament_semantic_value::fairness::FairnessGranularity::Whole;
     let valid_targets = [
         CheckedProtocolTarget::AttemptNode {
-            node: filament_checked::model::protocol::ProtocolNodeId::new(attempt.0),
+            node: filament_checked::model::protocol::ProtocolNodeId::new(attempt.index()),
         },
         CheckedProtocolTarget::Branch {
-            parallel: filament_checked::model::protocol::ProtocolNodeId::new(parallel.0),
+            parallel: filament_checked::model::protocol::ProtocolNodeId::new(parallel.index()),
             branch: "left".to_owned(),
         },
         CheckedProtocolTarget::CompensationTemplate { index: 0 },
@@ -674,7 +674,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
             .controls
             .controls
             .iter()
-            .all(|control| control.node.0 != absent.index()),
+            .all(|control| control.node.index() != absent.index()),
         "the negative target is genuinely absent"
     );
     for target in [

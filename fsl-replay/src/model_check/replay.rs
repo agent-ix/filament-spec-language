@@ -2428,7 +2428,7 @@ fn replay_protocol_trace_with_target<
             };
             let loop_proof_target = match &payload.kind {
                 CounterexampleKind::LoopProof(proof) => Some(ProtocolLoopProofTarget {
-                    repeat: fsl_semantics::check::ProtocolNodeId(proof.repeat),
+                    repeat: filament_checked::model::protocol::ProtocolNodeId::new(proof.repeat),
                     kind: match proof.obligation {
                         crate::model_check::counterexample::LoopProofObligation::Invariant => {
                             ProtocolLoopProofKind::Invariant
@@ -2723,7 +2723,7 @@ fn replay_protocol_trace_from_package_with_target<
     let replay_occurrence = protocol_occurrence.unwrap_or_else(|| envelope.occurrence_key());
     let loop_proof_target = match &payload.kind {
         CounterexampleKind::LoopProof(proof) => Some(ProtocolLoopProofTarget {
-            repeat: fsl_semantics::check::ProtocolNodeId(proof.repeat),
+            repeat: filament_checked::model::protocol::ProtocolNodeId::new(proof.repeat),
             kind: match proof.obligation {
                 crate::model_check::counterexample::LoopProofObligation::Invariant => {
                     ProtocolLoopProofKind::Invariant
@@ -2754,7 +2754,7 @@ fn replay_protocol_trace_from_package_with_target<
                 .ok_or_else(|| fault("package-loop-proof-repeat-identity"))?;
             filament_exact::Origin::new(
                 filament_exact::Role::new("repeat"),
-                u64::try_from(repeat.id.0)
+                u64::try_from(repeat.id.index())
                     .map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
             )
         } else {
@@ -3045,7 +3045,7 @@ impl ProtocolReplay<'_> {
                         system
                             .loop_proof_violation(&position.state)
                             .is_some_and(|violation| {
-                                violation.repeat.0 == claimed.repeat
+                                violation.repeat.index() == claimed.repeat
                                     && loop_proof_failure(violation.failure.clone())
                                         == Some(claimed.failure)
                             });
@@ -3347,13 +3347,12 @@ fn resolve_item<'p, T: SubjectTransition>(
                 clause_node: item_node.clone(),
             }));
         };
-        let valid_repeat = package.graph().protocol(name).is_some_and(|protocol| {
-            protocol
-                .slots
-                .repeats
-                .iter()
-                .any(|repeat| repeat.node.0 == proof.repeat && repeat.loop_proof.is_some())
-        });
+        let valid_repeat =
+            package.graph().protocol(name).is_some_and(|protocol| {
+                protocol.slots.repeats.iter().any(|repeat| {
+                    repeat.node.index() == proof.repeat && repeat.loop_proof.is_some()
+                })
+            });
         if !valid_repeat {
             return Err(identity_mismatch(
                 clause_node.clone(),

@@ -14,6 +14,7 @@
 use ix_trace_rs::implements;
 
 use crate::model_check::refinement_kernel::open_systems;
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -27,7 +28,7 @@ use fsl_replay::{
     RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
-use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement, DeclarationFamily};
+use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement};
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
 

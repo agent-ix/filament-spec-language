@@ -84,8 +84,6 @@ use super::check::{
 use super::ir::{static_integer_range, CheckedBody, CheckedNode};
 use super::lowering::AdmittedModel;
 use super::observation::Observations;
-use super::profile::TemporalProfile;
-use super::protocol_clause::ProtocolNodeId;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
 use crate::family::CheckContext;
@@ -97,6 +95,8 @@ use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::model::temporal::TemporalProfile;
 use ix_trace_rs::implements;
 use side_tables::ModelInvariant;
 
@@ -2740,7 +2740,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         refusals: Vec::new(),
     };
     let mut nodes = declarations.nodes_used;
-    if TemporalProfile::from_identity(&declaration.selection.selection.identity)
+    if crate::check::temporal_profile_from_identity(&declaration.selection.selection.identity)
         != Some(TemporalProfile::InfiniteTrace)
     {
         findings.refuse(

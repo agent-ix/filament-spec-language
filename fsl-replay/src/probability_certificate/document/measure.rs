@@ -3,12 +3,13 @@
 
 use super::*;
 use filament_canonical::{Error, Node};
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::OrderingOperator as Order;
 use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
-use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, Event, Weighting};
+use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, Event};
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -240,11 +241,11 @@ pub(super) fn plan<'a>(
     storage: &mut u64,
 ) -> Result<Plan<'a>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity());
-    let timed_profile = profile == Some(fsl_semantics::check::TemporalProfile::Timed)
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity());
+    let timed_profile = profile == Some(filament_checked::model::temporal::TemporalProfile::Timed)
         && TimedSystem::for_subject(system, &claim.subject).is_ok();
     let untimed_profile = profile
-        == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
+        == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
         && matches!(
             TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
@@ -2328,8 +2329,8 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
-    if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-        == Some(fsl_semantics::check::TemporalProfile::Timed)
+    if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        == Some(filament_checked::model::temporal::TemporalProfile::Timed)
     {
         return super::timed::check_measure(
             system,

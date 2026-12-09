@@ -10,7 +10,7 @@ pub type SpineEvalAtomReading = fsl_eval::temporal::AtomReading;
 #[derive(Debug)]
 pub struct SpineEvalObservedValuation {
     /// The clause's atoms in arena order.
-    pub atoms: Vec<fsl_semantics::check::FormulaNodeId>,
+    pub atoms: Vec<filament_checked::model::temporal::FormulaNodeId>,
     /// The atom readings at each represented position.
     pub readings: Vec<Vec<SpineEvalAtomReading>>,
     /// Each activation and its native outcome.
@@ -28,7 +28,9 @@ impl From<fsl_eval::temporal::ObservedValuation> for SpineEvalObservedValuation 
             atoms: value
                 .atoms
                 .into_iter()
-                .map(|atom| fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()))
+                .map(|atom| {
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index())
+                })
                 .collect(),
             readings: value.readings,
             activations: value.activations,

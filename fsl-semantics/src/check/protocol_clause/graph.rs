@@ -18,11 +18,10 @@ use fsl_forms::{AnchorSite, JoinPolicy, ParallelForm, ProtocolDeclarationForm, R
 use fsl_foundation::Span;
 
 use super::refusal;
-use super::types::{
-    CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef, ProtocolNodeId,
-};
+use super::types::{CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef};
 use crate::check::refusal::{internal::semantic_key, KeyFault};
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// A protocol form the structural edges need and S2 did not supply.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -110,7 +109,7 @@ pub(crate) fn repeat_body(
         .children
         .iter()
         .copied()
-        .find(|child| contains(form.body, protocol.declarations[child.0].name.span))
+        .find(|child| contains(form.body, protocol.declarations[child.index()].name.span))
 }
 
 fn contains(outer: Span, inner: Span) -> bool {
@@ -119,14 +118,14 @@ fn contains(outer: Span, inner: Span) -> bool {
 
 fn enter(node: usize) -> PortRef {
     PortRef {
-        node: ProtocolNodeId(node),
+        node: ProtocolNodeId::new(node),
         port: Port::Enter,
     }
 }
 
 fn exit(node: usize) -> PortRef {
     PortRef {
-        node: ProtocolNodeId(node),
+        node: ProtocolNodeId::new(node),
         port: Port::Exit,
     }
 }
@@ -347,16 +346,16 @@ pub(super) fn compile(
             stack.push((child, path.clone()));
         }
         controls.push(CheckedControl {
-            node: ProtocolNodeId(node),
+            node: ProtocolNodeId::new(node),
             kind: declaration.kind,
             name: declaration.name.name.clone(),
             path,
-            children: children.into_iter().map(ProtocolNodeId).collect(),
+            children: children.into_iter().map(ProtocolNodeId::new).collect(),
             observe_only: declaration.observe_only,
         });
     }
     for control in &controls {
-        if let Err(shape) = builder.structural(control.node.0) {
+        if let Err(shape) = builder.structural(control.node.index()) {
             return Err(fault(shape.invariant()));
         }
     }
@@ -365,11 +364,15 @@ pub(super) fn compile(
     for (anchor, target) in protocol.scoped_anchors.iter().zip(resolved) {
         let owner = anchor.owner;
         match anchor.site {
-            AnchorSite::ReceiveOf => builder.edge(EdgeKind::Message, exit(target.0), enter(owner)),
-            AnchorSite::EffectOf => builder.edge(EdgeKind::Effect, exit(target.0), enter(owner)),
+            AnchorSite::ReceiveOf => {
+                builder.edge(EdgeKind::Message, exit(target.index()), enter(owner))
+            }
+            AnchorSite::EffectOf => {
+                builder.edge(EdgeKind::Effect, exit(target.index()), enter(owner))
+            }
             AnchorSite::AwaitAfter => {
-                let template =
-                    protocol.declarations[target.0].kind == ProtocolNodeKind::CompensateTemplate;
+                let template = protocol.declarations[target.index()].kind
+                    == ProtocolNodeKind::CompensateTemplate;
                 if template {
                     // The compensation's forward effect: the target of the
                     // template's own `for` anchor.
@@ -378,15 +381,15 @@ pub(super) fn compile(
                         .iter()
                         .zip(resolved)
                         .find(|(other, _)| {
-                            other.site == AnchorSite::CompensateFor && other.owner == target.0
+                            other.site == AnchorSite::CompensateFor && other.owner == target.index()
                         })
                         .map(|(_, effect)| *effect);
                     let Some(effect) = effect else {
                         return Err(fault("protocol-template-effect"));
                     };
-                    builder.edge(EdgeKind::AwaitAnchor, enter(effect.0), enter(owner));
+                    builder.edge(EdgeKind::AwaitAnchor, enter(effect.index()), enter(owner));
                 } else {
-                    builder.edge(EdgeKind::AwaitAnchor, exit(target.0), enter(owner));
+                    builder.edge(EdgeKind::AwaitAnchor, exit(target.index()), enter(owner));
                 }
             }
             AnchorSite::EventFor | AnchorSite::CompensateFor | AnchorSite::CompensateCommit => {}
@@ -494,13 +497,13 @@ fn cycles(
         let Some(first) = nodes.first() else {
             continue;
         };
-        let span = protocol.declarations[first.0].name.span;
+        let span = protocol.declarations[first.index()].name.span;
         refusals.push((
             span,
             refusal(ProtocolAnchorCause::CausalCycle {
                 nodes: nodes
                     .iter()
-                    .map(|node| protocol.declarations[node.0].name.name.clone())
+                    .map(|node| protocol.declarations[node.index()].name.name.clone())
                     .collect(),
                 span,
             }),
@@ -542,7 +545,7 @@ pub(super) fn progress(
                 let form = protocol
                     .repeats
                     .iter()
-                    .find(|repeat| repeat.declaration == control.node.0);
+                    .find(|repeat| repeat.declaration == control.node.index());
                 let entered = form
                     .and_then(|form| form.max.as_ref())
                     .is_none_or(|max| max.value >= 1);
@@ -575,7 +578,7 @@ pub(super) fn progress(
         let Some(form) = protocol
             .repeats
             .iter()
-            .find(|repeat| repeat.declaration == control.node.0)
+            .find(|repeat| repeat.declaration == control.node.index())
         else {
             continue;
         };
@@ -652,13 +655,13 @@ pub(crate) fn dominates(
                 let required = protocol
                     .parallels
                     .iter()
-                    .find(|parallel| parallel.declaration == control.node.0)
+                    .find(|parallel| parallel.declaration == control.node.index())
                     .map(required_labels)
                     .unwrap_or_default();
                 control.children.iter().any(|branch| {
                     protocol
                         .declarations
-                        .get(branch.0)
+                        .get(branch.index())
                         .is_some_and(|declaration| {
                             required.contains(declaration.name.name.as_str())
                         })

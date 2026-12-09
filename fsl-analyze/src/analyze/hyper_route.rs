@@ -3,6 +3,7 @@
 //! (FR-631, FR-640-AC-12): one EN-1 run of the clause, settled through the
 //! replay gate.
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::CheckedStepMatch;
@@ -17,7 +18,7 @@ use fsl_replay::{
     IncompleteCause, InconclusiveCause, RunStats, UndecidedCause,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 use super::instance_records::{single_existential_item, undecided};
@@ -135,7 +136,7 @@ pub(super) fn hyper_item<'a>(
                     // profile (FR-173).
                     if matches!(
                         clause.form(),
-                        Some(fsl_semantics::check::HyperForm::SingleExistential)
+                        Some(filament_checked::model::hyper::HyperForm::SingleExistential)
                     ) {
                         let Some(system) = owned.first() else {
                             return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
@@ -470,7 +471,7 @@ fn single(
             // reader, as the state-graph items replay theirs.
             // The closed event-position settlement keeps its own replay (settle_closed).
             let closed = clause.profile()
-                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension;
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
             if let (Some(document), false) = (wire.as_ref(), closed) {
                 let replay = ReplayEnvelope {
                     package,

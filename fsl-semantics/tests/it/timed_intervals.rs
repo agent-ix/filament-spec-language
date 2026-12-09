@@ -9,15 +9,18 @@
 //! [`PackageDeclarations::time_sources`]. The family check does not type
 //! `holds` conditions (the package check does, FR-337), so atoms are text.
 
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::{InvalidTimedInterval, TimedInterval};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    check_clauses, CheckCause, CheckedInterval, CheckedTemporalClause, ModelTimeBinding,
-    ModelTimeSource, PackageDeclarations, SemanticCheckRefusal, TemporalCause, TemporalProfile,
-    TemporalTraceFamily, TimeSourceKind, TimeUnitCause, TimedPropertyForm,
+    check_clauses, CheckCause, CheckedTemporalClause, ModelTimeBinding, ModelTimeSource,
+    PackageDeclarations, SemanticCheckRefusal, TemporalCause, TemporalTraceFamily, TimeSourceKind,
+    TimeUnitCause,
 };
 use fsl_semantics::family::{FamilyContract, UnsupportedItem};
 use ix_trace_rs::trace;

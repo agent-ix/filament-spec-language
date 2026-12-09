@@ -16,6 +16,7 @@
 //! lasso and trap replay, `proved` / `refuted` / `inconclusive` / `incomplete`
 //! records) is in the `settlement_ac_*` tests at the end of this file.
 
+use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, Undefined};
 use filament_semantic_value::catalog::InternalFault;
@@ -38,7 +39,6 @@ use fsl_replay::{
     OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ReachedLimit, ResultLabel,
     RunEnd, SettlementBasis, StateGraphMethod, TerminalValue, WitnessSource,
 };
-use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 use std::collections::HashMap;

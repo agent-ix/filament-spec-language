@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::Cancel;
 use fsl_forms::{
     build_unit, DeclarationForm, ExactValueKind, OperatorInterval, TemporalNodeForm,
@@ -12,7 +13,7 @@ use fsl_foundation::{SourceIdentity, Span};
 use fsl_replay::spine::{
     check, parse, select, CompileRefusal, DependencyInput, ParseRequest, SpineLimits,
 };
-use fsl_semantics::check::{CheckCause, CheckedInterval, TemporalCause};
+use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 

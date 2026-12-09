@@ -292,8 +292,8 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
     }
     let claim = bind_claim(claims, item, cancel)?;
     if (!claim.fairness.is_empty() && !fair_eventually(claim))
-        || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
             TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })

@@ -1262,7 +1262,7 @@ fn protocol_analysis_work<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     protocol_analysis_item(
@@ -1290,21 +1290,21 @@ pub(super) fn protocol_analysis_item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let Some(protocol_binding) = selection.protocol.as_ref() else {
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let Some(over) = protocol_binding.over.as_ref() else {
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let Some(protocol_node) = v2
@@ -1329,7 +1329,7 @@ pub(super) fn protocol_analysis_item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let definition_key = Some(format!(
@@ -1342,7 +1342,7 @@ pub(super) fn protocol_analysis_item<'a>(
             return super::AnalyzeItem::unadapted(
                 item.request_index,
                 item.kind,
-                Some(fsl_semantics::check::DeclarationFamily::Protocol),
+                Some(filament_checked::model::capability::DeclarationFamily::Protocol),
             );
         };
         // Route an unresolved name through the adapter's existing
@@ -1375,7 +1375,7 @@ pub(super) fn protocol_analysis_item<'a>(
         return super::AnalyzeItem::unadapted(
             item.request_index,
             item.kind,
-            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+            Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         );
     };
     let request = crate::protocol_analysis::RealizabilityRequest {
@@ -1425,7 +1425,7 @@ fn work<'a>(
         | None => ItemKind::Formula,
     };
     let family = if item.kind == Capability::GlobalConformance {
-        Some(fsl_semantics::check::DeclarationFamily::Protocol)
+        Some(filament_checked::model::capability::DeclarationFamily::Protocol)
     } else {
         crate::claim_family::claim_family(package, temporal_kind, &item.claim)
     };

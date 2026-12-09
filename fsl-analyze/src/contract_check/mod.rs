@@ -584,7 +584,7 @@ pub(crate) fn package_step_relation_item<'a>(
     AnalyzeItem::new(
         index,
         Capability::OperationContract,
-        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Some(filament_checked::model::capability::DeclarationFamily::RelationClaim),
         Mode::Bounded,
         manifest::BACKEND_ID,
         move |_| {
@@ -631,7 +631,7 @@ pub(crate) fn package_simulation_item<'a>(
     AnalyzeItem::new(
         index,
         Capability::OperationContract,
-        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Some(filament_checked::model::capability::DeclarationFamily::RelationClaim),
         Mode::Bounded,
         manifest::BACKEND_ID,
         move |cancel| {

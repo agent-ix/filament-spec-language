@@ -2,6 +2,9 @@
 //! The source-free projection of a checked temporal clause (FR-400).
 
 use super::*;
+use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::AggregateKind;
+use filament_checked::model::temporal::CaptureSite;
 
 impl CheckedAggregate {
     /// The source-free aggregate term: a duration window keeps its bounds
@@ -65,11 +68,11 @@ impl CheckedTemporalClause {
                 let target = match &fairness.target {
                     CheckedProtocolTarget::Root => EvaluatorTarget::Root,
                     CheckedProtocolTarget::AttemptNode { node } => EvaluatorTarget::AttemptNode {
-                        node: filament_checked::model::protocol::ProtocolNodeId::new(node.0),
+                        node: filament_checked::model::protocol::ProtocolNodeId::new(node.index()),
                     },
                     CheckedProtocolTarget::Branch { parallel, branch } => EvaluatorTarget::Branch {
                         parallel: filament_checked::model::protocol::ProtocolNodeId::new(
-                            parallel.0,
+                            parallel.index(),
                         ),
                         branch: branch.clone(),
                     },
@@ -92,7 +95,7 @@ impl CheckedTemporalClause {
         };
         filament_checked::construct::checked_temporal_clause(
             self.name.clone(),
-            self.profile.evaluator_view(),
+            self.profile,
             self.over.clone(),
             self.clock.clone(),
             self.clock_binding.clone(),

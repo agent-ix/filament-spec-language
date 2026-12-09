@@ -46,6 +46,7 @@ use crate::temporal::{
     UndefinedEvaluation,
 };
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::TimedPropertyForm;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
@@ -53,7 +54,7 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
-use fsl_semantics::source::{TemporalClauseNode, TimedPropertyForm};
+use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::implements;
 
 /// Why a clause has no TT-2 window automaton.

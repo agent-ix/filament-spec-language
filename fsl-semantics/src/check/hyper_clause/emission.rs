@@ -19,9 +19,9 @@ use fsl_foundation::Span;
 use super::{CheckedHyperClause, TemporalCause};
 use crate::check::check::Scope;
 use crate::check::ir::{CheckedNode, Slot};
-use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::AdmittedModel;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 
 /// The refusal of `clause` at `span`, or the first reason no package

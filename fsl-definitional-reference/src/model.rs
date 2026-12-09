@@ -6,12 +6,14 @@
 
 use std::collections::VecDeque;
 
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
-    BinaryTemporal, Bound, CheckedInterval, CheckedProbabilisticClaim, CheckedStateGraphClaim,
-    CheckedStatePredicate, Event, FormulaNode, FormulaNodeId, ProbForm, StateGraphForm,
-    UnaryTemporal,
+    Bound, CheckedProbabilisticClaim, CheckedStateGraphClaim, CheckedStatePredicate, Event,
+    FormulaNode, ProbForm, StateGraphForm, UnaryTemporal,
 };
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,

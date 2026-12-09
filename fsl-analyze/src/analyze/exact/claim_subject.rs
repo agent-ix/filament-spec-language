@@ -170,8 +170,7 @@ fn monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
-    let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-        .map(fsl_semantics::evaluator::temporal_profile)
+    let profile = fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
         .occurrence()
@@ -291,10 +290,8 @@ mod tests {
             .clone();
         let expected = StateContext {
             root: ContextRoot::Clause(claim.occurrence().expect("an occurrence").clone()),
-            profile: fsl_semantics::evaluator::temporal_profile(
-                fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                    .expect("a temporal profile"),
-            ),
+            profile: fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                .expect("a temporal profile"),
             activation: ContextActivation::Origin,
             binding: vec![ContextBinding::instance(parameter, "m1")],
         };

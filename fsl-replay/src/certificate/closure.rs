@@ -948,7 +948,7 @@ fn check_system<S: ClauseConstraints>(
             matches!(item, ModelCheckItem::Clause { letters, .. } if !letters.captured_reads().is_empty()),
             bounds.instance.is_some()
                 && matches!(item, ModelCheckItem::Clause { clause, letters }
-                if matches!(clause.activation(), fsl_semantics::check::Activation::Origin)
+                if matches!(clause.activation(), filament_checked::model::temporal::Activation::Origin)
                     && letters.step_reads().reads_any()),
         )?;
         Ok((instances, capture_nodes))
@@ -1955,8 +1955,8 @@ impl<S: ClauseConstraints> Check<'_, S> {
             true
         };
         let captures_at_position = match clause.activation() {
-            fsl_semantics::check::Activation::Origin => initial,
-            fsl_semantics::check::Activation::Each { .. } => active,
+            filament_checked::model::temporal::Activation::Origin => initial,
+            filament_checked::model::temporal::Activation::Each { .. } => active,
         };
         if captures_at_position && clause.captures().len() > 0 {
             self.poll()?;
@@ -2275,7 +2275,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let ModelCheckItem::Clause { clause, .. } = self.item else {
             return Err(fault("clause-item-translation").into());
         };
-        if clause.activation() != (fsl_semantics::check::Activation::Each { guarded: true }) {
+        if clause.activation()
+            != (filament_checked::model::temporal::Activation::Each { guarded: true })
+        {
             return Ok(Some(true));
         }
         if !self.reads_steps() {
@@ -2736,8 +2738,8 @@ impl<S: ClauseConstraints> Check<'_, S> {
             return Ok(true);
         };
         let fixes = match clause.activation() {
-            fsl_semantics::check::Activation::Origin => initial,
-            fsl_semantics::check::Activation::Each { .. } => true,
+            filament_checked::model::temporal::Activation::Origin => initial,
+            filament_checked::model::temporal::Activation::Each { .. } => true,
         };
         if !fixes || clause.captures().len() == 0 {
             return Ok(true);
@@ -2786,7 +2788,7 @@ mod tests {
         loop_proof_target, on_each_activation, ProtocolLoopProofKind, ProtocolLoopProofTarget,
     };
     use crate::CheckItem;
-    use fsl_semantics::check::ProtocolNodeId;
+    use filament_checked::model::protocol::ProtocolNodeId;
     use fsl_semantics::source::CheckedActivation;
 
     /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
@@ -2807,7 +2809,7 @@ mod tests {
 
     #[test]
     fn closure_requests_retain_the_repeat_and_obligation_kind() {
-        let repeat = ProtocolNodeId(7);
+        let repeat = ProtocolNodeId::new(7);
         assert_eq!(
             loop_proof_target(&CheckItem::LoopInvariant { repeat }),
             Some(ProtocolLoopProofTarget {

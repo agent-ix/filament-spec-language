@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::protocol::ChannelDelivery;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;

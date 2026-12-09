@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::certificate::scc::{has_fair_cycle, ProductGraph};
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, LimitKind, Meter, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -22,9 +24,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
-use fsl_semantics::check::{
-    CheckedHyperClause, FormulaNode, FormulaNodeId, HyperForm, PredicateRole,
-};
+use fsl_semantics::check::{CheckedHyperClause, FormulaNode, PredicateRole};
 use ix_trace_rs::implements;
 
 use crate::execute::ReplayRefusal;

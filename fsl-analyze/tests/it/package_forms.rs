@@ -807,11 +807,10 @@ fn bounded_step_interval_atoms_preserve_expression_charges() {
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
+    use filament_checked::model::temporal::CheckedInterval;
+    use filament_checked::model::temporal::TemporalProfile;
     use fsl_package::{EmitLimits, V2ReadLimits};
-    use fsl_semantics::check::{
-        CheckedInterval, CheckedTemporalClause, PackageClauseRefusal, PackageFormulaNode,
-        TemporalProfile,
-    };
+    use fsl_semantics::check::{CheckedTemporalClause, PackageClauseRefusal, PackageFormulaNode};
 
     let world = crate::zone_search::rpc_claim(
         3,
@@ -1971,7 +1970,8 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             });
         for id in holds {
             let atom = HoldsAtom::of_source(clause, id).expect("a holds atom is a formula use");
-            let source_id = fsl_semantics::check::FormulaNodeId::from_arena_index(id.index());
+            let source_id =
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(id.index());
             let (condition, _) = clause
                 .condition(source_id)
                 .expect("a holds atom has a condition");

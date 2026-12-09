@@ -9,11 +9,12 @@ use filament_semantic_value::protocol::ProtocolNodeKind;
 use ix_trace_rs::trace;
 
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};
-use crate::check::protocol_clause::{CausalEdge, EdgeKind, Port, PortRef, ProtocolNodeId};
+use crate::check::protocol_clause::{CausalEdge, EdgeKind, Port, PortRef};
 use crate::check::refusal::{ArmFault, ObservationReason, ProtocolAnchorCause, SlotKind};
 use crate::check::{
     CheckCause, CheckedAwait, CheckedDeadline, FslCheckedGraph, SemanticCheckRefusal,
 };
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// A protocol `Flow` with roles `R` and `S` on `M::Actor`, a record type
 /// `Plain`, the `members` written before `run` and the `run` control.
@@ -54,7 +55,7 @@ fn node(source: &str, name: &str, kind: ProtocolNodeKind) -> ProtocolNodeId {
         .iter()
         .position(|declaration| declaration.name.name == name && declaration.kind == kind)
         .unwrap_or_else(|| panic!("a {kind:?} {name}"));
-    ProtocolNodeId(index)
+    ProtocolNodeId::new(index)
 }
 
 fn port(node: ProtocolNodeId, port: Port) -> PortRef {
@@ -433,7 +434,9 @@ fn an_await_matches_an_event_in_a_closed_window_under_a_temporal_profile() {
             span: await_span,
             clock: "wall".to_owned(),
             within: CheckedDeadline { lower: 2, upper: 5 },
-            profile: Some(crate::check::TemporalProfile::EventPositionFalseExtension),
+            profile: Some(
+                filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+            ),
         }]
     );
 
@@ -596,7 +599,9 @@ fn an_await_matches_a_receive_and_an_effect_as_it_matches_an_event() {
                 span: await_span,
                 clock: "wall".to_owned(),
                 within: CheckedDeadline { lower: 2, upper: 5 },
-                profile: Some(crate::check::TemporalProfile::EventPositionFalseExtension),
+                profile: Some(
+                    filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+                ),
             }],
             "{source}"
         );

@@ -15,10 +15,10 @@
 //! was appended, `rejected` or `lost` when it was not, and `displaced` the
 //! queued entry a `head` or `tail` selector removed for it.
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::Value;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
-use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
 
 use super::identity::{

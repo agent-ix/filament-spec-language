@@ -2552,7 +2552,8 @@ fn native_control_node<M: MemoryModel>(
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
     step: usize,
-) -> Result<Option<fsl_semantics::source::ProtocolNodeId>, NativeProtocolPrefixRefusal> {
+) -> Result<Option<filament_checked::model::protocol::ProtocolNodeId>, NativeProtocolPrefixRefusal>
+{
     let transition = prefix
         .transition(step)
         .ok_or(NativeProtocolPrefixRefusal::Fault(
@@ -2712,7 +2713,7 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         ) {
             continue;
         }
-        let node = super::protocol_node_name(protocol, control.node.0);
+        let node = super::protocol_node_name(protocol, control.node.index());
         if !observation.node.starts_with(&format!("{node}::"))
             || !super::fanout_roles_under(protocol, &node).contains(observation.role.as_str())
         {

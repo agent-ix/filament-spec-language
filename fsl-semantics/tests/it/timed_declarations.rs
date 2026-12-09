@@ -1079,9 +1079,9 @@ fn a_delay_is_recorded_exactly_in_the_models_unit_and_a_free_delay_is_none() {
     let thousand = |n: i64| filament_exact::Rational::new(n.into(), 1_i64.into()).expect("integer");
     assert_eq!(
         delay.distribution(),
-        &fsl_semantics::check::DelayDistribution::UniformRange {
-            a: thousand(1000),
-            b: thousand(3000),
+        &filament_checked::model::probabilistic::DelayDistribution::UniformRange {
+            lower: thousand(1000),
+            upper: thousand(3000),
         }
     );
     assert_eq!(
@@ -1270,7 +1270,7 @@ fn a_delay_on_an_unknown_operation_refuses_as_unresolved() {
 #[trace("TC-708")]
 #[test]
 fn boundary_and_recorded_delay_distributions_read_back_exactly() {
-    use fsl_semantics::check::DelayDistribution;
+    use filament_checked::model::probabilistic::DelayDistribution;
     let recorded = |declaration: &str| -> DelayDistribution {
         let checked = check_delays(true, &format!("{ATTEMPT} ~ {declaration};"))
             .unwrap_or_else(|refusals| panic!("{declaration} checks: {refusals:?}"));
@@ -1286,15 +1286,15 @@ fn boundary_and_recorded_delay_distributions_read_back_exactly() {
     assert_eq!(
         recorded("uniform[2 ms, 2 ms]"),
         DelayDistribution::UniformRange {
-            a: milliseconds(2, 1),
-            b: milliseconds(2, 1),
+            lower: milliseconds(2, 1),
+            upper: milliseconds(2, 1),
         }
     );
     assert_eq!(
         recorded("uniform[0 ms, 0 ms]"),
         DelayDistribution::UniformRange {
-            a: milliseconds(0, 1),
-            b: milliseconds(0, 1),
+            lower: milliseconds(0, 1),
+            upper: milliseconds(0, 1),
         }
     );
     assert_eq!(

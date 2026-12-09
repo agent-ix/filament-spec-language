@@ -978,11 +978,11 @@ mod package_intake_tests {
         let form = fsl_semantics::check::PackageClauseForm {
             name: "C".to_owned(),
             span: Span { start: 0, end: 0 },
-            profile: fsl_semantics::check::TemporalProfile::InfiniteTrace,
+            profile: filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
             package_name: "test".to_owned(),
             over: ("x".to_owned(), filament_exact::ValueType::Boolean),
             clock: "events".to_owned(),
-            activation: fsl_semantics::check::Activation::Origin,
+            activation: filament_checked::model::temporal::Activation::Origin,
             trigger: None,
             captures: Vec::new(),
             populations: Vec::new(),
@@ -2544,7 +2544,8 @@ fn admitted_exact_probability(
 /// without a `match` block: its other forms and profiles settle `unsupported`
 /// there where the source settlement runs them.
 fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
-    use fsl_semantics::check::{HyperForm, TemporalProfile};
+    use filament_checked::model::hyper::HyperForm;
+    use filament_checked::model::temporal::TemporalProfile;
     matches!(
         hyper.form(),
         Some(HyperForm::Universal | HyperForm::ProjectionAligned)

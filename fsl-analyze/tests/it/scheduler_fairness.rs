@@ -996,7 +996,7 @@ fn a_compensation_uses_its_finite_temporal_profile() {
             .iter()
             .filter(|template| {
                 template.temporal_profile
-                    == Some(fsl_semantics::check::TemporalProfile::EventPositionFalseExtension)
+                    == Some(filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension)
             })
             .map(|template| {
                 TemporalClockSelection::new(

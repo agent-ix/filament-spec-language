@@ -45,11 +45,12 @@ use crate::check::node_key::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag, Operation,
     OperationLaw, Operator, TupleMember, TupleTerm,
 };
-use crate::check::protocol_clause::{CheckedControl, CheckedControlTree, ProtocolNodeId};
+use crate::check::protocol_clause::{CheckedControl, CheckedControlTree};
 use crate::check::protocol_obligation::CheckedCommit;
 use crate::check::protocol_slots::CheckedNodeBody;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// The nodes one protocol `attempt` names, which are keyed after the
 /// functions: its operation's `operation_anchor` (no execution point, FSpec
@@ -172,7 +173,7 @@ impl Lowering<'_> {
                 | AnchorSite::EventFor => {
                     controls
                         .anchored
-                        .insert(ProtocolNodeId(anchor.owner), *target);
+                        .insert(ProtocolNodeId::new(anchor.owner), *target);
                 }
                 // These anchors name a `compensate` template's own members,
                 // which the protocol clause carries.
@@ -295,7 +296,7 @@ impl Lowering<'_> {
         let checked = protocol.checked;
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let control = checked.controls.control(node).ok_or_else(unchecked)?;
-        let declaration = form.declarations.get(node.0).ok_or_else(unchecked)?;
+        let declaration = form.declarations.get(node.index()).ok_or_else(unchecked)?;
         let key_of = |target: &ProtocolNodeId| keys.get(target).cloned().ok_or_else(unchecked);
         let anchor_of = || {
             controls
@@ -359,7 +360,7 @@ impl Lowering<'_> {
                 let fence = form
                     .fences
                     .iter()
-                    .find(|fence| fence.declaration == node.0)
+                    .find(|fence| fence.declaration == node.index())
                     .ok_or_else(unchecked)?;
                 let ordering = self.text_literal(fence.ordering.value.label(), location)?;
                 ("fence", vec![MemberTerm::bound("ordering", ordering)])
@@ -393,13 +394,13 @@ impl Lowering<'_> {
                 let attempt = form
                     .attempts
                     .iter()
-                    .find(|attempt| attempt.declaration == node.0)
+                    .find(|attempt| attempt.declaration == node.index())
                     .ok_or_else(unchecked)?;
                 let nodes = controls
                     .inputs
                     .attempts
                     .iter()
-                    .find(|nodes| nodes.declaration == node.0)
+                    .find(|nodes| nodes.declaration == node.index())
                     .ok_or_else(unchecked)?;
                 let ordering = match &attempt.ordering {
                     None => empty_group(),
@@ -439,21 +440,20 @@ impl Lowering<'_> {
                 )
             }
             ProtocolNodeKind::Event
-                if form
-                    .attempts
-                    .iter()
-                    .any(|attempt| attempt.declaration == node.0 && attempt.recommendation) =>
+                if form.attempts.iter().any(|attempt| {
+                    attempt.declaration == node.index() && attempt.recommendation
+                }) =>
             {
                 let form = form
                     .attempts
                     .iter()
-                    .find(|attempt| attempt.declaration == node.0 && attempt.recommendation)
+                    .find(|attempt| attempt.declaration == node.index() && attempt.recommendation)
                     .ok_or_else(unchecked)?;
                 let nodes = controls
                     .inputs
                     .attempts
                     .iter()
-                    .find(|nodes| nodes.declaration == node.0)
+                    .find(|nodes| nodes.declaration == node.index())
                     .ok_or_else(unchecked)?;
                 let constraint = self.control_body(controls, node, entry, true, location)?;
                 (
@@ -596,7 +596,7 @@ impl Lowering<'_> {
             .form
             .parallels
             .iter()
-            .find(|parallel| parallel.declaration == control.node.0)
+            .find(|parallel| parallel.declaration == control.node.index())
             .ok_or_else(unchecked)?;
         let mut branches: Vec<(&str, NodeRef)> = Vec::with_capacity(control.children.len());
         for branch in &control.children {
@@ -697,7 +697,7 @@ impl Lowering<'_> {
             .form
             .choices
             .iter()
-            .find(|choice| choice.declaration == control.node.0)
+            .find(|choice| choice.declaration == control.node.index())
             .ok_or_else(unchecked)?;
         let checked = protocol
             .checked
@@ -765,7 +765,7 @@ impl Lowering<'_> {
             .form
             .repeats
             .iter()
-            .find(|repeat| repeat.declaration == control.node.0)
+            .find(|repeat| repeat.declaration == control.node.index())
             .ok_or_else(unchecked)?;
         let checked = protocol
             .checked
@@ -783,7 +783,7 @@ impl Lowering<'_> {
                     protocol
                         .form
                         .declarations
-                        .get(child.0)
+                        .get(child.index())
                         .is_some_and(|declaration| {
                             span.start <= declaration.name.span.start
                                 && declaration.name.span.end <= span.end
@@ -1140,12 +1140,12 @@ impl AwaitParts {
         let form = protocol
             .awaits
             .iter()
-            .find(|form| form.declaration == control.node.0)?;
+            .find(|form| form.declaration == control.node.index())?;
         let mut event = None;
         let mut then = None;
         let mut timeout = None;
         for &child in &control.children {
-            let span = protocol.declarations.get(child.0)?.name.span;
+            let span = protocol.declarations.get(child.index())?.name.span;
             if span == form.matched.span {
                 event = Some(child);
             } else if form.then.start <= span.start && span.end <= form.then.end {
@@ -1168,7 +1168,7 @@ impl Controls<'_, '_> {
     #[implements("FR-1048-AC-2")]
     fn template_of(&self, node: ProtocolNodeId) -> Option<usize> {
         let target = self.anchored.get(&node)?;
-        let declaration = self.protocol.form.declarations.get(target.0)?;
+        let declaration = self.protocol.form.declarations.get(target.index())?;
         if declaration.kind != ProtocolNodeKind::CompensateTemplate {
             return None;
         }

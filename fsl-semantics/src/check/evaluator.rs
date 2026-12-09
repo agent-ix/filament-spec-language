@@ -161,29 +161,6 @@ pub fn access_class(
     }
 }
 
-/// Project FSL's closed temporal profile enum to the provider evaluator enum.
-pub fn temporal_profile(
-    profile: crate::check::TemporalProfile,
-) -> filament_checked::model::temporal::TemporalProfile {
-    match profile {
-        crate::check::TemporalProfile::EventPositionFalseExtension => {
-            filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
-        }
-        crate::check::TemporalProfile::FixedSampleFalseExtension => {
-            filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension
-        }
-        crate::check::TemporalProfile::TimestampedEventFiniteWindow => {
-            filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow
-        }
-        crate::check::TemporalProfile::InfiniteTrace => {
-            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
-        }
-        crate::check::TemporalProfile::Timed => {
-            filament_checked::model::temporal::TemporalProfile::Timed
-        }
-    }
-}
-
 /// Project the source checker's task-set records to the provider's
 /// span-free evaluator records. The original checker records remain on the
 /// checked graph for source diagnostics and location lookup.
@@ -211,18 +188,7 @@ pub fn task_sets(
                 .tasks
                 .iter()
                 .map(|task| {
-                    let arrival = match &task.arrival {
-                        crate::check::Arrival::Periodic { period } => {
-                            evaluator::Arrival::Periodic {
-                                period: period.clone(),
-                            }
-                        }
-                        crate::check::Arrival::Sporadic { min_interarrival } => {
-                            evaluator::Arrival::Sporadic {
-                                min_interarrival: min_interarrival.clone(),
-                            }
-                        }
-                    };
+                    let arrival = task.arrival.clone();
                     let wcet = match &task.wcet {
                         crate::check::Wcet::Single(work) => evaluator::Wcet::Single(work.clone()),
                         crate::check::Wcet::Dual { lo, hi } => evaluator::Wcet::Dual {
@@ -230,10 +196,7 @@ pub fn task_sets(
                             hi: hi.clone(),
                         },
                     };
-                    let criticality = match task.criticality {
-                        crate::check::Criticality::Lo => evaluator::Criticality::Lo,
-                        crate::check::Criticality::Hi => evaluator::Criticality::Hi,
-                    };
+                    let criticality = task.criticality;
                     construct::task(
                         task.name.clone(),
                         arrival,
@@ -319,7 +282,6 @@ pub fn probabilistic_model(
     checked: &crate::check::CheckedProbabilisticModel,
 ) -> filament_checked::model::probabilistic::CheckedProbabilisticModel {
     use filament_checked::construct;
-    use filament_checked::model::probabilistic as evaluator;
 
     let operation = |operation: &crate::check::ProbabilisticOperation| {
         construct::probabilistic_operation(
@@ -421,23 +383,7 @@ pub fn probabilistic_model(
             construct::checked_delay(
                 declared,
                 operation(delay.operation()),
-                match delay.distribution() {
-                    crate::check::DelayDistribution::Uniform => {
-                        evaluator::DelayDistribution::Uniform
-                    }
-                    crate::check::DelayDistribution::UniformRange { a, b } => {
-                        evaluator::DelayDistribution::UniformRange {
-                            lower: a.clone(),
-                            upper: b.clone(),
-                        }
-                    }
-                    crate::check::DelayDistribution::Exponential { rate } => {
-                        evaluator::DelayDistribution::Exponential { rate: rate.clone() }
-                    }
-                    crate::check::DelayDistribution::Discrete(values) => {
-                        evaluator::DelayDistribution::Discrete(values.clone())
-                    }
-                },
+                delay.distribution().clone(),
             )
         })
         .collect();
@@ -474,10 +420,7 @@ pub fn probabilistic_claim(
         crate::check::Bound::AtLeast(value) => construct::probabilistic_bound(true, value.clone()),
         crate::check::Bound::AtMost(value) => construct::probabilistic_bound(false, value.clone()),
     };
-    let weighting = |weight: &crate::check::Weighting| match weight {
-        crate::check::Weighting::Delay => evaluator::Weighting::Delay,
-        crate::check::Weighting::Reward(name) => evaluator::Weighting::Reward(name.clone()),
-    };
+    let weighting = |weight: &evaluator::Weighting| weight.clone();
     let fraction = |measure: &crate::check::FractionMeasure| {
         construct::fraction_measure(
             predicate(&measure.predicate),
@@ -649,13 +592,7 @@ pub fn probabilistic_claim(
         }
         crate::check::ProbScheduler::Every => evaluator::ProbScheduler::Every,
     };
-    let confidence = claim.confidence.as_ref().map(|confidence| {
-        construct::confidence(
-            confidence.alpha.clone(),
-            confidence.beta.clone(),
-            confidence.indifference.clone(),
-        )
-    });
+    let confidence = claim.confidence.clone();
     let over = claim.over.as_ref().map(|over| {
         (
             over.name.clone(),
@@ -663,9 +600,8 @@ pub fn probabilistic_claim(
             over.node().cloned(),
         )
     });
-    let profile = crate::check::TemporalProfile::from_identity(claim.profile.identity())
-        .expect("checked probabilistic claims have a recognized temporal profile")
-        .evaluator_view();
+    let profile = crate::check::temporal_profile_from_identity(claim.profile.identity())
+        .expect("checked probabilistic claims have a recognized temporal profile");
     construct::checked_probabilistic_claim(
         claim.name.clone(),
         evaluator::ModelSubjectRef {

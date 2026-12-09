@@ -1942,7 +1942,7 @@ fn rekey_undefined(
     .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(
-        fsl_semantics::check::FormulaNodeId::from_arena_index(monitor.atom().index()),
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(monitor.atom().index()),
     );
     let mut control = None;
     for position in 0..=witness.path.paths[0].steps.len() {

@@ -8,7 +8,7 @@
 //! carry product-closure certificates for independent core checking before
 //! [`settle_hyper_check`](crate::settle_hyper_check) certifies a proof.
 
-use fsl_semantics::check::HyperForm;
+use filament_checked::model::hyper::HyperForm;
 
 use crate::model_check::hyper_counterexample::HyperCounterexample;
 use crate::model_check::limits::ReachedLimit;

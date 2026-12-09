@@ -127,8 +127,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             )
         }
         ProbForm::Reach { .. }
-            if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-                == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace) =>
+            if fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace) =>
         {
             None
         }
@@ -216,7 +216,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             .condition(atom.index())
                             .ok_or(ProbabilityWitnessError::Refused)?,
                         crate::UndefinedLocus::Atom(
-                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                atom.index(),
+                            ),
                         ),
                     )]
                 }

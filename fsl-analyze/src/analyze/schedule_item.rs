@@ -9,6 +9,7 @@ use ix_trace_rs::implements;
 
 use crate::task_admission::schedule as admission;
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -20,7 +21,7 @@ use fsl_replay::{
     TaskSetRefusal, TerminalValue, Wcet,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::{self as checked, Capability, DeclarationFamily};
+use fsl_semantics::check::{self as checked, Capability};
 
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::schedulability::{self, manifest, ScheduleLimits};
@@ -197,12 +198,14 @@ fn task(task: &checked::Task) -> Result<Task, Lowering> {
     Ok(Task {
         name: identifier(&task.name)?,
         arrival: match &task.arrival {
-            checked::Arrival::Periodic { period } => Arrival::Periodic {
+            filament_checked::model::task::Arrival::Periodic { period } => Arrival::Periodic {
                 period: period.clone(),
             },
-            checked::Arrival::Sporadic { min_interarrival } => Arrival::Sporadic {
-                min_interarrival: min_interarrival.clone(),
-            },
+            filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
+                Arrival::Sporadic {
+                    min_interarrival: min_interarrival.clone(),
+                }
+            }
         },
         deadline: task.deadline.clone(),
         wcet: match &task.wcet {
@@ -214,8 +217,8 @@ fn task(task: &checked::Task) -> Result<Task, Lowering> {
         },
         priority: task.priority,
         criticality: match task.criticality {
-            checked::Criticality::Lo => Criticality::Lo,
-            checked::Criticality::Hi => Criticality::Hi,
+            filament_checked::model::task::Criticality::Lo => Criticality::Lo,
+            filament_checked::model::task::Criticality::Hi => Criticality::Hi,
         },
         jitter: task.jitter.clone(),
         blocking: task.blocking.clone(),

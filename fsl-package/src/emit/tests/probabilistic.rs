@@ -2578,7 +2578,7 @@ fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
 
 fn read_bounded_claim(
     body: &str,
-    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+    profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> (Read, Emission, OccurrenceKey) {
     let statement = claim_stated("Bounded", "", body);
     let package = claims_package(&[STEADY, &statement]);
@@ -2610,7 +2610,7 @@ fn read_bounded_claim(
 
 fn projected_bounded_claim(
     body: &str,
-    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+    profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
     let (read, emission, claim) = read_bounded_claim(body, profiles);
     let (admitted, _) = admitted_of(read);
@@ -2632,7 +2632,9 @@ fn projected_bounded_claim(
 #[trace("FR-531-AC-74")]
 #[test]
 fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
-    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use filament_checked::model::temporal::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace,
+    };
     for (formula, horizon) in [
         ("holds(true)", 0),
         ("eventually[0,2] holds(true)", 2),
@@ -2688,7 +2690,7 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
 #[trace("FR-531-AC-75")]
 #[test]
 fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
-    use fsl_semantics::check::TemporalProfile::{
+    use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
     };
     use fsl_semantics::check::{Event, PackageProbabilityClaimBody, ProbForm};
@@ -2734,11 +2736,11 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
 #[trace("FR-940-AC-39", "FR-531-AC-79")]
 #[test]
 fn a_long_run_claim_retains_its_selected_event_position_profile() {
-    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
-    use fsl_foundation::diagnostic::Locus;
-    use fsl_semantics::check::TemporalProfile::{
+    use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
     };
+    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
+    use fsl_foundation::diagnostic::Locus;
     let body = "{ long_run_fraction holds(true) >= 0.5 }";
     let claim = projected_bounded_claim(body, None).unwrap();
     assert_eq!(
@@ -2811,7 +2813,9 @@ fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
 #[trace("FSpec-FR-640-AC-16", "FSpec-FR-322-AC-661")]
 #[test]
 fn mixed_long_run_profiles_read_each_claims_own_selection() {
-    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use filament_checked::model::temporal::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace,
+    };
     let claim = "probabilistic Claim using inf on Config under Steady on origin \
                  { long_run_fraction holds(true) >= 0.5 }";
     let other = "probabilistic Other using ev on Config under Steady on origin \

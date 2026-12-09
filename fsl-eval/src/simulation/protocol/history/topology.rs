@@ -3,8 +3,9 @@
 
 use ix_trace_rs::implements;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ProtocolNodeId};
+use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding};
 
 use super::admission::{Admission, ProjectionStop};
 use super::control::{Action, Control};

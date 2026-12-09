@@ -9,10 +9,11 @@
 //! kind's FR-290 kind group or of FSL's `FamilyKind` (FR-507): this module
 //! takes no [`Capability`].
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_route::request::ItemKind;
-use fsl_semantics::check::{Capability, DeclarationFamily, NodeTag};
+use fsl_semantics::check::{Capability, NodeTag};
 use fsl_semantics::CheckedGraph;
 
 /// The `semantic_form` words the reader selects by, decoded once at

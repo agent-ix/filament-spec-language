@@ -20,7 +20,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::task::Workload;
+use filament_checked::model::temporal::BinaryTemporal;
+use filament_checked::model::temporal::CheckedInterval;
 use filament_exact::{
     Cancel, Identifier, Integer, IntegerDecimalBudget, ObjectReference, Quantity, Rational, Value,
     ValueType,
@@ -41,9 +44,8 @@ use fsl_replay::{
     RegionKey, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_semantics::check::{
-    BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
-    CheckedProbabilisticClaim, ClaimActivation, ClockOp, ConvexPart, Event, FormulaNode, ProbForm,
-    ProbScheduler, UnaryTemporal,
+    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation,
+    ConvexPart, Event, FormulaNode, ProbForm, ProbScheduler, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -885,10 +887,11 @@ impl WindowForm<'_> {
 #[implements("FR-204-AC-55", "FR-204-AC-56")]
 #[implements("FR-204-AC-59")]
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
-    use fsl_semantics::check::{ClaimActivation, Weighting};
+    use filament_checked::model::probabilistic::Weighting;
+    use fsl_semantics::check::ClaimActivation;
     let timed_profile =
-        fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            == Some(fsl_semantics::check::TemporalProfile::Timed);
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(filament_checked::model::temporal::TemporalProfile::Timed);
     // Every activation is read: an `on each` window starts per instance at
     // its first activating position (FR-875-AC-11).
     let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (
@@ -982,7 +985,10 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 let (name, horizon, weight) = match weighted(fraction) {
                     Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
                     None if timed_profile && fraction.timed_window.is_none() => (
-                        Some(fraction.weight.as_ref()?.reward()?.clone()),
+                        Some(
+                            fsl_semantics::check::weighting_reward(fraction.weight.as_ref()?)?
+                                .clone(),
+                        ),
                         WindowHorizon::Positions(fraction.window),
                         FractionWeight::Reward,
                     ),
@@ -1010,7 +1016,9 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
             let (name, horizon, weight) = match weighted(fraction) {
                 Some((name, h, weight)) => (name, WindowHorizon::Elapsed(h), weight),
                 None if timed_profile && fraction.timed_window.is_none() => (
-                    Some(fraction.weight.as_ref()?.reward()?.clone()),
+                    Some(
+                        fsl_semantics::check::weighting_reward(fraction.weight.as_ref()?)?.clone(),
+                    ),
                     WindowHorizon::Positions(fraction.window),
                     FractionWeight::Reward,
                 ),
@@ -1342,7 +1350,7 @@ impl<'c> Form<'c> {
                 let nodes = checked.nodes();
                 let root_at = checked.root().index();
                 let root = nodes.get(root_at).ok_or_else(|| shape_at(&[root_at]))?;
-                let holds = |id: super::FormulaNodeId| {
+                let holds = |id: filament_checked::model::temporal::FormulaNodeId| {
                     matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
                         .then(|| formula.condition(id.index()).map(|p| (id, p)))
                         .flatten()
@@ -1582,7 +1590,9 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
                     return Err(self.chain.clone());
                 };
                 self.reads.push((
-                    UndefinedRead::Atom(super::FormulaNodeId::from_arena_index(at)),
+                    UndefinedRead::Atom(
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(at),
+                    ),
                     predicate,
                 ));
                 self.chain.pop();

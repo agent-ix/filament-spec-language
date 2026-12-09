@@ -2,6 +2,7 @@
 //! FR-283: aggregate names come from actual caller regions or checked components.
 
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
@@ -17,7 +18,6 @@ use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
     StateClauseExecutionPoints, TemporalVerdict, TraceInput,
 };
-use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;

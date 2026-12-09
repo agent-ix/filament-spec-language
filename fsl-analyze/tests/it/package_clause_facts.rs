@@ -113,7 +113,7 @@ fn clause_fact_inventory_step_interval() {
     assert_eq!(public.formula, run.formula);
     assert_eq!(metered.formula, metered_run.formula);
     let Some(fsl_semantics::check::PackageFormulaNode::Unary {
-        interval: Some(fsl_semantics::check::CheckedInterval::Steps(interval)),
+        interval: Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)),
         ..
     }) = public.formula.first()
     else {

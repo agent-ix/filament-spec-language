@@ -858,6 +858,7 @@ name = "facade-contract-consumer"
 version = "0.1.0"
 dependencies = [
  "filament-canonical",
+ "filament-checked",
  "filament-contract-model",
  "filament-exact",
  "filament-observation",

@@ -1102,7 +1102,7 @@ pub(crate) struct Lowered {
     /// Each control's authored clause positions in its canonical related
     /// array, retaining duplicates in source order (FSpec FR-831).
     pub(crate) related_canonical_positions:
-        BTreeMap<(String, super::protocol_clause::ProtocolNodeId), Vec<usize>>,
+        BTreeMap<(String, filament_checked::model::protocol::ProtocolNodeId), Vec<usize>>,
     /// FSL equality facts retained by the checked equality application's key
     /// and source occurrence. Structural keys can be reused by distinct
     /// occurrences whose authored conversion decisions differ.
@@ -1286,7 +1286,7 @@ pub(crate) struct Lowering<'a> {
     related_renames: Vec<(Location, String)>,
     /// See [`Lowered::related_canonical_positions`].
     related_canonical_positions:
-        BTreeMap<(String, super::protocol_clause::ProtocolNodeId), Vec<usize>>,
+        BTreeMap<(String, filament_checked::model::protocol::ProtocolNodeId), Vec<usize>>,
     /// The protocol whose S4 bodies are being lowered, when any.
     active_protocol: Option<String>,
     /// Indexed only by the live body token's address, not by a semantic

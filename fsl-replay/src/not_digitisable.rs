@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 pub fn digital_closed_constraint(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
 ) -> Option<fsl_semantics::check::TimedSite> {
-    use fsl_semantics::check::ClockOp;
+    use filament_checked::model::task::ClockOp;
     let model = timed.timed_model()?;
     let mut parts: std::collections::VecDeque<_> = model
         .guards()

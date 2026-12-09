@@ -76,7 +76,7 @@ fn universal_parity(bound: u64, expected: &str) {
     .expect("existing source-free constructor accepts Equal");
     assert_eq!(
         rebuilt.form(),
-        Some(&fsl_semantics::check::HyperForm::Universal)
+        Some(&filament_checked::model::hyper::HyperForm::Universal)
     );
     let tight = (expected == "proved").then(|| {
         let selected = bare.claim_name("Tight").expect("named tight claim");

@@ -822,13 +822,13 @@ impl ReferenceClockState {
 
 fn clock_comparison(
     value: &Rational,
-    operator: fsl_semantics::check::ClockOp,
+    operator: filament_checked::model::task::ClockOp,
     bound: &Rational,
 ) -> Result<bool, ReferenceRefusal> {
     if *bound.denominator() != filament_exact::Integer::one() {
         return Err(unsupported("clock compared with a non-integer constant"));
     }
-    use fsl_semantics::check::ClockOp;
+    use filament_checked::model::task::ClockOp;
     Ok(match operator {
         ClockOp::Less => value < bound,
         ClockOp::LessOrEqual => value <= bound,
@@ -1260,8 +1260,9 @@ mod tests {
     fn refuses_a_non_integer_clock_comparison_constant() {
         let half = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
         let value = Rational::from_integer(Integer::zero());
-        let refusal = super::clock_comparison(&value, fsl_semantics::check::ClockOp::Less, &half)
-            .expect_err("the reference fragment admits only integer clock constants");
+        let refusal =
+            super::clock_comparison(&value, filament_checked::model::task::ClockOp::Less, &half)
+                .expect_err("the reference fragment admits only integer clock constants");
         assert_eq!(
             refusal.construct,
             "clock compared with a non-integer constant"

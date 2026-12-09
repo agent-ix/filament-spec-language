@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading};
@@ -31,7 +32,7 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{
     Bound, CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
-    TemporalProfile, Workload,
+    Workload,
 };
 use ix_trace_rs::implements;
 
@@ -318,7 +319,8 @@ pub(super) fn state_event(claim: &CheckedProbabilisticClaim) -> Option<Probabili
 }
 
 pub(super) fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
-    TemporalProfile::from_identity(claim.profile.identity()) == Some(TemporalProfile::InfiniteTrace)
+    fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+        == Some(TemporalProfile::InfiniteTrace)
 }
 
 pub(super) fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {

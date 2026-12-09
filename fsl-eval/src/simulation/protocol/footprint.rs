@@ -80,8 +80,9 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::protocol::ChannelOverflow;
-use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
+use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep};
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::FormulaNodeId;

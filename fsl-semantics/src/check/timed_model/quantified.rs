@@ -25,13 +25,15 @@ use fsl_foundation::Span;
 
 use super::reading::free_occurrences;
 use super::{
-    self_path, timed, ClockConstraint, ClockId, ClockOp, Clocks, DataLiteral, Dnf, ElementBinding,
-    FamilyDraft, Located, PartBudget, ResetDraft, SlotRef,
+    self_path, timed, ClockConstraint, Clocks, DataLiteral, Dnf, ElementBinding, FamilyDraft,
+    Located, PartBudget, ResetDraft, SlotRef,
 };
 use crate::check::check::reserved_slot_cause;
 use crate::check::lowering::{CollectionShape, PlaceStep};
 use crate::check::refusal::{CheckCause, TemporalCause};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_exact::EffectiveId;
 
 /// A quantifier over a clock collection field of the receiver.
@@ -513,10 +515,17 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                     (Some(_), Some(_)) => {
                         return Err(timed(TemporalCause::ClockComparison { span }))
                     }
-                    (Some(clock), None) => (clock, ClockOp::of(*operator), *right),
-                    (None, Some(clock)) => {
-                        (clock, ClockOp::of(*operator).map(ClockOp::mirrored), *left)
-                    }
+                    (Some(clock), None) => (
+                        clock,
+                        crate::check::timed_model::clock_op_of(*operator),
+                        *right,
+                    ),
+                    (None, Some(clock)) => (
+                        clock,
+                        crate::check::timed_model::clock_op_of(*operator)
+                            .map(crate::check::timed_model::clock_op_mirrored),
+                        *left,
+                    ),
                     (None, None) => return Err(timed(located.outside(id))),
                 };
                 let Some(op) = op else {
@@ -540,7 +549,7 @@ impl Fold for SlotWalk<'_, '_, '_, '_, '_> {
                 };
                 Ok(Entered::Done((
                     vec![(Vec::new(), vec![constraint(op)])],
-                    op.negated()
+                    crate::check::timed_model::clock_op_negated(op)
                         .into_iter()
                         .map(|negated| (Vec::new(), vec![constraint(negated)]))
                         .collect(),
@@ -646,7 +655,7 @@ fn element_clock(
                 .zip(&steps)
                 .all(|(step, name)| matches!(step, PlaceStep::Field(below) if below == name))
     })?;
-    Some(ClockId(position))
+    Some(ClockId::from_index(position))
 }
 
 /// The data predicate body node `id` states of the element at the slot of
@@ -1138,10 +1147,17 @@ mod tests {
                     (Some(_), Some(_)) => {
                         return Err(timed(TemporalCause::ClockComparison { span }))
                     }
-                    (Some(clock), None) => (clock, ClockOp::of(*operator), *right),
-                    (None, Some(clock)) => {
-                        (clock, ClockOp::of(*operator).map(ClockOp::mirrored), *left)
-                    }
+                    (Some(clock), None) => (
+                        clock,
+                        crate::check::timed_model::clock_op_of(*operator),
+                        *right,
+                    ),
+                    (None, Some(clock)) => (
+                        clock,
+                        crate::check::timed_model::clock_op_of(*operator)
+                            .map(crate::check::timed_model::clock_op_mirrored),
+                        *left,
+                    ),
                     (None, None) => return Err(timed(located.outside(id))),
                 };
                 let Some(op) = op else {
@@ -1165,7 +1181,7 @@ mod tests {
                 };
                 Ok((
                     vec![(Vec::new(), vec![constraint(op)])],
-                    op.negated()
+                    crate::check::timed_model::clock_op_negated(op)
                         .into_iter()
                         .map(|negated| (Vec::new(), vec![constraint(negated)]))
                         .collect(),

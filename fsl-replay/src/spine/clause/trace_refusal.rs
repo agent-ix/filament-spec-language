@@ -5,8 +5,9 @@
 //! tells the cases apart, and code that decides from a refusal reads it, never
 //! the message.
 
+use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode, TemporalProfile};
+use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
 
 use super::ClauseRunStage;
 

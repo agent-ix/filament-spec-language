@@ -106,7 +106,8 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
         .hyper_clauses()
         .iter()
         .filter(|clause| {
-            clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+            clause.profile()
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .flat_map(|clause| {
             clause.quantifiers().iter().map(|quantifier| {
@@ -902,7 +903,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
-                == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         })
         .map(|temporal| {
             crate::emit::TemporalClockSelection::new(
@@ -920,7 +921,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
             .iter()
             .filter(|hyper| {
                 hyper.profile()
-                    == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+                    == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
             })
             .flat_map(|hyper| {
                 hyper.quantifiers().iter().map(|quantifier| {
@@ -1088,7 +1089,7 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         assert_eq!(form.name, "Equal");
         assert_eq!(
             form.profile,
-            fsl_semantics::check::TemporalProfile::InfiniteTrace
+            filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         );
         assert_eq!(form.aliases, ["V"]);
         assert_eq!(
@@ -1142,7 +1143,7 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         assert_eq!(rebuilt.operators(), source.operators());
         assert_eq!(
             rebuilt.form(),
-            Some(&fsl_semantics::check::HyperForm::Universal)
+            Some(&filament_checked::model::hyper::HyperForm::Universal)
         );
         assert_eq!(rebuilt.copy_group(), source.copy_group());
         assert_eq!(
@@ -1153,7 +1154,8 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
         assert_eq!(rebuilt.assembled_occurrence(), Some(root.occurrence()));
         for (index, node) in rebuilt.body().nodes().iter().enumerate() {
             if matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }) {
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+                let atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 assert!(rebuilt.condition(atom).is_none());
                 let (_, slots) = rebuilt.package_atom(atom).expect("package atom identity");
                 assert_eq!(slots, 2);

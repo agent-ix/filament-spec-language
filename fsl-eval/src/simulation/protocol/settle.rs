@@ -13,7 +13,8 @@
 
 use std::ops::ControlFlow;
 
-use fsl_semantics::source::{CheckedBody, ControlStep, ProtocolNodeId};
+use filament_checked::model::protocol::ProtocolNodeId;
+use fsl_semantics::source::{CheckedBody, ControlStep};
 use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;

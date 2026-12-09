@@ -2,6 +2,7 @@
 //! FR-204 (TC-639, TC-642): EN-5's digital-clock product over ADR-028
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
+use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
@@ -21,7 +22,6 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckCause, Event, ProbForm, ProbabilisticCause, TimeTypeMismatchReason,
-    Weighting,
 };
 use ix_trace_rs::trace;
 use serde_json::json;

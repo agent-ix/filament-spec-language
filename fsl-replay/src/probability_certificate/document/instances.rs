@@ -454,8 +454,8 @@ fn admit<'a>(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     if !claim.fairness.is_empty()
-        || fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+        || fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
             TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })

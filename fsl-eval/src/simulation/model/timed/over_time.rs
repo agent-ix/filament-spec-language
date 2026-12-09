@@ -1340,11 +1340,11 @@ mod tests {
 
     fn constraint(clock: usize, bound: i64) -> ClockConstraint {
         ClockConstraint::from_parts(
-            fsl_semantics::source::ClockId::from_index(clock),
+            filament_checked::model::timed::ClockId::from_index(clock),
             Vec::new(),
             Vec::new(),
             None,
-            fsl_semantics::source::ClockOp::GreaterOrEqual,
+            filament_checked::model::task::ClockOp::GreaterOrEqual,
             exact(bound),
             fsl_foundation::Span { start: 0, end: 0 },
             None,

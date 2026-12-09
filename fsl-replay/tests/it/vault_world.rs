@@ -884,6 +884,7 @@ mod tp4 {
 
     use std::collections::{BTreeMap, BTreeSet};
 
+    use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::ValueType;
     use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
@@ -902,7 +903,7 @@ mod tp4 {
         SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
         TerminalValue, WitnessArmResult,
     };
-    use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
+    use fsl_semantics::check::CheckedTemporalClause;
     use ix_trace_rs::trace;
     use serde_json::json;
 

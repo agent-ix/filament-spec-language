@@ -10,11 +10,11 @@
 //! clause, so every listed operator is reachable from the clause root and the
 //! connectives `not`, `and`, `or` and `implies` carry no direction.
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     AdmissionBinding, CheckedArtifactRef, CheckedNodeId, CheckedOperationInterval,
     CheckedPackageV2, CheckedSelection,
 };
-use fsl_semantics::check::TemporalProfile;
 
 use super::subject::{Activation, OperatorDirection, TemporalSubjectView};
 
@@ -280,8 +280,10 @@ pub fn mapping_support(
     subject: &TemporalSubjectView<'_>,
     surrounding: Closure,
 ) -> Result<Classification, MappingRefusal> {
-    let profile = TemporalProfile::from_identity(&subject.profile().definition.identity)
-        .ok_or(MappingRefusal::NoProfileSelection)?;
+    let profile = fsl_semantics::check::temporal_profile_from_identity(
+        &subject.profile().definition.identity,
+    )
+    .ok_or(MappingRefusal::NoProfileSelection)?;
     let (mut future, mut past) = (DirectionPresence::Absent, DirectionPresence::Absent);
     let mut extent = IntervalExtent::Closed;
     for used in subject.formula_graph() {

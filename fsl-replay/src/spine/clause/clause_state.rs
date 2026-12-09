@@ -33,6 +33,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::{
@@ -43,7 +44,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
 use fsl_package::number::ExactRational;
-use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode, TemporalProfile};
+use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_record_sample, DocumentProvision, DocumentRef, ObservationLimits,
@@ -624,7 +625,7 @@ impl<'a> ClauseState<'a> {
         let per_activation = reads_captures
             && matches!(
                 clause.clause().activation(),
-                fsl_semantics::check::Activation::Each { .. }
+                filament_checked::model::temporal::Activation::Each { .. }
             );
         let reading = match reading {
             Reading::Streamed if reads_captures => Reading::Values,

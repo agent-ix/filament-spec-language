@@ -92,7 +92,7 @@ pub(crate) fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rat
 }
 
 /// Raise each clock field's entry of `largest`, indexed by
-/// [`fsl_semantics::check::ClockId`], to the entry of every field its value
+/// [`filament_checked::model::timed::ClockId`], to the entry of every field its value
 /// reaches through collection writes (FR-230 "Collection-valued writes"):
 /// the constants of the field a value is carried into are compared with it.
 /// This is the checker's reading of the writes, independent of each producer

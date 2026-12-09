@@ -3,11 +3,13 @@
 use crate::wire_form::{is_expression_role, WireForm};
 use crate::CheckedPackage;
 use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
+use filament_checked::model::protocol::CaptureOwner;
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{
-    protocol_site, CaptureOwner, CheckedActivation, CheckedLifetime, CheckedOrdering,
-    CheckedProtocol, CheckedRetry, CheckedSlots, ProtocolNodeId, ProtocolSite, RelatedSide,
+    protocol_site, CheckedActivation, CheckedLifetime, CheckedOrdering, CheckedProtocol,
+    CheckedRetry, CheckedSlots, ProtocolSite, RelatedSide,
 };
 use fsl_semantics::CheckedBody;
 

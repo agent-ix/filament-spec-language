@@ -53,9 +53,7 @@ use fsl_foundation::{diagnostic::Locus, Span};
 use super::check::{NamedScope, Scope};
 use super::ir::CheckedBody;
 use super::lowering::{protocol_location, ProtocolSite};
-use super::protocol_clause::{
-    record_binder, written_owner, BoundAttempt, CheckedProtocol, ProtocolNodeId,
-};
+use super::protocol_clause::{record_binder, written_owner, BoundAttempt, CheckedProtocol};
 use super::protocol_obligation::{
     model_state_reads, span_of, type_named_body, wraps, BodyTypingOptions, Goal,
 };
@@ -67,6 +65,7 @@ use super::state_clause::ClauseDeclarations;
 use super::type_form::resolve_form;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::protocol::ProtocolNodeId;
 
 /// One `case` of a checked `choice`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1408,7 +1407,7 @@ pub(crate) fn check(
         };
         if let Some((checked_body, slot_names)) = checker.named_slot(&slot, &mut cx) {
             slots.bodies.push(CheckedNodeBody {
-                node: ProtocolNodeId(node),
+                node: ProtocolNodeId::new(node),
                 body: checked_body,
                 slot_names,
             });
@@ -1490,7 +1489,7 @@ pub(crate) fn check(
             }
             if let Ok(ends) = <[CheckedBody; 2]>::try_from(ends) {
                 slots.related.push(CheckedRelated {
-                    node: ProtocolNodeId(node),
+                    node: ProtocolNodeId::new(node),
                     relationship,
                     ends,
                     canonical_index: None,
@@ -1577,7 +1576,7 @@ pub(crate) fn check(
             continue;
         };
         slots.choices.push(CheckedChoice {
-            node: ProtocolNodeId(node),
+            node: ProtocolNodeId::new(node),
             owner,
             visible,
             cases,
@@ -1591,9 +1590,9 @@ pub(crate) fn check(
         // not readable at the repeat's entry.
         let body_binders: BTreeSet<usize> = checked
             .controls
-            .control(ProtocolNodeId(node))
+            .control(ProtocolNodeId::new(node))
             .and_then(|control| control.children.first())
-            .map_or_else(BTreeSet::new, |body| flow.output(body.0))
+            .map_or_else(BTreeSet::new, |body| flow.output(body.index()))
             .difference(&readable)
             .copied()
             .collect();
@@ -1708,7 +1707,7 @@ pub(crate) fn check(
             continue;
         };
         slots.repeats.push(CheckedRepeat {
-            node: ProtocolNodeId(node),
+            node: ProtocolNodeId::new(node),
             owner,
             visible,
             max: repeat.max.as_ref().map(|max| max.value),
@@ -1852,7 +1851,7 @@ pub(crate) fn check(
         for repeat in protocol
             .repeats
             .iter()
-            .filter(|repeat| nested.contains(&ProtocolNodeId(repeat.declaration)))
+            .filter(|repeat| nested.contains(&ProtocolNodeId::new(repeat.declaration)))
         {
             let repeat_atoms = atoms(&repeat.visible, &[&repeat.guard]);
             let repeat_atom_indices = atom_indices(&repeat.guard, &repeat_atoms);
@@ -1911,7 +1910,7 @@ pub(crate) fn check(
                 }
                 valuation[bit] = true;
             }
-            false_feasible.insert(ProtocolNodeId(repeat.declaration), can_exit);
+            false_feasible.insert(ProtocolNodeId::new(repeat.declaration), can_exit);
         }
         if checker.refusals.is_empty() {
             checker
@@ -1943,13 +1942,13 @@ pub(crate) fn check(
         .zip(&checker.readers)
         .map(|(binder, readers)| CheckedReaders {
             binder: binder.name.clone(),
-            readers: readers.iter().copied().map(ProtocolNodeId).collect(),
+            readers: readers.iter().copied().map(ProtocolNodeId::new).collect(),
         })
         .collect();
     slots.entries = flow
         .inputs
         .into_iter()
-        .map(|(node, entry)| (ProtocolNodeId(node), entry))
+        .map(|(node, entry)| (ProtocolNodeId::new(node), entry))
         .collect();
     slots.root_out = flow.root_out;
     slots.formed_units = std::mem::take(&mut checker.formed_units);
@@ -1960,7 +1959,7 @@ pub(crate) fn check(
             name: binder.name.clone(),
             value_type: binder.value_type.clone(),
             node: match binder.origin {
-                BinderOrigin::Node(node) => Some(ProtocolNodeId(node)),
+                BinderOrigin::Node(node) => Some(ProtocolNodeId::new(node)),
                 BinderOrigin::Input | BinderOrigin::Activation | BinderOrigin::Capture => None,
             },
             ranged: match binder.origin {
@@ -2022,7 +2021,7 @@ fn nested_repeats(
             protocol
                 .repeats
                 .iter()
-                .find(|repeat| repeat.declaration == node.0)
+                .find(|repeat| repeat.declaration == node.index())
                 .and_then(|form| {
                     crate::check::protocol_clause::repeat_body(protocol, control, form)
                 })
@@ -2110,7 +2109,7 @@ fn region(
                 .filter(|repeat| repeat.owner.name == role)
                 .map(|repeat| repeat.declaration),
         )
-        .map(ProtocolNodeId)
+        .map(ProtocolNodeId::new)
         .filter(|node| tree.control(*node).is_some());
     // Each container's chain of ancestors, root first.
     let chain = |node: ProtocolNodeId| {
@@ -2360,8 +2359,8 @@ impl Flow {
             };
         };
         let children_of = |node: usize| -> Vec<usize> {
-            tree.control(ProtocolNodeId(node))
-                .map(|control| control.children.iter().map(|child| child.0).collect())
+            tree.control(ProtocolNodeId::new(node))
+                .map(|control| control.children.iter().map(|child| child.index()).collect())
                 .unwrap_or_default()
         };
         let kind_of = |node: usize| {
@@ -2371,7 +2370,7 @@ impl Flow {
                 .map(|declaration| declaration.kind)
         };
         // (node, its input, the index of the next child to enter)
-        let mut stack: Vec<(usize, BTreeSet<usize>, usize)> = vec![(root.node.0, roots, 0)];
+        let mut stack: Vec<(usize, BTreeSet<usize>, usize)> = vec![(root.node.index(), roots, 0)];
         while let Some(top) = stack.last_mut() {
             let (node, next) = (top.0, top.2);
             if next == 0 {
@@ -2453,7 +2452,7 @@ impl Flow {
             };
             outs.insert(node, out);
         }
-        let root_out = outs.get(&root.node.0).cloned().unwrap_or_default();
+        let root_out = outs.get(&root.node.index()).cloned().unwrap_or_default();
         Self {
             inputs,
             outputs: outs,

@@ -6,6 +6,9 @@
 //! low field and `step(i)` and `mix()` for its operations; each device model is
 //! the same shape under its own package identity, with `tick(load)`.
 
+use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::hyper::HyperUnsupported;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::node::NodeKind;
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::checking::CheckMode;
@@ -14,8 +17,8 @@ use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{
     check_hyper_clauses, Capability, CheckCause, CheckedHyper, CheckedHyperClause,
-    CheckedModelRelation, HyperCause, HyperForm, HyperTraceFamily, HyperUnsupported,
-    PackageDeclarations, SemanticCheckRefusal, StepRead, TemporalCause, TemporalProfile,
+    CheckedModelRelation, HyperCause, HyperTraceFamily, PackageDeclarations, SemanticCheckRefusal,
+    StepRead, TemporalCause,
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1573,7 +1576,7 @@ fn a_let_binder_may_not_shadow_a_binder_or_a_variable() {
 }
 
 /// The one `holds` atom of `clause`'s body.
-fn the_atom(clause: &CheckedHyperClause) -> fsl_semantics::check::FormulaNodeId {
+fn the_atom(clause: &CheckedHyperClause) -> filament_checked::model::temporal::FormulaNodeId {
     let nodes = clause.body().nodes();
     let atoms: Vec<_> = nodes
         .iter()

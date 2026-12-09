@@ -1413,7 +1413,9 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let source_atoms: Vec<_> = automaton
         .atoms()
         .iter()
-        .map(|atom| fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()))
+        .map(|atom| {
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index())
+        })
         .collect();
     let instance = ModelInstance {
         population: por_world

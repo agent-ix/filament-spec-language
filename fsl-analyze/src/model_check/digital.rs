@@ -70,15 +70,16 @@ use super::digitisable::{digitisation_decline, DigitalItem};
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::instance_end::{instance_end, End};
 use crate::exact_probabilistic::digital_grid;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::CaptureSite;
+use filament_checked::model::temporal::CheckedInterval;
+use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, Lasso, ModelCheckLimit, ModelCheckOutcome, ModelStep,
     NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{
-    CaptureSite, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode,
-    FormulaNodeId as SourceFormulaNodeId,
-};
+use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use ix_trace_rs::implements;
 
 /// The budgets of one digital-clock run (FR-625's limits).

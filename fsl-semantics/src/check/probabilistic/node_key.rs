@@ -16,13 +16,14 @@ use filament_walk::drop_children;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
-use super::claim::{BoundedMeasure, Event, ProbForm, Weighting};
+use super::claim::{BoundedMeasure, Event, ProbForm};
 use super::{
-    CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, DelayDistribution, ProbScheduler,
-    RandomParameter, Reward, Workload,
+    CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, ProbScheduler, RandomParameter,
+    Reward, Workload,
 };
 use crate::check::node_path;
 use crate::model::key::declaring_node_key;
+use filament_checked::model::probabilistic::DelayDistribution;
 
 mod owned_operations;
 
@@ -154,7 +155,7 @@ impl Delay {
         let declaring = declaring_node_key(operation.declaring_key()?, package)?;
         let (family, content) = match self.distribution() {
             DelayDistribution::Uniform => ("uniform", String::new()),
-            DelayDistribution::UniformRange { a, b } => (
+            DelayDistribution::UniformRange { lower: a, upper: b } => (
                 "uniform_interval",
                 format!("{},{}", spelling(a), spelling(b)),
             ),
@@ -305,9 +306,10 @@ impl CheckedProbabilisticClaim {
         fn measure(measure: &BoundedMeasure) -> Option<&str> {
             match measure {
                 BoundedMeasure::Accumulate { reward, .. } => Some(reward.as_str()),
-                BoundedMeasure::Fraction(fraction) => {
-                    fraction.weight.as_ref().and_then(Weighting::reward_name)
-                }
+                BoundedMeasure::Fraction(fraction) => fraction
+                    .weight
+                    .as_ref()
+                    .and_then(crate::check::weighting_reward_name),
                 BoundedMeasure::Steps { .. } | BoundedMeasure::Elapsed { .. } => None,
             }
         }
@@ -317,12 +319,13 @@ impl CheckedProbabilisticClaim {
                 ..
             }
             | ProbForm::Quantile { measure: read, .. } => measure(read),
-            ProbForm::MeanOfFraction { fraction, .. } => {
-                fraction.weight.as_ref().and_then(Weighting::reward_name)
-            }
-            ProbForm::LongRunFraction { weight, .. } => {
-                weight.as_ref().and_then(Weighting::reward_name)
-            }
+            ProbForm::MeanOfFraction { fraction, .. } => fraction
+                .weight
+                .as_ref()
+                .and_then(crate::check::weighting_reward_name),
+            ProbForm::LongRunFraction { weight, .. } => weight
+                .as_ref()
+                .and_then(crate::check::weighting_reward_name),
             ProbForm::ExpectedReward { reward, .. } => Some(reward.as_str()),
             ProbForm::Probability {
                 event: Event::Formula { .. },

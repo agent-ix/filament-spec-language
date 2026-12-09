@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Value;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
@@ -31,7 +32,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
-use fsl_semantics::check::{PackageDeclarations, TemporalProfile};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

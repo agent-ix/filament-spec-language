@@ -23,12 +23,13 @@ use filament_checked::node::CheckedLiteral;
 use ix_trace_rs::implements;
 
 use super::{
-    CheckedProbabilisticModel, Delay, DelayDistribution, ProbabilisticOperation, RandomParameter,
-    ReadReward, SupportValue, Workload,
+    CheckedProbabilisticModel, Delay, ProbabilisticOperation, RandomParameter, ReadReward,
+    SupportValue, Workload,
 };
 use crate::check::DelayFault;
 use crate::model::operation::{OperationLookup, OperationTable};
 use crate::model::state::StateModel;
+use filament_checked::model::probabilistic::DelayDistribution;
 
 /// A support value as a package spells it, before its parameter's type
 /// reads it.
@@ -256,8 +257,8 @@ impl StateModel {
                     PackageDelayFamily::Uniform => DelayDistribution::Uniform,
                     PackageDelayFamily::UniformInterval { lower, upper } => {
                         DelayDistribution::UniformRange {
-                            a: lower.clone(),
-                            b: upper.clone(),
+                            lower: lower.clone(),
+                            upper: upper.clone(),
                         }
                     }
                     PackageDelayFamily::Exponential { rate } => {

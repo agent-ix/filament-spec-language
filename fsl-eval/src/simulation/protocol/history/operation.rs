@@ -5,8 +5,8 @@ use ix_trace_rs::implements;
 
 use std::cell::RefCell;
 
+use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use fsl_semantics::source::ProtocolNodeId;
 
 use super::admission::ProjectionStop;
 use super::bindings::Binding;

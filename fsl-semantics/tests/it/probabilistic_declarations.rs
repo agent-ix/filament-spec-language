@@ -14,6 +14,8 @@
 //! type, are not tagged here; the unit does declare `dimension Time` and
 //! `unit ms`, so a quantity literal types.
 
+use filament_checked::model::probabilistic::Confidence;
+use filament_checked::model::probabilistic::Weighting;
 use filament_checked::node::CheckedLiteral;
 use filament_exact::{
     Integer, IntegerInterval, Meter, NodeKey, PathSegment, Rational, Value as KernelValue,
@@ -24,10 +26,10 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckingLimitKind, Confidence,
-    Event, GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ReachTarget, Reward, RewardEvaluationFailure,
-    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner, Weighting,
+    BindingValue, BodyTerm, Bound, BoundedMeasure, CheckCause, CheckingLimitKind, Event,
+    GroupMember, LeafTerm, MemberTerm, Owner, PackageDeclarations, PreconditionSite, ProbForm,
+    ProbScheduler, ProbabilisticCause, ReachTarget, Reward, RewardEvaluationFailure,
+    RewardEvaluator, SemanticCheckRefusal, SemanticNode, WeightOwner,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
@@ -1328,11 +1330,7 @@ fn confidence(alpha: &str, beta: &str, indifference: &str) -> Confidence {
             denominator.parse().expect("a denominator"),
         )
     };
-    Confidence {
-        alpha: value(alpha),
-        beta: value(beta),
-        indifference: value(indifference),
-    }
+    fsl_semantics::check::admit_confidence(value(alpha), value(beta), value(indifference))
 }
 
 /// FR-186-AC-1 (TC-621 step 1): ADR-024 §7's four claims check, each with

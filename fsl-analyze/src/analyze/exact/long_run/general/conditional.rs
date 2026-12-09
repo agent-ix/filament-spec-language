@@ -987,7 +987,7 @@ pub(super) fn run_in_scope(
         )
     };
     if !matches!(
-        TemporalProfile::from_identity(claim.profile.identity()),
+        fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity()),
         Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
     ) {
         return unavailable();

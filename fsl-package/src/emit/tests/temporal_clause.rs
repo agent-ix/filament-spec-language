@@ -217,10 +217,10 @@ fn emitted_temporal_sidecar_strict_read_has_exact_retry_boundary() {
 }
 
 pub(super) fn fixture_clock(
-    profile: fsl_semantics::check::TemporalProfile,
+    profile: filament_checked::model::temporal::TemporalProfile,
 ) -> Option<filament_contract_model::ClockConfiguration> {
+    use filament_checked::model::temporal::TemporalProfile as P;
     use filament_contract_model::{ClockConfiguration as C, ClockExactNumber as N};
-    use fsl_semantics::check::TemporalProfile as P;
 
     match profile {
         P::EventPositionFalseExtension => Some(C::EventPosition {

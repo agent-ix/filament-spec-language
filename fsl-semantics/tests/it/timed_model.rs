@@ -5,14 +5,14 @@
 //! `ix://filament/native/Clock`, with the guards and resets written as the
 //! unit's own state clauses.
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::node::NodeKind;
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, BodyTerm, CheckCause, CheckedNode, CheckingLimitKind, ClockOp,
-    MeasureObligation, SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind,
-    TimedModel,
+    AggregateTerm, BodyTerm, CheckCause, CheckedNode, CheckingLimitKind, MeasureObligation,
+    SemanticCheckRefusal, StatePredicate, TemporalCause, TimeSourceKind, TimedModel,
 };
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::CheckedGraph;

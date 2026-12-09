@@ -14,6 +14,7 @@
 
 use crate::check::refusal::internal::semantic_stage;
 use crate::check::Edge;
+use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
@@ -353,29 +354,6 @@ pub struct ReadReward {
     pub value_type: NodeKey,
     /// The clause function node of the reward's expression.
     pub function: NodeKey,
-}
-
-/// A delay distribution (FR-253 "Outputs"): exact, in the unit of the model's
-/// time source.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DelayDistribution {
-    /// `uniform`: uniform over the identity's window.
-    Uniform,
-    /// `uniform[a, b]`, with `0 <= a <= b`.
-    UniformRange {
-        /// The lower end.
-        a: Rational,
-        /// The upper end.
-        b: Rational,
-    },
-    /// `exponential(rate)`, with a positive rate.
-    Exponential {
-        /// The rate, per model time unit.
-        rate: Rational,
-    },
-    /// `discrete { d: w, ... }`: distinct non-negative delays with positive
-    /// weights, in declared order, not normalized.
-    Discrete(Vec<(Rational, Rational)>),
 }
 
 /// A checked `delay` declaration: the distribution an operation's delay is
@@ -1596,7 +1574,7 @@ impl Pass<'_, '_> {
                 if a.numerator().is_negative() || b.sub(&a).numerator().is_negative() {
                     return Err(malformed(DelayFault::UniformRange, form.distribution_span));
                 }
-                Ok(DelayDistribution::UniformRange { a, b })
+                Ok(DelayDistribution::UniformRange { lower: a, upper: b })
             }
             DelayDistributionForm::Exponential { rate: written } => {
                 let rate = exact(written)?;

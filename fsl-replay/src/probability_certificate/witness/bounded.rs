@@ -44,8 +44,8 @@ pub(super) fn replay(
                 ..
             })
         )
-        && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
-            == Some(fsl_semantics::check::TemporalProfile::InfiniteTrace);
+        && fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+            == Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace);
     match bound {
         Bound::AtLeast(threshold) | Bound::AtMost(threshold) => {
             check_bits(threshold, limits.max_rational_bits)?

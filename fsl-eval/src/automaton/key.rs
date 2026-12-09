@@ -40,6 +40,7 @@
 //! by resolving every member in the clause's formula.
 
 use filament_canonical::{Limits, Node, NodeRef};
+use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
@@ -47,7 +48,7 @@ use filament_exact::{NodeKey, Value};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
+use fsl_semantics::source::TemporalClauseNode;
 use ix_trace_rs::implements;
 
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
@@ -386,11 +387,11 @@ impl StateContext {
             ]),
             ContextRoot::LoopInvariant(repeat) => Enc::Array(vec![
                 Enc::text("loop-invariant"),
-                Enc::text(repeat.0.to_string()),
+                Enc::text(repeat.index().to_string()),
             ]),
             ContextRoot::LoopTermination(repeat) => Enc::Array(vec![
                 Enc::text("loop-termination"),
-                Enc::text(repeat.0.to_string()),
+                Enc::text(repeat.index().to_string()),
             ]),
         };
         let binding = self

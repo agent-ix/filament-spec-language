@@ -4196,9 +4196,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
             CallFailure::Fault(InternalFault::new("FR-940", "aggregate-position-fits"))
         })?;
         let expressions = clause
-            .aggregate_conditions(fsl_semantics::source::FormulaNodeId::from_arena_index(
-                position,
-            ))
+            .aggregate_conditions(
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(position),
+            )
             .ok_or_else(|| {
                 CallFailure::Fault(InternalFault::new(
                     "FR-940",

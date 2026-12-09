@@ -8,13 +8,14 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::node::NodeKind;
 use filament_exact::Value;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::{
     CheckedStateClause, CheckedStateGraphClaim, CheckedStatePredicate, CheckedTimedPredicate,
-    ClockConstraint, ClockOp, FormulaNode, StateGraphForm, StatePredicate, TemporalClauseNode,
-    TimedModel, UnaryTemporal,
+    ClockConstraint, FormulaNode, StateGraphForm, StatePredicate, TemporalClauseNode, TimedModel,
+    UnaryTemporal,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

@@ -69,6 +69,7 @@ pub use request::{
     SourceProvision, TemporalItem,
 };
 
+use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -91,7 +92,7 @@ use fsl_replay::{
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
 use fsl_route::{NegotiationCause, NegotiationOutcome};
-use fsl_semantics::check::{Capability, DeclarationFamily};
+use fsl_semantics::check::Capability;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
@@ -2178,10 +2179,10 @@ pub fn claim_requires_function_invocation(
     model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     item: &request::ClaimItem,
-    family: Option<fsl_semantics::check::DeclarationFamily>,
+    family: Option<filament_checked::model::capability::DeclarationFamily>,
 ) -> bool {
     let can_emit_function_target = (item.kind == Capability::FiniteReplay
-        && family == Some(fsl_semantics::check::DeclarationFamily::Protocol))
+        && family == Some(filament_checked::model::capability::DeclarationFamily::Protocol))
         || (matches!(
             item.kind,
             Capability::TemporalSatisfaction | Capability::GlobalConformance
@@ -2207,7 +2208,7 @@ pub fn claim_requires_function_invocation(
 pub fn claim_item_family(
     package: &fsl_package::CheckedPackage,
     item: &request::ClaimItem,
-) -> Option<fsl_semantics::check::DeclarationFamily> {
+) -> Option<filament_checked::model::capability::DeclarationFamily> {
     let item_kind = match item.form.as_ref() {
         Some(request::ItemForm::Temporal(temporal)) => temporal.item_kind,
         _ => fsl_route::request::ItemKind::Formula,

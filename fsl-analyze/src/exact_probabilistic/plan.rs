@@ -3,14 +3,16 @@
 //! monitor for a bounded event, the accumulator of a bounded measure, and no
 //! control at all for an unbounded form (FR-196 "Behavior").
 
+use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Identifier, Meter, Rational, Value};
 use fsl_eval::automaton::{
     translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
 use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, FormulaNodeId,
-    ProbForm, ReachTarget, TemporalProfile, Weighting,
+    Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, Event, ProbForm,
+    ReachTarget,
 };
 
 use crate::model_check::false_extension::false_extension_rejects;
@@ -82,10 +84,11 @@ impl<'c> Plan<'c> {
                 event: Event::Formula { formula, .. },
                 ..
             } => {
-                let profile = TemporalProfile::from_identity(claim.profile.identity())
-                    .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
+                let profile =
+                    fsl_semantics::check::temporal_profile_from_identity(claim.profile.identity())
+                        .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
                 let evaluator_formula = formula.formula().evaluator_view();
-                let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+                let evaluator_profile = profile;
                 let automaton = translate_body(
                     &evaluator_formula,
                     evaluator_profile,

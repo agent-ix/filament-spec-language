@@ -241,7 +241,8 @@ fn settle_existential_read(
                 }
             })
     })?;
-    if clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+    if clause.profile()
+        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         && matches!(
             &instance.outcome,
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
@@ -714,7 +715,7 @@ mod source_refusal_tests {
     fn invalid_binding_returns_original_witness_storage() {
         let instance = ExistentialInstanceOutcome {
             certificate: Some(crate::ProductClosureCertificate {
-                form: fsl_semantics::check::HyperForm::Universal,
+                form: filament_checked::model::hyper::HyperForm::Universal,
                 instance: vec![("v".to_owned(), "original".to_owned())],
                 reduction: None,
                 closure: crate::ProductClosure::Product(Vec::new()),
