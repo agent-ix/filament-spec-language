@@ -953,6 +953,52 @@ fn a_derived_item_over_a_temporal_clause_is_an_unknown_claim() {
     assert_eq!(run.exit, 20);
 }
 
+/// FR-620-AC-17, FSpec FR-071-AC-34: a protocol subject's function-target
+/// replay needs the caller-selected invocation and source observation, and the
+/// request is refused at the missing member before any item runs; the model
+/// subject of the deadlock test above needs neither.
+#[trace("FR-620-AC-17", "FSpec-FR-071-AC-34")]
+#[test]
+fn a_protocol_function_target_item_without_its_identities_is_refused_before_any_item_runs() {
+    for member in ["invocation", "source_observation"] {
+        let ws = Workspace::new(&format!("cli-function-target-without-{member}"));
+        let path = litmus_request(
+            &ws,
+            &order_protocol(true),
+            json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+                "trace": {"authority": "test", "identity": "trace"}}]}),
+        );
+        ws.write("trace.json", b"{}");
+        let mut document: Value = serde_json::from_slice(&std::fs::read(&path).expect("request"))
+            .expect("the request is JSON");
+        document["request"]["documents"]
+            .as_array_mut()
+            .expect("documents")
+            .push(json!({"file": "trace.json", "identity": {"authority": "test", "identity": "trace"}}));
+        assert!(
+            document["request"][member].is_object(),
+            "the fixture selects {member}"
+        );
+        document["request"]
+            .as_object_mut()
+            .expect("request members")
+            .remove(member);
+        std::fs::write(&path, document.to_string()).expect("the request is rewritten");
+        let run = analyze(&path);
+        let outcome = run.document();
+        assert_eq!(run.exit, 20, "{member}: {outcome}");
+        assert_eq!(outcome["items"], json!([]), "{member}: {outcome}");
+        assert_eq!(
+            outcome["diagnostics"][0]["code"], "invalid-request",
+            "{member}: {outcome}"
+        );
+        let message = outcome["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(message.contains(member), "{member}: {outcome}");
+    }
+}
+
 /// Explicit derived items keep their model identity when an authored
 /// temporal clause exists, including when no terminal state is intended.
 #[trace("TC-1586", "FR-626-AC-1")]
