@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
+#![expect(
+    clippy::result_large_err,
+    reason = "typed ModelRefusal preserves declaration-key context without allocating on each refusal"
+)]
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
 use std::collections::BTreeMap;
@@ -581,7 +585,7 @@ fn reader_refusal(error: filament_canonical::ReadError, actual: usize) -> ModelR
             cause: ModelRefusalCause::IntakeLimitExceeded {
                 limit: fsl_semantics::model::normalize::IntakeLimit::InputBytes,
                 bound: u64::try_from(actual).unwrap_or(u64::MAX),
-                actual: u64::try_from(limit.required).unwrap_or(u64::MAX),
+                actual: limit.required,
             },
             detail: "package document read exceeded its input byte bound".to_owned(),
         },
