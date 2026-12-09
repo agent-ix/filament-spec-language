@@ -487,10 +487,10 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
     assert_ne!(adversarial_node.identity(), fair_node.identity());
     assert_ne!(
         OccurrenceKey::new(
-            adversarial_node.identity(),
+            adversarial_node.identity().clone(),
             adversarial_node.claim().clone()
         ),
-        OccurrenceKey::new(fair_node.identity(), fair_node.claim().clone()),
+        OccurrenceKey::new(fair_node.identity().clone(), fair_node.claim().clone()),
         "distinct obligation identities from different clause occurrences"
     );
     assert!(adversarial.fairness().is_empty());

@@ -334,7 +334,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         ));
         assert_eq!(
             system
-                .excluded_keys(&ValueType::Reference(clause.parameters()[0].object.clone()))
+                .excluded_keys(&ValueType::Reference(clause.parameters()[0].object().clone()))
                 .expect("excluded keys"),
             ["m"]
         );
@@ -1303,7 +1303,7 @@ fn a_parameter_holds_every_overlapping_population() {
     assert_eq!(thing.populations.len(), 2);
     assert_eq!(
         members,
-        BTreeSet::from([lamp.object.clone(), switch.object.clone()])
+        BTreeSet::from([lamp.object().clone(), switch.object().clone()])
     );
 }
 
@@ -1690,7 +1690,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                 panic!("one binding: {:?}", counterexample.instance);
             };
             let bound = system
-                .instances(&ValueType::Reference(clause.parameters()[0].object.clone()))
+                .instances(&ValueType::Reference(clause.parameters()[0].object().clone()))
                 .expect("instances")
                 .into_iter()
                 .find(|instance| &instance.key == key)

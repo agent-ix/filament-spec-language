@@ -193,7 +193,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         })
         .collect();
     let source_systems: Vec<_> = source_clause
-        .aliases()
+        .identity().identity().aliases()
         .iter()
         .map(|alias| {
             ModelSystem::for_hyper_alias(
@@ -220,16 +220,16 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             .identity()
             .aliases()
             .iter()
-            .position(|alias| alias == parameter.alias.as_str())
+            .position(|alias| alias == parameter.alias())
             .expect("parameter alias");
         let binding = package_systems[slot]
-            .instances(&ValueType::Reference(parameter.object.clone()))
+            .instances(&ValueType::Reference(parameter.object().clone()))
             .expect("parameter universe")
             .into_iter()
             .next()
             .expect("one Vault");
         instance.push(ParameterBinding {
-            parameter: parameter.name.clone(),
+            parameter: parameter.name().clone(),
             instance: binding,
         });
     }
@@ -342,7 +342,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         package_source_clause.parameters()
     );
     for parameter in independently_read.parameters() {
-        assert_eq!(parameter.populations.len(), 1, "{}", parameter.name);
+        assert_eq!(parameter.populations.len(), 1, "{}", parameter.name());
     }
     let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);
     let outcome = check_hyper(

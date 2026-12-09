@@ -219,7 +219,7 @@ fn analyzed(
                 },
                 &crate::model_settle_support::envelope_at(
                     payload.clone(),
-                    node.identity(),
+                    node.identity().clone(),
                     node_occurrence(node),
                 ),
                 cancel,
@@ -413,7 +413,7 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     let mut record = analyzed(&world, &mut output_admission);
     let node = &world.package.graph().temporal_clauses()[0];
     record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity(),
+        node.identity().clone(),
         node.claim().clone(),
     ));
     let terminal = record.terminal().expect("a terminal record");

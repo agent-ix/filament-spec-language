@@ -699,7 +699,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
                 sequence_authority: "test-hyper-events".into(),
             },
         );
-        selection.trace = Some(quantifier.variable.as_str().into());
+        selection.trace = Some(quantifier.variable().into());
         selections.push(selection);
     }
 
@@ -802,7 +802,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
                 sequence_authority: "test-hyper-events".into(),
             },
         );
-        selection.trace = Some(quantifier.variable.as_str().into());
+        selection.trace = Some(quantifier.variable().into());
         selections.push(selection);
     }
     let emit = EmitLimits::fixture();

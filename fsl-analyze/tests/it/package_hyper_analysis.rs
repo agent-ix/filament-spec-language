@@ -492,13 +492,13 @@ fn check_universal_atoms_and_certificate<'a>(
     .expect("source letters");
     let parameter = &clause.parameters()[0];
     let instance = package_system
-        .instances(&ValueType::Reference(parameter.object.clone()))
+        .instances(&ValueType::Reference(parameter.object().clone()))
         .expect("instances")
         .into_iter()
         .next()
         .expect("one Counter");
     let instance = [ParameterBinding {
-        parameter: parameter.name.clone(),
+        parameter: parameter.name().clone(),
         instance,
     }];
     let initial = package_system

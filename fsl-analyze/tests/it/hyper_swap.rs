@@ -106,7 +106,7 @@ fn an_asymmetric_clause_is_stored_unreduced() {
          {{ always (holds(v.l @ a = v.l @ b) or holds(v.l @ a = 0)) }}"
     );
     let world = World::new(Vault::Secure, false, &STARTS, &clause);
-    assert!(world.extra.clause.copy_group().classes.is_empty());
+    assert!(world.extra.clause.copy_group().classes().is_empty());
     let HyperOutcome::Holds { stats, .. } = run(&world) else {
         panic!("expected the clause to hold with no reduction");
     };
@@ -138,7 +138,7 @@ fn assert_a_swap_that_permutes_the_automaton_s_states_halves_the_product() {
              {{ eventually holds(v.l @ a = 1) and eventually holds(v.l @ b = 1) }}"
         ),
     );
-    assert_eq!(world.extra.clause.copy_group().generators.len(), 1);
+    assert_eq!(world.extra.clause.copy_group().generators().len(), 1);
     assert_eq!(world.explore().graph.states().len(), 8);
     let HyperOutcome::HoldsReduced {
         reductions, stats, ..
@@ -166,7 +166,7 @@ fn assert_a_swap_that_exchanges_acceptance_sets_is_not_applied() {
              {{ always holds(v.l @ a = 0) and always holds(v.l @ b = 0) }}"
         ),
     );
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let outcome = run(&world);
     assert_eq!(
         outcome.stats().product_states,
@@ -195,7 +195,7 @@ fn assert_a_class_that_fails_keeps_the_class_that_passes_unreduced() {
                 and always holds(v.l @ c = 0) and always holds(v.l @ d = 0) }",
     );
     assert_eq!(
-        world.extra.clause.copy_group().classes,
+        world.extra.clause.copy_group().classes(),
         [["a", "b"], ["c", "d"]].map(|class| class.map(str::to_owned).to_vec())
     );
     let outcome = run(&world);
@@ -241,7 +241,7 @@ fn three_copies() -> String {
 fn three_copies_store_one_state_for_each_multiset_of_secrets() {
     let secure = World::new(Vault::Secure, false, &STARTS, &three_copies());
     assert_eq!(
-        secure.extra.clause.copy_group().classes,
+        secure.extra.clause.copy_group().classes(),
         [["a", "b", "c"].map(str::to_owned).to_vec()]
     );
     assert_eq!(secure.explore().graph.states().len(), 16);
@@ -340,7 +340,7 @@ fn the_leaky_refutation_under_the_swap_is_a_concrete_counterexample_that_replays
 #[test]
 fn a_path_through_swapped_states_is_lifted_to_each_copy_s_own_behaviour() {
     let world = World::new(Vault::Secure, false, &STARTS, &non_interference(""));
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let counterexample = refuted(run(&world));
     assert_lockstep_behaviours(&world, &counterexample);
     let a = positions(&world, &counterexample, 0);
@@ -471,7 +471,7 @@ fn an_undefined_atom_names_the_atom_of_the_concrete_tuple() {
          forall trace a of V forall trace b of V \
          { always (holds(v.l @ a = 0) and holds(v.l @ b = 0)) }",
     );
-    assert_eq!(world.extra.clause.copy_group().generators.len(), 1);
+    assert_eq!(world.extra.clause.copy_group().generators().len(), 1);
     let letters = UndefinedForTheCopyAhead { world: &world };
     let outcome = world
         .run_through(
@@ -545,7 +545,7 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
          forall trace a of V forall trace b of V forall trace c of V \
          { always (holds(v.l @ a = 0) and holds(v.l @ b = 0) and holds(v.l @ c = 0)) }",
     );
-    assert_eq!(world.extra.clause.copy_group().generators.len(), 2);
+    assert_eq!(world.extra.clause.copy_group().generators().len(), 2);
     let outcome = world
         .run_through(
             &Alone(&world),
@@ -577,7 +577,7 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
 #[test]
 fn an_undefined_letter_is_reported_for_the_copies_as_they_stepped() {
     let world = World::new(INVERTING, false, &[(0, 0)], &non_interference(""));
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let letters = UndefinedWhereTheyDiffer(world.seams());
     let outcome = world
         .run_through(
@@ -632,7 +632,7 @@ fn an_undefined_contract_names_the_variable_of_the_concrete_tuple() {
         &non_interference(""),
         "function quotient using v(x: Integer): Integer pure { 1 div x }\n",
     );
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let counterexample = refuted(run(&world));
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected an undefined-evaluation counterexample");
@@ -788,7 +788,7 @@ fn a_reduction_whose_row_reads_yes_is_not_refused_as_non_preserving() {
 /// The engine's run of `world` stores the product whole: it names no
 /// reduction and stores as many states as the unreduced product has.
 fn assert_stored_whole(world: &World, outcome: &HyperOutcome) {
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     assert!(
         !matches!(outcome, HyperOutcome::HoldsReduced { .. }),
         "{outcome:?}"
@@ -918,7 +918,7 @@ fn assert_only_the_classes_without_fairness_are_swapped() {
          { always (holds(v.l @ a = v.l @ b) and holds(v.l @ c = v.l @ d)) }",
     );
     assert_eq!(
-        world.extra.clause.copy_group().classes,
+        world.extra.clause.copy_group().classes(),
         [["a", "b"], ["c", "d"]].map(|class| class.map(str::to_owned).to_vec())
     );
     let unreduced = world.explore().graph.states().len();
@@ -972,7 +972,7 @@ fn a_step_out_of_a_swapped_state_is_reported_for_the_copy_that_took_it() {
          match { a.step.Vault::step.i != b.step.Vault::step.i } \
          { always (holds(v.l @ a = 0) or holds(v.l @ b = 0)) }",
     );
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let counterexample = refuted(run(&world));
     assert_eq!(inputs(&counterexample, 0)[..2], [0, 1]);
     assert_eq!(inputs(&counterexample, 1)[..2], [1, 0]);
@@ -1048,7 +1048,7 @@ fn an_undefined_match_at_a_swapped_state_names_the_copy_that_took_the_step() {
          match { a.step.Vault::step.i != b.step.Vault::step.i } \
          { always holds(v.l @ a = v.l @ b) }",
     );
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let matcher = UndefinedForMixedSteps(world.seams());
     let outcome = world
         .run_through(
@@ -1096,7 +1096,7 @@ fn the_swap_renames_the_memory_of_past_operators() {
              {{ eventually always (once holds(v.l @ a = 1) and once holds(v.l @ b = 1)) }}"
         ),
     );
-    assert_eq!(world.extra.clause.copy_group().generators.len(), 1);
+    assert_eq!(world.extra.clause.copy_group().generators().len(), 1);
     let unreduced = world.explore().graph.states().len();
     let HyperOutcome::HoldsReduced {
         reductions, stats, ..
@@ -1128,7 +1128,7 @@ fn the_swap_renames_the_counters_of_interval_operators() {
              {{ eventually[0,2] holds(v.l @ a = 1) and eventually[0,2] holds(v.l @ b = 1) }}"
         ),
     );
-    assert_eq!(world.extra.clause.copy_group().generators.len(), 1);
+    assert_eq!(world.extra.clause.copy_group().generators().len(), 1);
     let unreduced = world.explore().graph.states().len();
     let HyperOutcome::HoldsReduced {
         reductions, stats, ..
@@ -1206,7 +1206,7 @@ fn a_projected_clause_is_stored_unreduced() {
         world.extra.clause.form(),
         Some(HyperForm::ProjectionAligned)
     );
-    assert!(!world.extra.clause.copy_group().classes.is_empty());
+    assert!(!world.extra.clause.copy_group().classes().is_empty());
     let HyperOutcome::Holds { stats, .. } = run(&world) else {
         panic!("expected the projection to hold, stored whole");
     };

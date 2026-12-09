@@ -133,7 +133,7 @@ fn no_release_emitted(
     let product = TaskProductSystem::new(timed, "NFp").expect("a task product");
     no_release_task_product_certificate(
         &product,
-        claim_of(world, "NFp").occurrence().expect("occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, "NFp")).expect("occurrence"),
         limits,
         cancel,
     )
@@ -184,7 +184,7 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     let product = TaskProductSystem::new(timed, "NFp").expect("task product");
     let built = no_release_task_product_certificate(
         &product,
-        claim_of(&world, "NFp").occurrence().expect("occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "NFp")).expect("occurrence"),
         ZoneCheckLimits::default(),
         &Cancel::new(),
     )
@@ -463,7 +463,7 @@ fn engine_graph_with_work_bound(
         ),
     )
     .expect("the engine closes the product");
-    let occurrence = claim_of(world, claim).occurrence().expect("an occurrence");
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim)).expect("an occurrence");
     let certificate =
         task_product_certificate(&automaton, &graph, occurrence).expect("a certificate");
     (graph, certificate)

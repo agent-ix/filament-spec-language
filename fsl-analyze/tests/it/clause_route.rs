@@ -52,7 +52,7 @@ fn work(world: &World, backend: &str, run: ClauseLimits) -> NegotiatedItem {
     NegotiatedItem {
         item: ClaimItem {
             request_index: RequestIndex::new(0),
-            claim: OccurrenceKey::new(node.identity(), node.claim().clone()),
+            claim: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             kind: Capability::TemporalSatisfaction,
             extent: ExtentClassification::Bounded,
             backend: Some(BackendId::new(backend)),
@@ -413,7 +413,7 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
 
     let mut absent = work(&world, "en-1", ClauseLimits::default());
     absent.item.claim = OccurrenceKey::new(
-        world.package.graph().temporal_clauses()[0].identity(),
+        world.package.graph().temporal_clauses()[0].identity().clone(),
         Origin::new(Role::new("claim"), 99),
     );
     let record = through_analyze(&world, absent);
