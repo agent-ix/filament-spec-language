@@ -16,6 +16,7 @@ use std::{
 };
 
 use filament_walk::{walk, Children, Walk};
+use syn::visit::Visit as _;
 use ix_trace_rs::implements;
 use proc_macro2::{TokenStream, TokenTree};
 
@@ -697,6 +698,267 @@ pub fn walk_modules<V: ModuleVisitor>(
         },
         ModuleNode::Scope(root, items),
     )
+}
+
+/// Whether an item with `attributes` exists only for tests or for the
+/// `test-support` feature: `#[test]`, or a `cfg` that requires `test` or
+/// `feature = "test-support"`.
+#[implements("FR-356-AC-10")]
+#[must_use]
+pub fn test_only(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("test")
+            || (attribute.path().is_ident("cfg")
+                && attribute.parse_args::<syn::Meta>().is_ok_and(|predicate| {
+                    cfg_implies(&predicate, |atom| is_test_atom(atom) || is_test_support(atom))
+                }))
+    })
+}
+
+fn is_test_support(atom: &syn::Meta) -> bool {
+    let syn::Meta::NameValue(pair) = atom else {
+        return false;
+    };
+    pair.path.is_ident("feature")
+        && matches!(
+            &pair.value,
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(value),
+                ..
+            }) if value.value() == "test-support"
+        )
+}
+
+fn path_attribute(attributes: &[syn::Attribute]) -> Option<String> {
+    attributes.iter().find_map(|attribute| {
+        let syn::Meta::NameValue(pair) = &attribute.meta else {
+            return None;
+        };
+        match &pair.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(value),
+                ..
+            }) if pair.path.is_ident("path") => Some(value.value()),
+            _ => None,
+        }
+    })
+}
+
+/// The attributes of an item that has them.
+#[must_use]
+pub fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
+    use syn::Item;
+    Some(match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => return None,
+    })
+}
+
+/// Collects the `use` renames of an item and the items nested in it.
+struct Renames<'a>(&'a mut std::collections::BTreeMap<String, String>);
+
+impl<'ast> syn::visit::Visit<'ast> for Renames<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !item_attributes(item).is_some_and(test_only) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        for leaf in use_leaves(&item.tree) {
+            if let UseLeafKind::Rename(rename) = leaf.kind {
+                self.0
+                    .insert(rename.rename.to_string(), rename.ident.to_string());
+            }
+        }
+    }
+}
+
+/// One source file of a package: its name relative to the workspace root and
+/// the `use` renames it holds, rename to original name.
+#[derive(Debug)]
+pub struct SourceFile {
+    /// The file, relative to the root, with `/` separators.
+    pub name: String,
+    /// `use x as y` bindings outside test-only items: `y` to `x`.
+    pub renames: std::collections::BTreeMap<String, String>,
+}
+
+/// The production modules of one package, read from its target roots.
+#[derive(Default)]
+pub struct SourceTree {
+    /// Every file read, in the order it was opened.
+    pub files: Vec<SourceFile>,
+    /// Every item outside test-only code with the index of its file.
+    pub items: Vec<(usize, syn::Item)>,
+}
+
+/// Why a module tree could not be read.
+#[derive(Debug)]
+pub enum SourceTreeError {
+    /// A source file could not be read.
+    Io(PathBuf, io::Error),
+    /// A source file does not parse as Rust.
+    Parse(PathBuf, syn::Error),
+    /// A `mod x;` names no file.
+    Unresolved {
+        /// The module name.
+        module: String,
+        /// The file that declares it.
+        declared_in: String,
+        /// The file it should have been.
+        expected: PathBuf,
+    },
+}
+
+/// Where the items of an open module come from and where its files are.
+struct ModuleContext {
+    source: usize,
+    /// The directory a `mod x;` of this module looks in.
+    children: PathBuf,
+    /// The directory a `#[path]` of this module is relative to.
+    paths: PathBuf,
+}
+
+struct TreeReader<'a> {
+    root: &'a Path,
+    tree: &'a mut SourceTree,
+}
+
+impl TreeReader<'_> {
+    fn read(&mut self, path: &Path) -> Result<(usize, Vec<syn::Item>), SourceTreeError> {
+        let text =
+            fs::read_to_string(path).map_err(|error| SourceTreeError::Io(path.to_owned(), error))?;
+        let file = syn::parse_file(&text)
+            .map_err(|error| SourceTreeError::Parse(path.to_owned(), error))?;
+        let name = path
+            .strip_prefix(self.root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        self.tree.files.push(SourceFile {
+            name,
+            renames: std::collections::BTreeMap::new(),
+        });
+        let items = if test_only(&file.attrs) {
+            Vec::new()
+        } else {
+            file.items
+        };
+        Ok((self.tree.files.len() - 1, items))
+    }
+}
+
+impl ModuleVisitor for TreeReader<'_> {
+    type Ctx = ModuleContext;
+    type Stop = SourceTreeError;
+
+    fn module(
+        &mut self,
+        module: &syn::ItemMod,
+        inline: bool,
+        parent: &mut ModuleContext,
+    ) -> ControlFlow<SourceTreeError, Entry<ModuleContext>> {
+        if test_only(&module.attrs) {
+            return ControlFlow::Continue(Entry::Skip);
+        }
+        let name = module.ident.to_string();
+        let name = name.trim_start_matches("r#");
+        if inline {
+            let directory = parent.children.join(name);
+            return ControlFlow::Continue(Entry::Inline(ModuleContext {
+                source: parent.source,
+                children: directory.clone(),
+                paths: directory,
+            }));
+        }
+        let (file, owns_directory) = match path_attribute(&module.attrs) {
+            Some(path) => (parent.paths.join(path), true),
+            None => {
+                let flat = parent.children.join(format!("{name}.rs"));
+                if flat.is_file() {
+                    (flat, false)
+                } else {
+                    (parent.children.join(name).join("mod.rs"), true)
+                }
+            }
+        };
+        if !file.is_file() {
+            return ControlFlow::Break(SourceTreeError::Unresolved {
+                module: name.to_owned(),
+                declared_in: self.tree.files[parent.source].name.clone(),
+                expected: file,
+            });
+        }
+        let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        let children = if owns_directory {
+            directory.clone()
+        } else {
+            directory.join(name)
+        };
+        match self.read(&file) {
+            Ok((source, items)) => ControlFlow::Continue(Entry::File(
+                ModuleContext {
+                    source,
+                    children,
+                    paths: directory,
+                },
+                items,
+            )),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn item(&mut self, item: syn::Item, ctx: &mut ModuleContext) -> ControlFlow<SourceTreeError> {
+        Renames(&mut self.tree.files[ctx.source].renames).visit_item(&item);
+        self.tree.items.push((ctx.source, item));
+        ControlFlow::Continue(())
+    }
+
+    fn exit_module(
+        &mut self,
+        _: ModuleContext,
+        _: Option<&mut ModuleContext>,
+    ) -> ControlFlow<SourceTreeError> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// Read the modules of one package into `tree`: the root file `target` and
+/// every `mod x;` file and `#[path]` file below it, outside test-only code.
+///
+/// # Errors
+///
+/// An unreadable or unparsable file and a `mod x;` with no file.
+#[implements("FR-356-AC-10")]
+pub fn read_source_tree(
+    root: &Path,
+    target: &Path,
+    tree: &mut SourceTree,
+) -> Result<(), SourceTreeError> {
+    let mut reader = TreeReader { root, tree };
+    let (source, items) = reader.read(target)?;
+    let directory = target.parent().map(Path::to_path_buf).unwrap_or_default();
+    let module = ModuleContext {
+        source,
+        children: directory.clone(),
+        paths: directory,
+    };
+    match walk_modules(module, items, &mut reader) {
+        ControlFlow::Continue(()) => Ok(()),
+        ControlFlow::Break(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

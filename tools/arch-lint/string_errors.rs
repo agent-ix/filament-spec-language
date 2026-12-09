@@ -33,7 +33,7 @@ use syn::visit::Visit;
 
 use crate::error::{Code, Error, Result};
 use crate::layering::Policy;
-use crate::walk::{self, Entry, UseLeafKind};
+use crate::walk;
 
 /// The layers of the layering policy whose packages ship.
 const PRODUCTION_LAYERS: [&str; 17] = [
@@ -100,52 +100,20 @@ fn fail(message: impl Into<Box<str>>) -> Error {
     Error::new(Code::StringErrors, message)
 }
 
-/// Whether an item with `attributes` exists only for tests or test support.
-fn test_only(attributes: &[syn::Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        attribute.path().is_ident("test")
-            || (attribute.path().is_ident("cfg")
-                && attribute.parse_args::<syn::Meta>().is_ok_and(|predicate| {
-                    walk::cfg_implies(&predicate, |atom| {
-                        walk::is_test_atom(atom) || is_test_support(atom)
-                    })
-                }))
-    })
-}
-
-fn is_test_support(atom: &syn::Meta) -> bool {
-    let syn::Meta::NameValue(pair) = atom else {
-        return false;
-    };
-    pair.path.is_ident("feature")
-        && matches!(
-            &pair.value,
-            syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(value),
-                ..
-            }) if value.value() == "test-support"
-        )
-}
-
-fn path_attribute(attributes: &[syn::Attribute]) -> Option<String> {
-    attributes.iter().find_map(|attribute| {
-        let syn::Meta::NameValue(pair) = &attribute.meta else {
-            return None;
-        };
-        match &pair.value {
-            syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(value),
-                ..
-            }) if pair.path.is_ident("path") => Some(value.value()),
-            _ => None,
-        }
-    })
-}
-
-/// One source file: its name in findings and the `use` renames it holds.
-struct Source {
-    name: String,
-    renames: BTreeMap<String, String>,
+/// The scan failure for a module tree that could not be read.
+fn tree_error(error: walk::SourceTreeError) -> Error {
+    match error {
+        walk::SourceTreeError::Io(path, error) => Error::io(&path, error),
+        walk::SourceTreeError::Parse(path, error) => Error::source_parse(&path, error),
+        walk::SourceTreeError::Unresolved {
+            module,
+            declared_in,
+            expected,
+        } => fail(format!(
+            "unresolved module `{module}` declared in {declared_in}: no file {}",
+            expected.display()
+        )),
+    }
 }
 
 /// A `type` alias: its parameters with their defaults, and its body.
@@ -154,145 +122,25 @@ struct Alias {
     body: syn::Type,
 }
 
-/// The modules of one package, read.
-#[derive(Default)]
+/// The modules of one package, read, and its `type` aliases.
 struct Package {
-    sources: Vec<Source>,
-    items: Vec<(usize, syn::Item)>,
+    tree: walk::SourceTree,
     aliases: BTreeMap<String, Vec<Alias>>,
 }
 
 impl Package {
-    fn read(&mut self, root: &Path, path: &Path) -> Result<(usize, Vec<syn::Item>)> {
-        let text = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
-        let file = syn::parse_file(&text).map_err(|error| Error::source_parse(path, error))?;
-        let name = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        self.sources.push(Source {
-            name,
-            renames: BTreeMap::new(),
-        });
-        let items = if test_only(&file.attrs) {
-            Vec::new()
-        } else {
-            file.items
-        };
-        Ok((self.sources.len() - 1, items))
+    fn sources(&self) -> &[walk::SourceFile] {
+        &self.tree.files
     }
 }
 
-/// Where the items of an open module come from and where its files are.
-struct Module {
-    source: usize,
-    /// The directory a `mod x;` of this module looks in.
-    children: PathBuf,
-    /// The directory a `#[path]` of this module is relative to.
-    paths: PathBuf,
-}
+/// Collects the `type` aliases an item declares.
+struct Aliases<'a>(&'a mut BTreeMap<String, Vec<Alias>>);
 
-struct Reader<'a> {
-    root: &'a Path,
-    package: &'a mut Package,
-}
-
-impl walk::ModuleVisitor for Reader<'_> {
-    type Ctx = Module;
-    type Stop = Error;
-
-    fn module(
-        &mut self,
-        module: &syn::ItemMod,
-        inline: bool,
-        parent: &mut Module,
-    ) -> ControlFlow<Error, Entry<Module>> {
-        if test_only(&module.attrs) {
-            return ControlFlow::Continue(Entry::Skip);
-        }
-        let name = module.ident.to_string();
-        let name = name.trim_start_matches("r#");
-        if inline {
-            let directory = parent.children.join(name);
-            return ControlFlow::Continue(Entry::Inline(Module {
-                source: parent.source,
-                children: directory.clone(),
-                paths: directory,
-            }));
-        }
-        let (file, owns_directory) = match path_attribute(&module.attrs) {
-            Some(path) => (parent.paths.join(path), true),
-            None => {
-                let flat = parent.children.join(format!("{name}.rs"));
-                if flat.is_file() {
-                    (flat, false)
-                } else {
-                    (parent.children.join(name).join("mod.rs"), true)
-                }
-            }
-        };
-        if !file.is_file() {
-            return ControlFlow::Break(fail(format!(
-                "unresolved module `{name}` declared in {}: no file {}",
-                self.package.sources[parent.source].name,
-                file.display()
-            )));
-        }
-        let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
-        let children = if owns_directory {
-            directory.clone()
-        } else {
-            directory.join(name)
-        };
-        match self.package.read(self.root, &file) {
-            Ok((source, items)) => ControlFlow::Continue(Entry::File(
-                Module {
-                    source,
-                    children,
-                    paths: directory,
-                },
-                items,
-            )),
-            Err(error) => ControlFlow::Break(error),
-        }
-    }
-
-    fn item(&mut self, item: syn::Item, ctx: &mut Module) -> ControlFlow<Error> {
-        let mut names = Names {
-            source: ctx.source,
-            package: self.package,
-        };
-        names.visit_item(&item);
-        self.package.items.push((ctx.source, item));
-        ControlFlow::Continue(())
-    }
-
-    fn exit_module(&mut self, _: Module, _: Option<&mut Module>) -> ControlFlow<Error> {
-        ControlFlow::Continue(())
-    }
-}
-
-/// Collects the `use` renames and `type` aliases an item declares.
-struct Names<'a> {
-    source: usize,
-    package: &'a mut Package,
-}
-
-impl<'ast> Visit<'ast> for Names<'_> {
+impl<'ast> Visit<'ast> for Aliases<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        if !item_attributes(item).is_some_and(test_only) {
+        if !walk::item_attributes(item).is_some_and(walk::test_only) {
             syn::visit::visit_item(self, item);
-        }
-    }
-
-    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        for leaf in walk::use_leaves(&item.tree) {
-            if let UseLeafKind::Rename(rename) = leaf.kind {
-                self.package.sources[self.source]
-                    .renames
-                    .insert(rename.rename.to_string(), rename.ident.to_string());
-            }
         }
     }
 
@@ -302,14 +150,10 @@ impl<'ast> Visit<'ast> for Names<'_> {
             .type_params()
             .map(|parameter| (parameter.ident.to_string(), parameter.default.clone()))
             .collect();
-        self.package
-            .aliases
-            .entry(item.ident.to_string())
-            .or_default()
-            .push(Alias {
-                parameters,
-                body: (*item.ty).clone(),
-            });
+        self.0.entry(item.ident.to_string()).or_default().push(Alias {
+            parameters,
+            body: (*item.ty).clone(),
+        });
     }
 }
 
@@ -363,7 +207,7 @@ struct Resolver<'a> {
 impl Resolver<'_> {
     fn name(&self, segment: &syn::PathSegment) -> String {
         let written = segment.ident.to_string();
-        self.package.sources[self.source]
+        self.package.tree.files[self.source]
             .renames
             .get(&written)
             .cloned()
@@ -556,25 +400,6 @@ impl Walk for Results<'_, '_> {
     }
 }
 
-fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
-    use syn::Item;
-    Some(match item {
-        Item::Const(item) => &item.attrs,
-        Item::Enum(item) => &item.attrs,
-        Item::Fn(item) => &item.attrs,
-        Item::Impl(item) => &item.attrs,
-        Item::Macro(item) => &item.attrs,
-        Item::Mod(item) => &item.attrs,
-        Item::Static(item) => &item.attrs,
-        Item::Struct(item) => &item.attrs,
-        Item::Trait(item) => &item.attrs,
-        Item::Type(item) => &item.attrs,
-        Item::Union(item) => &item.attrs,
-        Item::Use(item) => &item.attrs,
-        _ => return None,
-    })
-}
-
 /// Finds the string-typed errors of one item.
 struct Errors<'a> {
     resolver: Resolver<'a>,
@@ -586,7 +411,7 @@ struct Errors<'a> {
 impl Errors<'_> {
     fn report(&mut self, span: proc_macro2::Span, written: &impl quote::ToTokens) {
         self.findings.push(Finding {
-            file: self.resolver.package.sources[self.resolver.source]
+            file: self.resolver.package.tree.files[self.resolver.source]
                 .name
                 .clone(),
             line: span.start().line,
@@ -606,7 +431,7 @@ impl Errors<'_> {
             Ok(false) => {}
             Ok(true) => self.report(span, written),
             Err(AliasLimit) => {
-                let file = &self.resolver.package.sources[self.resolver.source].name;
+                let file = &self.resolver.package.tree.files[self.resolver.source].name;
                 self.unread.get_or_insert_with(|| {
                     format!(
                         "{file}:{}: more than {ALIAS_STEPS} alias substitutions in `{}`",
@@ -628,7 +453,7 @@ impl Errors<'_> {
 
 impl<'ast> Visit<'ast> for Errors<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        if !item_attributes(item).is_some_and(test_only) {
+        if !walk::item_attributes(item).is_some_and(walk::test_only) {
             syn::visit::visit_item(self, item);
         }
     }
@@ -640,7 +465,7 @@ impl<'ast> Visit<'ast> for Errors<'_> {
             syn::ImplItem::Type(item) => &item.attrs,
             _ => return,
         };
-        if test_only(attributes) {
+        if walk::test_only(attributes) {
             return;
         }
         if let syn::ImplItem::Type(item) = item {
@@ -656,7 +481,7 @@ impl<'ast> Visit<'ast> for Errors<'_> {
             syn::TraitItem::Type(item) => &item.attrs,
             _ => return,
         };
-        if test_only(attributes) {
+        if walk::test_only(attributes) {
             return;
         }
         if let syn::TraitItem::Type(item) = item {
@@ -668,25 +493,25 @@ impl<'ast> Visit<'ast> for Errors<'_> {
     }
 
     fn visit_field(&mut self, field: &'ast syn::Field) {
-        if !test_only(&field.attrs) {
+        if !walk::test_only(&field.attrs) {
             syn::visit::visit_field(self, field);
         }
     }
 
     fn visit_variant(&mut self, variant: &'ast syn::Variant) {
-        if !test_only(&variant.attrs) {
+        if !walk::test_only(&variant.attrs) {
             syn::visit::visit_variant(self, variant);
         }
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
-        if !test_only(&local.attrs) {
+        if !walk::test_only(&local.attrs) {
             syn::visit::visit_local(self, local);
         }
     }
 
     fn visit_expr_block(&mut self, block: &'ast syn::ExprBlock) {
-        if !test_only(&block.attrs) {
+        if !walk::test_only(&block.attrs) {
             syn::visit::visit_expr_block(self, block);
         }
     }
@@ -728,25 +553,17 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member]) -> Result<Scan> {
             return Err(fail(format!("{}: unknown layer {layer}", member.name)));
         }
         scan.packages.push(member.name.clone());
-        let mut package = Package::default();
+        let mut tree = walk::SourceTree::default();
         for target in &member.roots {
-            let (source, items) = package.read(root, target)?;
-            let directory = target.parent().map(Path::to_path_buf).unwrap_or_default();
-            let module = Module {
-                source,
-                children: directory.clone(),
-                paths: directory,
-            };
-            let mut reader = Reader {
-                root,
-                package: &mut package,
-            };
-            if let ControlFlow::Break(error) = walk::walk_modules(module, items, &mut reader) {
-                return Err(error);
-            }
+            walk::read_source_tree(root, target, &mut tree).map_err(tree_error)?;
         }
-        scan.files += package.sources.len();
-        for (source, item) in &package.items {
+        let mut aliases = BTreeMap::new();
+        for (_, item) in &tree.items {
+            Aliases(&mut aliases).visit_item(item);
+        }
+        let package = Package { tree, aliases };
+        scan.files += package.sources().len();
+        for (source, item) in &package.tree.items {
             Errors {
                 resolver: Resolver {
                     package: &package,
