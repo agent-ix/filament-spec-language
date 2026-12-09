@@ -320,6 +320,7 @@ mod tests {
                 Err(TemporalCause::ClockWrite { span: old }),
                 Err(TemporalCause::ClockWrite { span: new }),
             ) => assert_eq!(old, new, "{label}"),
+            (Err(old), Err(new)) => assert_eq!(format!("{old:?}"), format!("{new:?}"), "{label}"),
             (old, new) => panic!("{label}: recursive/new write outcomes differ: {old:?} / {new:?}"),
         }
     }
@@ -780,6 +781,9 @@ mod tests {
                     let written = writing.written(root, &mut cut).expect("a carried write");
                     assert!(written_of_pre_state(&written));
                     assert!(matches!(written, CheckedClockWritten::Map { .. }));
+                    // The provider's write has no stack-safe drop (reported
+                    // gap): a write this deep is not dropped.
+                    std::mem::forget(written);
                 },
             );
         });
