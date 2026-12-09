@@ -54,6 +54,40 @@ fn fixture() -> tempfile::TempDir {
     dir
 }
 
+fn module_fixture() -> tempfile::TempDir {
+    let dir = fixture();
+    write(
+        dir.path(),
+        "spec/architecture/layering.toml",
+        &format!(
+            "{POLICY}\n[[module_rules]]\nname = \"semantics\"\nplan = \"spec/architecture/semantics-module-direction.toml\"\nupward = 0\nsideways = 0\n"
+        ),
+    );
+    write(
+        dir.path(),
+        "spec/architecture/semantics-module-direction.toml",
+        "source = \"fsl-semantics/src\"\n\
+         [[crates]]\nname = \"model\"\nrank = 1\npaths = [\"model\"]\n\
+         [[crates]]\nname = \"check\"\nrank = 2\npaths = [\"check\"]\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/lib.rs",
+        "pub mod model;\npub mod check;\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/model.rs",
+        "pub struct Node;\n",
+    );
+    write(
+        dir.path(),
+        "fsl-semantics/src/check.rs",
+        "pub fn run(_: crate::model::Node) {}\n",
+    );
+    dir
+}
+
 fn edge(root: &Path, from: &str, table: &str, target: &str, declaration: &str) {
     let path = root.join(format!("{from}/Cargo.toml"));
     let manifest = fs::read_to_string(&path).unwrap();
@@ -80,6 +114,33 @@ fn assert_result(output: Output, code: i32, message: &str) {
     );
     assert_eq!(output.status.code(), Some(code), "{text}");
     assert!(text.contains(message), "expected {message:?}: {text}");
+}
+
+#[trace("QSL-4408", "FR-059-AC-12")]
+#[test]
+fn module_direction_accepts_references_toward_lower_layers() {
+    let dir = module_fixture();
+    assert_result(
+        run(dir.path()),
+        0,
+        "module direction semantics: upward 0; sideways 0",
+    );
+}
+
+#[trace("QSL-4408", "FR-059-AC-12")]
+#[test]
+fn module_direction_rejects_a_new_reference_toward_a_higher_layer() {
+    let dir = module_fixture();
+    write(
+        dir.path(),
+        "fsl-semantics/src/model.rs",
+        "pub struct Node;\npub fn call_check() { crate::check::run(crate::model::Node); }\n",
+    );
+    assert_result(
+        run(dir.path()),
+        1,
+        "FAIL semantics upward: 1 above ratchet 0",
+    );
 }
 
 #[trace("FR-059-AC-12")]
