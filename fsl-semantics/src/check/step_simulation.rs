@@ -46,10 +46,10 @@ use super::claims::{wire, RequirementRecord};
 use super::family::OccurrenceRole;
 use super::references::ModelReferences;
 use super::refinement::RowRoots;
+use super::refusal::internal::semantic_key as build_fault;
 use super::refusal::{KeyFault, SemanticCheckRefusal};
 use super::state_clause::{classify_refusal, record, PopulationDomain};
 use super::{CheckedRefinement, CheckedStateClause};
-use crate::fault::semantic_key as build_fault;
 
 /// One per-step simulation record with its ADR-013 O-07 occurrence key.
 #[derive(Clone, Debug, Eq, PartialEq)]

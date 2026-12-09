@@ -21,7 +21,7 @@ use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
 use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
 use crate::witness::{
-    CanonicalAssignment, Witness, WitnessBinding, WitnessValue, WitnessValueType,
+    CanonicalAssignment, DecodeRefusal, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
 
 fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult, ReplayRefusal> {
@@ -1483,6 +1483,13 @@ fn tc_444_a_selection_naming_no_function_refuses() {
         assert_eq!(named, &selection);
         assert_eq!(package, &recompiled);
         assert_eq!(refused.code(), Code::MissingDeclaration);
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "missing_declaration/missing-name: package {package} declares no function {}",
+                selection.render_dotted()
+            )
+        );
     }
 }
 

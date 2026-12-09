@@ -554,10 +554,7 @@ fn clock_timestamp_unit(v: &Value) -> Option<Made> {
 fn remove_member(v: &Value, member: &str) -> Option<Made> {
     let mut w = clone(v);
     clock_mut(&mut w, 0)?.remove(member)?;
-    ok(
-        w,
-        super::fault::corpus_malformed("/temporal_bindings/0/clock".into()),
-    )
+    ok(w, corpus_malformed("/temporal_bindings/0/clock".into()))
 }
 
 fn rename_member(v: &Value, member: &str, to: &str) -> Option<Made> {
@@ -612,7 +609,7 @@ fn clock_name_empty(v: &Value) -> Option<Made> {
     *row_mut(&mut w, 0)?.get_mut("clock_name")? = json!("");
     ok(
         w,
-        super::fault::corpus_malformed("/temporal_bindings/0/clock_name".into()),
+        corpus_malformed("/temporal_bindings/0/clock_name".into()),
     )
 }
 
@@ -962,6 +959,15 @@ fn verify(
             }
         }
     }
+}
+
+/// Builds a corpus row for an expected malformed-wire refusal.
+fn corpus_malformed(pointer: String) -> Expected {
+    Expected::Reader(ReaderRefusal {
+        code: "malformed_wire".to_owned(),
+        cause: None,
+        pointer,
+    })
 }
 
 #[cfg(test)]

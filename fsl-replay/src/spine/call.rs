@@ -2866,6 +2866,21 @@ pub(crate) fn convert_outcome_resolving(
 #[cfg(test)]
 pub(in crate::spine) mod tests;
 
+/// Builds a boxed spine refusal with its stage identity.
+fn run_fault(stage: &'static str, invariant: &'static str) -> Box<RunRefusal> {
+    Box::new(RunRefusal::Fault(crate::fault::identity(stage, invariant)))
+}
+
+/// Builds a temporal spine refusal.
+pub(crate) fn temporal_run(invariant: &'static str) -> Box<RunRefusal> {
+    run_fault("temporal", invariant)
+}
+
+/// Builds a call spine refusal.
+pub(crate) fn call_run(invariant: &'static str) -> Box<RunRefusal> {
+    run_fault("call", invariant)
+}
+
 #[cfg(test)]
 mod execution_tests;
 

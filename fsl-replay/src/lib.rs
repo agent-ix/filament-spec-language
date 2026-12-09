@@ -22,9 +22,8 @@
 //! `fsl_foundation::source::provenance`'s (#213 S-4), and this
 //! crate re-exports them for CG. O-09's obligation identity is this crate's
 //! own, the canonical type ADR-013 OQ-H assigns here, which CG names
-//! directly; IR names no FSL type. O-11's `QualifiedName` is still `identity`'s own minimal
-//! version, with the shape ADR-013 specifies; `identity` names the ticket
-//! that absorbs it.
+//! directly; IR names no FSL type. O-11's `QualifiedName` is shared from
+//! `fsl_foundation` by evaluation and replay.
 //!
 //! # Former paths (FR-401-AC-3)
 //!

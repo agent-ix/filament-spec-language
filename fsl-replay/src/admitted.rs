@@ -1170,11 +1170,18 @@ mod tests {
     fn invalid_admitted_identifier_keeps_its_concrete_source() {
         let error = qualified_name(&[String::new()]).expect_err("empty name is not an identifier");
 
-        assert_eq!(error.identity().stage(), "replay");
-        assert_eq!(
-            error.identity().invariant(),
-            "admitted-unit-names-are-identifiers"
+        let identity = filament_semantic_value::catalog::InternalFault::new(
+            "replay",
+            "admitted-unit-names-are-identifiers",
         );
-        assert!(std::error::Error::source(&error).is_some());
+        assert_eq!(error.stage(), identity.stage());
+        assert_eq!(error.invariant(), identity.invariant());
+        assert_eq!(error.catalog_code(), identity.catalog_code());
+        assert_eq!(error.category(), identity.category());
+        let source = std::error::Error::source(&error).expect("parser source is retained");
+        assert_eq!(
+            source.downcast_ref::<filament_exact::InvalidIdentifier>(),
+            Some(&filament_exact::InvalidIdentifier)
+        );
     }
 }

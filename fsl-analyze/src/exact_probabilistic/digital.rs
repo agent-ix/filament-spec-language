@@ -9999,9 +9999,21 @@ impl<'c> Builder<'_, '_, 'c> {
             let accepts = super::tail::plain_deadline_tail_accepts(
                 kind,
                 phase,
-                reachable,
-                body,
-                self.maximise,
+                if reachable {
+                    super::tail::WindowReachability::Reachable
+                } else {
+                    super::tail::WindowReachability::Unreachable
+                },
+                if body {
+                    super::tail::BodyValue::Holds
+                } else {
+                    super::tail::BodyValue::Fails
+                },
+                if self.maximise {
+                    super::tail::Objective::Maximise
+                } else {
+                    super::tail::Objective::Minimise
+                },
             );
             decided.push((
                 ProbStateId(index),

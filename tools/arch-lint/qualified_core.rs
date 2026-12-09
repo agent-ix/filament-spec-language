@@ -819,8 +819,18 @@ fn scan_file(
     compiled: &[(Ambient, Vec<CallPattern>)],
     aliases: &BTreeMap<String, Vec<syn::Type>>,
 ) -> Result<Vec<AmbientFinding>> {
-    let text = fs::read_to_string(path).map_err(|error| Error::io(path, error))?;
-    let parsed = syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?;
+    let text = match arch_lint::workspace::shared_text_path(path) {
+        Some(text) => text?,
+        None => {
+            std::sync::Arc::from(fs::read_to_string(path).map_err(|error| Error::io(path, error))?)
+        }
+    };
+    let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+        Some(parsed) => parsed?,
+        None => std::sync::Arc::new(
+            syn::parse_file(&text).map_err(|source| Error::source_parse(path, source))?,
+        ),
+    };
     let stream: proc_macro2::TokenStream = text
         .parse()
         .map_err(|source| Error::source_parse(path, source))?;
@@ -899,9 +909,17 @@ pub(crate) fn scan_ambient(fsl_root: &Path, policy: &Policy) -> Result<Vec<Ambie
         let mut aliases: BTreeMap<String, Vec<syn::Type>> = BTreeMap::new();
         for (file, module) in &modules {
             if !under_test(module) {
-                let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
-                let parsed =
-                    syn::parse_file(&text).map_err(|source| Error::source_parse(file, source))?;
+                let parsed = match arch_lint::workspace::shared_syntax_path(file) {
+                    Some(parsed) => parsed?,
+                    None => {
+                        let text =
+                            fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
+                        std::sync::Arc::new(
+                            syn::parse_file(&text)
+                                .map_err(|source| Error::source_parse(file, source))?,
+                        )
+                    }
+                };
                 for (name, mut found) in aliases_in(&parsed) {
                     aliases.entry(name).or_default().append(&mut found);
                 }

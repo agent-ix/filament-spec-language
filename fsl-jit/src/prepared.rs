@@ -29,7 +29,6 @@ use ix_trace_rs::implements;
 
 use crate::coverage::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
-use crate::fault::prepare as fault;
 use crate::translate::{register_kind, type_of, Compiler, Failure, Op, RegisterKind};
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 
@@ -783,4 +782,11 @@ fn result_value(compiled: &Compiled, frame: &EntryFrame<'_>) -> Option<Value> {
     } else {
         frame.result_value()
     }
+}
+
+/// Builds the fault returned while preparing executable entries.
+pub(crate) fn fault(invariant: &'static str) -> PrepareFailure {
+    PrepareFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+        "FR-560", invariant,
+    ))
 }

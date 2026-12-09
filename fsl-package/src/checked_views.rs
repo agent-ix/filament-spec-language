@@ -22,8 +22,9 @@ pub(crate) use subject::{ClauseBodies, ClauseBodyRefusal};
 
 pub use crate::protocol_occurrence::SubjectKind;
 pub use mapping::{
-    mapping_support, support_of, AuthenticatedSelection, Classification, Closure, MappingRefusal,
-    Retained, Support, Target, Unmatched, OUTSTANDING_PREMISES,
+    mapping_support, support_of, AuthenticatedSelection, Classification, Closure,
+    DirectionPresence, IntervalExtent, MappingRefusal, Retained, Support, Target, Unmatched,
+    OUTSTANDING_PREMISES,
 };
 pub use predicate::{
     checked_predicate, instance_bound_atoms, CheckedPredicateView, PredicateKind,
