@@ -825,7 +825,7 @@ fn a_quantifier_binder_shadows_the_same_named_function_parameter() {
     let body = graph
         .function_by_identity(identity)
         .expect("f has a checked body")
-        .body;
+        .body();
     let NodeKind::Query {
         visit: Visit::Forall,
         slot,

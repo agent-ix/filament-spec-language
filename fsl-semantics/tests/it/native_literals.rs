@@ -1215,7 +1215,7 @@ fn a_selected_packages_seconds_does_not_change_source_duration() {
         )
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let parameter = |name: &str| {
-        graph.callable(name).expect("a callable").parameters[0]
+        graph.callable(name).expect("a callable").parameters()[0]
             .1
             .clone()
     };

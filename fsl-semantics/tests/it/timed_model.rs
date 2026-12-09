@@ -271,7 +271,7 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
         panic!("one postcondition resets a clock");
     };
     assert_eq!(send.clause(), "Send");
-    assert_eq!(send.operation().declaration.name(), "send");
+    assert_eq!(send.operation().declaration().name(), "send");
     let [reset] = send.resets() else {
         panic!("send resets one clock");
     };
@@ -281,7 +281,7 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
     let guards: Vec<_> = model
         .guards()
         .iter()
-        .map(|guard| (guard.clause(), guard.operation().declaration.name()))
+        .map(|guard| (guard.clause(), guard.operation().declaration().name()))
         .collect();
     assert_eq!(guards, [("Reply", "reply"), ("Timeout", "timeout")]);
     let [part] = model.guards()[0].parts() else {
@@ -305,7 +305,13 @@ fn rpc_checks_to_its_clocks_guards_resets_and_invariants() {
     );
     // The data reading of the clause no longer reads the clock.
     assert_eq!(
-        attributes(graph.state_clause("Reply").expect("Reply checks").body()),
+        attributes(
+            graph
+                .state_clause("Reply")
+                .expect("Reply checks")
+                .body()
+                .root()
+        ),
         ["inflight"]
     );
 }

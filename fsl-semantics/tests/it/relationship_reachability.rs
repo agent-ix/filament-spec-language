@@ -291,7 +291,7 @@ pub(crate) fn clause(kind: &str, operation: &str, body: &str) -> String {
 /// Each end-reachability node of clause `I`: its static type, relationship and
 /// role.
 fn reachabilities(graph: &CheckedGraph) -> Vec<(ValueType, DeclarationKey, String)> {
-    let body = graph.state_clause("I").expect("I is checked").body();
+    let body = graph.state_clause("I").expect("I is checked").body().root();
     descendants(body)
         .iter()
         .filter_map(|node| match node.kind() {
@@ -403,11 +403,11 @@ fn c04_inverse_and_forward_ends_under_bidirectional_and_undirected_check() {
 fn an_unqualified_edge_still_resolves() {
     let declarations = invariant("Order", "reaches(self, self, trail)");
     let graph = check(&declarations).expect("the field-edge form checks");
-    let body = graph.state_clause("I").expect("I is checked").body();
+    let body = graph.state_clause("I").expect("I is checked").body().root();
     assert_eq!(body.value_type(), &ValueType::Boolean);
     assert!(
         matches!(body.kind(), NodeKind::Reaches { edge, .. }
-            if edge == &FieldRef::new(object(&graph, "Order"), "trail")),
+            if *edge == FieldRef::new(object(&graph, "Order"), "trail")),
         "a field edge, not an end"
     );
     assert_admitted(
@@ -426,10 +426,10 @@ fn a_qualified_edge_resolves_to_the_declared_edge() {
             &format!("reaches(self, self, M::{qualifier}::trail)"),
         ))
         .expect("the qualified field edge checks");
-        let body = graph.state_clause("I").expect("I is checked").body();
+        let body = graph.state_clause("I").expect("I is checked").body().root();
         assert_eq!(body.value_type(), &ValueType::Boolean);
         assert!(matches!(body.kind(), NodeKind::Reaches { edge, .. }
-            if edge == &FieldRef::new(object(&graph, "Order"), "trail")));
+            if *edge == FieldRef::new(object(&graph, "Order"), "trail")));
         assert_admitted(
             &invariant(owner, &format!("reaches(self, self, M::{qualifier}::next)")),
             "next",

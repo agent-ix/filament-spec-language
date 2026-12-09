@@ -197,9 +197,9 @@ fn a_concrete_invariant_is_a_hypothesis_of_every_record() {
     let found = records(&graph);
     assert_eq!(found.len(), 8);
     for record in &found {
-        assert_eq!(record.hypotheses, [invariant.identity()]);
+        assert_eq!(record.hypotheses, [invariant.identity().clone()]);
     }
-    let key = OccurrenceKey::new(invariant.identity(), invariant.claim().clone());
+    let key = OccurrenceKey::new(invariant.identity().clone(), invariant.claim().clone());
     let record = graph
         .requirements()
         .get(&key)
@@ -221,7 +221,8 @@ fn an_abstract_model_invariant_is_not_a_hypothesis_in_either_order() {
         .iter()
         .find(|clause| clause.name() == "CasInv")
         .expect("CasInv")
-        .identity();
+        .identity()
+        .clone();
     for record in records(&forward) {
         assert_eq!(record.hypotheses, std::slice::from_ref(&concrete));
     }

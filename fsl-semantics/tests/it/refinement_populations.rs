@@ -351,7 +351,8 @@ fn population_calls_in_clause_bodies_follow_the_ruling() {
         .graph
         .state_clause("Total")
         .expect("clause checks")
-        .body();
+        .body()
+        .root();
     let sequences: Vec<_> = crate::relationship_navigation::descendants(body)
         .into_iter()
         .filter(|node| matches!(node.kind(), NodeKind::Seq { .. }))

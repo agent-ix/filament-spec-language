@@ -745,7 +745,7 @@ fn type_names(node: filament_checked::CheckedNode<'_>, out: &mut Vec<String>) {
 fn clause_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     type_names(
-        graph.state_clause(name).expect("the clause").body(),
+        graph.state_clause(name).expect("the clause").body().root(),
         &mut out,
     );
     out
@@ -756,9 +756,9 @@ fn function_types(graph: &CheckedGraph, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     let body = (0..)
         .map_while(|index| graph.function_state(index))
-        .find(|function| function.name == name)
+        .find(|function| function.name() == name)
         .expect("the function")
-        .body;
+        .body();
     type_names(body, &mut out);
     out
 }
@@ -790,11 +790,11 @@ fn declared(graph: &CheckedGraph, index: usize) -> Declared {
     // S spells a function under its unit's source identity (`assemble`'s
     // `tc-1408`), D under the domain package's.
     let name = function
-        .name
+        .name()
         .replace("ix://tc-1408/", "ix://P/")
         .replace("ix://test/orders/", "ix://P/");
     let mut shape = String::new();
-    shape_of(function.body, &mut shape);
+    shape_of(function.body(), &mut shape);
     (name, shape)
 }
 
@@ -1565,16 +1565,22 @@ fn clauses_on_a_source_operation_share_the_declaring_type() {
     let (q, r, qsub) = (operation("Q"), operation("R"), operation("Qsub"));
     for (name, clause) in [("Q", q), ("R", r), ("Qsub", qsub)] {
         assert_eq!(
-            clause.declaring, order,
+            clause.declaring(),
+            order,
             "{name}'s operation is declared by the source-declared Order"
         );
     }
-    assert_eq!(q.declaration, r.declaration, "Q and R share one operation");
     assert_eq!(
-        q.declaration, qsub.declaration,
+        q.declaration(),
+        r.declaration(),
+        "Q and R share one operation"
+    );
+    assert_eq!(
+        q.declaration(),
+        qsub.declaration(),
         "a clause on Sub::bump resolves to Order's bump"
     );
-    assert_eq!(q.declaration.name(), "bump");
+    assert_eq!(q.declaration().name(), "bump");
 }
 
 /// FR-569 "Declaration checks": a member may have any type a record field may

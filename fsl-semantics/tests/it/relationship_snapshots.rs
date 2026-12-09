@@ -476,12 +476,12 @@ impl Admission {
         let invocations = BTreeMap::new();
         let clause = self.graph.state_clause("SysOk").expect("SysOk is checked");
         let facts = ClauseFacts {
-            identity: clause.identity(),
+            identity: clause.identity().clone(),
             kind: clause.kind(),
-            context: clause.context(),
+            context: clause.context().clone(),
             operation: None,
             operations: Default::default(),
-            named_populations: clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         let admitted = admit_observations(
             self.graph.model_selections(),
@@ -1259,11 +1259,11 @@ impl Admission {
             .expect("the clause is checked");
         let operation = checked_clause.operation().expect("an operation clause");
         let facts = ClauseFacts {
-            identity: checked_clause.identity(),
+            identity: checked_clause.identity().clone(),
             kind: checked_clause.kind(),
-            context: checked_clause.context(),
+            context: checked_clause.context().clone(),
             operation: Some(fsl_semantics::model::observation::OperationFacts {
-                declaring: operation.declaring.clone(),
+                declaring: operation.declaring().clone(),
                 // The test supplies the frame the operation is checked
                 // with, to vary it without a package per row.
                 declaration: filament_checked::construct::operation_declaration(
@@ -1274,7 +1274,7 @@ impl Admission {
                 ),
             }),
             operations: Default::default(),
-            named_populations: checked_clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(checked_clause),
         };
         admit_observations(
             self.graph.model_selections(),
@@ -1336,8 +1336,8 @@ impl Admission {
             context,
             frame: frame.frame(),
             operation: OperationFacts {
-                declaring: frame.operation().declaring.clone(),
-                declaration: frame.operation().declaration.clone(),
+                declaring: frame.operation().declaring().clone(),
+                declaration: frame.operation().declaration().clone(),
             },
         };
         let admitted = admit_frame_invocation(
@@ -1353,7 +1353,7 @@ impl Admission {
             &documents.invocation,
             ObservationLimits::default(),
         )?;
-        let effect = supplied.unwrap_or_else(|| frame.operation().declaration.effect());
+        let effect = supplied.unwrap_or_else(|| frame.operation().declaration().effect());
         Ok(admitted
             .check_frame(effect)
             .expect("check 11 does not fault"))
@@ -1793,7 +1793,7 @@ fn a_frame_a_package_declares_with_modifies_of_a_relationship_grants_its_links()
         .operation_frame(&selection)
         .expect("a frame");
     assert_eq!(
-        frame.operation().declaration.effect().modifies,
+        frame.operation().declaration().effect().modifies,
         vec![housing_key()]
     );
     // The frame node carries one relationship entry and no field entry.
