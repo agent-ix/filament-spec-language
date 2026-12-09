@@ -2747,7 +2747,7 @@ fn check_message_temporal(message: String, cause: &CheckCause) -> String {
         TemporalCause::ProtocolFairnessNotEmitted { constraint, .. } => format!(
             "{message}: the fairness constraint names a target of protocol `{}`, \
                      which is not emitted yet",
-            constraint.protocol
+            constraint.protocol()
         ),
         TemporalCause::InvalidTimedInterval { reason, .. } => {
             format!("{message}: the timed interval is invalid: {reason}")

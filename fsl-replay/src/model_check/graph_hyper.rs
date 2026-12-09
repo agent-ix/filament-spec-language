@@ -67,7 +67,7 @@ pub(super) fn replay_evidence<S>(
     let Some(quantifier) = clause.quantifiers().first() else {
         return Err(fault("an-HP-5-clause-has-one-quantifier"));
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let bindings = hyper_bindings(system, clause, evidence.over())?;
     let letters = CheckedHyperLetters::for_evaluator(evaluator, &evaluator_clause, vec![system])
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
@@ -350,7 +350,7 @@ fn replay_lasso(
         positions: &positions,
     };
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     match evaluate_tuple(
         &evaluator_clause,
         &[component],
@@ -519,7 +519,7 @@ fn replay_product_trap(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let built = HyperProduct::new(HyperInputs {
         systems: vec![system],
         instance: bindings,

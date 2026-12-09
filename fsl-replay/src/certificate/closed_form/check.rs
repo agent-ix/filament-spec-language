@@ -92,19 +92,19 @@ pub fn check_closed_form(
     let source_set = model
         .task_set_of(checked_claim)
         .ok_or(CertificateRefusal::ClaimRootUnresolved)?;
-    let name = Identifier::new(&source_set.name)
-        .map_err(|_| CertificateRefusal::InvalidIdentifier(source_set.name.clone()))?;
+    let name = Identifier::new(&source_set.name())
+        .map_err(|_| CertificateRefusal::InvalidIdentifier(source_set.name().clone()))?;
     let task_set = TaskSet::new(
         crate::QualifiedName::new(vec![name])
             .map_err(|_| CertificateRefusal::ClaimRootUnresolved)?,
         source_set
-            .tasks
+            .tasks()
             .iter()
             .map(convert_task)
             .collect::<Result<Vec<_>, _>>()?,
     )
     .map_err(CertificateRefusal::TaskSet)?;
-    let claim = match &checked_claim.claim {
+    let claim = match &checked_claim.claim() {
         CheckedScheduleClaim::Schedulable(policy) => ScheduleClaim::Schedulable(match policy {
             checked::SchedulingPolicy::FixedPriority => crate::SchedulingPolicy::FixedPriority,
             checked::SchedulingPolicy::Edf => crate::SchedulingPolicy::Edf,

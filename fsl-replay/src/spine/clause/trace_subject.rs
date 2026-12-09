@@ -473,7 +473,7 @@ pub(super) fn run_subject_observing(
         refused: None,
         fixed: BTreeMap::new(),
     };
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
         &evaluator_clause,
         TemporalTrace::Finite { len },
@@ -666,7 +666,7 @@ pub(crate) fn push_subject_sample(
         position,
         max_window_values,
     );
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     stream.push(
         &evaluator_clause,
         &mut letters,
@@ -706,7 +706,7 @@ pub(crate) fn reread_subject_stop(
         position,
         max_window_values,
     );
-    let evaluator_clause = node.clause().evaluator_view();
+    let evaluator_clause = node.clause();
     stream.reread_stop(
         &evaluator_clause,
         &mut letters,

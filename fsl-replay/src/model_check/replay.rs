@@ -1890,7 +1890,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
                 .map_err(ReplayRefusal::Admission)?;
                 system.cancel_plan_with(cancel);
                 poll_cancel(cancel)?;
-                let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+                let evaluator_clause = clause.map(|clause| clause);
                 let letters = clause
                     .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
                     .transpose()?;
@@ -2111,7 +2111,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
             }));
         }
         let clause = node.clause();
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         admit_replay_fairness(&payload.fairness, clause.fairness())?;
         let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
@@ -2205,7 +2205,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         let letters = clause
             .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
             .transpose()?;
-        let clause = clause.map(|clause| clause.evaluator_view());
+        let clause = clause.map(|clause| clause);
         let formula = clause
             .as_ref()
             .zip(letters.as_ref())
@@ -2908,7 +2908,7 @@ impl ProtocolReplay<'_> {
         system: &ProtocolSystem<'_, M>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
-        let evaluator_clause = self.clause.map(|clause| clause.evaluator_view());
+        let evaluator_clause = self.clause.map(|clause| clause);
         let clause = evaluator_clause.as_ref();
         let result_of = |settlement| ModelTraceReplayResult {
             settlement,
@@ -3206,14 +3206,14 @@ fn names_task_product_item(package: &CheckedPackage, occurrence: &OccurrenceKey)
     let task_sets = package.graph().task_sets();
     task_sets.claims().iter().any(|claim| {
         matches!(
-            claim.claim,
+            claim.claim(),
             filament_checked::model::task::ScheduleClaim::Schedulable(_)
         ) && claim.occurrence().as_ref() == Some(occurrence)
             && task_sets.task_set_of(claim).is_some_and(|set| {
                 task_sets
                     .releases()
                     .iter()
-                    .any(|r| r.task_set() == set.name)
+                    .any(|r| r.task_set() == set.name())
             })
     })
 }

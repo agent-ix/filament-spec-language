@@ -348,7 +348,7 @@ fn two_conjuncts_budget() -> Meter {
     let world = secure(EQUAL_INPUTS);
     let (zero, _) = steps(&world);
     let mut meter = Meter::new(UNLIMITED);
-    let evaluator_clause = world.clause().evaluator_view();
+    let evaluator_clause = world.clause();
     CheckedStepMatch::new(world.package(), &evaluator_clause)
         .universal(
             &[binding(&world)],
@@ -531,7 +531,7 @@ fn a_conjunct_before_the_calling_one_moves_the_refused_tuple() {
         [one, zero],
         [one, one],
     ] {
-        let evaluator_clause = leading.clause().evaluator_view();
+        let evaluator_clause = leading.clause();
         CheckedStepMatch::new(leading.package(), &evaluator_clause)
             .universal(&[binding(&leading)], &labels, &mut measured)
             .expect("complete");
@@ -644,7 +644,7 @@ fn the_meter_is_charged_for_the_nine_tuples_and_nothing_else() {
             StepLabel::Operation(&one),
             StepLabel::Stutter,
         ];
-        let evaluator_clause = world.clause().evaluator_view();
+        let evaluator_clause = world.clause();
         let matcher = CheckedStepMatch::new(world.package(), &evaluator_clause);
         let mut expected = Meter::new(UNLIMITED);
         let bound = [binding_for(&world, key)];
@@ -716,7 +716,7 @@ fn a_monitor_over_the_state_limit_is_too_large() {
 fn the_hyper_body_table_is_the_constructors_table() {
     let world = World::build(&["v"], false, &with_body("", "", MONITORED), &SECURE);
     let limits = SmtEncodingLimits::default();
-    let evaluator_clause = world.clause().evaluator_view();
+    let evaluator_clause = world.clause();
     let table = MonitorTable::over(
         evaluator_clause.formula(),
         evaluator_clause.profile(),

@@ -118,7 +118,7 @@ impl<'a, 'p> Context<'a, 'p> {
             package,
             evaluator,
             clause,
-            evaluator_clause: clause.evaluator_view(),
+            evaluator_clause: clause,
             key,
             name,
             sources,
@@ -794,7 +794,7 @@ pub(super) fn progressed(
             }
         },
     };
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     match TimestampedTrace::admit_progressed(
         &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
         trace.iter().map(super::observation_identity).collect(),

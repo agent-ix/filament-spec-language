@@ -1101,14 +1101,14 @@ impl<'g> Expander<'g> {
                         .ok_or_else(|| unreachable.clone())?;
                     let signature = self
                         .graph
-                        .callable(state.name)
+                        .callable(state.name())
                         .ok_or_else(|| unreachable.clone())?;
-                    if signature.parameters.len() != arguments.len() {
+                    if signature.parameters().len() != arguments.len() {
                         return Err(unreachable.into());
                     }
                     let arguments = arguments
                         .into_iter()
-                        .zip(signature.parameters)
+                        .zip(signature.parameters())
                         .enumerate()
                         .map(|(parameter, (argument, (_, ty)))| match result_kind(ty) {
                             Some(ResultKind::Number(range)) if !range.is_unbounded() => {
@@ -1126,13 +1126,13 @@ impl<'g> Expander<'g> {
                         })
                         .collect::<Vec<_>>();
                     let result =
-                        result_kind(signature.result).ok_or(ExpansionGap::UnsupportedBodyForm {
+                        result_kind(signature.result()).ok_or(ExpansionGap::UnsupportedBodyForm {
                             function,
-                            node: state.body.id().index(),
+                            node: state.body().id().index(),
                         })?;
                     if self.is_recursive(function.get()) {
                         let measured = signature
-                            .parameters
+                            .parameters()
                             .iter()
                             .map(|(_, ty)| matches!(ty, ValueType::Integer | ValueType::Int(_)))
                             .collect();
@@ -1145,7 +1145,7 @@ impl<'g> Expander<'g> {
                         }));
                         continue;
                     }
-                    let slots = state.slots.max(arguments.len());
+                    let slots = state.slots().max(arguments.len());
                     let mut frame_slots = vec![None; slots];
                     for (slot, argument) in frame_slots.iter_mut().zip(arguments) {
                         *slot = Some(argument);
@@ -1164,9 +1164,9 @@ impl<'g> Expander<'g> {
                     pending.push(Task::FinishBody);
                     pending.push(Task::Node {
                         function,
-                        node: state.body,
+                        node: state.body(),
                         frame,
-                        locus: locus.in_body(function, state.body.id().index()),
+                        locus: locus.in_body(function, state.body().id().index()),
                     });
                 }
                 Task::WrapRange {
@@ -1233,7 +1233,7 @@ impl<'g> Expander<'g> {
             return Vec::new();
         };
         let mut callees = Vec::new();
-        let mut pending = vec![state.body];
+        let mut pending = vec![state.body()];
         while let Some(node) = pending.pop() {
             if let NodeKind::Call { function, .. } = node.kind() {
                 callees.push(*function);
@@ -1292,16 +1292,16 @@ impl<'g> Expander<'g> {
             .graph
             .function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
-        let mut slots = vec![None; state.slots.max(arguments.len())];
+        let mut slots = vec![None; state.slots().max(arguments.len())];
         for (slot, argument) in slots.iter_mut().zip(arguments) {
             *slot = Some(argument);
         }
         self.expand(
             Task::Node {
                 function,
-                node: state.body,
+                node: state.body(),
                 frame: 0,
-                locus: locus.in_body(function, state.body.id().index()),
+                locus: locus.in_body(function, state.body().id().index()),
             },
             meter,
             vec![Frame { slots }],

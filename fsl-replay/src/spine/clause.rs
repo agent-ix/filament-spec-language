@@ -2079,8 +2079,8 @@ pub(crate) fn admit_clause_observations(
         kind: clause.kind(),
         context: clause.context(),
         operation: clause.operation().map(|operation| OperationFacts {
-            declaring: operation.declaring.clone(),
-            declaration: operation.declaration.clone(),
+            declaring: operation.declaring().clone(),
+            declaration: operation.declaration().clone(),
         }),
         operations: graph.scope().operations().clone(),
         named_populations: clause.named_reads(),
@@ -4259,8 +4259,8 @@ pub(crate) fn check_frame<'a>(
         context,
         frame: frame.clone(),
         operation: OperationFacts {
-            declaring: operation_frame.operation().declaring.clone(),
-            declaration: operation_frame.operation().declaration.clone(),
+            declaring: operation_frame.operation().declaring().clone(),
+            declaration: operation_frame.operation().declaration().clone(),
         },
     };
     let admitted = match admit_frame_invocation(
@@ -4391,8 +4391,8 @@ fn evaluate_operation_contracts(
         .operation_clauses()
         .iter()
         .filter(|clause| {
-            clause.declaring() == &operation.declaring
-                && clause.operation_name() == operation.declaration.name()
+            clause.declaring() == &operation.declaring()
+                && clause.operation_name() == operation.declaration().name()
         })
         .collect();
     contracts.sort_by_key(|clause| {
@@ -4405,7 +4405,7 @@ fn evaluate_operation_contracts(
     for clause in contracts {
         let evaluation = match fsl_eval::value::evaluate_operation_contract(
             run.package,
-            &clause.evaluator_view(),
+            &clause,
             admitted.operation_contract_observations(),
             meter,
         ) {
@@ -4466,7 +4466,7 @@ fn select_function_claim<'checked>(
                         || {
                             callable.as_ref().map_or_else(
                                 || "unknown".to_owned(),
-                                |callable| checker_type_spelling(callable.result),
+                                |callable| checker_type_spelling(callable.result()),
                             )
                         },
                         |(_, _, spelling)| spelling.clone(),
@@ -4479,12 +4479,12 @@ fn select_function_claim<'checked>(
         })
     })?;
     if let Some(callable) = package.graph().callable(name) {
-        if !matches!(callable.result, ValueType::Boolean) {
+        if !matches!(callable.result(), ValueType::Boolean) {
             let declared = function_result_type_locus(sources, name);
             return Err(Box::new(ClauseDisposition::NotAPredicate {
                 name: name.to_owned(),
                 actual: declared.as_ref().map_or_else(
-                    || checker_type_spelling(callable.result),
+                    || checker_type_spelling(callable.result()),
                     |(_, _, spelling)| spelling.clone(),
                 ),
                 result_type_locus: declared.map(|(file, span, _)| (file, span)),

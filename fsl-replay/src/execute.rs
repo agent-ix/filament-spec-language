@@ -1158,7 +1158,7 @@ fn replay_observed_temporal(
         }
         None => TemporalTrace::Finite { len },
     };
-    let evaluator_profile = clause.evaluator_view().profile();
+    let evaluator_profile = clause.profile();
     if matches!(trace, TemporalTrace::Lasso { .. })
         && evaluator_profile != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
     {
@@ -3593,7 +3593,7 @@ fn function_claim(
     let key = target
         .occurrence_key()
         .ok_or_else(|| fault("function-request-carries-an-occurrence-key"))?;
-    if *key == declaration_occurrence(callable.identity.clone()) {
+    if *key == declaration_occurrence(callable.identity().clone()) {
         return Ok(FunctionClaim::Predicate);
     }
     let graph = declaring.package.graph();
@@ -3663,10 +3663,10 @@ pub(crate) fn callable_parameter_keys(
     let parameters = package
         .graph()
         .semantic_graph()
-        .node(callable.identity.clone())
+        .node(callable.identity().clone())
         .and_then(|node| node.function_parameters())
         .ok_or_else(|| InternalFault::new("replay", "callable-identity-is-a-function-node"))?;
-    if parameters.len() != callable.parameters.len() {
+    if parameters.len() != callable.parameters().len() {
         return Err(InternalFault::new(
             "replay",
             "function-node-parameters-match-signature",
@@ -3821,7 +3821,7 @@ fn select(
 ) -> Result<Selected, ReplayRefusal> {
     let package = declaring.package;
     let (segment, callable) = lookup(declaring, name)?;
-    match (claim, *callable.result == ValueType::Boolean) {
+    match (claim, *callable.result() == ValueType::Boolean) {
         (Claim::Predicate, true) | (Claim::ValueParity, false) | (Claim::Application, _) => {}
         (Claim::Predicate, false) => {
             return Err(ReplayRefusal::NotAPredicate {
@@ -3837,12 +3837,12 @@ fn select(
         }
     }
     let types: Vec<ValueType> = callable
-        .parameters
+        .parameters()
         .iter()
         .map(|(_, value_type)| value_type.clone())
         .collect();
     let parameter_names = callable
-        .parameters
+        .parameters()
         .iter()
         .map(|(name, _)| name.clone())
         .collect();
@@ -3855,7 +3855,7 @@ fn select(
     })?;
     Ok(Selected {
         name,
-        identity: callable.identity,
+        identity: callable.identity(),
         parameters,
         parameter_names,
         types,

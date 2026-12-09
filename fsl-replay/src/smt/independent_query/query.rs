@@ -285,7 +285,7 @@ pub(crate) fn encode_smt_query(
     let mut bounded = None;
     let mut monitor = None;
     if let Some(clause) = clause {
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         // Row 1: item-form.
         let form = clause.property_form().ok_or(Refusal::ItemForm {
             form: "a clause with no recorded property form",
@@ -512,7 +512,7 @@ pub(crate) fn encode_smt_query(
             indexed: clause.activation() != Activation::Origin || instances.len() > 1,
         },
         (Some(clause), None) => {
-            let evaluator_clause = clause.evaluator_view();
+            let evaluator_clause = clause;
             match (bounded, invariant_atom(&evaluator_clause)) {
                 (Some((shape, upper, atom)), _) => Property::Bounded(shape, upper, atom),
                 (None, Some(atom)) => {

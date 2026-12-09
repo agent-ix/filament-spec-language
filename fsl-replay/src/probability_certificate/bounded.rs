@@ -178,7 +178,7 @@ fn enumerate_controlled(
     if limits.states == 0 {
         return Err(state_limit(0, 1));
     }
-    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_formula = formula.formula();
     let mut monitor = BoundedMonitor::new(
         // The document ceiling counts product states, not internal NFA
         // states. Each newly queued product is checked against it below.

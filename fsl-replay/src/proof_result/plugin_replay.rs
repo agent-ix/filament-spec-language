@@ -118,13 +118,13 @@ impl PluginReplayContext {
         let functions = (0..)
             .map_while(|index| graph.function_state(index))
             .filter_map(|state| {
-                let callable = graph.callable(state.name)?;
-                let name = Identifier::new(state.name).ok();
+                let callable = graph.callable(state.name())?;
+                let name = Identifier::new(state.name()).ok();
                 Some((
-                    callable.identity.clone(),
+                    callable.identity().clone(),
                     FunctionDeclaration {
                         name,
-                        predicate: *callable.result == ValueType::Boolean,
+                        predicate: *callable.result() == ValueType::Boolean,
                     },
                 ))
             })

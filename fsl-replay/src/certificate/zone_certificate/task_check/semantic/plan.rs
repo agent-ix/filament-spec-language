@@ -36,9 +36,9 @@ pub(in super::super) fn select<'a>(
             candidate
                 .name()
                 .len()
-                .saturating_add(authored.name.len())
+                .saturating_add(authored.name().len())
                 .saturating_add(candidate.task_set().len())
-                .saturating_add(authored.task_set.len())
+                .saturating_add(authored.task_set().len())
                 .saturating_add(1),
         )?;
     }
@@ -46,9 +46,9 @@ pub(in super::super) fn select<'a>(
         .claims()
         .iter()
         .find(|candidate| {
-            candidate.name() == authored.name
-                && candidate.task_set() == authored.task_set
-                && candidate.occurrence() == authored.occurrence
+            candidate.name() == authored.name()
+                && candidate.task_set() == authored.task_set()
+                && candidate.occurrence() == authored.occurrence()
                 && candidate.node() == authored.node_id()
         })
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;

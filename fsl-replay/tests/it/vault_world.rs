@@ -2573,7 +2573,7 @@ mod tp4 {
             let reference = system
                 .bound_reference(object_type.clone(), &instance)
                 .expect("the instance has a reference");
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             StateContext::clause(
                 &evaluator_clause,
                 identity.occurrence().clone(),
@@ -2585,7 +2585,7 @@ mod tp4 {
         }
 
         pub fn keys(&self) -> BuchiStates {
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             BuchiStates::clause(&evaluator_clause, &self.context(), SubjectKind::Ordinary)
                 .expect("the TP-4 key context translates")
         }
@@ -2594,7 +2594,7 @@ mod tp4 {
         /// state under the all-true letter, by replaying the engine alone.
         pub fn expected_keys(&self) -> BTreeMap<Vec<u8>, BuchiState> {
             let keys = self.keys();
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             let mut automaton = translate(
                 &evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
@@ -2628,7 +2628,7 @@ mod tp4 {
                 super::fixture_node(0x53),
                 Origin::new(Role::new("temporal"), 1),
             );
-            let evaluator_clause = self.clause().evaluator_view();
+            let evaluator_clause = self.clause();
             let context = StateContext::clause(&evaluator_clause, identity, Vec::new());
             BuchiStates::clause(&evaluator_clause, &context, SubjectKind::Ordinary)
                 .expect("the foreign TP-4 key context builds")

@@ -1333,7 +1333,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let recorded = recording
             .finish()
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let constraints = self
             .system
             .resolve(
@@ -1617,7 +1617,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
         };
         let binding = binding.ok_or_else(|| fault("monitored-clause-binding"))?;
         let max_states = self.limits.max_automaton_states;
-        let evaluator_clause = clause.evaluator_view();
+        let evaluator_clause = clause;
         let automaton = match self.subject_kind {
             SubjectKind::Ordinary => translate(&evaluator_clause, max_states),
             SubjectKind::Protocol => translate_counted(&evaluator_clause, max_states),
@@ -2239,7 +2239,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             self.system,
             self.context,
             clause.fairness(),
-            clause.evaluator_view().protocol_fairness(),
+            clause.protocol_fairness(),
             self.cancel,
         ) {
             Ok(fair) => fair,

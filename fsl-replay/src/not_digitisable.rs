@@ -5,7 +5,7 @@
 //! `detail` of an `invalid_runtime_input`/`invalid-value` diagnostic and on
 //! no other.
 
-use filament_checked::model::state_graph::StateGraphForm;
+use filament_checked::model::state_graph::StateGraphFormView;
 use fsl_foundation::diagnostic::CatalogCode;
 use fsl_foundation::Span;
 use fsl_semantics::check::CheckedStateGraphClaim;
@@ -129,10 +129,10 @@ impl NotDigitisable {
     #[must_use]
     #[implements("FR-243-AC-6")]
     pub fn of_state_graph(claim: &CheckedStateGraphClaim) -> Option<Self> {
-        let rule = match claim.form() {
-            StateGraphForm::Possible { .. } => return None,
-            StateGraphForm::AlwaysPossible { .. } => NotDigitisableRule::AlwaysPossible,
-            StateGraphForm::UniquePath { .. } => NotDigitisableRule::UniquePath,
+        let rule = match claim.form().view() {
+            StateGraphFormView::Possible { .. } => return None,
+            StateGraphFormView::AlwaysPossible { .. } => NotDigitisableRule::AlwaysPossible,
+            StateGraphFormView::UniquePath { .. } => NotDigitisableRule::UniquePath,
         };
         Some(Self {
             rule,
