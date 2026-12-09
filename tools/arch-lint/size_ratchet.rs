@@ -250,6 +250,9 @@ fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
             ));
         }
     }
+    if value.get("package").is_some() {
+        roots.push(workspace_root.to_path_buf());
+    }
     roots.sort();
     roots.dedup();
     Ok(roots)
@@ -342,10 +345,22 @@ mod tests {
     #[test]
     fn a_baseline_snapshot_is_pinned_and_reusable_by_other_workspaces() {
         let (directory, source) = workspace();
+        fs::write(
+            directory.path().join("Cargo.toml"),
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [workspace]\nmembers = [\"sample\"]\n",
+        )
+        .expect("root package manifest");
+        let root_source = directory.path().join("src");
+        fs::create_dir_all(&root_source).expect("root source directory");
+        fs::write(root_source.join("lib.rs"), function_source(301)).expect("root source");
         fs::write(source.join("lib.rs"), function_source(301)).expect("source");
         fs::write(source.join("large.rs"), file_source(MAX_FILE_LINES + 1)).expect("source");
 
         let snapshot = baseline_snapshot(directory.path()).expect("workspace snapshot");
+        assert!(snapshot
+            .contents
+            .contains("origin\tfunction\tsrc/lib.rs\tmeasured#1\t301"));
         assert!(snapshot
             .contents
             .contains("origin\tfunction\tsample/src/lib.rs\tmeasured#1\t301"));
