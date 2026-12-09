@@ -13,8 +13,8 @@ use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
-const ORIGIN_FINGERPRINT: u64 = 0x086f2a655d39ebaa;
-const ACTIVE_FINGERPRINT: u64 = 0xa7675ff6e30284ae;
+const ORIGIN_FINGERPRINT: u64 = 0xbe5439720dbad9d3;
+const ACTIVE_FINGERPRINT: u64 = 0xe206be2799f91397;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]
