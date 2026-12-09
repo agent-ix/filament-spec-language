@@ -554,7 +554,7 @@ fn model_union_refusal(
     };
     let mut model = AdmittedModel::new(&package, &view).expect("the admitted model is indexed");
     if !retain_variant_record {
-        assert!(model.records.remove(&case_key).is_some());
+        assert!(model.declarations.records.remove(&case_key).is_some());
     }
     let handle = model_declaration_key(
         PACKAGE,

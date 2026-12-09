@@ -21,7 +21,9 @@ use filament_contract_model::{
     NativeJoinLocusSource,
 };
 
-use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
+use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::node::AuthoredBound;
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
 
@@ -31,7 +33,9 @@ pub use mutation::StateMutationAdmission;
 pub use storage::{visit_state_objects_storage, StateStorageSink};
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackageRecord, FieldMemberRecord, ValueTypeRef};
+use crate::model::domain_package::{
+    DomainPackageRecord, FieldMemberRecord, PopulationRecord, ValueTypeRef,
+};
 use crate::model::index::ModelIndex;
 use crate::model::intake::{ModelPackageInput, NormalizedModel};
 use crate::model::normalize::EffectiveView;
@@ -59,6 +63,277 @@ pub struct ModelState {
 /// The objects of one population, with immutable keys and objects shared
 /// between states until an object is written.
 pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
+
+/// The selected package declarations and effective type identities shared by
+/// model reads and the checker admission wrapper.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ModelDeclarationTable {
+    pub(crate) selection: DomainPackageRef,
+    pub(crate) records: BTreeMap<DeclarationKey, DomainPackageRecord>,
+    pub(crate) types: BTreeMap<EffectiveId, DeclarationKey>,
+}
+
+impl ModelDeclarationTable {
+    pub(crate) fn new(
+        selection: DomainPackageRef,
+        records: BTreeMap<DeclarationKey, DomainPackageRecord>,
+        types: BTreeMap<EffectiveId, DeclarationKey>,
+    ) -> Self {
+        Self {
+            selection,
+            records,
+            types,
+        }
+    }
+
+    /// Copy only the selected declaration rows and effective type identities.
+    pub(crate) fn from_view(view: &EffectiveView) -> Self {
+        let package = view.domain_package();
+        Self::new(
+            package.model_selection.clone(),
+            package
+                .records
+                .iter()
+                .map(|record| (record.key().clone(), record.clone()))
+                .collect(),
+            view.type_identities()
+                .iter()
+                .map(|(key, identity)| (identity.clone(), key.clone()))
+                .collect(),
+        )
+    }
+
+    /// Every object type's declaration key and effective identity.
+    pub(crate) fn object_types(&self) -> impl Iterator<Item = (&DeclarationKey, EffectiveId)> {
+        self.types
+            .iter()
+            .filter(|(_, key)| {
+                matches!(
+                    self.records.get(*key),
+                    Some(DomainPackageRecord::ObjectType(_))
+                )
+            })
+            .map(|(identity, key)| (key, identity.clone()))
+    }
+
+    /// The selected package's object type node keys in declaration order.
+    pub(crate) fn object_type_model_node_keys(
+        &self,
+        alias: Option<&str>,
+        source_package: Option<&str>,
+    ) -> Vec<NodeKey> {
+        self.object_types()
+            .filter_map(|(declaration, _)| self.model_node_key(declaration, alias, source_package))
+            .collect()
+    }
+
+    /// The model node key of one declaration in this selected package.
+    pub(crate) fn model_node_key(
+        &self,
+        declaration: &DeclarationKey,
+        alias: Option<&str>,
+        source_package: Option<&str>,
+    ) -> Option<NodeKey> {
+        if self.selection.identity != declaration.package {
+            return None;
+        }
+        let record = self.records.get(declaration)?;
+        if alias == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
+            return crate::model::key::source_object_node_key(declaration, source_package?);
+        }
+        let (tag, form) = match record {
+            DomainPackageRecord::ObjectType(object) => (
+                "model",
+                if object.interface_features.is_some() {
+                    "systems_interface"
+                } else {
+                    "object_type"
+                },
+            ),
+            DomainPackageRecord::StateMachine(_) => ("model", "state_machine"),
+            DomainPackageRecord::Process(_) => ("model", "process"),
+            DomainPackageRecord::PersistenceInterface(_) => ("model", "persistence_interface"),
+            DomainPackageRecord::Relationship(_) => ("relation", "relationship"),
+            DomainPackageRecord::RecordValueType(_) => ("model", "record_value_type"),
+            DomainPackageRecord::TupleValueType(_) => ("model", "tuple_value_type"),
+            DomainPackageRecord::EventType(_) => ("model", "event_type"),
+            DomainPackageRecord::Enum(_) => ("model", "variant_type"),
+            DomainPackageRecord::Variant(_)
+            | DomainPackageRecord::TuplePosition(_)
+            | DomainPackageRecord::FieldMember(_)
+            | DomainPackageRecord::Clause(_)
+            | DomainPackageRecord::Namespace(_)
+            | DomainPackageRecord::ScalarType(_)
+            | DomainPackageRecord::SequenceType(_)
+            | DomainPackageRecord::OptionType(_)
+            | DomainPackageRecord::MapType(_)
+            | DomainPackageRecord::AliasType(_)
+            | DomainPackageRecord::ValueBound(_)
+            | DomainPackageRecord::OperationMember(_)
+            | DomainPackageRecord::Component(_)
+            | DomainPackageRecord::Endpoint(_)
+            | DomainPackageRecord::Allocation(_)
+            | DomainPackageRecord::Population(_) => return None,
+        };
+        crate::model::key::model_node_key(&declaration.package, tag, form, &declaration.node).ok()
+    }
+
+    /// Every population declaration in key order, with its canonical member
+    /// type and stable ordinal.
+    pub(crate) fn population_domains(
+        &self,
+    ) -> impl Iterator<Item = (usize, &PopulationRecord, EffectiveId)> {
+        self.records
+            .values()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Population(population) => Some(population),
+                _ => None,
+            })
+            .enumerate()
+            .filter_map(|(ordinal, population)| {
+                let canonical = population.member_types.iter().min()?;
+                let identity = self.types.iter().find_map(|(identity, declared)| {
+                    (declared == canonical).then_some(identity.clone())
+                })?;
+                Some((ordinal, population, identity))
+            })
+    }
+
+    /// The populations covering `target`, before any unit-specific bound is
+    /// interpreted by the checker.
+    #[implements("FR-104-AC-5")]
+    pub(crate) fn populations_of<'a>(
+        &'a self,
+        target: &EffectiveId,
+        bounds: &'a BTreeMap<DeclarationKey, AuthoredBound>,
+        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
+    ) -> Vec<(
+        usize,
+        &'a DeclarationKey,
+        EffectiveId,
+        Option<&'a AuthoredBound>,
+    )> {
+        let covers = |member: &DeclarationKey| {
+            self.types.iter().any(|(identity, declared)| {
+                declared == member
+                    && (identity == target || conforms(target.clone(), identity.clone()))
+            })
+        };
+        self.population_domains()
+            .filter(|(_, population, _)| population.member_types.iter().any(covers))
+            .map(|(ordinal, population, canonical)| {
+                (
+                    ordinal,
+                    &population.key,
+                    canonical,
+                    bounds.get(&population.key),
+                )
+            })
+            .collect()
+    }
+
+    /// The populations whose member types overlap `target` by subtyping.
+    pub(crate) fn populations_overlapping<'a>(
+        &'a self,
+        target: &EffectiveId,
+        bounds: &'a BTreeMap<DeclarationKey, AuthoredBound>,
+        conforms: impl Fn(EffectiveId, EffectiveId) -> bool,
+    ) -> Vec<(
+        usize,
+        &'a DeclarationKey,
+        EffectiveId,
+        Option<&'a AuthoredBound>,
+    )> {
+        let overlaps = |member: &DeclarationKey| {
+            self.types.iter().any(|(identity, declared)| {
+                declared == member
+                    && (identity == target
+                        || conforms(target.clone(), identity.clone())
+                        || conforms(identity.clone(), target.clone()))
+            })
+        };
+        self.population_domains()
+            .filter(|(_, population, _)| population.member_types.iter().any(overlaps))
+            .map(|(ordinal, population, canonical)| {
+                (
+                    ordinal,
+                    &population.key,
+                    canonical,
+                    bounds.get(&population.key),
+                )
+            })
+            .collect()
+    }
+}
+
+/// Resolve the covering population across selected declaration tables.
+#[implements("FR-104-AC-5")]
+pub(crate) fn population_of(
+    models: &[(
+        &ModelDeclarationTable,
+        &BTreeMap<DeclarationKey, AuthoredBound>,
+    )],
+    object: EffectiveId,
+    types: &TypeEnvironment,
+) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
+    let mut package_roots = BTreeSet::new();
+    let found: Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> = models
+        .iter()
+        .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
+        .flat_map(|(model, bounds)| {
+            model.populations_of(&object, bounds, |sub, sup| types.conforms(sub, sup))
+        })
+        .collect();
+    match found.as_slice() {
+        [] => Ok(None),
+        [(ordinal, _, member, bound)] => Ok(Some(filament_checked::construct::population_domain(
+            member.clone(),
+            *ordinal,
+            bound.map(|bound| bound.maximum),
+        ))),
+        many => {
+            let mut keys: Vec<DeclarationKey> =
+                many.iter().map(|(_, key, _, _)| (*key).clone()).collect();
+            keys.sort();
+            Err(keys)
+        }
+    }
+}
+
+/// Resolve all populations whose member types overlap `object`.
+#[implements("FR-336-AC-7")]
+pub(crate) fn populations_overlapping(
+    models: &[(
+        &ModelDeclarationTable,
+        &BTreeMap<DeclarationKey, AuthoredBound>,
+    )],
+    object: EffectiveId,
+    types: &TypeEnvironment,
+) -> Vec<PopulationDomain> {
+    let mut package_roots = BTreeSet::new();
+    let mut found: Vec<(&DeclarationKey, PopulationDomain)> = models
+        .iter()
+        .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
+        .flat_map(|(model, bounds)| {
+            model.populations_overlapping(&object, bounds, |sub, sup| types.conforms(sub, sup))
+        })
+        .map(|(ordinal, key, member, bound)| {
+            (
+                key,
+                filament_checked::construct::population_domain(
+                    member,
+                    ordinal,
+                    bound.map(|bound| bound.maximum),
+                ),
+            )
+        })
+        .collect();
+    found.sort_by_key(|(key, _)| *key);
+    found.into_iter().map(|(_, domain)| domain).collect()
+}
+
+/// One population domain of a requested item (FR-104 "Requirements").
+pub use filament_checked::model::population::PopulationDomain;
 
 impl ModelState {
     /// The object to write, detaching this state's population and object
@@ -942,8 +1217,8 @@ impl StateModel {
             let view = self.views.iter().find(|view| {
                 !view.is_source()
                     && view.view.domain_package().model_selection.identity == source.model
-                    && crate::check::lowering::AdmittedModel::from_view(&view.view)
-                        .object_type_model_node_keys()
+                    && ModelDeclarationTable::from_view(&view.view)
+                        .object_type_model_node_keys(None, None)
                         .as_slice()
                         == [source.model_node.clone()]
             });
@@ -1103,14 +1378,15 @@ impl StateModel {
             .iter()
             .filter(|view| !view.is_source())
             .filter_map(|view| {
-                let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
-                (model.object_type_model_node_keys().as_slice() == [node.clone()])
-                    .then_some((model, view))
+                let model = ModelDeclarationTable::from_view(&view.view);
+                (model.object_type_model_node_keys(None, None).as_slice() == [node.clone()])
+                    .then_some(view)
             });
-        let (model, view) = matches.next()?;
+        let view = matches.next()?;
         if matches.next().is_some() {
             return None;
         }
+        let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
         let package = view.view.domain_package();
         let lookup =
             |key: &DeclarationKey| package.records.iter().find(|record| record.key() == key);
@@ -1145,8 +1421,9 @@ impl StateModel {
             .iter()
             .filter(|view| !view.is_source())
             .filter_map(|view| {
-                let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
-                (model.object_type_model_node_keys().as_slice() == [node.clone()]).then_some(model)
+                let model = ModelDeclarationTable::from_view(&view.view);
+                (model.object_type_model_node_keys(None, None).as_slice() == [node.clone()])
+                    .then_some(model)
             });
         let model = matches.next()?;
         if matches.next().is_some() {
@@ -1154,8 +1431,9 @@ impl StateModel {
         }
         let mut object_types = model.object_types();
         let (declaration, context) = object_types.next()?;
-        (object_types.next().is_none() && model.model_node_key(declaration).as_ref() == Some(node))
-            .then_some(context)
+        (object_types.next().is_none()
+            && model.model_node_key(declaration, None, None).as_ref() == Some(node))
+        .then_some(context)
     }
 
     /// Move the genuine owners into one shared invocation container, reserving
@@ -1592,31 +1870,31 @@ impl StateModel {
     ///
     /// The covering populations' declaration keys, ascending, when more
     /// than one covers `object`.
+    #[implements("FR-104-AC-5")]
     pub fn covering_population(
         &self,
         object: filament_exact::EffectiveId,
-    ) -> Result<
-        Option<filament_checked::model::population::PopulationDomain>,
-        Vec<filament_checked::key::DeclarationKey>,
-    > {
-        let models: Vec<crate::check::lowering::AdmittedModel> = self
+    ) -> Result<Option<PopulationDomain>, Vec<filament_checked::key::DeclarationKey>> {
+        let models: Vec<ModelDeclarationTable> = self
             .views
             .iter()
             .filter(|view| !view.is_source())
-            .map(|view| crate::check::lowering::AdmittedModel::from_view(&view.view))
+            .map(|view| ModelDeclarationTable::from_view(&view.view))
             .collect();
-        crate::check::state_clause::population_of(&models, object, &self.types)
+        let no_bounds = BTreeMap::new();
+        let models: Vec<_> = models.iter().map(|model| (model, &no_bounds)).collect();
+        population_of(&models, object, &self.types)
     }
 
     /// The canonical wire key of an admitted population domain.
     #[implements("FR-940-AC-54")]
     pub fn population_domain_key(
         &self,
-        population: &filament_checked::model::population::PopulationDomain,
+        population: &PopulationDomain,
     ) -> Option<filament_semantic_value::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
-            crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
+            ModelDeclarationTable::from_view(&view.view).model_node_key(member, None, None)
         })?;
         let ordinal = u32::try_from(population.ordinal()).ok()?;
         Some(filament_semantic_value::bound::DomainKey::Population {
@@ -1629,17 +1907,20 @@ impl StateModel {
     /// member types overlap `object`, as S3 reads them for a temporal
     /// clause's claim over `object` (FR-336), before the unit's authored
     /// bounds (FR-380) are applied.
+    #[implements("FR-336-AC-7")]
     pub fn overlapping_populations(
         &self,
         object: filament_exact::EffectiveId,
-    ) -> Vec<filament_checked::model::population::PopulationDomain> {
-        let models: Vec<crate::check::lowering::AdmittedModel> = self
+    ) -> Vec<PopulationDomain> {
+        let models: Vec<ModelDeclarationTable> = self
             .views
             .iter()
             .filter(|view| !view.is_source())
-            .map(|view| crate::check::lowering::AdmittedModel::from_view(&view.view))
+            .map(|view| ModelDeclarationTable::from_view(&view.view))
             .collect();
-        crate::check::state_clause::populations_overlapping(&models, object, &self.types)
+        let no_bounds = BTreeMap::new();
+        let models: Vec<_> = models.iter().map(|model| (model, &no_bounds)).collect();
+        populations_overlapping(&models, object, &self.types)
     }
 
     /// Re-admit and re-normalize the domain packages `model_selections` name
