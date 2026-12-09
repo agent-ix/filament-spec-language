@@ -233,7 +233,7 @@ pub enum TerminalResolveRefusal {
 pub fn resolve_terminals(
     package: &crate::CheckedPackage,
 ) -> Result<Vec<PackageTerminal<'_>>, TerminalResolveRefusal> {
-    use fsl_semantics::check::{TerminalMode};
+    use fsl_semantics::check::TerminalMode;
 
     let nodes = package.graph().terminal_nodes();
     let mut resolved = Vec::new();

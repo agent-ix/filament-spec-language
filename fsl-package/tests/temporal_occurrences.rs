@@ -392,7 +392,7 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the clause checks before its explicit clock is applied");
-    let [temporal] = probe.temporal_clauses() else {
+    let [_] = probe.temporal_clauses() else {
         panic!("one temporal clause");
     };
     let span = probe.temporal_clause_facts()[0].span();

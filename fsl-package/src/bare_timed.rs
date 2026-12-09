@@ -9,17 +9,13 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, ValueForm,
 };
 use filament_exact::{Integer, Rational, ValueType};
-use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::ClauseOperation;
-use filament_checked::model::state_graph::PackagePredicate;
-use filament_checked::model::temporal::TimeSourceKind;
-use filament_checked::model::timed::CheckedTimedModel as ProviderTimedModel;
 use fsl_semantics::check::ModelTimeSource;
+use fsl_semantics::model::state::StateModel;
+use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
     package_alternative, package_constraint, package_guard, package_invariant, package_part,
     package_predicate, package_reset, package_resets, PredicateEntry, TimedModelFacts,
 };
-use fsl_semantics::model::state::StateModel;
 use std::str::FromStr;
 
 use crate::{
@@ -390,18 +386,14 @@ impl BarePackage<'_> {
                 let [(index, clause)] = matching.as_slice() else {
                     if matching.len() > 1 {
                         return Err(match observation {
-                            Observation::Pre => {
-                                BareTimedModelFailure::MultiplePreconditions {
-                                    node: anchor.clone(),
-                                    count: matching.len(),
-                                }
-                            }
-                            Observation::Post => {
-                                BareTimedModelFailure::MultiplePostconditions {
-                                    node: anchor.clone(),
-                                    count: matching.len(),
-                                }
-                            }
+                            Observation::Pre => BareTimedModelFailure::MultiplePreconditions {
+                                node: anchor.clone(),
+                                count: matching.len(),
+                            },
+                            Observation::Post => BareTimedModelFailure::MultiplePostconditions {
+                                node: anchor.clone(),
+                                count: matching.len(),
+                            },
                             Observation::Current => {
                                 BareTimedModelFailure::Unread(root.metadata.node_id.clone())
                             }
@@ -428,10 +420,8 @@ impl BarePackage<'_> {
                 if guard.point_anchor.is_some() {
                     return Err(bad());
                 }
-                let (operation, index, clause, context, clause_node) = operation(
-                    &guard.operation,
-                    Observation::Pre,
-                )?;
+                let (operation, index, clause, context, clause_node) =
+                    operation(&guard.operation, Observation::Pre)?;
                 let mut parts = Vec::with_capacity(guard.parts.len());
                 for part in &guard.parts {
                     if !part.binders.is_empty() || part.quantifier.is_some() {
@@ -558,10 +548,8 @@ impl BarePackage<'_> {
                 if reset.point_anchor.is_some() {
                     return Err(bad());
                 }
-                let (operation, index, clause, context, _clause_node) = operation(
-                    &reset.operation,
-                    Observation::Post,
-                )?;
+                let (operation, index, clause, context, _clause_node) =
+                    operation(&reset.operation, Observation::Post)?;
                 let CheckedResetTarget::Place { place, slots, .. } = &reset.target else {
                     return Err(bad());
                 };
@@ -571,13 +559,7 @@ impl BarePackage<'_> {
                 let clock = *place_clocks.get(place).ok_or_else(bad)?;
                 let value = package_rational(&reset.value).ok_or_else(bad)?;
                 let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
-                let reset = package_reset(
-                    clock,
-                    value,
-                    reset_origin.clone(),
-                    None,
-                    Vec::new(),
-                );
+                let reset = package_reset(clock, value, reset_origin.clone(), None, Vec::new());
                 resets.push(
                     package_resets(
                         clause,
@@ -729,8 +711,14 @@ impl BarePackage<'_> {
             models.push(
                 model
                     .with_package_clauses(
-                        guards.into_iter().map(|entry| (entry.guard, entry.facts)).collect(),
-                        resets.into_iter().map(|entry| (entry.resets, entry.facts)).collect(),
+                        guards
+                            .into_iter()
+                            .map(|entry| (entry.guard, entry.facts))
+                            .collect(),
+                        resets
+                            .into_iter()
+                            .map(|entry| (entry.resets, entry.facts))
+                            .collect(),
                         invariants
                             .into_iter()
                             .map(|entry| (entry.invariant, entry.facts))

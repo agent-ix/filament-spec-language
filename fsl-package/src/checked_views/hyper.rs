@@ -6,8 +6,8 @@ mod projection;
 
 pub use projection::BareHyperTerm;
 
-use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::model::hyper::StepRead;
+use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -18,7 +18,10 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{PackageAlignSkip, PackageFormulaNode, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct};
+use fsl_semantics::check::{
+    PackageAlignSkip, PackageFormulaNode, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
+};
 use ix_trace_rs::implements;
 
 use super::{FormulaOperation, FORMULA_VISITS};
@@ -485,7 +488,13 @@ impl BarePackage<'_> {
                     let level = group_member(&found.body, "level")
                         .and_then(integer)
                         .ok_or_else(|| malformed(claim))?;
-                    if slots.insert(level, filament_checked::construct::atom_slot(trace, parameter)).is_some() {
+                    if slots
+                        .insert(
+                            level,
+                            filament_checked::construct::atom_slot(trace, parameter),
+                        )
+                        .is_some()
+                    {
                         return Err(malformed(claim));
                     }
                     slots_by_node.insert((*id).clone(), (parameter, trace));

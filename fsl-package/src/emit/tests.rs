@@ -4368,7 +4368,10 @@ fn config_version_model(with_sub: bool) -> fsl_semantics::model::intake::Selecte
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationMemberRecord, ValueTypeRef};
+    use fsl_semantics::model::domain_package::{
+        DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+        ObjectTypeRecord, OperationMemberRecord, ValueTypeRef,
+    };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let key = |name: &str| DeclarationKey {

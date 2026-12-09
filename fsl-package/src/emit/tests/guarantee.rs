@@ -5,12 +5,17 @@
 //! read, its node is written and read back, and every refusal carries
 //! FSpec FR-490's code and cause.
 
-use filament_checked::model::operation::OperationKey;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind, PropertyForm};
-use fsl_semantics::check::{AbstractionKey, AbstractionRefusal, AssemblyCause, AuthoredBinding, CheckCause, CheckedImplementationGuarantee, FrameBinding, GuaranteeName, GuaranteeRefusal, GuaranteeSlot, ModelFamily, ObjectBinding, PopulationBinding, RustField, RustPath, RustReceiver, SemanticCheckRefusal, SlotBacking, SlotRole};
+use fsl_semantics::check::{
+    AbstractionKey, AbstractionRefusal, AssemblyCause, AuthoredBinding, CheckCause,
+    CheckedImplementationGuarantee, FrameBinding, GuaranteeName, GuaranteeRefusal, GuaranteeSlot,
+    ModelFamily, ObjectBinding, PopulationBinding, RustField, RustPath, RustReceiver,
+    SemanticCheckRefusal, SlotBacking, SlotRole,
+};
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
