@@ -1,0 +1,41 @@
+# QSL-4439: ADR-042's kernel -> evaluator module ownership map.
+# Ratchets record the current static census and may only fall.
+
+version = 1
+source = "fsl-eval/src"
+
+[ratchet]
+upward = 16
+sideways = 0
+scc_modules = 9
+
+[[crates]]
+name = "fsl-eval-kernel"
+rank = 0
+paths = [
+    "automaton",
+    "fairness",
+    "policy_budget",
+    "probabilistic",
+    "simulation::key",
+]
+
+[[crates]]
+name = "fsl-eval"
+rank = 1
+paths = [
+    "bare",
+    "execution",
+    "fault",
+    "hyper",
+    "model_subject",
+    "semantic_incomplete",
+    "simulation",
+    "smt",
+    "temporal",
+    "test_clock_reference",
+    "test_ids",
+    "test_native_clock_model",
+    "test_support",
+    "value",
+]
