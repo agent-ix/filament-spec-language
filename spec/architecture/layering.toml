@@ -193,8 +193,8 @@ name = "fsl-command"
 layer = "command"
 core = false
 # QSL-4180: the command layer calls the stage APIs in DAG order; the ratified
-# edges (filament-checked, filament-eval, fsl-eval, fsl-forms, fsl-inspect,
-# fsl-package, fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
+# edges (filament-checked, filament-eval, fsl-eval, fsl-forms, fsl-package,
+# fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
 normal = [
     "filament-canonical",
     "fsl-model-intake",
@@ -210,7 +210,6 @@ normal = [
     "fsl-export",
     "fsl-forms",
     "fsl-foundation",
-    "fsl-inspect",
     "fsl-package",
     "fsl-replay",
     "fsl-route",
@@ -219,7 +218,7 @@ normal = [
     "tl-mltl",
     "tl-syntax",
 ]
-dev = ["filament-observation", "filament-mltl"]
+dev = ["filament-observation", "filament-mltl", "fsl-inspect"]
 build = []
 
 [[packages]]
@@ -515,7 +514,8 @@ name = "fsl-analyze"
 layer = "A"
 core = false
 # ADR-011 layer A row (QSL-4180): `filament-contract-model` for the v2 wire read
-# result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
+# result, `fsl-cst` for the caller-owned `ParserContext`, and checked
+# expression/model forms used by the hybrid-plan adapter.
 normal = [
     "filament-checked",
     "fsl-model-intake",
@@ -527,6 +527,7 @@ normal = [
     "filament-walk",
     "fsl-cst",
     "fsl-eval",
+    "fsl-forms",
     "fsl-foundation",
     "fsl-hybrid-reference",
     "fsl-package",
@@ -541,7 +542,6 @@ dev = [
     "fsl-certificate-mutation",
     "fsl-command",
     "fsl-definitional-reference",
-    "fsl-forms",
     "fsl-proptest-policy",
 ]
 build = []

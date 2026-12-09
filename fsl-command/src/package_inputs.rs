@@ -6,7 +6,7 @@
 //! its `import`s name, and returns the bytes
 //! the spine's parse, select, check and package operations emit for them. It
 //! adds no emit logic of its own, so the bytes follow the producer as it
-//! changes; nothing here freezes a shape or a digest. The `emit_checked_v2` example is a thin
+//! changes; nothing here freezes a shape or a digest. The `package_inputs` example is a thin
 //! caller of [`run`].
 //!
 //! Every failure (usage, unreadable file, write failure, refusal) exits with
@@ -40,7 +40,7 @@ use fsl_replay::{
 use fsl_semantics::library::LibraryName;
 
 /// The usage line, shown on a malformed command line.
-pub const USAGE: &str = "usage: emit_checked_v2 [--model <domain-package-file>]... \
+pub const USAGE: &str = "usage: package_inputs [--model <domain-package-file>]... \
 [--library <identity>=<source-file>]... [--execution-points <json-file>] \
 [--clock-selections <json-file>] --package-name <name> [--out <path>] <source-file>";
 

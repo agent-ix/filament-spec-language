@@ -356,7 +356,7 @@ fn text_of(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> String {
         ..fsl_command::command::CompileRequest::new(path)
     })
     .expect("the compile succeeds");
-    let sources = fsl_command::render_sources(outcome.sources());
+    let sources = crate::render_sources(outcome.sources());
     fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
@@ -529,7 +529,7 @@ fn compile_without_the_selected_model_carries_the_model_selection() {
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
-        &fsl_command::render_sources(&error.sources),
+        &crate::render_sources(&error.sources),
         fsl_replay::RenderLimits::default(),
         &filament_exact::Cancel::new(),
     )

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use filament_exact::{Cancel, Integer, ValueType};
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
+use fsl_analyze::hybrid_plan_adapter::ScheduleFailure;
 use fsl_analyze::plan_search::{
     search, Direction, PlanExplored, PlanLengths, PlanResult, PlanSearchError, PlanSearchRequest,
     PlanStatus, ReportedPlan,
@@ -24,7 +25,6 @@ use fsl_eval::simulation::model::{
     ModelSimulationRequest, ModelSystem,
 };
 use fsl_foundation::Code;
-use fsl_hybrid_reference::ScheduleFailure;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::DocumentProvision;
@@ -624,7 +624,7 @@ fn run_hybrid_plan(
             },
         )));
     };
-    let schedule = match fsl_hybrid_reference::one_step_schedule(
+    let schedule = match fsl_analyze::hybrid_plan_adapter::one_step_schedule(
         package.graph(),
         model,
         goal_mode,

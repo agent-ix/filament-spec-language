@@ -132,12 +132,13 @@ By owner, the production lines are:
 | Flow-report intake | 1,300 | `command/flow.rs` |
 | Refinement transfer route | 1,100 | `command/transfer.rs` |
 | Replay request reader | 1,100 | `replay_request.rs` |
-| Package-input producer | 800 | `emit_checked_v2.rs` |
+| Package-input producer | 800 | `package_inputs.rs` |
 
-`lib.rs:50` names `fsl_inspect::CATALOG_PAIRS` (FR-286) and `:58`
-`render_sources`; the ADR-011 command row ratifies this `fsl-inspect` edge
-(QSL-4180). `filament-mltl` is a normal dependency with no `filament_mltl`
-path in `fsl-command/src`.
+`lib.rs` previously named `fsl_inspect::CATALOG_PAIRS` and `render_sources`.
+QSL-4443 moves source rendering to the driver and keeps `fsl-inspect` only as
+a test dependency; command diagnostic pairing no longer includes inspection
+refusals because command does not perform inspection. `filament-mltl` is a
+normal dependency with no `filament_mltl` path in `fsl-command/src`.
 
 ## Decision
 
@@ -343,7 +344,7 @@ the command's own pipeline is orchestration and stays.
 | `command/flow.rs` | 1,318 | facts-to-model lowering (`validate_report` to `rule_tuples`) names no analyze type; `analyze_flow_report` and `run_generated` run the generated source through `native-analyze/1` | the lowering goes to `fsl-model-intake`; the run stays |
 | `replay_request.rs` | 1,090 | the replay request decoder | stays, the one replay decoder; QSL-4427 deletes the `fsl-replay` copies |
 | `unique_json.rs` | 293 | no workspace dependency; xtask calls it from 34 files | `fsl-foundation`, the one strict JSON intake |
-| `emit_checked_v2.rs` | 805 | compile inputs used by `checked_handoff` and `command.rs`, and a CLI shim | stays, renamed `package_inputs` |
+| `package_inputs.rs` | 805 | compile inputs used by `checked_handoff` and `command.rs`, and a CLI shim | stays, renamed `package_inputs` |
 
 The adapters add about 6,000 lines to `fsl-analyze`, whose A3 total ADR-040
 estimates at 94,800; the result stays near ADR-039's 100,000-line target and

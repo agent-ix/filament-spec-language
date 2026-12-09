@@ -18,6 +18,7 @@ description = "ADR-011 §6.1 layer A: in-process analysis engines, including ret
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
 fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
 # ADR-011 §6.1 layer H: the reference hybrid provider (FR-1019) this crate
 # registers as `Engine::hybrid_reference`.
 fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
@@ -69,8 +70,6 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
-# Test-only (ADR-011 layer A row): tests build S2 units from source.
-fsl-forms = { path = "../fsl-forms" }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"

@@ -4,7 +4,8 @@
 use filament_checked::model::capability::Capability;
 use filament_exact::{CancelCause, Integer, Rational};
 use fsl_analyze::analyze::document::{ItemSelection, SettledRun, SubjectSelection};
-use fsl_forms::{BinaryOperator, ExprNode, ExpressionForm, HybridForm, SynthesisForm};
+use fsl_analyze::hybrid_plan_adapter as adapter;
+use fsl_forms::{HybridForm, SynthesisForm};
 use fsl_semantics::check::{CheckedHybridSynthesis, HybridPlanGoal};
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -26,7 +27,7 @@ struct GeneratedClaimContext<'a, 'i> {
     original: &'a crate::formal_source::FormalSource,
     package_name: &'a str,
     model_documents: &'a fsl_semantics::model::intake::ModelPackageInput,
-    compiled_original: &'a crate::emit_checked_v2::EmittedCheckedV2,
+    compiled_original: &'a crate::package_inputs::EmittedCheckedV2,
     libraries: &'a [crate::formal_source::FormalSource],
     spine: fsl_replay::spine::SpineLimits,
     settle: &'a super::settle::Settle<'i>,
@@ -43,7 +44,7 @@ pub(super) struct HybridPlanRun<'a, 'i> {
     pub package: &'a str,
     pub member: &'a Value,
     pub models: &'a fsl_semantics::model::intake::ModelPackageInput,
-    pub compiled: &'a crate::emit_checked_v2::EmittedCheckedV2,
+    pub compiled: &'a crate::package_inputs::EmittedCheckedV2,
     pub libraries: &'a [crate::formal_source::FormalSource],
     pub spine: fsl_replay::spine::SpineLimits,
     pub settle: &'a super::settle::Settle<'i>,
@@ -110,9 +111,9 @@ fn settle_generated_claim(
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
     }
-    let compiled = crate::emit_checked_v2::compile_inputs(
+    let compiled = crate::package_inputs::compile_inputs(
         &fsl_cst::ParserContext::new(),
-        crate::emit_checked_v2::Inputs {
+        crate::package_inputs::Inputs {
             source_path: directory.join(original.source().path()),
             source_identity: Some(original.source().identity().clone()),
             source: generated.as_bytes().to_vec(),
@@ -451,9 +452,9 @@ fn provider_validates_final_mode_candidate(
         started,
         ..
     } = context;
-    let compiled = crate::emit_checked_v2::compile_inputs(
+    let compiled = crate::package_inputs::compile_inputs(
         &fsl_cst::ParserContext::new(),
-        crate::emit_checked_v2::Inputs {
+        crate::package_inputs::Inputs {
             source_path: directory.join(original.source().path()),
             source_identity: Some(original.source().identity().clone()),
             source: generated.as_bytes().to_vec(),
@@ -471,7 +472,7 @@ fn provider_validates_final_mode_candidate(
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
         return Ok(FinalModeCandidate::NotApplicable);
     };
-    let Some((expected_mode, equal)) = goal_mode(goal) else {
+    let Some((expected_mode, equal)) = adapter::goal_mode(goal) else {
         return Ok(FinalModeCandidate::NotApplicable);
     };
     let Some(expected_name) = authored_model
@@ -565,7 +566,7 @@ fn provider_validates_final_mode_candidate(
 
 #[implements("FSpec-FR-819-AC-1")]
 fn admit_compiled_candidate(
-    compiled: &crate::emit_checked_v2::EmittedCheckedV2,
+    compiled: &crate::package_inputs::EmittedCheckedV2,
     model_documents: &fsl_semantics::model::intake::ModelPackageInput,
     read_limits: fsl_package::V2ReadLimits,
 ) -> super::Result<()> {
@@ -697,11 +698,11 @@ pub(super) fn candidate_source(
             .get(step.source_mode)?
             .transitions
             .get(step.transition)?;
-        mode = mode_index(model, &transition.target.name)?;
+        mode = adapter::mode_index(model, &transition.target.name)?;
         horizon = horizon.add(&step.dwell);
     }
     let terminal_mode = mode;
-    let (clock, elapsed, step_counter, goal_flag, layer_prefix) = fresh_names(source);
+    let (clock, elapsed, step_counter, goal_flag, layer_prefix) = adapter::fresh_names(source);
     let generated = render_model(
         source,
         model,
@@ -712,11 +713,14 @@ pub(super) fn candidate_source(
             step: &step_counter,
             goal_flag: &goal_flag,
             layer_prefix: &layer_prefix,
-            goal_marker: usize::from(goal_matches(goal_mode(goal), terminal_mode)) * 2,
+            goal_marker: usize::from(adapter::goal_matches(
+                adapter::goal_mode(goal),
+                terminal_mode,
+            )) * 2,
         },
     )?;
-    let mut output = replace_model(source, model, &generated)?;
-    let name = fresh_claim_name(&output, &synthesis.name.name);
+    let mut output = adapter::replace_model(source, model, &generated)?;
+    let name = adapter::fresh_claim_name(&output, &synthesis.name.name);
     let goal_text = match goal {
         HybridPlanGoal::FinalMode { .. } => format!("h.{goal_flag} >= 1"),
         HybridPlanGoal::Continuous(expression) => {
@@ -733,7 +737,7 @@ pub(super) fn candidate_source(
         "(h.{step_counter} = {} implies ({goal_text}))",
         schedule.len()
     );
-    let horizon_bounds = temporal_interval_bounds(&horizon);
+    let horizon_bounds = adapter::temporal_interval_bounds(&horizon);
     output.push_str(&format!(
         "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ always [{horizon_bounds}] holds({schedule_claim}) and eventually [{horizon_bounds}] holds(h.{step_counter} = {}) }}\n",
         model.profile.alias, model.name.name,
@@ -757,7 +761,7 @@ fn infeasibility_source(
             equal,
         } => {
             let goal_flag = fresh_mode_goal_name(source);
-            let initials = initial_entries(source, model)?;
+            let initials = adapter::initial_entries(source, model)?;
             let mut generated = format!(
                 "hybrid {} using {} {{\n  initial {{\n",
                 model.name.name, model.profile.alias
@@ -773,19 +777,22 @@ fn infeasibility_source(
             }
             generated.push_str("  }\n");
             for mode in &model.modes {
-                let invariant = source_expression(source, &mode.invariant)?;
+                let invariant = adapter::source_expression(source, &mode.invariant)?;
                 generated.push_str(&format!(
                     "  mode {} invariant {{ {invariant} }} flow {{\n",
                     mode.name.name
                 ));
                 for equation in &mode.equations {
-                    generated.push_str(&format!("    {}\n", source_slice(source, equation.span)?));
+                    generated.push_str(&format!(
+                        "    {}\n",
+                        adapter::source_slice(source, equation.span)?
+                    ));
                 }
                 generated.push_str(&format!("    {goal_flag}' = 0;\n  }}\n"));
                 for transition in &mode.transitions {
-                    let guard = source_expression(source, &transition.guard)?;
-                    let reset = source_expression(source, &transition.reset)?;
-                    let target = mode_index(model, &transition.target.name)?;
+                    let guard = adapter::source_expression(source, &transition.guard)?;
+                    let reset = adapter::source_expression(source, &transition.reset)?;
+                    let target = adapter::mode_index(model, &transition.target.name)?;
                     let marker = usize::from((target == target_mode.get()) == *equal) * 2;
                     generated.push_str(&format!(
                         "  transition to {} when {{ ({guard}) }} reset {{ ({reset}) and {goal_flag} = {marker} }};\n",
@@ -794,8 +801,8 @@ fn infeasibility_source(
                 }
             }
             generated.push_str("}\n");
-            let output = replace_model(source, model, &generated)?;
-            let claim = fresh_claim_name(&output, &synthesis.name.name);
+            let output = adapter::replace_model(source, model, &generated)?;
+            let claim = adapter::fresh_claim_name(&output, &synthesis.name.name);
             let output = format!(
                 "{output}\ntemporal {claim} using {} over (h: {}) clock \"model-time\" on origin {{ always holds(not (h.{goal_flag} >= 1)) }}\n",
                 model.profile.alias, model.name.name
@@ -803,28 +810,15 @@ fn infeasibility_source(
             return Some(output);
         }
         HybridPlanGoal::Continuous(_) => {
-            let expression = source_expression(source, &synthesis.satisfies)?;
+            let expression = adapter::source_expression(source, &synthesis.satisfies)?;
             expression.replace(&format!("{}.final.", synthesis.name.name), "h.")
         }
     };
-    let claim = fresh_claim_name(source, &synthesis.name.name);
+    let claim = adapter::fresh_claim_name(source, &synthesis.name.name);
     Some(format!(
         "{source}\ntemporal {claim} using {} over (h: {}) clock \"model-time\" on origin {{ always holds(not ({goal})) }}\n",
         model.profile.alias, model.name.name
     ))
-}
-
-#[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
-fn goal_mode(goal: &HybridPlanGoal) -> Option<(usize, bool)> {
-    match goal {
-        HybridPlanGoal::FinalMode { mode, equal } => Some((mode.get(), *equal)),
-        HybridPlanGoal::Continuous(_) => None,
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
-fn goal_matches(target: Option<(usize, bool)>, mode: usize) -> bool {
-    target.is_some_and(|(target_mode, equal)| (target_mode == mode) == equal)
 }
 
 #[implements("FR-1021-AC-1")]
@@ -833,7 +827,11 @@ fn hybrid_plan_states(
     initial: usize,
     schedule: &[ScheduledTransition],
 ) -> Vec<Value> {
-    std::iter::once(json!({"mode": model.modes[initial].name.name}))
+    model
+        .modes
+        .get(initial)
+        .map(|mode| json!({"mode": mode.name.name}))
+        .into_iter()
         .chain(schedule.iter().map(|step| json!({"mode": step.operation})))
         .collect()
 }
@@ -958,7 +956,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                 }
                 let path = &state.path;
                 let dwell_horizon =
-                    path_dwell_horizon(source.source().text(), model, initial, path);
+                    adapter::path_dwell_horizon(source.source().text(), model, initial, path);
                 let mut total = 0_u64;
                 loop {
                     if let Err(stop) = meter.check_deadline() {
@@ -978,7 +976,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                     {
                         break;
                     }
-                    let mut dwell_vectors = DwellVectors::new(path.len(), total);
+                    let mut dwell_vectors = adapter::DwellVectors::new(path.len(), total);
                     while dwell_vectors.has_next() {
                         if let Err(stop) = meter.charge_work() {
                             return Ok(stopped_result(
@@ -1020,7 +1018,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                         ) else {
                             continue;
                         };
-                        let claim = fresh_claim_name(source.source().text(), synthesis.name());
+                        let claim =
+                            adapter::fresh_claim_name(source.source().text(), synthesis.name());
                         if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
                             match provider_validates_final_mode_candidate(
                                 GeneratedClaimContext {
@@ -1189,7 +1188,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
             make_sources(),
         ));
     }
-    let claim = fresh_claim_name(source.source().text(), synthesis.name());
+    let claim = adapter::fresh_claim_name(source.source().text(), synthesis.name());
     if let Some(settled) = settle_generated_claim(
         GeneratedClaimContext {
             directory,
@@ -1330,7 +1329,7 @@ fn render_model(
         "hybrid {} using {} {{\n",
         model.name.name, model.profile.alias
     );
-    let initials = initial_entries(source, model)?;
+    let initials = adapter::initial_entries(source, model)?;
     let initial_goal_marker = if schedule.is_empty() { goal_marker } else { 0 };
     output.push_str("  initial {\n");
     for (mode_index, condition) in initials {
@@ -1355,7 +1354,7 @@ fn render_model(
         })
         .collect::<std::collections::BTreeSet<_>>();
     for (mode_position, mode) in model.modes.iter().enumerate() {
-        let original_invariant = source_expression(source, &mode.invariant)?;
+        let original_invariant = adapter::source_expression(source, &mode.invariant)?;
         let source_mode = mode.name.name.as_str();
         for position in 0..=schedule.len() {
             let layer_name =
@@ -1367,7 +1366,10 @@ fn render_model(
                 .get(position)
                 .filter(|step| step.source_mode == mode_position)
             {
-                invariant.push_str(&format!(" and {clock} <= {}", rational_text(&step.dwell)));
+                invariant.push_str(&format!(
+                    " and {clock} <= {}",
+                    adapter::rational_text(&step.dwell)
+                ));
             }
             output.push_str(&format!(
                 "  mode {layer_name} invariant {{ {invariant} }} flow {{\n"
@@ -1382,7 +1384,10 @@ fn render_model(
                 continue;
             }
             for equation in &mode.equations {
-                output.push_str(&format!("    {}\n", source_slice(source, equation.span)?));
+                output.push_str(&format!(
+                    "    {}\n",
+                    adapter::source_slice(source, equation.span)?
+                ));
             }
             output.push_str(&format!(
                 "    {clock}' = 1; {elapsed}' = 1; {step_counter}' = 0; {goal_flag}' = 0;\n  }}\n"
@@ -1394,8 +1399,8 @@ fn render_model(
                 continue;
             };
             let transition = mode.transitions.get(step.transition)?;
-            let guard = source_expression(source, &transition.guard)?;
-            let reset = source_expression(source, &transition.reset)?;
+            let guard = adapter::source_expression(source, &transition.guard)?;
+            let reset = adapter::source_expression(source, &transition.reset)?;
             let target = candidate_mode_name(
                 layer_prefix,
                 position + 1,
@@ -1409,7 +1414,7 @@ fn render_model(
             };
             output.push_str(&format!(
                 "  transition to {target} when {{ ({guard}) and {step_counter} = {position} and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {step_counter} = {} and {goal_flag} = {reset_goal_marker} }};\n",
-                rational_text(&step.dwell),
+                adapter::rational_text(&step.dwell),
                 position + 1,
             ));
         }
@@ -1438,34 +1443,11 @@ fn initial_modes(model: &HybridForm) -> Option<Vec<usize>> {
         Some(initial) => initial
             .entries
             .iter()
-            .map(|entry| mode_index(model, &entry.mode.name))
+            .map(|entry| adapter::mode_index(model, &entry.mode.name))
             .collect(),
         None if model.modes.is_empty() => None,
         None => Some(vec![0]),
     }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn initial_entries<'a>(source: &'a str, model: &'a HybridForm) -> Option<Vec<(usize, &'a str)>> {
-    match &model.initial {
-        Some(initial) => initial
-            .entries
-            .iter()
-            .map(|entry| {
-                Some((
-                    mode_index(model, &entry.mode.name)?,
-                    source_expression(source, &entry.condition)?,
-                ))
-            })
-            .collect(),
-        None if model.modes.is_empty() => None,
-        None => Some(vec![(0, "true")]),
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn mode_index(model: &HybridForm, name: &str) -> Option<usize> {
-    model.modes.iter().position(|mode| mode.name.name == name)
 }
 
 #[implements("FSpec-FR-819-AC-1", "FR-1011-AC-1")]
@@ -1482,7 +1464,7 @@ fn expand_transition_paths(
         };
         for (index, transition) in current.transitions.iter().enumerate() {
             meter.charge_work()?;
-            let Some(target) = mode_index(model, &transition.target.name) else {
+            let Some(target) = adapter::mode_index(model, &transition.target.name) else {
                 continue;
             };
             meter.admit_state()?;
@@ -1497,262 +1479,6 @@ fn expand_transition_paths(
     Ok(output)
 }
 
-#[implements("FSpec-FR-819-AC-1")]
-fn path_dwell_horizon(
-    source: &str,
-    model: &HybridForm,
-    initial_mode: usize,
-    path: &[(usize, usize)],
-) -> Option<Rational> {
-    if path.len() != 1 || path[0].0 != initial_mode {
-        return None;
-    }
-    let entries = initial_entries(source, model)?;
-    if entries.len() != 1 || entries[0].0 != initial_mode {
-        return None;
-    }
-    let mode = model.modes.get(initial_mode)?;
-    for equation in &mode.equations {
-        let variable = equation.variable.name.as_str();
-        let start = equality_value(&model.initial.as_ref()?.entries[0].condition, variable)?;
-        let rate = exact_literal(&equation.rate)?;
-        let zero = Rational::from_integer(Integer::zero());
-        if rate == zero {
-            continue;
-        }
-        let bound = invariant_bound(&mode.invariant, variable, rate > zero)?;
-        let duration = if rate > zero {
-            bound.sub(&start).div(&rate)?
-        } else {
-            start.sub(&bound).div(&rate.neg())?
-        };
-        if duration >= zero {
-            return Some(duration);
-        }
-    }
-    None
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn equality_value(expression: &ExpressionForm, variable: &str) -> Option<Rational> {
-    fn find(root: fsl_forms::ExprRef<'_>, variable: &str) -> Option<Rational> {
-        let ExprNode::Binary {
-            operator,
-            left,
-            right,
-        } = root.node()
-        else {
-            return None;
-        };
-        if *operator == BinaryOperator::And {
-            return find(root.at(*left), variable).or_else(|| find(root.at(*right), variable));
-        }
-        if *operator != BinaryOperator::Equal {
-            return None;
-        }
-        if expression_name(root.at(*left)) == Some(variable) {
-            return exact_literal_ref(root.at(*right));
-        }
-        if expression_name(root.at(*right)) == Some(variable) {
-            return exact_literal_ref(root.at(*left));
-        }
-        None
-    }
-    find(expression.expression.root(), variable)
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn invariant_bound(expression: &ExpressionForm, variable: &str, upper: bool) -> Option<Rational> {
-    fn find(root: fsl_forms::ExprRef<'_>, variable: &str, upper: bool) -> Option<Rational> {
-        let ExprNode::Binary {
-            operator,
-            left,
-            right,
-        } = root.node()
-        else {
-            return None;
-        };
-        if *operator == BinaryOperator::And {
-            return find(root.at(*left), variable, upper)
-                .or_else(|| find(root.at(*right), variable, upper));
-        }
-        let accepted = if upper {
-            matches!(operator, BinaryOperator::Less | BinaryOperator::LessOrEqual)
-        } else {
-            matches!(
-                operator,
-                BinaryOperator::Greater | BinaryOperator::GreaterOrEqual
-            )
-        };
-        if !accepted {
-            return None;
-        }
-        if expression_name(root.at(*left)) == Some(variable) {
-            return exact_literal_ref(root.at(*right));
-        }
-        None
-    }
-    find(expression.expression.root(), variable, upper)
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn exact_literal(expression: &ExpressionForm) -> Option<Rational> {
-    exact_literal_ref(expression.expression.root())
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn exact_literal_ref(expression: fsl_forms::ExprRef<'_>) -> Option<Rational> {
-    match expression.node() {
-        ExprNode::Integer(value) => Some(Rational::from_integer(value.clone())),
-        ExprNode::Rational(numerator, denominator) => {
-            Rational::new(numerator.clone(), denominator.clone()).ok()
-        }
-        ExprNode::Negate(inner) => Some(exact_literal_ref(expression.at(*inner))?.neg()),
-        _ => None,
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn expression_name(expression: fsl_forms::ExprRef<'_>) -> Option<&str> {
-    match expression.node() {
-        ExprNode::Name(name) => Some(name.name.as_str()),
-        _ => None,
-    }
-}
-
-struct DwellVectors {
-    values: Vec<u64>,
-    total: u64,
-    empty_pending: bool,
-    done: bool,
-}
-
-impl DwellVectors {
-    #[implements("FR-1011-AC-1")]
-    fn new(length: usize, total: u64) -> Self {
-        if length == 0 {
-            return Self {
-                values: Vec::new(),
-                total,
-                empty_pending: total == 0,
-                done: total != 0,
-            };
-        }
-        let length_u64 = u64::try_from(length).unwrap_or(u64::MAX);
-        if total < length_u64 {
-            return Self {
-                values: Vec::new(),
-                total,
-                empty_pending: false,
-                done: true,
-            };
-        }
-        let mut values = vec![1; length];
-        values[length - 1] = total - (length_u64 - 1);
-        Self {
-            values,
-            total,
-            empty_pending: false,
-            done: false,
-        }
-    }
-
-    #[implements("FSpec-FR-819-AC-1", "FR-1011-AC-1")]
-    fn advance(&mut self) -> bool {
-        let length = self.values.len();
-        for index in (0..length.saturating_sub(1)).rev() {
-            let prefix = self.values[..index].iter().copied().sum::<u64>();
-            let remaining_slots = u64::try_from(length - index - 1).unwrap_or(u64::MAX);
-            let maximum = self.total - prefix - remaining_slots;
-            if self.values[index] < maximum {
-                self.values[index] += 1;
-                let remaining = self.total - self.values[..=index].iter().copied().sum::<u64>();
-                self.values[index + 1..].fill(1);
-                let last = self.values.len() - 1;
-                self.values[last] = remaining - (remaining_slots - 1);
-                return true;
-            }
-        }
-        false
-    }
-
-    #[implements("FR-1011-AC-1")]
-    fn has_next(&self) -> bool {
-        self.empty_pending || !self.done
-    }
-}
-
-impl Iterator for DwellVectors {
-    type Item = Vec<u64>;
-
-    #[implements("FR-1011-AC-1")]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.empty_pending {
-            self.empty_pending = false;
-            self.done = true;
-            return Some(Vec::new());
-        }
-        if self.done {
-            return None;
-        }
-        let current = self.values.clone();
-        self.done = !self.advance();
-        Some(current)
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn fresh_names(source: &str) -> (String, String, String, String, String) {
-    for suffix in 0_u64.. {
-        let clock = format!("fslPlanClock{suffix}");
-        let elapsed = format!("fslPlanElapsed{suffix}");
-        let step = format!("fslPlanStep{suffix}");
-        let goal = format!("fslPlanGoal{suffix}");
-        let layer = format!("FslPlanCandidate{suffix}");
-        if !source.contains(&clock)
-            && !source.contains(&elapsed)
-            && !source.contains(&step)
-            && !source.contains(&goal)
-            && !source.contains(&layer)
-        {
-            return (clock, elapsed, step, goal, layer);
-        }
-    }
-    unreachable!("a fresh generated identifier exists")
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn fresh_claim_name(source: &str, synthesis_name: &str) -> String {
-    for suffix in 0_u64.. {
-        let name = format!("FslPlanClaim{suffix}");
-        if name != synthesis_name && !source.contains(&name) {
-            return name;
-        }
-    }
-    unreachable!("a fresh generated declaration name exists")
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn rational_text(value: &Rational) -> String {
-    if value.denominator().to_string() == "1" {
-        value.numerator().to_string()
-    } else {
-        format!("rational({}, {})", value.numerator(), value.denominator())
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn temporal_interval_bounds(value: &Rational) -> String {
-    if value.denominator().to_string() == "1" {
-        format!("0, {}", rational_text(value))
-    } else {
-        // A fractional timed interval uses quantities at both ends. Hybrid
-        // model time is measured in seconds (FSpec FR-252).
-        format!("rational(0, 1) s, {} s", rational_text(value))
-    }
-}
-
-#[implements("FSpec-FR-819-AC-1")]
 fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,
@@ -1773,7 +1499,7 @@ fn checked_term_text(
             model.variables.get(index.get())?.name.as_str()
         )),
         HybridTerm::ActivationVariable(_) | HybridTerm::Capture(_) => None,
-        HybridTerm::Constant(value) => Some(rational_text(value)),
+        HybridTerm::Constant(value) => Some(adapter::rational_text(value)),
         HybridTerm::Boolean(value) => Some(value.to_string()),
         HybridTerm::Negate(inner) => {
             Some(format!("(-{})", checked_term_text(inner, model, graph)?))
@@ -1829,27 +1555,6 @@ fn checked_term_text(
     }
 }
 
-#[implements("FSpec-FR-819-AC-1")]
-fn source_expression<'a>(source: &'a str, expression: &ExpressionForm) -> Option<&'a str> {
-    let span = expression.spans.span(expression.spans.root())?;
-    source.get(span.start..span.end)
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn source_slice(source: &str, span: fsl_foundation::Span) -> Option<&str> {
-    source.get(span.start..span.end)
-}
-
-#[implements("FSpec-FR-819-AC-1")]
-fn replace_model(source: &str, model: &HybridForm, generated: &str) -> Option<String> {
-    let span = model.span;
-    let mut output = String::with_capacity(source.len().saturating_add(generated.len()));
-    output.push_str(source.get(..span.start)?);
-    output.push_str(generated);
-    output.push_str(source.get(span.end..)?);
-    Some(output)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1859,12 +1564,12 @@ mod tests {
     #[test]
     fn dwell_vectors_are_lazy_and_keep_canonical_composition_order() {
         assert_eq!(
-            DwellVectors::new(2, 4).collect::<Vec<_>>(),
+            adapter::DwellVectors::new(2, 4).collect::<Vec<_>>(),
             vec![vec![1, 3], vec![2, 2], vec![3, 1]]
         );
-        assert_eq!(DwellVectors::new(2, 1).next(), None);
+        assert_eq!(adapter::DwellVectors::new(2, 1).next(), None);
         assert_eq!(
-            DwellVectors::new(0, 0).collect::<Vec<_>>(),
+            adapter::DwellVectors::new(0, 0).collect::<Vec<_>>(),
             vec![Vec::<u64>::new()]
         );
     }

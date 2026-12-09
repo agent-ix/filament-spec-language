@@ -126,6 +126,6 @@ fn compile_outcome_retains_its_admitted_source_for_rendering() {
     let source = outcome.sources().as_slice().first().expect("one source");
     assert_eq!(source.path(), "program.native");
     assert_eq!(source.text().as_bytes(), PROGRAM);
-    let rendered = fsl_command::render_sources(outcome.sources());
+    let rendered = crate::render_sources(outcome.sources());
     assert!(format!("{rendered:?}").contains("source_count: 1"));
 }

@@ -14,7 +14,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageSidecarsRef, CheckedPackageV2,
     CheckedPackageV2ReadResult, CheckedSemanticNodeV2, CheckedTerm,
 };
-use fsl_command::emit_checked_v2::{emit, run, Error, Request};
+use fsl_command::package_inputs::{emit, run, Error, Request};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

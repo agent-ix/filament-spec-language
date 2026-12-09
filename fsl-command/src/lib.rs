@@ -10,8 +10,8 @@
 
 pub mod checked_handoff;
 pub mod command;
-pub mod emit_checked_v2;
 pub mod formal_source;
+pub mod package_inputs;
 pub mod replay_request;
 pub mod sources;
 pub use fsl_foundation::unique_json;
@@ -48,21 +48,10 @@ pub fn diagnostic_pairs() -> Vec<fsl_foundation::diagnostic::CatalogCode> {
     include(&mut pairs, fsl_replay::CATALOG_PAIRS);
     include(&mut pairs, fsl_replay::outcome::hint::SEMANTIC_VALUE_PAIRS);
     include(&mut pairs, fsl_analyze::CATALOG_PAIRS);
-    include(&mut pairs, fsl_inspect::CATALOG_PAIRS);
     include(&mut pairs, CATALOG_PAIRS);
     #[cfg(feature = "filament-extraction")]
     include(&mut pairs, fsl_source::CATALOG_PAIRS);
     pairs
-}
-
-/// Build the renderer's source provision from the admitted sources in an outcome.
-pub fn render_sources(sources: &Sources) -> fsl_inspect::RenderSources {
-    let render_sources =
-        fsl_inspect::RenderSources::from_sources(sources.as_slice().iter().cloned());
-    match sources.source_map_shared() {
-        Some(source_map) => render_sources.with_source_map(source_map),
-        None => render_sources,
-    }
 }
 
 #[cfg(test)]

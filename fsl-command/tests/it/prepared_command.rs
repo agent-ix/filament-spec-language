@@ -781,7 +781,7 @@ fn run_error_exposes_admitted_sources_for_text_rendering() {
 
     assert_eq!(error.sources().len(), 1);
     assert_eq!(error.sources().as_slice()[0].path(), "src/run-error.fsl");
-    let _render_sources = fsl_command::render_sources(error.sources());
+    let _render_sources = crate::render_sources(error.sources());
 }
 
 /// FR-622-AC-2 and FR-100-AC-21 (TC-1582): a function run's

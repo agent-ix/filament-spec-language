@@ -10,7 +10,7 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 [features]
 # FR-031 and FR-662: command requests can carry Markdown extraction records.
 default = ["filament-extraction"]
-filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
+filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction"]
 test-support = [
     "fsl-export/test-support",
     "fsl-package/test-support",
@@ -26,14 +26,12 @@ tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
-fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
 fsl-eval = { path = "../fsl-eval" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-analyze = { path = "../fsl-analyze" }
 fsl-export = { workspace = true }
-fsl-inspect = { path = "../fsl-inspect" }
 fsl-route = { path = "../fsl-route" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package" }
@@ -65,6 +63,7 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+fsl-inspect = { path = "../fsl-inspect", features = ["filament-extraction"] }
 filament-specification = { workspace = true }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
 base64 = "0.22"

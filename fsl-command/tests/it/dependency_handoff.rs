@@ -1000,7 +1000,7 @@ fn every_raw_manifest_member_refusal_keeps_its_exact_pointer_before_analysis() {
 #[test]
 #[trace("FR-850-AC-13", "TC-2410")]
 fn duplicate_and_unreachable_selected_identities_refuse_at_the_manifest_row() {
-    use fsl_command::{checked_handoff, emit_checked_v2};
+    use fsl_command::{checked_handoff, package_inputs};
     let directory = tempfile::tempdir().unwrap();
     prepare(directory.path(), false);
     let manifest_file = directory.path().join("handoff/dependencies.json");
@@ -1025,7 +1025,7 @@ fn duplicate_and_unreachable_selected_identities_refuse_at_the_manifest_row() {
     let unrelated = directory.path().join("unrelated");
     checked_handoff::write(
         &checked_handoff::CheckedHandoffRequest {
-            emit: emit_checked_v2::Request {
+            emit: package_inputs::Request {
                 source,
                 package_name: "test/zz".to_owned(),
                 models: vec![],
@@ -1231,7 +1231,7 @@ fn extraneous_models_keep_the_run_request_pointer_and_analyze_mapping() {
 /// Adds to the prepared handoff a dependency artifact under the root's package
 /// name, with its own witnesses and other content, as manifest row 0.
 fn supply_under_root_name(directory: &Path) {
-    use fsl_command::{checked_handoff, emit_checked_v2};
+    use fsl_command::{checked_handoff, package_inputs};
 
     // Another content under the root's package name, with its own witnesses.
     let handoff = directory.join("handoff");
@@ -1244,7 +1244,7 @@ fn supply_under_root_name(directory: &Path) {
     let other = directory.join("other");
     checked_handoff::write(
         &checked_handoff::CheckedHandoffRequest {
-            emit: emit_checked_v2::Request {
+            emit: package_inputs::Request {
                 source: other_source,
                 package_name: "dependency-root".to_owned(),
                 models: vec![],

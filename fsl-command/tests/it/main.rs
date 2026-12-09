@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! External consumers of the non-core request-file owner.
 
+/// Test the driver-owned rendering adapter over FSL's retained sources.
+pub fn render_sources(sources: &fsl_command::Sources) -> fsl_inspect::RenderSources {
+    let render_sources =
+        fsl_inspect::RenderSources::from_sources(sources.as_slice().iter().cloned());
+    match sources.source_map_shared() {
+        Some(source_map) => render_sources.with_source_map(source_map),
+        None => render_sources,
+    }
+}
+
 mod check_imports;
 mod check_source_identity;
 mod cli_contract;

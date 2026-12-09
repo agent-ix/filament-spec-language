@@ -306,7 +306,7 @@ pub struct CompileOutcome {
     artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
     handoff_compiled: Option<crate::emit_checked_v2::EmittedCheckedV2>,
-    handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
+    handoff_temporal_selections: Vec<crate::package_inputs::ClockSelection>,
     sources: crate::Sources,
 }
 
@@ -4885,7 +4885,7 @@ fn write_compile_handoff(
     handoff: &wire::Handoff,
     package_bytes: &[u8],
     compiled: crate::emit_checked_v2::EmittedCheckedV2,
-    temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
+    temporal_selections: Vec<crate::package_inputs::ClockSelection>,
 ) -> Result<()> {
     let Some(native_join) = handoff.native_join.as_ref() else {
         return Err(RunCause::ClauseRequest {
@@ -5362,13 +5362,13 @@ fn complete_sources(
 fn handoff_clock_selections(
     checked: &fsl_replay::spine::CheckedUnit,
     selections: &[fsl_package::TemporalClockSelection],
-) -> Vec<crate::emit_checked_v2::ClockSelection> {
+) -> Vec<crate::package_inputs::ClockSelection> {
     let graph = checked.package().graph();
     // A selection the model derives is derived again on read, so it is not
     // written (FR-640): a hyper clause over two models has one for each trace.
     let derived =
         fsl_replay::spine::RequestClocks::model_selections(checked.package()).unwrap_or_default();
-    let mut named: Vec<crate::emit_checked_v2::ClockSelection> = Vec::new();
+    let mut named: Vec<crate::package_inputs::ClockSelection> = Vec::new();
     for selection in selections {
         if selection.trace.is_some()
             && derived.iter().any(|held| {
@@ -5425,7 +5425,7 @@ fn handoff_clock_selections(
                 })
                 .find(|(_, _, span)| *span == Some(selection.declaration_span));
             if let Some((protocol, awaited, _)) = awaited {
-                let found = crate::emit_checked_v2::ClockSelection {
+                let found = crate::package_inputs::ClockSelection {
                     clause: format!("await {}::{}", protocol.name(), awaited.name()),
                     clock: selection.clock.clone(),
                 };
@@ -5435,7 +5435,7 @@ fn handoff_clock_selections(
             }
             continue;
         };
-        let found = crate::emit_checked_v2::ClockSelection {
+        let found = crate::package_inputs::ClockSelection {
             clause: name,
             clock: selection.clock.clone(),
         };
