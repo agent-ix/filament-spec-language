@@ -88,7 +88,7 @@ impl<'de, F: FormatMarker> Deserialize<'de> for Label<F> {
 
 /// The marker of [`WireFormat::RunResult`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RunResultMarker;
+pub(super) struct RunResultMarker;
 
 impl FormatMarker for RunResultMarker {
     const FORMAT: WireFormat = WireFormat::RunResult;

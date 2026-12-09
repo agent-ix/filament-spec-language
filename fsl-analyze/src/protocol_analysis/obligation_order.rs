@@ -86,7 +86,7 @@ pub(super) struct PublicationKey {
 }
 
 impl PublicationKey {
-    pub fn new(subject: Subject, occurrence: Occurrence) -> Self {
+    pub(super) fn new(subject: Subject, occurrence: Occurrence) -> Self {
         Self {
             subject,
             occurrence,
@@ -94,7 +94,7 @@ impl PublicationKey {
     }
 
     #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
-    pub fn compare(
+    pub(super) fn compare(
         &self,
         instance: Option<&fsl_foundation::WorkflowInstanceKey>,
         role_instance: Option<&RecordingRoleInstance>,

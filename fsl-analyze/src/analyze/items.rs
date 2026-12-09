@@ -125,7 +125,7 @@ pub struct ModelItem<'a> {
 }
 
 /// The replay of an EN-1 counterexample (FR-128).
-pub type CounterexampleReplayFn<'a> = dyn FnOnce(
+pub(crate) type CounterexampleReplayFn<'a> = dyn FnOnce(
         &TemporalCounterexample,
         &Cancel,
         &mut OutputAdmission,

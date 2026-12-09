@@ -21,7 +21,7 @@ use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
 /// profile's identity, which an awaited-form refusal names, and whether the
 /// unit selects any `temporal_profile`.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Selections<'a> {
+pub(crate) struct Selections<'a> {
     /// The selected protocol profile's identity, when one is selected.
     pub protocol: Option<&'a str>,
     /// The temporal profiles the unit's header selects, each with its alias,

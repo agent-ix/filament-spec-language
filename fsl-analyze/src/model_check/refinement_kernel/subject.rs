@@ -26,8 +26,8 @@ use fsl_semantics::model::state::ModelState;
 use super::history::initial_history;
 use super::map::{map_state, subject_models};
 
-pub use fsl_replay::{AbstractInitial, ProtocolSystemsRefusal, SubjectRefusal};
-pub type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsData<
+pub(super) use fsl_replay::{AbstractInitial, ProtocolSystemsRefusal, SubjectRefusal};
+pub(crate) type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsData<
     'a,
     super::protocol_system::AbstractProtocolSystem<'a>,
 >;
@@ -69,7 +69,7 @@ pub(crate) fn with_source_abstract_world<R>(
 ///
 /// [`SubjectRefusal`] when a system does not admit, a universe cannot be
 /// derived or the concrete subject is a protocol.
-pub fn open_systems<'a>(
+pub(crate) fn open_systems<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
@@ -91,7 +91,7 @@ pub fn open_systems<'a>(
 /// # Errors
 ///
 /// As [`open_systems`], plus an initial state limit or encoding refusal.
-pub fn open_systems_with_initial_limit<'a>(
+pub(crate) fn open_systems_with_initial_limit<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
@@ -119,7 +119,7 @@ pub fn open_systems_with_initial_limit<'a>(
 /// [`ProtocolSystemsRefusal::Capacity`] for a refused capacity binding, and
 /// [`ProtocolSystemsRefusal::UnboundCapacity`] for a capacity name it leaves
 /// unbound, before the protocol system is built.
-pub fn open_protocol_systems<'a>(
+pub(super) fn open_protocol_systems<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
@@ -144,7 +144,7 @@ pub fn open_protocol_systems<'a>(
 /// # Errors
 ///
 /// As [`open_protocol_systems`], plus an initial state limit or encoding refusal.
-pub fn open_protocol_systems_with_initial_limit<'a>(
+pub(super) fn open_protocol_systems_with_initial_limit<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,
@@ -238,7 +238,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
 
 /// Keep the admitted protocol subject alive throughout checking, replay or output.
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
-pub fn with_protocol_systems_with_initial_limit<R>(
+pub(crate) fn with_protocol_systems_with_initial_limit<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     abstract_package: &dyn RefinementWorld,

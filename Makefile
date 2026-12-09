@@ -344,6 +344,7 @@ check-test-support-off:
 	cargo check --locked -p fsl-jit --lib --bins
 	cargo check --locked -p fsl-model-intake --lib --bins
 	cargo check --locked -p fsl-package --lib --bins
+	cargo check --locked -p fsl-qualification --lib --bins
 	cargo check --locked -p fsl-replay --lib --bins
 	cargo check --locked -p fsl-semantics --lib --bins
 	cargo check --locked -p xtask --lib --bins

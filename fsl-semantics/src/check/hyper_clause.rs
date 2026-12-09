@@ -3393,12 +3393,7 @@ fn check_match(
                 ExprNode::Name(name) => match qualify(declarations, name) {
                     Qualified::Operation(alias, key) => {
                         if label_constant_of(node, &alias, &parents, variables) {
-                            let operation_text = operation_text(&key).map_err(|_| {
-                                StageFailure::Fault(crate::fault::internal(
-                                    "S3",
-                                    "canonical-declaration-identity-encoding-failed",
-                                ))
-                            })?;
+                            let operation_text = lowering::operation_text_for_match(&key)?;
                             labels.insert(name.name.clone(), operation_text);
                         } else {
                             found.push(Found::Hyper(HyperCause::BodyIllTyped { span: at }));
@@ -4846,21 +4841,7 @@ pub fn check_hyper_clauses(
 mod tests {
     use super::*;
 
-    /// A step argument is decoded for the types the evaluator decodes, and
-    /// the conjunct that reads any other is refused at S3.
-    #[test]
-    fn only_the_types_the_evaluator_decodes_are_readable_arguments() {
-        assert!(decodable_argument(&ValueType::Boolean));
-        assert!(decodable_argument(&ValueType::String));
-        assert!(decodable_argument(&ValueType::Integer));
-        assert!(!decodable_argument(&ValueType::Uuid));
-        assert!(decodable_argument(&ValueType::Option(std::sync::Arc::new(
-            ValueType::Boolean
-        ))));
-        assert!(!decodable_argument(&ValueType::Option(
-            std::sync::Arc::new(ValueType::Timestamp)
-        )));
-    }
+    include!("hyper_clause_tests/decoded_arguments.rs");
 
     /// A copy swap must preserve a typed `size` only when its result type is
     /// also identical; the type argument is part of the expression's shape.

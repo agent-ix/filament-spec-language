@@ -641,7 +641,7 @@ impl ModelCheckItem<'_> {
 /// # Errors
 ///
 /// [`ClauseRootRefusal::Undeclared`] naming the clause.
-pub fn invariant_root(
+pub(crate) fn invariant_root(
     package: &fsl_package::CheckedPackage,
     clause: InvariantClause<'_>,
 ) -> Result<filament_semantic_value::provenance::OccurrenceKey, ClauseRootRefusal> {

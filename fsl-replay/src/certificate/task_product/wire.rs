@@ -197,7 +197,7 @@ fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, TaskProduct
 /// transition exactly when their wire spellings agree. Equal identities agree
 /// without being written.
 #[implements("FR-120-AC-40")]
-pub fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -> bool {
+pub(crate) fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -> bool {
     if left == right {
         return true;
     }

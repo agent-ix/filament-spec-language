@@ -52,7 +52,7 @@ mod read_proof_cap;
 #[cfg(test)]
 mod refusal_value_tests;
 mod retention;
-pub use read_proof_cap::RetainedProofView;
+pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
 mod warning_retention;
