@@ -206,6 +206,7 @@ normal = [
     "fsl-analyze",
     "fsl-cst",
     "fsl-eval",
+    "fsl-export",
     "fsl-forms",
     "fsl-foundation",
     "fsl-inspect",
