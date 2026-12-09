@@ -6813,6 +6813,7 @@ fn settle(
 }
 
 include!("analyze_tests.rs");
+/// FR-418 and FR-235: the terminal value a task-product proof attempt
 /// settles. `proved` only when the checker accepted the emitted certificate.
 #[cfg(test)]
 mod proof_value_tests {

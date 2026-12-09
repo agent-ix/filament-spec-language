@@ -2532,5 +2532,3 @@ mod tests {
         );
     }
 }
-
-/// FR-418 and FR-235: the terminal value a task-product proof attempt
