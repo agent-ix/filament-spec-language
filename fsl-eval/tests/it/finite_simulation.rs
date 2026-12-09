@@ -2078,7 +2078,7 @@ fn a_stopped_sample_keeps_the_stopped_states_own_findings() {
     let trace = sample_474(&stopping, 1, 4);
     assert_eq!(trace.findings.len(), 1);
     assert_eq!(trace.findings[0].depth, 1);
-    assert_eq!(trace.findings[0].findings, vec!["own".to_owned()]);
+    assert_eq!(trace.findings[0].findings.as_slice(), &["own".to_owned()]);
     assert_eq!(replay(&stopping, &trace, IdentityLimits::default()), Ok(()));
 
     let tampered_system = short_chain()

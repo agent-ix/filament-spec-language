@@ -103,7 +103,7 @@ fn assert_diagnostic(
     cause: AssemblyCause,
 ) {
     assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
-    let error = refusal.errors()[0];
+    let error = &refusal.errors()[0];
     assert_eq!(error.cause.catalog_code().to_string(), code);
     assert_eq!(error.cause, cause);
     assert_eq!(&text[error.span.start..error.span.end], span);

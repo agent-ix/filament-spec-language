@@ -619,9 +619,9 @@ fn duplicate_unit_quantity_type_use_reports_u32_ambiguity() {
         "U32 cause"
     );
     assert!(matches!(
-        refusal.errors()[0].cause,
+        &refusal.errors()[0].cause,
         AssemblyCause::AmbiguousTypeName { name, candidates, native }
-            if name == "ms" && candidates.len() == 2 && !native
+            if name == "ms" && candidates.len() == 2 && !*native
     ));
     assert_eq!(
         &full_source[refusal.errors()[0].span.start..refusal.errors()[0].span.end],
@@ -666,9 +666,12 @@ fn unit_graph_error(
         Vec::new(),
     )
     .expect_err("the unit graph row is refused during assembly");
-    let mut errors = refusal.errors();
-    assert_eq!(errors.len(), 1, "one assembly error");
-    (unit_source, errors.remove(0))
+    let error = refusal
+        .into_errors()
+        .into_iter()
+        .next()
+        .expect("one assembly error");
+    (unit_source, error)
 }
 
 fn equivalence_retained(packages: ModelPackageInput, unit_body: &str) -> Vec<String> {
