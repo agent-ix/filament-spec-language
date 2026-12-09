@@ -3,13 +3,14 @@
 
 pub(crate) mod accounting;
 
-use crate::contract_check::{ContractReport, ContractWire};
+use crate::contract_check::ContractReport;
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::value_check::{ValueCounterexample, ValueReport};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::contract_check::ContractCounterexample;
+use fsl_replay::outcome::engine::ContractWire;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,

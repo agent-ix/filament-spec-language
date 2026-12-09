@@ -12,7 +12,7 @@ use super::super::{AnalysisSettlement, AnalyzeRecord, Engine};
 
 /// Complete accounting after the analyzer route has settled.
 #[implements("FR-621-AC-37")]
-pub(super) fn finish(
+pub(crate) fn finish(
     record: &mut AnalyzeRecord,
     engine: &Engine,
     output_owner: &mut OutputAdmission,

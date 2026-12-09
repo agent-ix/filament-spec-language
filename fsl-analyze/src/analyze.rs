@@ -155,7 +155,7 @@ pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 pub use state_graph_item::AlterEvidence;
 pub use state_graph_item::PackageStateGraphSubject;
 
-use crate::analyze::settlement::ZoneCheckRecord;
+use crate::analyze::settlement::zone_check::ZoneCheckRecord;
 use crate::provider::{
     ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
     ProviderReport,

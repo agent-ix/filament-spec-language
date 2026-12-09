@@ -3433,7 +3433,8 @@ fn read_contract(
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
     use crate::contract_check::ContractRefusal;
-    use crate::contract_check::{read_received, ContractOutcome, ContractReport, ReceivedContract};
+    use crate::contract_check::{read_received, ContractReport, ReceivedContract};
+    use fsl_replay::outcome::engine::ContractOutcome;
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
     match read_received(request, received) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(
