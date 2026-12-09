@@ -780,12 +780,10 @@ fn every_staging_row_names_its_owner_and_deletion_condition() {
     }
 }
 
-/// The default run has no supplied native backend in this test harness, so its
-/// parity part reports `no-backend`, which is an accepted result. The corpus
-/// and lifecycle matrix pass, the run is `complete-v1: qualified`, and its
-/// exit code is 0. Carries no AC tag: FR-567-AC-1 is stated over a delegating
-/// test backend.
-#[trace("TC-1396")]
+/// The no-backend half of FR-567-AC-4: this harness supplies no native backend,
+/// so parity reports `no-backend`, which is accepted. The corpus and lifecycle
+/// matrix pass, the run is `complete-v1: qualified`, and its exit code is 0.
+#[trace("TC-1396", "FR-567-AC-4")]
 #[test]
 fn a_passing_run_names_the_three_parts_and_qualifies() {
     #[allow(unused_mut)]
