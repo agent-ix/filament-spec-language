@@ -81,7 +81,11 @@ fn other_shapes_and_the_shared_type_are_not_sites() {
         "pub enum E { Bad { at: String, reason: String, extra: u8 } }",
         "pub struct R { member: String, reason: u8 }",
         "pub struct R { reason: String }",
+        // Known limits of rule 1 (FR-1067): a tuple of two strings and a
+        // `Cow<str>` or `Rc<str>` field are not reported.
         "pub struct R(String, String);",
+        "pub struct R { member: Cow<'static, str>, reason: String }",
+        "pub struct R { member: Rc<str>, reason: String }",
         "pub struct LocatedReason { at: String, reason: String }",
         "#[cfg(test)] mod tests { pub struct R { member: String, reason: String } }",
         "#[cfg(test)] pub enum E { Bad { member: String, reason: String } }",
@@ -100,14 +104,36 @@ fn other_shapes_and_the_shared_type_are_not_sites() {
 #[trace("TC-3306", "FR-1067-AC-3")]
 fn a_site_outside_the_baseline_and_a_stale_entry_each_fail() {
     let found = scanned("pub struct R { member: String, reason: String }");
-    assert!(judge(&found, "src/lib.rs\tR\n").passed());
-    assert!(judge(&found, "# a comment\n\nsrc/lib.rs\tR\n").passed());
-    let missing = judge(&found, "");
+    let origin = |rows: &[&str]| -> (String, u64) {
+        let text: String = rows.iter().map(|row| format!("origin\t{row}\n")).collect();
+        let pin = arch_lint::read_errors::origin_fingerprint(&text);
+        (text, pin)
+    };
+    let (text, pin) = origin(&["src/lib.rs\tR", "src/lib.rs\tGone"]);
+    let active = |rows: &[&str]| -> String {
+        let mut all = format!("# a comment\n\n{text}");
+        for row in rows {
+            all.push_str(&format!("baseline\t{row}\n"));
+        }
+        all
+    };
+    assert!(judge(&found, &active(&["src/lib.rs\tR"]), pin).passed());
+    let missing = judge(&found, &active(&[]), pin);
     assert_eq!(missing.new_shapes.len(), 1);
     assert!(!missing.passed());
-    let stale = judge(&found, "src/lib.rs\tR\nsrc/lib.rs\tGone\n");
+    let stale = judge(&found, &active(&["src/lib.rs\tR", "src/lib.rs\tGone"]), pin);
     assert_eq!(stale.stale, ["src/lib.rs\tGone"]);
     assert!(!stale.passed());
+    // An allowance added after the origin was pinned fails, even though a
+    // site matches it.
+    let grown = judge(&found, &active(&["src/lib.rs\tR", "src/lib.rs\tNew"]), pin);
+    assert_eq!(grown.grown, ["src/lib.rs\tNew"]);
+    assert!(!grown.passed());
+    // Editing the origin section fails against its pin.
+    let (edited, _) = origin(&["src/lib.rs\tR", "src/lib.rs\tGone", "src/lib.rs\tNew"]);
+    let changed = judge(&found, &format!("{edited}baseline\tsrc/lib.rs\tR\n"), pin);
+    assert!(changed.origin_changed.is_some());
+    assert!(!changed.passed());
 }
 
 #[test]
@@ -129,6 +155,36 @@ fn each_catch_all_arm_over_a_read_error_is_reported() {
             "{body}"
         );
     }
+}
+
+#[test]
+#[trace("TC-3306", "FR-1067-AC-4")]
+fn a_catch_all_in_the_impl_of_a_read_error_is_found_through_self() {
+    let mapping = |arm: &str| {
+        format!(
+            "impl OutcomeReadError {{ fn label(&self) -> u8 {{ match self {{ Self::A => 1, {arm} }} }} }}"
+        )
+    };
+    assert_eq!(catch_alls(&mapping("_ => 2")), 1);
+    assert_eq!(catch_alls(&mapping("Self::B(_) => 2")), 0);
+    // `Self` of another type names no read error.
+    assert_eq!(
+        catch_alls("impl Other { fn f(&self) -> u8 { match self { Self::A => 1, _ => 2 } } }"),
+        0
+    );
+}
+
+#[test]
+#[trace("TC-3306", "FR-1067-AC-4")]
+fn a_catch_all_is_found_when_the_variants_are_glob_imported() {
+    let source = "use self::OutcomeReadError::*;\n\
+                  fn f(e: u8) { match e { A => 1, _ => 2 }; }";
+    assert_eq!(catch_alls(source), 1);
+    let exhaustive = "use self::OutcomeReadError::*;\n\
+                      fn f(e: u8) { match e { A => 1, B(_) => 2 }; }";
+    assert_eq!(catch_alls(exhaustive), 0);
+    // Without the glob a bare name is no mention.
+    assert_eq!(catch_alls("fn f(e: u8) { match e { A => 1, _ => 2 }; }"), 0);
 }
 
 #[test]

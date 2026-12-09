@@ -40563,9 +40563,7 @@ baseline	fsl-replay	field	spine::clause::correction::CorrectionRefusal::observat
 origin	fsl-replay	field	spine::clause::correction::EvidenceLedgerReadError::reason
 baseline	fsl-replay	field	spine::clause::correction::EvidenceLedgerReadError::reason
 origin	fsl-replay	field	spine::clause::ledger_wire::LedgerReadError::member
-baseline	fsl-replay	field	spine::clause::ledger_wire::LedgerReadError::member
 origin	fsl-replay	field	spine::clause::ledger_wire::LedgerReadError::reason
-baseline	fsl-replay	field	spine::clause::ledger_wire::LedgerReadError::reason
 origin	fsl-replay	field	spine::clause::model_trace::PackageBehaviours::accounting
 baseline	fsl-replay	field	spine::clause::model_trace::PackageBehaviours::accounting
 origin	fsl-replay	field	spine::clause::model_trace::PackageBehaviours::clause
@@ -41212,9 +41210,7 @@ baseline	fsl-replay	field	spine::refinement::RunClassification::classification
 origin	fsl-replay	field	spine::refinement::RunClassification::stage
 baseline	fsl-replay	field	spine::refinement::RunClassification::stage
 origin	fsl-replay	field	spine::relationships::ReadError::path
-baseline	fsl-replay	field	spine::relationships::ReadError::path
 origin	fsl-replay	field	spine::relationships::ReadError::reason
-baseline	fsl-replay	field	spine::relationships::ReadError::reason
 origin	fsl-replay	field	spine::request::BindingWire::clock
 baseline	fsl-replay	field	spine::request::BindingWire::clock
 origin	fsl-replay	field	spine::request::BindingWire::parameters
@@ -41248,9 +41244,7 @@ baseline	fsl-replay	field	spine::request::ClauseRequestParts::selection
 origin	fsl-replay	field	spine::request::ClauseRequestParts::source
 baseline	fsl-replay	field	spine::request::ClauseRequestParts::source
 origin	fsl-replay	field	spine::request::ClauseRequestReadError::member
-baseline	fsl-replay	field	spine::request::ClauseRequestReadError::member
 origin	fsl-replay	field	spine::request::ClauseRequestReadError::reason
-baseline	fsl-replay	field	spine::request::ClauseRequestReadError::reason
 origin	fsl-replay	field	spine::request::ClauseRunSelectionWire::clause
 baseline	fsl-replay	field	spine::request::ClauseRunSelectionWire::clause
 origin	fsl-replay	field	spine::request::ClauseRunSelectionWire::context
@@ -54052,7 +54046,6 @@ baseline	fsl-replay	reexport	spine::ClauseArgumentWire
 origin	fsl-replay	reexport	spine::ClauseRef
 baseline	fsl-replay	reexport	spine::ClauseRef
 origin	fsl-replay	reexport	spine::ClauseRequestReadError
-baseline	fsl-replay	reexport	spine::ClauseRequestReadError
 origin	fsl-replay	reexport	spine::ClauseRunBatchOutcome
 baseline	fsl-replay	reexport	spine::ClauseRunBatchOutcome
 origin	fsl-replay	reexport	spine::ClauseRunBatchRefusal
@@ -54238,7 +54231,6 @@ baseline	fsl-replay	reexport	spine::ProtocolSettlementEntry
 origin	fsl-replay	reexport	spine::RelationWire
 baseline	fsl-replay	reexport	spine::RelationWire
 origin	fsl-replay	reexport	spine::RelationshipReadError
-baseline	fsl-replay	reexport	spine::RelationshipReadError
 origin	fsl-replay	reexport	spine::RenderedClauseAtom
 baseline	fsl-replay	reexport	spine::RenderedClauseAtom
 origin	fsl-replay	reexport	spine::RoleComponent
@@ -54413,7 +54405,6 @@ baseline	fsl-replay	reexport	spine::clause::LateInputs
 origin	fsl-replay	reexport	spine::clause::LedgerBinding
 baseline	fsl-replay	reexport	spine::clause::LedgerBinding
 origin	fsl-replay	reexport	spine::clause::LedgerReadError
-baseline	fsl-replay	reexport	spine::clause::LedgerReadError
 origin	fsl-replay	reexport	spine::clause::NativeConstructionFailure
 baseline	fsl-replay	reexport	spine::clause::NativeConstructionFailure
 origin	fsl-replay	reexport	spine::clause::ObservedPosition
@@ -55870,7 +55861,6 @@ baseline	fsl-replay	struct	spine::clause::correction::EvidenceLedgerFile
 origin	fsl-replay	struct	spine::clause::correction::EvidenceLedgerReadError
 baseline	fsl-replay	struct	spine::clause::correction::EvidenceLedgerReadError
 origin	fsl-replay	struct	spine::clause::ledger_wire::LedgerReadError
-baseline	fsl-replay	struct	spine::clause::ledger_wire::LedgerReadError
 origin	fsl-replay	struct	spine::clause::model_trace::PackageBehaviours
 baseline	fsl-replay	struct	spine::clause::model_trace::PackageBehaviours
 origin	fsl-replay	struct	spine::clause::package_authentication::PackageAuthentication
@@ -56073,7 +56063,6 @@ baseline	fsl-replay	struct	spine::refinement::RefusalCause
 origin	fsl-replay	struct	spine::refinement::RunClassification
 baseline	fsl-replay	struct	spine::refinement::RunClassification
 origin	fsl-replay	struct	spine::relationships::ReadError
-baseline	fsl-replay	struct	spine::relationships::ReadError
 origin	fsl-replay	struct	spine::relationships::RelationshipSelection
 baseline	fsl-replay	struct	spine::relationships::RelationshipSelection
 origin	fsl-replay	struct	spine::request::BindingWire
@@ -56083,7 +56072,6 @@ baseline	fsl-replay	struct	spine::request::ClauseArgumentWire
 origin	fsl-replay	struct	spine::request::ClauseRequestParts
 baseline	fsl-replay	struct	spine::request::ClauseRequestParts
 origin	fsl-replay	struct	spine::request::ClauseRequestReadError
-baseline	fsl-replay	struct	spine::request::ClauseRequestReadError
 origin	fsl-replay	struct	spine::request::ClauseRunSelectionWire
 baseline	fsl-replay	struct	spine::request::ClauseRunSelectionWire
 origin	fsl-replay	struct	spine::request::ClauseSelectionParts
@@ -77735,4 +77723,4 @@ origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 
 # origin fingerprint: 0xf1a9f08f0c7ce9b3
-# active fingerprint: 0xf00c2a258f356e9f
+# active fingerprint: 0x3e97a3c22b2dbd6d

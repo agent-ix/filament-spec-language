@@ -21,8 +21,7 @@ use std::{
     collections::BTreeMap,
     fs,
     ops::ControlFlow,
-    path::{Path, PathBuf},
-    process::Command,
+    path::Path,
     rc::Rc,
 };
 
@@ -32,47 +31,15 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::error::{Code, Error, Result};
-use crate::layering::Policy;
+pub use crate::layering::Member;
+use crate::layering::{source_tree_error, workspace_members, Policy};
 use crate::walk;
-
-/// The layers of the layering policy whose packages ship.
-const PRODUCTION_LAYERS: [&str; 17] = [
-    "root",
-    "F",
-    "I3",
-    "1",
-    "2",
-    "3",
-    "3-adapter",
-    "4",
-    "5",
-    "6",
-    "A",
-    "command",
-    "H",
-    "P",
-    "R",
-    "X",
-    "product-support",
-];
-
-/// The layers whose packages are tools or test support.
-const OTHER_LAYERS: [&str; 3] = ["repository-tool", "acceptance-support", "test-support"];
 
 /// Wrappers that leave a string a string.
 const CONTAINERS: [&str; 6] = ["Option", "Vec", "Box", "Rc", "Arc", "Cow"];
 
 /// How many alias substitutions one type may take before the scan fails.
 const ALIAS_STEPS: usize = 64;
-
-/// A workspace package and the roots of its library and binary targets.
-#[derive(Clone, Debug)]
-pub struct Member {
-    /// The package name the layering policy knows.
-    pub name: String,
-    /// The root source file of each library and binary target.
-    pub roots: Vec<PathBuf>,
-}
 
 /// One string-typed error.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -98,22 +65,6 @@ pub struct Scan {
 
 fn fail(message: impl Into<Box<str>>) -> Error {
     Error::new(Code::StringErrors, message)
-}
-
-/// The scan failure for a module tree that could not be read.
-fn tree_error(error: walk::SourceTreeError) -> Error {
-    match error {
-        walk::SourceTreeError::Io(path, error) => Error::io(&path, error),
-        walk::SourceTreeError::Parse(path, error) => Error::source_parse(&path, error),
-        walk::SourceTreeError::Unresolved {
-            module,
-            declared_in,
-            expected,
-        } => fail(format!(
-            "unresolved module `{module}` declared in {declared_in}: no file {}",
-            expected.display()
-        )),
-    }
 }
 
 /// A `type` alias: its parameters with their defaults, and its body.
@@ -150,10 +101,13 @@ impl<'ast> Visit<'ast> for Aliases<'_> {
             .type_params()
             .map(|parameter| (parameter.ident.to_string(), parameter.default.clone()))
             .collect();
-        self.0.entry(item.ident.to_string()).or_default().push(Alias {
-            parameters,
-            body: (*item.ty).clone(),
-        });
+        self.0
+            .entry(item.ident.to_string())
+            .or_default()
+            .push(Alias {
+                parameters,
+                body: (*item.ty).clone(),
+            });
     }
 }
 
@@ -540,22 +494,14 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member]) -> Result<Scan> {
     let mut scan = Scan::default();
     let mut unread = None;
     for member in members {
-        let layer = policy.layer(&member.name).ok_or_else(|| {
-            fail(format!(
-                "{}: workspace package has no layering policy",
-                member.name
-            ))
-        })?;
-        if OTHER_LAYERS.contains(&layer) {
+        if !policy.production(&member.name, Code::StringErrors)? {
             continue;
-        }
-        if !PRODUCTION_LAYERS.contains(&layer) {
-            return Err(fail(format!("{}: unknown layer {layer}", member.name)));
         }
         scan.packages.push(member.name.clone());
         let mut tree = walk::SourceTree::default();
         for target in &member.roots {
-            walk::read_source_tree(root, target, &mut tree).map_err(tree_error)?;
+            walk::read_source_tree(root, target, &mut tree)
+                .map_err(|error| source_tree_error(Code::StringErrors, error))?;
         }
         let mut aliases = BTreeMap::new();
         for (_, item) in &tree.items {
@@ -586,59 +532,6 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member]) -> Result<Scan> {
     Ok(scan)
 }
 
-/// The workspace members of the manifest at `root`.
-fn members(root: &Path) -> Result<Vec<Member>> {
-    let manifest = root.join("Cargo.toml");
-    let output = Command::new("cargo")
-        .args([
-            "metadata",
-            "--format-version=1",
-            "--no-deps",
-            "--offline",
-            "--locked",
-        ])
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .output()
-        .map_err(|error| Error::io(&manifest, error))?;
-    if !output.status.success() {
-        return Err(Error::new(
-            Code::CargoMetadata,
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ));
-    }
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| Error::new(Code::InvalidMetadata, error.to_string()))?;
-    let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
-    let mut members = Vec::new();
-    for package in metadata["packages"].as_array().ok_or_else(malformed)? {
-        let name = package["name"].as_str().ok_or_else(malformed)?;
-        let mut roots = Vec::new();
-        for target in package["targets"].as_array().ok_or_else(malformed)? {
-            let ships = target["kind"]
-                .as_array()
-                .ok_or_else(malformed)?
-                .iter()
-                .any(|kind| {
-                    !matches!(
-                        kind.as_str(),
-                        Some("test" | "bench" | "example" | "custom-build")
-                    )
-                });
-            if ships {
-                roots.push(PathBuf::from(
-                    target["src_path"].as_str().ok_or_else(malformed)?,
-                ));
-            }
-        }
-        members.push(Member {
-            name: name.to_owned(),
-            roots,
-        });
-    }
-    Ok(members)
-}
-
 /// FR-1066 over the workspace at `root`: the report and whether it passed.
 ///
 /// # Errors
@@ -648,7 +541,7 @@ fn members(root: &Path) -> Result<Vec<Member>> {
 pub fn run(root: &Path) -> Result<(String, bool)> {
     let root = fs::canonicalize(root).map_err(|error| Error::io(root, error))?;
     let policy = Policy::load(&root)?;
-    let scan = scan(&root, &policy, &members(&root)?)?;
+    let scan = scan(&root, &policy, &workspace_members(&root)?)?;
     let mut report = format!(
         "FR-1066 string errors: {} production packages, {} files\n",
         scan.packages.len(),

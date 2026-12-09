@@ -16,9 +16,9 @@ use std::{
 };
 
 use filament_walk::{walk, Children, Walk};
-use syn::visit::Visit as _;
 use ix_trace_rs::implements;
 use proc_macro2::{TokenStream, TokenTree};
+use syn::visit::Visit as _;
 
 /// Whether `attrs` excludes an item from production code via `#[cfg(test)]`.
 #[implements("FR-356-AC-10", "FR-068-AC-6", "FR-272-AC-6")]
@@ -703,14 +703,15 @@ pub fn walk_modules<V: ModuleVisitor>(
 /// Whether an item with `attributes` exists only for tests or for the
 /// `test-support` feature: `#[test]`, or a `cfg` that requires `test` or
 /// `feature = "test-support"`.
-#[implements("FR-356-AC-10")]
 #[must_use]
 pub fn test_only(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("test")
             || (attribute.path().is_ident("cfg")
                 && attribute.parse_args::<syn::Meta>().is_ok_and(|predicate| {
-                    cfg_implies(&predicate, |atom| is_test_atom(atom) || is_test_support(atom))
+                    cfg_implies(&predicate, |atom| {
+                        is_test_atom(atom) || is_test_support(atom)
+                    })
                 }))
     })
 }
@@ -766,7 +767,10 @@ pub fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
 }
 
 /// Collects the `use` renames of an item and the items nested in it.
-struct Renames<'a>(&'a mut std::collections::BTreeMap<String, String>);
+struct Renames<'a>(
+    &'a mut std::collections::BTreeMap<String, String>,
+    &'a mut std::collections::BTreeSet<String>,
+);
 
 impl<'ast> syn::visit::Visit<'ast> for Renames<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
@@ -777,9 +781,17 @@ impl<'ast> syn::visit::Visit<'ast> for Renames<'_> {
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         for leaf in use_leaves(&item.tree) {
-            if let UseLeafKind::Rename(rename) = leaf.kind {
-                self.0
-                    .insert(rename.rename.to_string(), rename.ident.to_string());
+            match leaf.kind {
+                UseLeafKind::Rename(rename) => {
+                    self.0
+                        .insert(rename.rename.to_string(), rename.ident.to_string());
+                }
+                UseLeafKind::Glob(_) => {
+                    if let Some(parent) = leaf.prefix.last() {
+                        self.1.insert(parent.to_string());
+                    }
+                }
+                UseLeafKind::Name(_) => {}
             }
         }
     }
@@ -793,6 +805,8 @@ pub struct SourceFile {
     pub name: String,
     /// `use x as y` bindings outside test-only items: `y` to `x`.
     pub renames: std::collections::BTreeMap<String, String>,
+    /// The last path segment of each `use path::*` outside test-only items.
+    pub globs: std::collections::BTreeSet<String>,
 }
 
 /// The production modules of one package, read from its target roots.
@@ -838,8 +852,8 @@ struct TreeReader<'a> {
 
 impl TreeReader<'_> {
     fn read(&mut self, path: &Path) -> Result<(usize, Vec<syn::Item>), SourceTreeError> {
-        let text =
-            fs::read_to_string(path).map_err(|error| SourceTreeError::Io(path.to_owned(), error))?;
+        let text = fs::read_to_string(path)
+            .map_err(|error| SourceTreeError::Io(path.to_owned(), error))?;
         let file = syn::parse_file(&text)
             .map_err(|error| SourceTreeError::Parse(path.to_owned(), error))?;
         let name = path
@@ -850,6 +864,7 @@ impl TreeReader<'_> {
         self.tree.files.push(SourceFile {
             name,
             renames: std::collections::BTreeMap::new(),
+            globs: std::collections::BTreeSet::new(),
         });
         let items = if test_only(&file.attrs) {
             Vec::new()
@@ -921,7 +936,8 @@ impl ModuleVisitor for TreeReader<'_> {
     }
 
     fn item(&mut self, item: syn::Item, ctx: &mut ModuleContext) -> ControlFlow<SourceTreeError> {
-        Renames(&mut self.tree.files[ctx.source].renames).visit_item(&item);
+        let file = &mut self.tree.files[ctx.source];
+        Renames(&mut file.renames, &mut file.globs).visit_item(&item);
         self.tree.items.push((ctx.source, item));
         ControlFlow::Continue(())
     }

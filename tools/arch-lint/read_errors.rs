@@ -20,9 +20,15 @@
 //! not one of them, and an arm only under `#[test]` or `cfg(test)` is
 //! outside production.
 //!
+//! Inside an `impl` of a listed type, `Self::Variant` names it. A file that
+//! imports the variants with `use Type::*` has its bare variant names read as
+//! that type.
+//!
 //! **Known limits.** Macro bodies are not read, a scrutinee's type is not
-//! inferred (only the arm patterns name it), and a type alias of a listed
-//! type is not followed.
+//! inferred (only the arm patterns name it), a type alias of a listed type is
+//! not followed, a `use` rename is read file-wide and not by scope, and rule 1
+//! does not report a tuple struct of two strings or a field of type
+//! `Cow<str>` or `Rc<str>`.
 //!
 //! **Failing closed.** An unreadable or unparsable file, an unresolved
 //! module, a listed type its file no longer defines, a stale baseline entry
@@ -32,7 +38,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
-    process::Command,
 };
 
 use ix_trace_rs::implements;
@@ -40,7 +45,7 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::error::{Code, Error, Result};
-use crate::layering::Policy;
+use crate::layering::{source_tree_error, workspace_members, Policy};
 use crate::walk;
 
 /// The packages whose read refusals rule 1 judges.
@@ -101,29 +106,7 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
 const LOCATIONS: [&str; 4] = ["member", "path", "pointer", "at"];
 const REASONS: [&str; 2] = ["reason", "message"];
 
-/// The layers whose packages ship (see `string_errors`).
-const PRODUCTION_LAYERS: [&str; 17] = [
-    "root",
-    "F",
-    "I3",
-    "1",
-    "2",
-    "3",
-    "3-adapter",
-    "4",
-    "5",
-    "6",
-    "A",
-    "command",
-    "H",
-    "P",
-    "R",
-    "X",
-    "product-support",
-];
-const OTHER_LAYERS: [&str; 3] = ["repository-tool", "acceptance-support", "test-support"];
-
-pub use crate::string_errors::Member;
+pub use crate::layering::Member;
 
 /// What the check judges: the packages of rule 1, the shared type and the
 /// guarded read errors of rule 2, each with its defining file.
@@ -189,21 +172,6 @@ pub struct Scan {
 
 fn fail(message: impl Into<Box<str>>) -> Error {
     Error::new(Code::ReadErrors, message)
-}
-
-fn tree_error(error: walk::SourceTreeError) -> Error {
-    match error {
-        walk::SourceTreeError::Io(path, error) => Error::io(&path, error),
-        walk::SourceTreeError::Parse(path, error) => Error::source_parse(&path, error),
-        walk::SourceTreeError::Unresolved {
-            module,
-            declared_in,
-            expected,
-        } => fail(format!(
-            "unresolved module `{module}` declared in {declared_in}: no file {}",
-            expected.display()
-        )),
-    }
 }
 
 /// The name a path segment stands for in one file, through its renames.
@@ -296,23 +264,53 @@ fn shapes_of(rules: &Rules<'_>, file: &str, item: &syn::Item, out: &mut Vec<Shap
 struct Mentions<'a> {
     listed: &'a [(&'a str, &'a str)],
     renames: &'a BTreeMap<String, String>,
+    /// The listed type this file glob-imports the variants of.
+    glob: Option<&'a str>,
+    /// The listed type whose `impl` holds the `match`, for `Self::Variant`.
+    self_type: Option<&'a str>,
     found: Option<String>,
+}
+
+impl Mentions<'_> {
+    fn is_listed(&self, name: &str) -> bool {
+        self.listed.iter().any(|(listed, _)| *listed == name)
+    }
+
+    /// A bare variant name stands for the glob-imported type's variant.
+    fn bare_variant(&mut self, name: &str) {
+        if self.found.is_none()
+            && name.starts_with(char::is_uppercase)
+            && !matches!(name, "Ok" | "Err" | "Some" | "None")
+        {
+            self.found = self.glob.map(str::to_owned);
+        }
+    }
 }
 
 impl<'ast> Visit<'ast> for Mentions<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        // Only the first segment can be a `use` rename.
+        // Only the first segment can be a `use` rename or `Self`.
         for (index, segment) in path.segments.iter().enumerate() {
-            let name = if index == 0 {
+            let name = if index == 0 && segment.ident == "Self" {
+                self.self_type.map(str::to_owned).unwrap_or_default()
+            } else if index == 0 {
                 resolved(self.renames, segment)
             } else {
                 segment.ident.to_string()
             };
-            if self.found.is_none() && self.listed.iter().any(|(listed, _)| *listed == name) {
+            if self.found.is_none() && self.is_listed(&name) {
                 self.found = Some(name);
             }
         }
+        if path.segments.len() == 1 {
+            self.bare_variant(&path.segments[0].ident.to_string());
+        }
         syn::visit::visit_path(self, path);
+    }
+
+    fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
+        self.bare_variant(&pattern.ident.to_string());
+        syn::visit::visit_pat_ident(self, pattern);
     }
 }
 
@@ -367,6 +365,9 @@ struct Matches<'a> {
     listed: &'a [(&'a str, &'a str)],
     file: &'a str,
     renames: &'a BTreeMap<String, String>,
+    globs: &'a BTreeSet<String>,
+    /// The listed type of the `impl` being read.
+    self_type: Option<String>,
     out: &'a mut Vec<CatchAll>,
 }
 
@@ -375,6 +376,22 @@ impl<'ast> Visit<'ast> for Matches<'_> {
         if !walk::item_attributes(item).is_some_and(walk::test_only) {
             syn::visit::visit_item(self, item);
         }
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let named = match &*item.self_ty {
+            syn::Type::Path(path) => path.path.segments.last().map(|last| {
+                self.renames
+                    .get(&last.ident.to_string())
+                    .cloned()
+                    .unwrap_or_else(|| last.ident.to_string())
+            }),
+            _ => None,
+        };
+        let listed = named.filter(|name| self.listed.iter().any(|(listed, _)| listed == name));
+        let outer = std::mem::replace(&mut self.self_type, listed);
+        syn::visit::visit_item_impl(self, item);
+        self.self_type = outer;
     }
 
     fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
@@ -409,9 +426,16 @@ impl<'ast> Visit<'ast> for Matches<'_> {
 
     fn visit_expr_match(&mut self, matched: &'ast syn::ExprMatch) {
         if !walk::test_only(&matched.attrs) {
+            let glob = self
+                .listed
+                .iter()
+                .map(|(listed, _)| *listed)
+                .find(|listed| self.globs.contains(*listed));
             let mut mentions = Mentions {
                 listed: self.listed,
                 renames: self.renames,
+                glob,
+                self_type: self.self_type.as_deref(),
                 found: None,
             };
             for arm in &matched.arms {
@@ -460,22 +484,14 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member], rules: &Rules<'_>)
     let mut scan = Scan::default();
     let mut defined = BTreeSet::new();
     for member in members {
-        let layer = policy.layer(&member.name).ok_or_else(|| {
-            fail(format!(
-                "{}: workspace package has no layering policy",
-                member.name
-            ))
-        })?;
-        if OTHER_LAYERS.contains(&layer) {
+        if !policy.production(&member.name, Code::ReadErrors)? {
             continue;
-        }
-        if !PRODUCTION_LAYERS.contains(&layer) {
-            return Err(fail(format!("{}: unknown layer {layer}", member.name)));
         }
         scan.packages.push(member.name.clone());
         let mut tree = walk::SourceTree::default();
         for target in &member.roots {
-            walk::read_source_tree(root, target, &mut tree).map_err(tree_error)?;
+            walk::read_source_tree(root, target, &mut tree)
+                .map_err(|error| source_tree_error(Code::ReadErrors, error))?;
         }
         scan.files += tree.files.len();
         defined.extend(definitions(&tree));
@@ -486,6 +502,8 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member], rules: &Rules<'_>)
                 listed: rules.read_errors,
                 file: &file.name,
                 renames: &file.renames,
+                globs: &file.globs,
+                self_type: None,
                 out: &mut scan.catch_alls,
             }
             .visit_item(item);
@@ -511,13 +529,15 @@ pub fn scan(root: &Path, policy: &Policy, members: &[Member], rules: &Rules<'_>)
     Ok(scan)
 }
 
-/// The sites of `baseline`, one `file<TAB>item` per line; `#` lines and
-/// blank lines are comments.
-fn baseline_keys(baseline: &str) -> BTreeSet<String> {
+/// The rows of one `section` of `baseline`: `origin` is the inventory fixed
+/// when the rule landed and `baseline` the part of it still allowed. Each row
+/// is `section<TAB>file<TAB>item`; `#` lines and blank lines are comments.
+fn section_keys(baseline: &str, section: &str) -> BTreeSet<String> {
+    let prefix = format!("{section}\t");
     baseline
         .lines()
         .map(str::trim_end)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.strip_prefix(prefix.as_str()))
         .map(str::to_owned)
         .collect()
 }
@@ -529,6 +549,10 @@ pub struct Verdict {
     pub new_shapes: Vec<Shape>,
     /// Baseline entries that no site matches any more.
     pub stale: Vec<String>,
+    /// Baseline entries the origin inventory does not hold: an added allowance.
+    pub grown: Vec<String>,
+    /// The origin inventory differs from the pinned fingerprint.
+    pub origin_changed: Option<(u64, u64)>,
     /// Rule 2 findings.
     pub catch_alls: Vec<CatchAll>,
 }
@@ -537,15 +561,26 @@ impl Verdict {
     /// Whether nothing is reported.
     #[must_use]
     pub fn passed(&self) -> bool {
-        self.new_shapes.is_empty() && self.stale.is_empty() && self.catch_alls.is_empty()
+        self.new_shapes.is_empty()
+            && self.stale.is_empty()
+            && self.grown.is_empty()
+            && self.origin_changed.is_none()
+            && self.catch_alls.is_empty()
     }
 }
 
-/// Judge `scan` against the shrink-only `baseline`.
+/// Judge `scan` against the shrink-only `baseline`, whose `origin` section
+/// must have the fingerprint `pinned`.
+///
+/// The `baseline` section may only lose rows: a row the `origin` section
+/// does not hold, and a change to the `origin` section, each fail, so an
+/// allowance for a new site cannot be added by editing the baseline.
 #[implements("FR-1067-AC-2", "FR-1067-AC-3")]
 #[must_use]
-pub fn judge(scan: &Scan, baseline: &str) -> Verdict {
-    let listed = baseline_keys(baseline);
+pub fn judge(scan: &Scan, baseline: &str, pinned: u64) -> Verdict {
+    let listed = section_keys(baseline, "baseline");
+    let origin = section_keys(baseline, "origin");
+    let actual = origin_fingerprint(baseline);
     let present: BTreeSet<String> = scan.shapes.iter().map(Shape::key).collect();
     Verdict {
         new_shapes: scan
@@ -555,60 +590,20 @@ pub fn judge(scan: &Scan, baseline: &str) -> Verdict {
             .cloned()
             .collect(),
         stale: listed.difference(&present).cloned().collect(),
+        grown: listed.difference(&origin).cloned().collect(),
+        origin_changed: (actual != pinned).then_some((pinned, actual)),
         catch_alls: scan.catch_alls.clone(),
     }
 }
 
-/// The workspace members of the manifest at `root`.
-fn members(root: &Path) -> Result<Vec<Member>> {
-    let manifest = root.join("Cargo.toml");
-    let output = Command::new("cargo")
-        .args([
-            "metadata",
-            "--format-version=1",
-            "--no-deps",
-            "--offline",
-            "--locked",
-        ])
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .output()
-        .map_err(|error| Error::io(&manifest, error))?;
-    if !output.status.success() {
-        return Err(Error::new(
-            Code::CargoMetadata,
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ));
-    }
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| Error::new(Code::InvalidMetadata, error.to_string()))?;
-    let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
-    let mut members = Vec::new();
-    for package in metadata["packages"].as_array().ok_or_else(malformed)? {
-        let name = package["name"].as_str().ok_or_else(malformed)?;
-        let mut roots = Vec::new();
-        for target in package["targets"].as_array().ok_or_else(malformed)? {
-            let ships = target["kind"]
-                .as_array()
-                .ok_or_else(malformed)?
-                .iter()
-                .any(|kind| {
-                    !matches!(
-                        kind.as_str(),
-                        Some("test" | "bench" | "example" | "custom-build")
-                    )
-                });
-            if ships {
-                roots.push(target["src_path"].as_str().ok_or_else(malformed)?.into());
-            }
-        }
-        members.push(Member {
-            name: name.to_owned(),
-            roots,
-        });
-    }
-    Ok(members)
+/// The fingerprint of the `origin` section of baseline text.
+#[must_use]
+pub fn origin_fingerprint(baseline: &str) -> u64 {
+    crate::size_baseline::fingerprint(baseline, "origin")
 }
+
+/// Fingerprint of the `origin` section of `located-reason.baseline`.
+pub const ORIGIN_FINGERPRINT: u64 = 0x4bccb56d852b3687;
 
 /// The shrink-only baseline of rule 1, relative to the workspace root.
 pub const BASELINE: &str = "tools/arch-lint/located-reason.baseline";
@@ -625,8 +620,8 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
     let baseline_path = root.join(BASELINE);
     let baseline =
         fs::read_to_string(&baseline_path).map_err(|error| Error::io(&baseline_path, error))?;
-    let scan = scan(&root, &policy, &members(&root)?, &RULES)?;
-    let verdict = judge(&scan, &baseline);
+    let scan = scan(&root, &policy, &workspace_members(&root)?, &RULES)?;
+    let verdict = judge(&scan, &baseline, ORIGIN_FINGERPRINT);
     let mut report = format!(
         "FR-1067 read errors: {} production packages, {} files\n",
         scan.packages.len(),
@@ -642,6 +637,17 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
         report.push_str(&format!(
             "  {BASELINE}: `{}` no longer matches a site: remove it\n",
             stale.replace('\t', " ")
+        ));
+    }
+    for grown in &verdict.grown {
+        report.push_str(&format!(
+            "  {BASELINE}: `{}` is not in the origin inventory: a baseline may only shrink\n",
+            grown.replace('\t', " ")
+        ));
+    }
+    if let Some((expected, found)) = verdict.origin_changed {
+        report.push_str(&format!(
+            "  {BASELINE}: origin inventory changed (expected {expected:016x}, found {found:016x})\n"
         ));
     }
     for found in &verdict.catch_alls {
