@@ -852,43 +852,43 @@ struct VocabularyReferences<'a> {
 }
 
 impl<'ast> Visit<'ast> for VocabularyReferences<'_> {
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         self.record(item.sig.ident.span(), &item.sig.ident.to_string());
         syn::visit::visit_item_fn(self, item);
     }
 
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         self.record(item.ident.span(), &item.ident.to_string());
         syn::visit::visit_item_struct(self, item);
     }
 
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
         self.record(item.ident.span(), &item.ident.to_string());
         syn::visit::visit_item_enum(self, item);
     }
 
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
         self.record(item.ident.span(), &item.ident.to_string());
         syn::visit::visit_item_type(self, item);
     }
 
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         self.record(item.sig.ident.span(), &item.sig.ident.to_string());
         syn::visit::visit_impl_item_fn(self, item);
     }
 
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
         self.record(item.sig.ident.span(), &item.sig.ident.to_string());
         syn::visit::visit_trait_item_fn(self, item);
     }
 
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn visit_path(&mut self, path: &'ast syn::Path) {
         for part in &path.segments {
             let name = part.ident.to_string();
@@ -896,10 +896,29 @@ impl<'ast> Visit<'ast> for VocabularyReferences<'_> {
         }
         syn::visit::visit_path(self, path);
     }
+
+    #[implements("FR-059-AC-23")]
+    fn visit_use_name(&mut self, item: &'ast syn::UseName) {
+        self.record(item.ident.span(), &item.ident.to_string());
+        syn::visit::visit_use_name(self, item);
+    }
+
+    #[implements("FR-059-AC-23")]
+    fn visit_use_rename(&mut self, item: &'ast syn::UseRename) {
+        self.record(item.ident.span(), &item.ident.to_string());
+        self.record(item.rename.span(), &item.rename.to_string());
+        syn::visit::visit_use_rename(self, item);
+    }
+
+    #[implements("FR-059-AC-23")]
+    fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+        self.record(expression.method.span(), &expression.method.to_string());
+        syn::visit::visit_expr_method_call(self, expression);
+    }
 }
 
 impl VocabularyReferences<'_> {
-    #[implements("FR-059-AC-19")]
+    #[implements("FR-059-AC-23")]
     fn record(&mut self, span: proc_macro2::Span, name: &str) {
         if self.items.contains(name) || self.settling_items.contains(name) {
             self.found.insert((span.start().line, name.to_owned()));
@@ -1624,11 +1643,11 @@ paths = ["top"]
     }
 
     #[test]
-    #[trace("FR-059-AC-19")]
+    #[trace("FR-059-AC-23")]
     fn settlement_vocabulary_blocks_engine_names_and_ratchets_adapter_names() {
         let dir = fixture(&[(
             "high.rs",
-            "use crate::low::Item;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_item() {}\nimpl Item { fn settle_item(&self) {} }\nfn settle_user() { settle_item(); }\n",
+            "use crate::low::Item;\npub use crate::low::settle_item;\nstruct Item;\nfn decide(value: Item) -> Item { value }\nfn settle_item() {}\nimpl Item { fn settle_item(&self) {} }\nfn settle_user() { settle_item(); }\nfn method_user(value: Item) { value.settle_item(); }\n",
         )]);
         let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
         policy.push_str(
@@ -1639,9 +1658,9 @@ paths = ["top"]
         assert!(
             !passed
                 && report.contains("FAIL settlement vocabulary: high names")
-                && report.contains("high.rs:2 Item")
-                && report.contains("high.rs:5 settle_item")
-                && report.contains("high.rs:6 settle_item"),
+                && report.contains("high.rs:3 Item")
+                && report.contains("high.rs:2 settle_item")
+                && report.contains("high.rs:8 settle_item"),
             "{report}"
         );
 
@@ -1649,7 +1668,7 @@ paths = ["top"]
         write(
             dir.path(),
             "fsl-replay/src/low.rs",
-            "pub struct Item;\nfn label(value: Item) -> Item { value }\n",
+            "pub struct Item;\npub fn settle_item() {}\nfn label(value: Item) -> Item { value }\n",
         );
         let (report, passed) = run(dir.path(), false).unwrap();
         assert!(
@@ -1659,7 +1678,7 @@ paths = ["top"]
     }
 
     #[test]
-    #[trace("FR-059-AC-19")]
+    #[trace("FR-059-AC-23")]
     fn settlement_vocabulary_reports_named_checker_exception() {
         let dir = fixture(&[
             ("low.rs", "pub struct Item;\n"),

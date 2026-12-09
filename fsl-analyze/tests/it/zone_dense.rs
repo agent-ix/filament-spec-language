@@ -6,9 +6,10 @@
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::model_check::admit;
 use fsl_analyze::zone_check::{
-    canonical_symbolic_state, settle_zone_check, Bound, Dbm, ZoneCheckLimits, ZoneCheckOutcome,
-    ZoneCheckRefusal, ZoneItem, ZoneReduction, ZoneUndecided,
+    canonical_symbolic_state, Bound, Dbm, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRefusal,
+    ZoneReduction, ZoneUndecided,
 };
+use fsl_analyze::analyze::settlement::zone_check::{settle_zone_check, ZoneItem};
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_eval::simulation::Permutation;
 use fsl_foundation::ReductionKind;

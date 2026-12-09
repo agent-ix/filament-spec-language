@@ -831,7 +831,8 @@ mod admitted_real_cg {
             fsl_foundation::budget::OutputAdmissionFailure,
         > {
             Ok({
-                use fsl_analyze::value_check::{check_value_target, ValueOutcome};
+                use fsl_analyze::value_check::check_value_target;
+                use fsl_replay::outcome::engine::ValueOutcome;
                 self.0.fetch_add(1, Ordering::SeqCst);
                 crate::provider_test_support::answers(
                     request,

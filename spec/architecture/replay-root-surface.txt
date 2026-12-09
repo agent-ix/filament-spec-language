@@ -8,6 +8,7 @@ mod refinement
 mod replay
 mod shared_wire
 mod source_inventory
+mod settle
 mod spine
 mod statistical
 mod test_support

@@ -54,7 +54,6 @@ use crate::spine::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
 mod domain_walk;
-pub use crate::outcome::engine::{Stop, ValueOutcome};
 
 /// The claim form a target selects (FSpec FR-484 "Forms").
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

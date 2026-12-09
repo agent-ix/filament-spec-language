@@ -125,7 +125,7 @@ pub(super) fn subject_item<'a>(
                 }
             };
             super::accounting::update(&mut accounting, |record| {
-                super::accounting::value_stop(record, &value)
+                super::settlement::accounting::value_stop(record, &value)
             });
             Ok(EngineReport::ClosedForm(Box::new(ClosedFormReport {
                 value,

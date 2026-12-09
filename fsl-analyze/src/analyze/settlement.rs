@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Join engine reports to the replay-owned settlement maps.
 
+pub(crate) mod accounting;
+
 use crate::contract_check::{ContractReport, ContractWire};
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
@@ -13,14 +15,15 @@ use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
     UnavailabilityCause,
 };
+use ix_trace_rs::implements;
 
-pub(crate) mod zone_check;
-pub(crate) use zone_check::{
-    settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem,
-};
+pub mod zone_check;
+pub use zone_check::{settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem};
 
 /// Settle a product build refusal. A request refusal has no terminal record;
 /// every run stop or settled build failure has an FR-331 result.
+#[implements("FR-203-AC-2", "FR-203-AC-16", "FR-203-AC-17")]
+#[implements("FR-204-AC-59")]
 pub(crate) fn settle_product_refusal(
     refusal: ProductRefusal,
     subject: SubjectLimits<'_>,
@@ -43,6 +46,8 @@ pub(crate) fn settle_product_refusal(
             | NotSimulated::ConflictingIdentity(_)
             | NotSimulated::ProtocolInitial(_),
         ) => return Err(request),
+        // FR-204's digital product exposes these recognized unsupported
+        // forms as typed EN-5 terminal causes.
         ProductRefusal::StrictClockConstraint { span } => {
             ExactProbBuildIssue::Unsupported(UnavailabilityCause::StrictClockConstraint { span })
         }
@@ -66,6 +71,9 @@ pub(crate) fn settle_product_refusal(
             member,
         }),
         ProductRefusal::NotStochastic { state, identity } => {
+            // FR-331's existing state locus is an opaque canonical byte key.
+            // For EN-5 this is the complete digital product key, not only its
+            // underlying model-state key.
             ExactProbBuildIssue::Unsupported(UnavailabilityCause::NotStochastic {
                 state: NotStochasticState::Product(state),
                 identity: *identity,

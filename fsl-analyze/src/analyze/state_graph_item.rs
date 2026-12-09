@@ -325,7 +325,7 @@ fn run_with_accounting(
     };
     accounting::update(accounting, |core| {
         core.set_method(
-            accounting::exploration_method(&record.value),
+            settlement::accounting::exploration_method(&record.value),
             record.max_depth,
         )?;
         accounting::reached(core, record.limit_reached)

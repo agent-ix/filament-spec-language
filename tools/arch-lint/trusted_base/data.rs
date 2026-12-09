@@ -73,6 +73,7 @@ const CLASSES: Classes = Classes {
         "hybrid.rs",
         "proof_result.rs",
         "proof_result/**",
+        "outcome/engine.rs",
         "settle.rs",
         "settle/**",
     ],

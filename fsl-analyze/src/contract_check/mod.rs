@@ -44,6 +44,7 @@ use fsl_replay::contract_check::{
     ContractSelection, ContractSimulationInput, ContractSubject, ReproducedContractViolation,
 };
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::engine::{ContractOutcome, ContractWire};
 use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
@@ -53,8 +54,6 @@ use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
-
-pub use fsl_replay::contract_check::{ContractOutcome, ContractWire};
 
 /// The abstract side of a simulation item: the package that holds the
 /// abstract model and the abstract subject's initial snapshots.

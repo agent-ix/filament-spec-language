@@ -51,14 +51,10 @@ use serde::{Deserialize, Serialize};
 
 mod entry;
 pub mod state_read;
-pub use crate::outcome::engine::ContractOutcome;
 pub use entry::{
     read_contract_counterexample_document, replay_contract_counterexample, ContractRefusal,
     ContractReplayRequest,
 };
-
-/// The FR-286 spelling of a reproduced operation-contract counterexample.
-pub type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
 

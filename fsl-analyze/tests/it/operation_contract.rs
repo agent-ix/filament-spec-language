@@ -1188,7 +1188,7 @@ mod simulation {
         assert!(
             matches!(
                 outcome,
-                Ok(fsl_analyze::contract_check::ContractOutcome::Refuted(..))
+                Ok(fsl_replay::outcome::engine::ContractOutcome::Refuted(..))
             ),
             "native simulation handoff: {outcome:?}",
         );

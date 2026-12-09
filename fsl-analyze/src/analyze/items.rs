@@ -316,7 +316,7 @@ fn settle_model_item_inner(
                 }
                 record.method = method;
                 super::accounting::update(&mut accounting, |core| {
-                    super::accounting::model_parameters(core, &record, owner)?;
+                    super::settlement::accounting::model_parameters(core, &record, owner)?;
                     if let Some(constraint) = &constraint {
                         core.set_constraint(fsl_semantics::check::wire_id::structural_id(
                             constraint,
@@ -487,7 +487,7 @@ pub(super) fn settle_protocol_item(
     )?;
     if let EngineReport::Protocol(record, _) = &report {
         super::accounting::update(&mut accounting, |core| {
-            super::accounting::model_parameters(core, record, owner)?;
+            super::settlement::accounting::model_parameters(core, record, owner)?;
             if let Some(constraint) = &constraint_node {
                 core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
             }

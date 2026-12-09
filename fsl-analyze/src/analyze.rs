@@ -5687,7 +5687,7 @@ fn settle_finished_report(
                 *cancelled.accounting = Ok(owner);
             }
         }
-        accounting::finish(&mut cancelled, engine, output_admission);
+        settlement::accounting::finish(&mut cancelled, engine, output_admission);
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
@@ -5695,7 +5695,7 @@ fn settle_finished_report(
         diagnostic_route,
         ..settle(index, kind, engine, report, output_admission)?
     };
-    accounting::finish(&mut record, engine, output_admission);
+    settlement::accounting::finish(&mut record, engine, output_admission);
     Ok(record)
 }
 
@@ -7187,6 +7187,6 @@ mod host_allocation_tests {
     }
 }
 
-pub(crate) mod settlement;
+pub mod settlement;
 #[cfg(test)]
 mod terminal_storage_tests;

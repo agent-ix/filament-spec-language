@@ -13,10 +13,6 @@
 //! on the same search, with FR-142's discrete product (FSpec FR-430).
 
 mod certificate;
-pub(crate) use crate::analyze::settlement::zone_check::{stop_cause, undecided_cause};
-pub use crate::analyze::settlement::zone_check::{
-    settle_timed_refinement, settle_zone_check, ZoneCheckRecord, ZoneItem, ZONE_CERTIFIED,
-};
 pub(crate) use certificate::state_graph_certificate;
 mod concretise;
 mod dbm;

@@ -30,8 +30,9 @@ use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::engine::{Stop, ValueOutcome};
 use fsl_replay::value_check::{
-    integers, ClaimForm, ParameterDomain, ReproducedViolation, Stop, ValueCheckSelection,
+    integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckSelection,
     ValueCheckVerdict, ValueTarget,
 };
 use fsl_replay::{
@@ -43,8 +44,6 @@ use fsl_semantics::check::Capability;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
-
-pub use fsl_replay::value_check::ValueOutcome;
 
 /// Why the arm settles without a check.
 #[derive(Debug)]

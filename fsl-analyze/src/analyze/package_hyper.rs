@@ -265,7 +265,7 @@ impl<'a> PackageHyperSubject<'a> {
             Ok(match settled {
                 Ok(record) => {
                     super::accounting::update(&mut accounting, |core| {
-                        super::accounting::hyper_parameters(
+                        super::settlement::accounting::hyper_parameters(
                             core,
                             &record,
                             source_clause.form(),
@@ -411,7 +411,7 @@ impl<'a> PackageHyperSubject<'a> {
                 }
             };
             super::accounting::update(accounting, |core| {
-                super::accounting::graph_parameters(core, &settled.record)
+                super::settlement::accounting::graph_parameters(core, &settled.record)
             });
             let wire = if let Some(evidence) = settled.evidence.as_ref() {
                 let reference = match (

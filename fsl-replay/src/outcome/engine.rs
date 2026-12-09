@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Engine outcome data read by replay-side settlement maps.
 
-use crate::contract_check::{ContractWire, ReproducedContractViolation};
+use crate::contract_check::ReproducedContractViolation;
 use crate::value_check::ReproducedViolation;
 use filament_exact::{CancelCause, Incomplete, ScalarLimits};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::diagnostic::LimitExceeded;
+
+/// The FR-286 spelling of a reproduced operation-contract counterexample.
+pub type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
 
 /// Why a value-validity engine evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]

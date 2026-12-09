@@ -26,7 +26,6 @@
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
 pub mod engine;
-pub use engine::{ContractOutcome, Stop, ValueOutcome};
 use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;

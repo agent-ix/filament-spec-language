@@ -8,9 +8,10 @@
 
 use filament_exact::{Cancel, Integer};
 use fsl_analyze::zone_check::{
-    check_timed_refinement, settle_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome,
+    check_timed_refinement, TimedLivenessHalf, TimedLivenessOutcome,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimits, ZoneUndecided,
 };
+use fsl_analyze::analyze::settlement::zone_check::settle_timed_refinement;
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertificateCheckLimits, CertificateRule, Certification,
     CertifiedItem, DivergentTarget, InconclusiveCause, ProofBasis, RefinementFailure,

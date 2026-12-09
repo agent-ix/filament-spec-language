@@ -21,7 +21,7 @@ forbidden_crates = [
     "fsl-engine-zone", "fsl-engine-statistical", "fsl-engine-protocol",
     "fsl-engine-plan", "fsl-engine-arms",
 ]
-# `*` counts resolved references across the whole planned source crate.
+# `*` counts name-matched references across the whole planned source crate.
 ratchet_crate = "*"
 ratchet_item = "TerminalValue"
 max_lines = 71
@@ -46,7 +46,7 @@ paths = [
     "analyze::extent_failure", "claim_family", "fault", "extent_failure",
     "model_check::graph", "model_check::scc", "model_check::reduction",
     "model_check::fair", "model_check::refinement_kernel",
-    "exact_probabilistic::model_constraints",
+    "exact_probabilistic::model_constraints", "analyze::accounting",
 ]
 
 [[crates]]
@@ -93,7 +93,7 @@ paths = ["value_check", "contract_check"]
 name = "fsl-analyze"
 rank = 3
 paths = [
-    "analyze", "analyze::accounting", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
+    "analyze", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
     "protocol_analysis::item", "protocol_analysis::conformance",
     "protocol_analysis::recording_workflow_bindings",
     "shared_world", "test_support", "native_allocation_location_fixture",
