@@ -71,8 +71,8 @@ pub fn select_contract(
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let refinement = graph.refinements().iter().find(|refinement| {
-        refinement
+    let refinement = crate::source_facts::refinements_with_facts(graph).find(|(_, facts)| {
+        facts
             .v2_emission()
             .is_ok_and(|emission| emission.identity == *claim.node())
     });
@@ -98,8 +98,8 @@ pub fn select_contract(
     };
     match (role, node.as_ref()) {
         (CheckedOccurrenceRole::Declaration, None) => {
-            let refinement = refinement.ok_or(ContractSelection::NoForm)?;
-            if refinement.proof_eligible() {
+            let (_, facts) = refinement.ok_or(ContractSelection::NoForm)?;
+            if facts.proof_eligible() {
                 return Err(ContractSelection::NoForm);
             }
             Ok(selected(
@@ -180,12 +180,10 @@ pub fn select_contract(
             Ok(selected(ContractForm::Frame, Target::Frame, bound))
         }
         (CheckedOccurrenceRole::Generated, _) => {
-            let entry = graph
-                .refinements()
-                .iter()
+            let entry = crate::source_facts::refinements_with_facts(graph)
                 .enumerate()
-                .find_map(|(index, refinement)| {
-                    refinement
+                .find_map(|(index, (_, facts))| {
+                    facts
                         .step_simulations()
                         .iter()
                         .find(|entry| entry.occurrence() == claim)
@@ -280,10 +278,10 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = package.graph().refinements().iter().any(|refinement| {
-        !refinement.proof_eligible()
+    let names = crate::source_facts::refinements_with_facts(package.graph()).any(|(refinement, facts)| {
+        !facts.proof_eligible()
             && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-            && refinement
+            && facts
                 .v2_emission()
                 .is_ok_and(|emission| emission.identity == *claim.node())
     });

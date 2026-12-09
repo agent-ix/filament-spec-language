@@ -184,3 +184,15 @@ pub(crate) fn claim_at<'g>(
         .find(|(_, facts)| facts.occurrence() == Some(occurrence))
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
 }
+
+/// The refinements of `graph` with the facts the checker keeps beside each.
+pub(crate) fn refinements_with_facts(
+    graph: &CheckedGraph,
+) -> impl Iterator<
+    Item = (
+        &filament_checked::model::refinement::CheckedRefinement,
+        &fsl_semantics::source::RefinementFacts,
+    ),
+> {
+    graph.refinements().iter().zip(graph.refinement_facts())
+}

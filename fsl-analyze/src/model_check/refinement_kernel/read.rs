@@ -18,7 +18,7 @@ pub(crate) fn step_simulation_occurrences(
 ) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => {
-            Box::new(owner.step_simulations().iter().map(|entry| {
+            Box::new(owner.facts().step_simulations().iter().map(|entry| {
                 let origin = entry.occurrence().origin();
                 (origin.role().as_str(), origin.ordinal())
             }))
@@ -42,7 +42,7 @@ pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[CheckedHi
 #[implements("FR-630-AC-13")]
 pub(crate) fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     match refinement.member_view() {
-        RefinementMemberView::Source(owner) => owner.abstract_side(),
+        RefinementMemberView::Source(owner) => owner.facts().abstract_side(),
         RefinementMemberView::Package(owner) => &owner.abstract_side,
     }
 }

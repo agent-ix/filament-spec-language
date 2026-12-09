@@ -621,3 +621,10 @@ mod tests {
         ));
     }
 }
+
+impl std::ops::Deref for SourceRefinement<'_> {
+    type Target = filament_checked::model::refinement::CheckedRefinement;
+    fn deref(&self) -> &Self::Target {
+        self.refinement
+    }
+}
