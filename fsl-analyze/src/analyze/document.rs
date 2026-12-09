@@ -3645,7 +3645,7 @@ fn protocol_analysis_selection(
     };
     let assessed_root_draft =
         fsl_replay::protocol_analysis::AssessedRootDraft::read_wire(root_wire)
-            .map_err(|member| invalid_member_cause(index, name, member, "invalid-value"))?;
+            .map_err(|member| invalid_member_cause(index, name, member.path(), "invalid-value"))?;
     if kind == Capability::LocalProjection && role.is_none() {
         return Err(invalid_member(index, name, "options.role"));
     }
@@ -3755,7 +3755,7 @@ fn recording_assessed_root(
     }
     fsl_replay::protocol_analysis::AssessedRootDraft::read_wire(root)
         .map(Some)
-        .map_err(|member| invalid_member_cause(index, name, member, "invalid-value"))
+        .map_err(|member| invalid_member_cause(index, name, member.path(), "invalid-value"))
 }
 
 #[implements("FR-636-AC-9", "FR-636-AC-10")]

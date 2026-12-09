@@ -60,6 +60,11 @@ pub enum MalformedTranscript {
     Untrimmed,
 }
 
+/// A transcript entry that is not a `name=value` pair.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("`{0}` is not a `name=value` pair")]
+struct NotAPair<'a>(&'a str);
+
 /// The admitted backend witness (ADR-013 O-25). Exactly one field: the
 /// selected, trimmed assertion-block transcript. `harness_symbol()`,
 /// `check()`, `check_text()`, `concrete_values()` and `decode` each
@@ -131,12 +136,12 @@ impl Witness {
     /// entry names this parameter" apart from "an entry names it but its
     /// value is malformed". An entry that is not a `name=value` pair is its
     /// own `Err`, so decode can refuse it rather than drop it.
-    fn raw_bindings(&self) -> Vec<Result<(&str, &str), &str>> {
+    fn raw_bindings(&self) -> Vec<Result<(&str, &str), NotAPair<'_>>> {
         self.fields()
             .values
             .split(';')
             .filter(|entry| !entry.is_empty())
-            .map(|entry| entry.split_once('=').ok_or(entry))
+            .map(|entry| entry.split_once('=').ok_or(NotAPair(entry)))
             .collect()
     }
 
@@ -187,7 +192,7 @@ impl Witness {
             .raw_bindings()
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|entry| DecodeRefusal::MalformedEntry(entry.to_owned()))?;
+            .map_err(|NotAPair(entry)| DecodeRefusal::MalformedEntry(entry.to_owned()))?;
         let named = entries
             .iter()
             .map(|(name, text)| {

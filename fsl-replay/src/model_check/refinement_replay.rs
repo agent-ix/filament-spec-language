@@ -2413,7 +2413,7 @@ fn timed_loop_segments(
     ) {
         Ok(Some(segments)) => Ok(TimedLoop::Segments(segments)),
         Ok(None) => Ok(TimedLoop::Unreadable),
-        Err(label) => Err(fault(label)),
+        Err(unread) => Err(fault(unread.label())),
     }
 }
 

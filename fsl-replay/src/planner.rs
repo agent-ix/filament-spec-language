@@ -94,7 +94,7 @@ pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,
 };
-pub use step_for_step::{StepArm, StepForStep, StepRow};
+pub use step_for_step::{ContradictoryFact, StepArm, StepForStep, StepRow};
 pub use transfer::{
     settle_transfer, SettledTransfer, TransferFacts, TransferPremiseValue, TransferSettlement,
 };
