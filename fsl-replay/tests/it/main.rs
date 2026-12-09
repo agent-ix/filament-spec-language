@@ -61,6 +61,7 @@ mod dispatch_link_compile;
 mod emit_admit_agreement;
 mod format_outcome_facade;
 mod hyper_finite_replay;
+mod altered_clause;
 mod hyper_identity;
 mod hyper_per_trace_clock;
 mod hyper_query;

@@ -56,6 +56,24 @@ use crate::model_settle_support::{envelope_at, request};
 
 mod replay_boundary_cases;
 
+
+/// The checked protocol `name` of `graph` with the facts the checker keeps
+/// beside it.
+fn protocol_of<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    name: &str,
+) -> (
+    &'g filament_checked::model::protocol::CheckedProtocol,
+    &'g fsl_semantics::source::ProtocolFacts,
+) {
+    graph
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+        .find(|(protocol, _)| protocol.name() == name)
+        .unwrap_or_else(|| panic!("the graph has a protocol named {name}"))
+}
+
 /// FR-219-AC-2 (TC-664 step 2): over `SB` with source default `sc`, no
 /// `memory` member resolves `SB::Both` to `sc` and a `tso` entry resolves it,
 /// and its nested `parallel`, to `tso`. An entry naming the nested
@@ -66,18 +84,18 @@ mod replay_boundary_cases;
 #[test]
 fn the_request_selects_the_model_of_an_outermost_parallel() {
     let case = Case::new(&nested_unit(""));
-    let protocol = case.checked.graph().protocol("SB").expect("SB");
+    let (protocol, protocol_facts) = protocol_of(case.checked.graph(), "SB");
     let models = |selection: &[MemorySelection]| {
         let resolved = case.subject(selection).memory;
         let governing = resolved.governing(protocol).expect("governs");
         let mut by_name: Vec<(String, MemoryModelName)> = protocol
-            .controls
-            .controls
+            .controls()
+            .controls()
             .iter()
             .filter_map(|control| {
                 governing
-                    .get(&control.node)
-                    .map(|model| (control.name.clone(), *model))
+                    .get(&control.node())
+                    .map(|model| (control.name().to_owned(), *model))
             })
             .collect();
         by_name.sort();
@@ -153,7 +171,8 @@ fn sb_protocol_obligation(
     ProtocolTemporalItem {
         occurrence: &occurrence,
         subject: context.identity(),
-        protocol: case.checked().graph().protocol("SB").expect("SB"),
+        protocol: protocol_of(case.checked().graph(), "SB").0,
+        facts: protocol_of(case.checked().graph(), "SB").1,
         models: &models,
         non_atomic_access: !case.accesses(selection).non_atomic().is_empty(),
     }

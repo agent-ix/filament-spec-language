@@ -46,7 +46,7 @@ fn request(world: &World) -> SimulationCertificateRequest<'_> {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
 }
@@ -66,7 +66,7 @@ fn run(world: &World) -> SafetyOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -461,7 +461,7 @@ fn a_malformed_certificate_is_rejected() {
 /// certificate because its safety half does not hold.
 fn listed(world: &World) -> SimulationCertificate {
     let systems = open_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
         vec![world.abstract_initial()],
@@ -474,7 +474,7 @@ fn listed(world: &World) -> SimulationCertificate {
         history: HistoryValues::default(),
         abstract_states: vec![
             map_state(
-                world.refinement(),
+                &world.refinement(),
                 concrete,
                 abstract_system,
                 state,
@@ -547,7 +547,7 @@ fn listed(world: &World) -> SimulationCertificate {
         let mut row = Vec::new();
         for (_, _, transition, post) in edges {
             let taken = match check_step(
-                world.refinement(),
+                &world.refinement(),
                 concrete,
                 abstract_system,
                 &pre,
@@ -837,7 +837,7 @@ fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
                 proof_bounds: Vec::new(),
@@ -1395,7 +1395,7 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
             Vec::new(),
         )
         .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(package.refinement()).to_owned(),
+        refinement: fsl_replay::RefinementRead::name(&package.refinement()).to_owned(),
         abstract_initial: vec![package.abstract_initial()].into(),
     };
     let outcome = check_simulation_certificate(

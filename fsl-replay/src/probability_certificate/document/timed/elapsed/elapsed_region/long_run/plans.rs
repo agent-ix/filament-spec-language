@@ -569,7 +569,7 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -688,7 +688,7 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -811,7 +811,7 @@ mod tests {
             );
             let system = world.system();
             let claim = &world.package.graph().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.accounting = system.meter_limits();
@@ -907,7 +907,7 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -951,7 +951,7 @@ mod tests {
                     &ages,
                     &due,
                     &inventory,
-                    &claim.scheduler,
+                    &claim.scheduler(),
                     &source,
                     budget
                 )?
@@ -963,7 +963,7 @@ mod tests {
                     &ages,
                     &due,
                     &inventory,
-                    &claim.scheduler,
+                    &claim.scheduler(),
                     &source,
                     budget,
                 )?);
@@ -1035,7 +1035,7 @@ mod tests {
             );
             let system = world.system();
             let claim = &world.package.graph().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.accounting = system.meter_limits();
@@ -1075,7 +1075,7 @@ mod tests {
                 &ages,
                 &due,
                 &inventory,
-                &claim.scheduler,
+                &claim.scheduler(),
                 &source,
                 &mut budget,
             )
@@ -1136,7 +1136,7 @@ mod tests {
                     &ages,
                     &due,
                     &inventory,
-                    &claim.scheduler,
+                    &claim.scheduler(),
                     &source,
                     &mut budget
                 ),
@@ -1166,9 +1166,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1218,7 +1218,7 @@ mod tests {
                     &ages,
                     &due,
                     &inventory,
-                    &claim.scheduler,
+                    &claim.scheduler(),
                     &source,
                     &mut budget,
                 )
@@ -1261,7 +1261,7 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.graph().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -1325,7 +1325,7 @@ mod tests {
             let world = later_mixed_draw_world(reset);
             let system = world.system();
             let claim = &world.package.graph().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             // The reset branch retains 8,042,973 bytes, above the shared 8,000,000-byte test
@@ -1440,7 +1440,7 @@ mod tests {
                     &ages,
                     &due,
                     &inventory,
-                    &claim.scheduler,
+                    &claim.scheduler(),
                     &source,
                     &mut budget,
                 );
@@ -1474,7 +1474,7 @@ mod tests {
             let world = later_mixed_draw_world(reset);
             let system = world.system();
             let claim = &world.package.graph().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.accounting = system.meter_limits();

@@ -55,6 +55,24 @@ use crate::litmus::{attempt, contracts, protocol, protocol_with, NO_BOTH_ZERO};
 use crate::weak_memory::{litmus_run, MP};
 use crate::weak_memory_support::{load_ordered, select, steps, Case};
 
+
+/// The checked protocol `name` of `graph` with the facts the checker keeps
+/// beside it.
+fn protocol_of<'g>(
+    graph: &'g fsl_semantics::CheckedGraph,
+    name: &str,
+) -> (
+    &'g filament_checked::model::protocol::CheckedProtocol,
+    &'g fsl_semantics::source::ProtocolFacts,
+) {
+    graph
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+        .find(|(protocol, _)| protocol.name() == name)
+        .unwrap_or_else(|| panic!("the graph has a protocol named {name}"))
+}
+
 /// `SB::Main::Both` resolved to `tso`.
 fn tso() -> [MemorySelection; 1] {
     [select("SB::Main::Both", MemoryModelName::Tso)]
@@ -151,13 +169,14 @@ fn race_freedom_request(
     let subject = case.subject(selection);
     let models = models_of(&subject);
     let graph = case.checked().graph();
-    let protocol = graph.protocol("SB").expect("SB");
+    let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.temporal_clauses()[0]);
     let other = other_claim();
     let item = |occurrence| ProtocolTemporalItem {
         occurrence,
         subject: &subject.protocol,
         protocol,
+        facts: protocol_facts,
         models: &models,
         non_atomic_access,
     };
@@ -1543,13 +1562,14 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
     let subject = case.subject(&ra());
     let models = models_of(&subject);
     let graph = case.checked().graph();
-    let protocol = graph.protocol("SB").expect("SB");
+    let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.temporal_clauses()[0]);
     let other = other_claim();
     let protocol_item = |occurrence| ProtocolTemporalItem {
         occurrence,
         subject: &subject.protocol,
         protocol,
+        facts: protocol_facts,
         models: &models,
         non_atomic_access: true,
     };
@@ -1641,8 +1661,8 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
             .obligation(written.items()[4].index())
             .map(|obligation| &obligation.kind),
         Some(&ObligationKind::RaceFreedom {
-            protocol: protocol.node(),
-            terminal: protocol.terminal_node(),
+            protocol: protocol.node().cloned(),
+            terminal: protocol_facts.terminal_node(),
             models: models.clone(),
         })
     );
@@ -1684,7 +1704,7 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
     let (ra_models, tso_models) = (models_of(&under_ra), models_of(&under_tso));
     assert_ne!(ra_models, tso_models);
     let graph = case.checked().graph();
-    let protocol = graph.protocol("SB").expect("SB");
+    let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.temporal_clauses()[0]);
     let between = OccurrenceKey::generated(crate::fixture_ids::node_key([8]));
     let other = other_claim();
@@ -1694,6 +1714,7 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
         occurrence,
         subject,
         protocol,
+        facts: protocol_facts,
         models,
         non_atomic_access: true,
     };
@@ -1718,8 +1739,8 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
             Some(ItemKind::DeadlockFreedom),
             subject.clone(),
             ObligationKind::ProtocolDeadlockFreedom {
-                protocol: protocol.node(),
-                terminal: protocol.terminal_node(),
+                protocol: protocol.node().cloned(),
+                terminal: protocol_facts.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1729,8 +1750,8 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
             Some(ItemKind::RaceFreedom),
             subject.clone(),
             ObligationKind::RaceFreedom {
-                protocol: protocol.node(),
-                terminal: protocol.terminal_node(),
+                protocol: protocol.node().cloned(),
+                terminal: protocol_facts.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1762,13 +1783,14 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
     let under_tso = case.subject(&tso());
     let (ra_models, tso_models) = (models_of(&under_ra), models_of(&under_tso));
     let graph = case.checked().graph();
-    let protocol = graph.protocol("SB").expect("SB");
+    let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.temporal_clauses()[0]);
     let sb = under_ra.protocol.clone();
     let item = |models| ProtocolTemporalItem {
         occurrence: &clause,
         subject: &sb,
         protocol,
+        facts: protocol_facts,
         models,
         non_atomic_access: true,
     };
@@ -1792,8 +1814,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
             Some(ItemKind::Formula),
             ObligationKind::ProtocolAuthored {
                 occurrence: clause.clone(),
-                protocol: protocol.node(),
-                terminal: protocol.terminal_node(),
+                protocol: protocol.node().cloned(),
+                terminal: protocol_facts.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1802,8 +1824,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
         (
             Some(ItemKind::DeadlockFreedom),
             ObligationKind::ProtocolDeadlockFreedom {
-                protocol: protocol.node(),
-                terminal: protocol.terminal_node(),
+                protocol: protocol.node().cloned(),
+                terminal: protocol_facts.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1812,8 +1834,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
         (
             Some(ItemKind::RaceFreedom),
             ObligationKind::RaceFreedom {
-                protocol: protocol.node(),
-                terminal: protocol.terminal_node(),
+                protocol: protocol.node().cloned(),
+                terminal: protocol_facts.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1850,7 +1872,7 @@ fn a_protocol_subject_of_a_unit_with_no_protocol_profile_is_settled_unsupported(
         &MP,
     );
     let graph = case.checked().graph();
-    let protocol = graph.protocol("SB").expect("SB");
+    let (protocol, protocol_facts) = protocol_of(graph, "SB");
     assert_eq!(protocol.node(), None);
     let clause = node_occurrence(&graph.temporal_clauses()[0]);
     let code = CatalogCode::new("unsupported_projection", "unsupported-requested-capability");
@@ -1871,6 +1893,7 @@ fn a_protocol_subject_of_a_unit_with_no_protocol_profile_is_settled_unsupported(
             occurrence: &clause,
             subject: &subject.protocol,
             protocol,
+            facts: protocol_facts,
             models: &models,
             non_atomic_access,
         }]);
@@ -1985,7 +2008,8 @@ fn derived_request_over(
         &[ProtocolTemporalItem {
             occurrence: &clause,
             subject: &subject.protocol,
-            protocol: graph.protocol("SB").expect("SB"),
+            protocol: protocol_of(graph, "SB").0,
+            facts: protocol_of(graph, "SB").1,
             models: &models,
             non_atomic_access: true,
         }],

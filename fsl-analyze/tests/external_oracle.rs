@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use ix_trace_rs::trace;
 
+#[path = "support/claims.rs"]
+pub mod claims;
 #[path = "support/world.rs"]
 mod shared_world;
 

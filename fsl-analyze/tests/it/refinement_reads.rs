@@ -59,7 +59,7 @@ fn budget() -> u64 {
             ..UNLIMITED
         };
         let systems = open_systems(
-            light.refinement(),
+            &light.refinement(),
             &light.concrete_request(work),
             light.package(),
             vec![light.abstract_initial()],
@@ -68,7 +68,7 @@ fn budget() -> u64 {
         let state = ring_state(&systems.concrete, 2 % 2, 2, [0, 1]);
         if systems.concrete.expand_state(&state).is_ok()
             && fsl_replay::refinement::map_state(
-                light.refinement(),
+                &light.refinement(),
                 &systems.concrete,
                 &systems.abstract_system,
                 &state,
@@ -138,7 +138,7 @@ fn verdict(
         ..UNLIMITED
     };
     let systems = open_systems(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_request(meter),
         world.package(),
         vec![world.abstract_initial()],
@@ -147,7 +147,7 @@ fn verdict(
     let (pre, post) = (pre(&systems.concrete), post(&systems.concrete));
     let (transition, reached) = step_between(&systems, &pre, &post);
     let position = RefinementPosition {
-        history: initial_history(world.refinement(), &systems.concrete, &pre),
+        history: initial_history(&world.refinement(), &systems.concrete, &pre),
         concrete: pre,
         abstract_states: vec![systems
             .abstract_system
@@ -164,7 +164,7 @@ fn verdict(
         (&systems.concrete, &systems.abstract_system)
     };
     check_step(
-        world.refinement(),
+        &world.refinement(),
         concrete,
         abstracted,
         &position,

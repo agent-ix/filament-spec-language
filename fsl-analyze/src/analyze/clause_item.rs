@@ -2423,13 +2423,16 @@ protocol Flow using p over (input: M::Widget) on origin {
             .graph()
             .protocol("Flow")
             .expect("the checked protocol");
-        let awaited = &protocol.awaits[0];
+        let awaited = &protocol.awaits()[0];
         let clock = fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "caller-events".into(),
         };
         let selection = fsl_package::TemporalClockSelection::new(
             package.graph().source().clone(),
-            awaited.span,
+            crate::source_facts::protocol_facts(package.graph(), protocol)
+                .expect("the protocol's facts")
+                .await_span(0)
+                .expect("the await's span"),
             clock.clone(),
         );
         let provision =
@@ -2478,7 +2481,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             .graph()
             .protocol_node_keys("Flow")
             .expect("the checked protocol identities");
-        let anchor = keys.clause.clone().expect("the protocol clause identity");
+        let anchor = keys.clause().clone().expect("the protocol clause identity");
         let occurrence = OccurrenceKey::declaration(anchor.clone());
         let target =
             super::super::derived_item::derived_target().expect("the existing derived target");
@@ -2501,7 +2504,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             ReplayShape {
                 target: RequestTargetWire::function(target.clone(), occurrence.clone()),
                 members: ReplayTargetMembers::function(target),
-                node: anchor,
+                node: anchor.clone(),
                 occurrence,
                 transcript: "<<<assertion|model_check|deadlock|>>>",
             },
@@ -2530,8 +2533,8 @@ protocol Flow using p over (input: M::Widget) on origin {
             .expect("the replay package identities");
         let node = graph
             .wire_id(
-                keys.nodes
-                    .get(&awaited.node)
+                keys.nodes()
+                    .get(&awaited.node())
                     .expect("the Await's own checked identity"),
             )
             .expect("that Await is in the actual emission");

@@ -921,7 +921,7 @@ fn a_subject_that_fr_120_does_not_admit_is_refused_at_its_alias() {
 #[test]
 fn an_unknown_alias_is_the_same_fault_in_both_calls() {
     let world = secure(EQUAL_INPUTS);
-    let altered = world.clause().clone().with_parameter_alias_after_s3("Z"); // gap: the provider record has no after-S3 mutator
+    let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
     let (identity, query, _) = both(&altered, &[world.subject()], &instance("v"));
     let fault = identity.expect_err("a fault");
     assert!(matches!(fault, SmtEncodingRefusal::Fault(_)), "{fault:?}");

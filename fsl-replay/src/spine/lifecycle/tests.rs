@@ -1005,11 +1005,11 @@ fn spine_checks_post_test_repeat_guard_reading_the_body_binder() {
         .graph()
         .protocol("Flow")
         .expect("the declared protocol checks");
-    let repeat = protocol.slots.repeats.first().expect("the checked repeat");
-    assert_eq!(protocol.slots.repeats.len(), 1);
-    assert!(repeat.post_test);
-    assert_eq!(repeat.max, Some(1));
-    assert!(repeat.decisions_read_body);
+    let repeat = protocol.slots().repeats().first().expect("the checked repeat");
+    assert_eq!(protocol.slots().repeats().len(), 1);
+    assert!(repeat.post_test());
+    assert_eq!(repeat.maximum(), Some(1));
+    assert!(repeat.decisions_read_body());
 }
 
 /// FR-048-AC-4 successor: repeat guards refuse a sibling-branch binder at

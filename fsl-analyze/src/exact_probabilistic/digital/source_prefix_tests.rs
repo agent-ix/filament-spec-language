@@ -27,13 +27,8 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
     for case in 0..4 {
         let world = world();
         let system = world.system();
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Q")
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let limits = ExactProbLimits::default();
         let cancel = Cancel::new();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
@@ -105,13 +100,8 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes() {
 fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
     let world = world();
     let system = world.system();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Q")
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = ExactProbLimits::default();
     let cancel = Cancel::new();
     let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
@@ -150,13 +140,8 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values() {
 fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
     let world = world();
     let system = world.system();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Q")
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs");
@@ -193,13 +178,8 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
 fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling() {
     let world = world();
     let system = world.system();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Q")
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs");
@@ -343,13 +323,8 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     let system = original
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Q")
-        .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let limits = ExactProbLimits::default();
     let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
     let initial = builder

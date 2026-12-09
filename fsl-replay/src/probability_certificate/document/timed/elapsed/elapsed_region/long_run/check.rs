@@ -250,9 +250,9 @@ mod tests {
             .probabilistic_model()
             .claims()
             .iter()
-            .find(|claim| claim.name == "Lower")
+            .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = document::tests::limits();
         limits.states = 16384;

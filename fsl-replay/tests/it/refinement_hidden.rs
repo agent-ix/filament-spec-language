@@ -80,7 +80,7 @@ fn decide(
 ) -> fsl_replay::StepResult {
     let (transition, reached) = step(world, unit, &pre.concrete, operation, post);
     check_step(
-        world.refinement(),
+        &world.refinement(),
         &world.concrete_system(UNLIMITED),
         &world.abstract_system(UNLIMITED),
         pre,
@@ -111,7 +111,7 @@ fn sides(world: &World<'_>, position: &RefinementPosition) -> Vec<String> {
 fn initial(world: &World<'_>) -> RefinementPosition {
     let system = world.concrete_system(UNLIMITED);
     let (position, taken) = passes(check_initial(
-        world.refinement(),
+        &world.refinement(),
         &system,
         &world.abstract_system(UNLIMITED),
         0,
@@ -231,7 +231,7 @@ fn three_initial_states_and_a_toss_judge_the_hidden_side_both_ways() {
         .enumerate()
         .map(|(index, state)| {
             check_initial(
-                world.refinement(),
+                &world.refinement(),
                 &system,
                 &abstracted,
                 index,

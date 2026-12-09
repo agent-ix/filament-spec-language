@@ -1455,7 +1455,7 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
         "ordering unordered",
     ));
     assert!(matches!(
-        case.checked.graph().protocol("Echo").unwrap().channels[0].ordering,
+        case.checked.graph().protocol("Echo").unwrap().channels()[0].ordering(),
         filament_checked::model::protocol::CheckedOrdering::Unordered
     ));
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));

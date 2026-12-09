@@ -296,10 +296,10 @@ fn refinement_claims(
     world: &crate::refinement_fixture::World,
 ) -> (OccurrenceKey, Vec<OccurrenceKey>) {
     let refinement = world.refinement();
-    assert!(refinement.proof_eligible());
-    let node = refinement.v2_emission().expect("emits").identity;
+    assert!(refinement.facts().proof_eligible());
+    let node = refinement.facts().v2_emission().expect("emits").identity.clone();
     let obligations = refinement
-        .step_simulations()
+        .facts().step_simulations()
         .iter()
         .map(|entry| entry.occurrence().clone())
         .collect::<Vec<_>>();
@@ -1029,7 +1029,7 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
         &source,
         serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
     );
-    let node = world.refinement().v2_emission().expect("emits").identity;
+    let node = world.refinement().facts().v2_emission().expect("emits").identity.clone();
     assert_family_read(
         world.package(),
         &at(&node, "declaration", 0),

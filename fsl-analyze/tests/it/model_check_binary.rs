@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! model_check integration tests.
 
+#[path = "../support/claims.rs"]
+pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
 

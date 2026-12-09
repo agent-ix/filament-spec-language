@@ -118,6 +118,9 @@ pub mod claim_family;
 pub mod contract_check;
 pub mod exact_probabilistic;
 mod extent_failure;
+#[cfg(test)]
+#[path = "../tests/support/claims.rs"]
+pub(crate) mod test_claims;
 pub(crate) mod source_facts;
 pub mod model_check;
 /// Read package refinement mappings through the producer-owned admission.

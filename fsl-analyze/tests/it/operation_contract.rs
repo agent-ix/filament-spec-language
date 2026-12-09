@@ -1087,13 +1087,14 @@ mod simulation {
     fn item(world: &Cas, operation: Option<&str>) -> OccurrenceKey {
         let refinement = world.refinement();
         refinement
+            .facts()
             .step_simulations()
             .iter()
             .find(|entry| match (entry.record().obligation, operation) {
                 (StepObligation::Initial, None) => true,
                 (StepObligation::Step { row }, Some(name)) => usize::try_from(row.index())
                     .ok()
-                    .and_then(|source| refinement.steps().get(source))
+                    .and_then(|source| refinement.facts().step(source))
                     .and_then(|step| step.concrete_operation())
                     .is_some_and(|(_, operation)| operation == name),
                 _ => false,
@@ -1711,15 +1712,20 @@ fn a_bound_clause_reading_an_unbound_element_is_declined_incomplete_input() {
 /// runs no check and records no counterexample.
 fn assert_no_per_step_reading(
     package: &fsl_package::CheckedPackage,
-    refinement: &filament_checked::model::refinement::CheckedRefinement,
+    refinement: &fsl_replay::SourceRefinement<'_>,
     subject: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
     abstract_initial: fsl_semantics::model::observation::DocumentRef,
 ) {
     use fsl_analyze::contract_check::AbstractSubject;
 
-    assert!(!refinement.proof_eligible());
-    assert!(refinement.step_simulations().is_empty());
-    let node = refinement.v2_emission().expect("emits").identity;
+    assert!(!refinement.facts().proof_eligible());
+    assert!(refinement.facts().step_simulations().is_empty());
+    let node = refinement
+        .facts()
+        .v2_emission()
+        .expect("emits")
+        .identity
+        .clone();
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {
@@ -1782,7 +1788,7 @@ fn a_rule_of_a_refinement_with_a_hidden_field_has_no_contract_level_reading() {
     let world = unit.world(&coin_refines(""));
     assert_no_per_step_reading(
         world.package(),
-        world.refinement(),
+        &world.refinement(),
         world.concrete_request(UNLIMITED),
         world.abstract_initial(),
     );
@@ -1806,7 +1812,7 @@ fn a_rule_of_a_refinement_with_an_any_row_has_no_contract_level_reading() {
     let world = Cas::with(Variant::LOST_UPDATE, &any);
     assert_no_per_step_reading(
         world.package(),
-        world.refinement(),
+        &world.refinement(),
         world.concrete_request(UNLIMITED),
         world.abstract_initial(),
     );

@@ -3330,9 +3330,9 @@ mod tests {
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .find(|claim| claim.name == name)
+                .find(|claim| claim.name() == name)
                 .expect("the real checked quantile claim");
-            let timed = TimedSystem::new(&system, &claim.subject.alias)
+            let timed = TimedSystem::new(&system, &claim.subject().alias)
                 .expect("the real timed subject admits");
             let limits = ProbabilityDocumentLimits::for_exact(
                 &crate::ExactProbLimits::default(),

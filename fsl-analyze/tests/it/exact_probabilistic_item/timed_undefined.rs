@@ -104,12 +104,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         "UndefinedMeanTime",
     ];
     for name in names {
-        let claim = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim(name)
-            .expect("the timed claim checks");
+        let claim = crate::claims::claim_ref(world.package.graph(), name);
         let request = fsl_analyze::exact_probabilistic::ProductRequest {
             subject: fsl_eval::model_subject::ModelSubject {
                 simulation: world.request(),
@@ -434,12 +429,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
     assert_eq!(key[4][1][5], serde_json::json!(["deadline", "3", "1"]));
     assert_eq!(key[4][1][4][0][1], "1");
 
-    let decided = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("AlreadyDecided")
-        .unwrap();
+    let decided = crate::claims::claim_ref(world.package.graph(), "AlreadyDecided");
     let mut forged = undefined.clone();
     forged.path.item = claim_identity(decided).unwrap();
     assert!(matches!(
@@ -521,12 +511,7 @@ fn timed_undefined_replays_first_undefined_hop_of_a_tied_race() {
 #[test]
 fn timed_undefined_unique_winner_differs_from_the_race_representative() {
     let world = first_hop_undefined_world(2, "every scheduler", "0: 1");
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("TiedUndefined")
-        .unwrap();
+    let claim = crate::claims::claim_ref(world.package.graph(), "TiedUndefined");
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let request = fsl_analyze::exact_probabilistic::ProductRequest {
         subject: fsl_eval::model_subject::ModelSubject {
@@ -642,12 +627,7 @@ fn first_hop_undefined_world(
 }
 
 fn assert_first_tied_undefined_hop(world: &crate::timed_world::World) {
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("TiedUndefined")
-        .expect("the tied timed claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "TiedUndefined");
     let request = fsl_analyze::exact_probabilistic::ProductRequest {
         subject: fsl_eval::model_subject::ModelSubject {
             simulation: world.request(),
@@ -772,12 +752,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         "profile timed = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("FirstUndefined")
-        .expect("the tied timed claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "FirstUndefined");
     let system = fsl_eval::simulation::model::ModelSystem::new(world.request())
         .expect("the tied timed model admits");
     assert!(
@@ -786,7 +761,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
     );
     assert!(
         matches!(
-            &claim.form,
+            &claim.form(),
             filament_checked::model::probabilistic::ProbForm::Probability {
                 event: filament_checked::model::probabilistic::Event::Formula {
                     timed_horizon: Some(_),
@@ -987,12 +962,7 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
         "profile timed = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("RegionUndefined")
-        .expect("the rational-delay claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), "RegionUndefined");
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let records = {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -1116,12 +1086,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let name = "Work";
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim(name)
-        .expect("the infinite timed claim checks");
+    let claim = crate::claims::claim_ref(world.package.graph(), name);
     let records = {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1222,12 +1187,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     };
     assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 8));
 
-    let every = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Every")
-        .expect("the every-scheduler claim checks");
+    let every = crate::claims::claim_ref(world.package.graph(), "Every");
     let mut repeated_under_every = workload.clone();
     repeated_under_every.path.item = claim_identity(every).unwrap();
     repeated_under_every.path.scheduler = vec![(

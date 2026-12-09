@@ -35,6 +35,7 @@ fn without_ensure() -> String {
 fn record(world: &World) -> (&OccurrenceKey, &RequirementRecord) {
     let occurrence = world
         .refinement()
+        .facts()
         .requirement_occurrence()
         .expect("the refinement has a record");
     let record = world
@@ -69,7 +70,7 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
         assert!(requirements.model_subject());
         let form = PropertyForm::Refinement { liveness };
         assert_eq!(requirements.property_form(), Some(form));
-        assert_eq!(world.refinement().property_form(), form);
+        assert_eq!(world.refinement().facts().property_form(), form);
         let bytes = filament_canonical::to_vec(&form, filament_canonical::Limits::new(u64::MAX))
             .expect("the property form has canonical bytes");
         assert_eq!(
@@ -92,7 +93,7 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
         );
         let generated = roles.iter().filter(|role| **role == "generated").count();
         assert_eq!(generated, world.refinement().steps().len() + 1);
-        assert_eq!(generated, world.refinement().step_simulations().len());
+        assert_eq!(generated, world.refinement().facts().step_simulations().len());
 
         let mut registry = Registry::new();
         registry
@@ -127,7 +128,8 @@ fn derived(terminal: &str) -> (SubjectIdentity, Vec<SubjectIdentity>) {
     let identity = SubjectIdentity::of(&subject);
     let initial = [world.abstract_initial()];
     let item = ModelRefinementItem {
-        refinement: world.refinement(),
+        refinement: world.refinement().refinement(),
+        facts: world.refinement().facts(),
         subject: &identity,
         abstract_initial: &initial,
         package: world.package().graph(),
@@ -182,7 +184,8 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
         }];
         let initial = [world.abstract_initial()];
         let refinement = [ModelRefinementItem {
-            refinement: world.refinement(),
+            refinement: world.refinement().refinement(),
+            facts: world.refinement().facts(),
             subject: &identity,
             abstract_initial: &initial,
             package: graph,
@@ -190,6 +193,7 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
         // The concrete subject reads the one model `Impl`'s selection.
         let over_impl = [world
             .refinement()
+            .facts()
             .concrete_model_selection()
             .identity
             .as_str()];
@@ -236,7 +240,7 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
         context
             .author_refinement(
                 request,
-                world.refinement(),
+                &world.refinement(),
                 fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
                 std::slice::from_ref(initial),
             )
@@ -259,7 +263,7 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
     };
     assert_eq!(
         Some(occurrence),
-        world.refinement().requirement_occurrence()
+        world.refinement().facts().requirement_occurrence()
     );
     assert_eq!(abstract_initial.iter().collect::<Vec<_>>(), [&one]);
     let item = &request.items()[second.get()];
@@ -284,7 +288,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         RefinementCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            refinement: world.refinement(),
+            refinement: &world.refinement(),
             concrete: subject(world),
             abstract_package: world.package(),
             abstract_initial: vec![initial.clone()].into(),
@@ -308,7 +312,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         subject: SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the native concrete subject"),
-            refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },
         abstract_protocol_binding: None,
@@ -326,7 +330,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         &SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the concrete input names its package"),
-            refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
+            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },
         &mut output_admission,
@@ -388,6 +392,7 @@ fn per_step_items(world: &World, registry: &Registry) -> Vec<fsl_route::request:
     let records = world.package().graph().requirements();
     let generated: Vec<&OccurrenceKey> = world
         .refinement()
+        .facts()
         .step_simulations()
         .iter()
         .map(|entry| entry.occurrence())
