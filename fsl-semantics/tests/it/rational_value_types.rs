@@ -8,7 +8,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, AssemblyRefusal, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner,
+    AggregateTerm, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -901,7 +901,7 @@ fn unit_name_causes(
             (
                 refusal
                     .errors()
-                    .into_iter()
+                    .iter()
                     .map(|error| error.cause.clone())
                     .collect::<Vec<_>>(),
                 Vec::new(),

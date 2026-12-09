@@ -93,6 +93,7 @@ pub(super) fn cash_value_type(document: &mut Value) -> Value {
 }
 
 /// An alias and member with their authored Decimal policy removed.
+#[expect(dead_code, reason = "used by formatter identity integration coverage")]
 pub(crate) fn policy_less_cash_alias_document() -> Value {
     let mut document = golden();
     let cash_identity = "ix://test/decimal/Cash";

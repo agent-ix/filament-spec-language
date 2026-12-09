@@ -3762,7 +3762,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
         Vec::new(),
     )
     .expect_err("M::Nope refuses");
-    let [error] = &refusal.errors()[..] else {
+    let [error] = refusal.errors() else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(
