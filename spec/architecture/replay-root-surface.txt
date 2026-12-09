@@ -1284,9 +1284,7 @@ use runtime_value_path_json
 use same_clause_run_disposition
 use sampled_witness_wire
 use settle
-use settle_contract_cross_model_state
 use settle_contract_outcome
-use settle_contract_unsupported
 use settle_exact_prob_build_issue
 use settle_existential
 use settle_hybrid_candidates
@@ -1314,7 +1312,6 @@ use settle_state_graph
 use settle_step_records
 use settle_step_simulation
 use settle_value_outcome
-use settle_value_unsupported
 use settle_verified_shadow
 use smt_query_digest
 use state_key_wire

@@ -11,10 +11,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::contract_check::ContractCounterexample;
 use fsl_replay::outcome::engine::ContractWire;
-use fsl_replay::settle::{
-    settle_contract_cross_model_state, settle_contract_outcome, settle_contract_unsupported,
-    settle_value_outcome, settle_value_unsupported,
-};
+use fsl_replay::outcome::engine::{ContractOutcome, ValueOutcome};
+use fsl_replay::settle::{settle_contract_outcome, settle_value_outcome};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
@@ -132,12 +130,11 @@ pub(crate) fn value(
 ) -> (fsl_replay::TerminalRecord, Option<ValueCounterexample>) {
     match report {
         ValueReport::Unsupported(form, reason) => (
-            settle_value_unsupported(index, backend, form, reason),
+            settle_value_outcome(index, backend, ValueOutcome::Unsupported { form, reason }).0,
             None,
         ),
         ValueReport::Found(outcome, parameters, claim) => {
-            let (record, reproduced) =
-                settle_value_outcome(index, backend, outcome);
+            let (record, reproduced) = settle_value_outcome(index, backend, outcome);
             let counterexample = reproduced.map(|reproduced| ValueCounterexample {
                 claim,
                 parameters,
@@ -159,15 +156,23 @@ pub(crate) fn contract(
 ) {
     match report {
         ContractReport::Unsupported(form, reason) => (
-            settle_contract_unsupported(index, backend, form, reason),
+            settle_contract_outcome(
+                index,
+                backend,
+                ContractOutcome::Unsupported { form, reason },
+            )
+            .0,
             None,
         ),
         ContractReport::CrossModelState(form, models) => (
-            settle_contract_cross_model_state(index, backend, form, models),
+            settle_contract_outcome(
+                index,
+                backend,
+                ContractOutcome::CrossModelState { form, models },
+            )
+            .0,
             None,
         ),
-        ContractReport::Found(outcome) => {
-            settle_contract_outcome(index, backend, outcome)
-        }
+        ContractReport::Found(outcome) => settle_contract_outcome(index, backend, outcome),
     }
 }

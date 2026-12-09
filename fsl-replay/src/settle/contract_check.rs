@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-286's mapping from operation-contract outcomes to terminal records.
 
-use crate::contract_check::{
-    ContractCheckUnsupported, ContractCounterexample, ContractForm, ReadDocument,
-};
+use crate::contract_check::{ContractCounterexample, ReadDocument};
 use crate::outcome::engine::{ContractOutcome, ContractWire};
 use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;
@@ -75,33 +73,21 @@ pub(super) fn settle_contract_outcome(
             },
             None => IncompleteCause::ResourceExhausted,
         }),
+        ContractOutcome::Unsupported { form, reason } => (
+            TerminalRecord::unsupported(
+                index,
+                backend,
+                crate::UnavailabilityCause::ContractCheck { form, reason },
+            ),
+            None,
+        ),
+        ContractOutcome::CrossModelState { form, models } => (
+            TerminalRecord::unsupported(
+                index,
+                backend,
+                crate::UnavailabilityCause::ContractCrossModelState { form, models },
+            ),
+            None,
+        ),
     }
-}
-
-/// Settle a contract form that the engine does not support.
-pub(super) fn settle_contract_unsupported(
-    index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
-    form: ContractForm,
-    reason: ContractCheckUnsupported,
-) -> TerminalRecord {
-    TerminalRecord::unsupported(
-        index,
-        backend,
-        crate::UnavailabilityCause::ContractCheck { form, reason },
-    )
-}
-
-/// Settle a contract form whose counterexample crosses model boundaries.
-pub(super) fn settle_contract_cross_model_state(
-    index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
-    form: ContractForm,
-    models: Vec<String>,
-) -> TerminalRecord {
-    TerminalRecord::unsupported(
-        index,
-        backend,
-        crate::UnavailabilityCause::ContractCrossModelState { form, models },
-    )
 }

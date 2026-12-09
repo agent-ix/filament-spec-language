@@ -77446,6 +77446,21 @@ baseline	fsl-semantics	field	library::bundle::ResolvedPackageLimits::single_arti
 baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_artifact_bytes	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_artifact_bytes
 baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_dependency_edges	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_dependency_edges
 baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_single_artifact_bytes	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_single_artifact_bytes
+baseline	fsl-analyze	enum	analyze::settlement::zone_check::ZoneItem	replaces	fsl-analyze	enum	zone_check::settle::ZoneItem
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::basis	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::basis
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::counterexample	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::counterexample
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::execution	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::execution
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::label	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::label
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::limit_reached	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::limit_reached
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::method	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::method
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::non_zeno	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::non_zeno
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::truth	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::truth
+baseline	fsl-analyze	field	analyze::settlement::zone_check::ZoneCheckRecord::value	replaces	fsl-analyze	field	zone_check::settle::ZoneCheckRecord::value
+baseline	fsl-analyze	function	analyze::settlement::zone_check::settle_timed_refinement	replaces	fsl-analyze	function	zone_check::settle::settle_timed_refinement
+baseline	fsl-analyze	function	analyze::settlement::zone_check::settle_zone_check	replaces	fsl-analyze	function	zone_check::settle::settle_zone_check
+baseline	fsl-analyze	struct	analyze::settlement::zone_check::ZoneCheckRecord	replaces	fsl-analyze	struct	zone_check::settle::ZoneCheckRecord
+baseline	fsl-analyze	variant	analyze::settlement::zone_check::ZoneItem::Outcome	replaces	fsl-analyze	variant	zone_check::settle::ZoneItem::Outcome
+baseline	fsl-analyze	variant	analyze::settlement::zone_check::ZoneItem::Unsupported	replaces	fsl-analyze	variant	zone_check::settle::ZoneItem::Unsupported
 origin	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCheck
 baseline	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCheck
 origin	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCrossModelState

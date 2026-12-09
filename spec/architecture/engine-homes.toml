@@ -13,9 +13,7 @@ settling_items = [
     "TerminalValue", "ResultLabel", "SettlementBasis", "Certification",
     "settle_product_refusal", "settle_exact_prob_build_issue",
     "settle_zone_check", "settle_timed_refinement",
-    "settle_contract_outcome", "settle_contract_unsupported",
-    "settle_contract_cross_model_state", "settle_value_outcome",
-    "settle_value_unsupported",
+    "settle_contract_outcome", "settle_value_outcome",
 ]
 forbidden_crates = [
     "fsl-engine-kernel", "fsl-engine-explicit", "fsl-engine-probabilistic",

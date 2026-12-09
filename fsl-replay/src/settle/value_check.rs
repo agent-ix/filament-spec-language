@@ -2,7 +2,7 @@
 //! FR-483's mapping from value-validity outcomes to terminal records.
 
 use crate::outcome::engine::{Stop, ValueOutcome};
-use crate::value_check::{ClaimForm, ReproducedViolation};
+use crate::value_check::ReproducedViolation;
 use crate::{
     DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
     TerminalRecord,
@@ -93,20 +93,14 @@ pub(super) fn settle_value_outcome(
             ),
             None,
         ),
+        ValueOutcome::Unsupported { form, reason } => (
+            TerminalRecord::unsupported(
+                index,
+                backend,
+                crate::UnavailabilityCause::ValueCheck { form, reason },
+            ),
+            None,
+        ),
     };
     (record, reproduced)
-}
-
-/// Settle a value-validity form the engine does not support.
-pub(super) fn settle_value_unsupported(
-    index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
-    form: ClaimForm,
-    reason: crate::ValueCheckUnsupported,
-) -> TerminalRecord {
-    TerminalRecord::unsupported(
-        index,
-        backend,
-        crate::UnavailabilityCause::ValueCheck { form, reason },
-    )
 }

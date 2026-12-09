@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Engine outcome data read by replay-side settlement maps.
 
-use crate::contract_check::ReproducedContractViolation;
-use crate::value_check::ReproducedViolation;
+use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
+use crate::value_check::{ClaimForm, ReproducedViolation};
 use filament_exact::{CancelCause, Incomplete, ScalarLimits};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::diagnostic::LimitExceeded;
@@ -38,6 +38,13 @@ pub enum ValueOutcome {
     MaxCases(u64),
     /// Evaluation stopped.
     Stopped(Stop),
+    /// The requested form is outside the value engine's supported profile.
+    Unsupported {
+        /// The claim form.
+        form: ClaimForm,
+        /// Why the form is unsupported.
+        reason: crate::ValueCheckUnsupported,
+    },
 }
 
 /// The operation-contract engine's settlement input.
@@ -65,5 +72,19 @@ pub enum ContractOutcome {
         meter: ScalarLimits,
         /// The per-expansion candidate bound.
         max_candidates: u64,
+    },
+    /// The requested form is outside the contract engine's supported profile.
+    Unsupported {
+        /// The contract form.
+        form: ContractForm,
+        /// Why the form is unsupported.
+        reason: ContractCheckUnsupported,
+    },
+    /// A counterexample crosses model boundaries.
+    CrossModelState {
+        /// The contract form.
+        form: ContractForm,
+        /// The model identities involved.
+        models: Vec<String>,
     },
 }
