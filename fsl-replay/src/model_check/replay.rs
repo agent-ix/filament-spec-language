@@ -1694,7 +1694,7 @@ fn replay_model_trace_from_package_with_target<
                 terminals: input.input().terminal_keys(),
             });
         }
-        let (native_clause, clause) = input
+        let (native_clause, _facts) = input
             .temporal_clause_with_source(
                 envelope.occurrence_key(),
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
@@ -1711,7 +1711,7 @@ fn replay_model_trace_from_package_with_target<
                     },
                 })
             })?;
-        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &native_clause)
             .map_err(|_| fault("package-clause-identity"))?;
         let expected =
             OccurrenceKey::new(envelope.clause_node().clone(), occurrence.origin().clone());
@@ -1723,10 +1723,10 @@ fn replay_model_trace_from_package_with_target<
                 expected_key: Box::new(expected),
             }));
         }
-        admit_replay_fairness(&payload.fairness, clause.fairness())?;
+        admit_replay_fairness(&payload.fairness, native_clause.fairness())?;
         let letters = own_clause_letters(&system, &native_clause, envelope.occurrence_key())?;
         let formula = Some(FormulaReplay {
-            clause: &clause,
+            clause: &native_clause,
             letters: &letters,
             meter,
         });
@@ -2101,7 +2101,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
                 })
             })?;
         let expected_key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
-        if envelope.clause_node() != &node.identity() || envelope.occurrence_key() != &expected_key
+        if envelope.clause_node() != node.identity() || envelope.occurrence_key() != &expected_key
         {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
@@ -2788,7 +2788,7 @@ fn replay_protocol_trace_from_package_with_target<
                     },
                 })
             })?;
-        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &native_clause)
             .map_err(|_| fault("package-clause-identity"))?;
         let expected = OccurrenceKey::new(replay_node.clone(), occurrence.origin().clone());
         if expected != *replay_occurrence || occurrence.node() != replay_node {

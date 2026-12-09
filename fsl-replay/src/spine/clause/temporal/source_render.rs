@@ -26,9 +26,8 @@ pub(super) fn atom_name(
     ) {
         return Err(fault("named-atom-is-a-holds-or-aggregate-node"));
     }
-    let span = node
-        .clause()
-        .formula_span(atom)
+    let span = crate::source_facts::temporal_clause_facts(package.graph(), node)
+        .and_then(|facts| facts.formula_span(atom))
         .ok_or_else(|| fault("source-atom-has-its-original-formula-span"))?;
     let graph = package.graph();
     let declaration = graph
