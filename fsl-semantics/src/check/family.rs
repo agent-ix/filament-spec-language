@@ -2485,9 +2485,9 @@ mod tests {
 /// the `fsl-semantics` crate boundary through `test-support`. Never compiled into a
 /// production build.
 #[cfg(any(test, feature = "test-support"))]
-pub mod fixtures {
+pub(super) mod fixtures {
     #[cfg(all(test, not(feature = "test-heavy")))]
-    pub fn fill_key(fill: u8) -> filament_exact::NodeKey {
+    pub(crate) fn fill_key(fill: u8) -> filament_exact::NodeKey {
         filament_exact::NodeKey::new(
             "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(format!("node-{fill}"))],
@@ -2634,7 +2634,7 @@ pub mod fixtures {
     pub fn root_location() -> CheckLocation {
         CheckLocation::root(CheckOrigin::Expression)
     }
-    pub fn boolean_signature(name: &str, parameter_count: usize) -> Signature {
+    pub(crate) fn boolean_signature(name: &str, parameter_count: usize) -> Signature {
         Signature {
             name: name.to_owned(),
             parameters: (0..parameter_count)
@@ -2645,7 +2645,7 @@ pub mod fixtures {
         }
     }
     /// A bare `Boolean` type form.
-    pub fn boolean_type_form() -> fsl_forms::TypeForm {
+    pub(crate) fn boolean_type_form() -> fsl_forms::TypeForm {
         fsl_forms::TypeForm::builtin(
             fsl_forms::BuiltinType::Boolean,
             fsl_foundation::Span { start: 0, end: 0 },

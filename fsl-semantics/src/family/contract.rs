@@ -62,7 +62,7 @@ impl DiagnosticSink {
     /// not exist. `test-support` makes it reachable from the layer-5
     /// evaluator's tests across the `fsl-semantics` crate boundary.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn entries(&self) -> &[FamilyDiagnostic] {
+    pub(crate) fn entries(&self) -> &[FamilyDiagnostic] {
         &self.entries
     }
 }
