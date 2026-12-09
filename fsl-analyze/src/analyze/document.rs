@@ -4781,7 +4781,7 @@ impl ClaimItem {
                 .map(|candidate| candidate.id().as_str())
                 .collect::<Vec<_>>()}),
         );
-        include!("request_item_backend_wire.rs");
+        self.insert_backend_wire(&mut item);
         if let Some(trace) = &self.options.trace {
             item.insert(
                 "trace".to_owned(),
@@ -5039,6 +5039,19 @@ impl ClaimItem {
             item.insert("probabilistic".to_owned(), Value::Object(member));
         }
         Ok(Value::Object(item))
+    }
+
+    #[implements(
+        "FR-621-AC-39",
+        "FSpec-FR-520-AC-22",
+        "FSpec-FR-520-AC-23",
+        "FR-896-AC-12",
+        "FSpec-FR-351-AC-8"
+    )]
+    fn insert_backend_wire(&self, item: &mut Map<String, Value>) {
+        if let Some(backend) = &self.backend {
+            item.insert("backend".to_owned(), json!(backend.as_str()));
+        }
     }
 }
 

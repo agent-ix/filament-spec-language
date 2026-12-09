@@ -7467,7 +7467,9 @@ fn replay_produced_witness<
                 .map(|(_, steps)| ProbabilityWitnessPath { steps }),
         );
     }
-    include!("replay_produced_scheduler_filter.rs");
+    if monitor.is_some() || measure {
+        retain_represented_scheduler_choices(&initial_key, &paths, &residual_used, &mut scheduler);
+    }
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
@@ -8530,4 +8532,31 @@ mod model_state_match_tests {
         ));
         assert!(!replay_model_state_matches(&state, b"{\"a\":1}"));
     }
+}
+
+#[implements(
+    "FR-203-AC-18",
+    "FR-203-AC-19",
+    "FR-203-AC-21",
+    "FR-203-AC-22",
+    "FR-203-AC-32"
+)]
+fn retain_represented_scheduler_choices(
+    initial_key: &ProbabilityProductKey,
+    paths: &[ProbabilityWitnessPath],
+    residual_used: &BTreeSet<ProbabilityProductKey>,
+    scheduler: &mut Vec<(
+        ProbabilityProductKey,
+        fsl_replay::ProbabilisticSchedulerChoice,
+    )>,
+) {
+    let mut used = BTreeSet::new();
+    for path in paths {
+        let mut key = initial_key;
+        for step in &path.steps {
+            used.insert(key.clone());
+            key = &step.post_key;
+        }
+    }
+    scheduler.retain(|(key, _)| used.contains(key) || residual_used.contains(key));
 }

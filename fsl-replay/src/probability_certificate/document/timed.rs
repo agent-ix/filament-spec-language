@@ -4277,6 +4277,21 @@ struct RegionState {
     tied: Vec<fsl_eval::simulation::model::ScheduledIdentity>,
 }
 
+#[implements("FR-204-AC-21")]
+fn single_digital_initial_state(
+    timed: &TimedSystem<'_, '_>,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+) -> Result<fsl_eval::simulation::model::TimedState, ProbabilityDocumentError> {
+    let mut initial = match starts {
+        Some(states) => states.to_vec(),
+        None => timed.initial()?,
+    };
+    if initial.len() != 1 {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    initial.pop().ok_or(ProbabilityDocumentError::Unsupported)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
@@ -4309,14 +4324,7 @@ fn enumerate_digital_deadline(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let caps = place_caps(timed, key_scale)?;
-    let mut initial = match starts {
-        Some(states) => states.to_vec(),
-        None => timed.initial()?,
-    };
-    if initial.len() != 1 {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let state = initial.pop().ok_or(ProbabilityDocumentError::Unsupported)?;
+    let state = single_digital_initial_state(timed, starts)?;
     let (phase, elapsed) = match watch {
         Watch::Window(window) => window.first(system, binding, state.discrete(), cancel)?,
         _ => watch.observe(
@@ -4387,7 +4395,32 @@ fn enumerate_digital_deadline(
             }
             // FR-920: a decided window state is terminal with its payoff; an
             // open one keeps its time-lock value for the lock pre-pass.
-            include!("enumerate_digital_undefined_window.rs");
+            {
+                if window::undefined_payoff(
+                    keyed,
+                    &mut window::Arithmetic {
+                        limits,
+                        meter,
+                        storage,
+                        cancel,
+                    },
+                )? {
+                    // No value: the item reads an undefined fraction here, which
+                    // only the undefined-path replay accepts.
+                    window.undefined.borrow_mut().insert(key.clone());
+                    insert_checker_state(
+                        key,
+                        CheckerState {
+                            terminal: Some(false),
+                            choices: Vec::new(),
+                        },
+                        &mut states,
+                        storage,
+                        limits,
+                    )?;
+                    continue;
+                }
+            }
             if let Some((value, accepting)) = window::settled(
                 keyed,
                 &mut window::Arithmetic {

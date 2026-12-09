@@ -5460,7 +5460,29 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 )?;
             }
         }
-        include!("borrowed_key_state_members.rs");
+        self.borrowed_state_members(state, scope, control, queues, roles, observations, bounds)
+    }
+
+    #[implements("FR-205-AC-9")]
+    fn borrowed_state_members<'p, A: KeyPartsAdmission>(
+        &self,
+        state: &'p ProtocolState<M>,
+        scope: &A,
+        control: Vec<(&'static str, BorrowedKeyPart<'p>)>,
+        queues: Vec<(&'static str, BorrowedKeyPart<'p>)>,
+        roles: Vec<(&'static str, BorrowedKeyPart<'p>)>,
+        observations: Vec<(&'static str, BorrowedKeyPart<'p>)>,
+        bounds: Vec<(&'static str, BorrowedKeyPart<'p>)>,
+    ) -> Result<Vec<(&'static str, BorrowedKeyPart<'p>)>, A::Error> {
+        use BorrowedKeyPart as Part;
+        let mut members = Vec::new();
+        scope.push(&mut members, ("type", Part::Text("simulation-state")))?;
+        scope.push(&mut members, ("semantic", Part::Semantic(&state.model)))?;
+        scope.push(&mut members, ("control", Part::Map(control)))?;
+        scope.push(&mut members, ("queues", Part::Map(queues)))?;
+        scope.push(&mut members, ("roles", Part::Map(roles)))?;
+        scope.push(&mut members, ("observations", Part::Map(observations)))?;
+        scope.push(&mut members, ("bounds", Part::Map(bounds)))?;
         Ok(members)
     }
 }

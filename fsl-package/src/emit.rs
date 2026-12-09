@@ -9481,6 +9481,21 @@ pub(crate) fn emitted_document_nodes(
     .map(|(_, nodes)| nodes)
 }
 
+#[implements("FR-530-AC-11")]
+fn declared_forms_for_emission(graph: &CheckedGraph) -> Vec<(SemanticNode, Location)> {
+    graph
+        .implementation_guarantees()
+        .iter()
+        .map(|guarantee| guarantee.semantic_node())
+        .chain(
+            graph
+                .compositions()
+                .iter()
+                .map(|composition| composition.semantic_node()),
+        )
+        .collect()
+}
+
 /// [`emit_package_inner`], also returning the typed graph nodes with
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
@@ -9556,19 +9571,7 @@ fn emit_package_nodes(
             .or_default()
             .push(timed);
     }
-    // FSpec FR-490, FR-491: each guarantee and composition declaration is a
-    // `correspondence` node beside the graph's own.
-    let declared_forms: Vec<(SemanticNode, Location)> = graph
-        .implementation_guarantees()
-        .iter()
-        .map(|guarantee| guarantee.semantic_node())
-        .chain(
-            graph
-                .compositions()
-                .iter()
-                .map(|composition| composition.semantic_node()),
-        )
-        .collect();
+    let declared_forms = declared_forms_for_emission(graph);
     // FSpec FR-491: a component's subject and clauses are nodes of a
     // dependency, whose operands this package names by their position there.
     let mut foreign = ForeignNodes::of(package, limits)?;
@@ -9657,8 +9660,107 @@ fn emit_package_nodes(
         &mut sources,
     )?;
     let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
-    include!("emit_time_source_projection.rs");
-
+    if !graph.time_sources().is_empty() {
+        let mut existing_node_ids: BTreeSet<CheckedNodeId> =
+            nodes.iter().map(|node| node.node_id.clone()).collect();
+        let mut clock_place_nodes: BTreeMap<
+            CheckedNodeId,
+            Result<CheckedClockPlace, &'static str>,
+        > = BTreeMap::new();
+        for node in &nodes {
+            clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+        }
+        let text_type = match literal_type(&nodes, "text") {
+            Some(id) => id,
+            None => node_id(
+                ids,
+                fsl_semantics::check::builtin_text_type_key(graph.package_name())
+                    .map_err(encoding)?,
+            ),
+        };
+        let rational_type = node_id(
+            ids,
+            fsl_semantics::check::builtin_rational_type_key(graph.package_name())
+                .map_err(encoding)?,
+        );
+        time_source_nodes::append_time_source_nodes(time_source_nodes::TimeSourceNodeRequest {
+            ids,
+            graph,
+            timed_models_by_source: &timed_models_by_source,
+            existing_node_ids: &mut existing_node_ids,
+            clock_place_nodes: &clock_place_nodes,
+            text_type: &text_type,
+            rational_type: &rational_type,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+        })?;
+        timed_substitutions.extend(emit_time_source_models(
+            ids,
+            graph,
+            &timed_models_by_source,
+            &mut nodes,
+            &mut source_map,
+            &mut use_budget,
+        )?);
+        #[cfg(test)]
+        probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
+    }
+    // FSpec FR-370: a `duration` window typed by a model-owned time unit
+    // names that unit's nodes, which S3 does not lower; each is written once,
+    // located at the clause that names it.
+    for temporal in graph.temporal_clauses() {
+        let mut model_nodes = temporal.clause().duration_window_model_nodes().peekable();
+        if model_nodes.peek().is_none() {
+            continue;
+        }
+        let location = graph
+            .occurrence(temporal.identity(), temporal.claim())
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let region = graph
+            .region(location)
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        for nominal in model_nodes {
+            write_time_nominal(ids, graph, nominal, &region, &mut nodes, &mut source_map)?;
+        }
+    }
+    append_model_roots(
+        ids,
+        graph
+            .model_roots()
+            .zip(graph.model_root_locations().iter().map(&regions)),
+        &mut nodes,
+        &mut source_map,
+    )?;
+    // The meter charges the canonical rows that are written below.
+    let mut meter = OutputMeter::new(limits);
+    let correspondence_nodes = model_correspondence::append(
+        ids,
+        graph,
+        &regions,
+        &mut nodes,
+        &mut source_map,
+        &mut meter,
+    )?;
+    normalize_model_declaration_occurrences(&mut nodes, &mut source_map)?;
+    probabilistic::append_probabilistic_nodes(ids, graph, &mut nodes, &mut source_map)?;
+    probabilistic::write_claim_bodies(
+        ids,
+        graph,
+        &timed_substitutions,
+        &mut nodes,
+        &mut source_map,
+    )?;
+    let mut schedulability_claim_rows = append_schedulability_claims(
+        ids,
+        graph,
+        graph.task_sets(),
+        graph.source(),
+        &mut nodes,
+        &mut source_map,
+    )?;
+    // Use the recorded expression placement that supplies an application's
+    // source-map occurrence, falling back to the checked occurrence span for
+    // claim-role records such as operation contracts.
     let value_validity_region = |claim: &OccurrenceKey| {
         candidates
             .get(claim.node())
@@ -14711,6 +14813,7 @@ mod monitor_plan;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod reference_sets;
+mod time_source_nodes;
 mod timed_order;
 pub use timed_order::OrderFault as TimedOrderFault;
 

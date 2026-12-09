@@ -5960,18 +5960,6 @@ fn claim_terminal(
     })
 }
 
-/// The record names `engine`, the one `Engines` holds for the item's
-/// candidate. An item's adapter and that candidate agree by construction
-/// (`AnalyzeItem::new` takes the adapter's own `BackendId`); a future
-/// `Engine` trait must report the backend from the engine that ran, not from
-/// the item.
-#[implements("FR-286-AC-43")]
-#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
-#[implements("FR-281-AC-27")]
-#[implements("FR-941-AC-8")]
-#[implements("FSpec-FR-331-AC-87")]
-#[implements("FR-531-AC-30")]
-#[implements("FR-621-AC-42")]
 enum Overlay {
     Accounting(
         Box<
@@ -5998,6 +5986,18 @@ enum Overlay {
     ),
 }
 
+/// The record names `engine`, the one `Engines` holds for the item's
+/// candidate. An item's adapter and that candidate agree by construction
+/// (`AnalyzeItem::new` takes the adapter's own `BackendId`); a future
+/// `Engine` trait must report the backend from the engine that ran, not from
+/// the item.
+#[implements("FR-286-AC-43")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[implements("FR-281-AC-27")]
+#[implements("FR-941-AC-8")]
+#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-531-AC-30")]
+#[implements("FR-621-AC-42")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
