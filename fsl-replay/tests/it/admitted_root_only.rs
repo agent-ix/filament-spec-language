@@ -25,7 +25,7 @@ fn admit(
     bytes: &[u8],
     stages: StageLimits,
 ) -> Result<fsl_replay::AdmittedCompilation, AdmittedRefusal> {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -36,7 +36,7 @@ fn admit(
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),
-    )
+    ))
 }
 
 /// The whole consumer path: compile, take the parts, look a declaration and a

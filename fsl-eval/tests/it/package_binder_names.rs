@@ -47,8 +47,11 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
             )
             .unwrap_or_else(|refusal| panic!("{body}: {refusal:?}")),
     );
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the checked package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked package emits");
     let no_domains =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let read = fsl_package::read_evaluation_emission(

@@ -3775,7 +3775,8 @@ mod tests {
         }});
         let compile_path = directory.join("compile.json");
         std::fs::write(&compile_path, compile_request.to_string()).expect("compile request");
-        super::super::compile(&compile_path).expect("the strict package fixture emits");
+        super::super::compile(&crate::command::CompileRequest::new(&compile_path))
+            .expect("the strict package fixture emits");
         let request_path = directory.join("generate.json");
         std::fs::write(&request_path, PACKAGE_REQUEST).expect("generate request");
         request_path
@@ -3817,9 +3818,8 @@ mod tests {
                 fixture::Variant::CAS
             };
             let world = fixture::World::with(variant, &text);
-            let emitted =
-                fsl_package::emit_checked(world.package(), fsl_package::EmitLimits::fixture())
-                    .unwrap();
+            let request = fsl_package::EmitRequest::fixture();
+            let emitted = fsl_package::emit(world.package(), &request).unwrap();
             let read = fsl_package::read_evaluation_emission(
                 world.package(),
                 &emitted,

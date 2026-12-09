@@ -87,11 +87,13 @@ fn wire_and_item(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "test/coin".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "test/coin".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            cancel,
+        ),
     )
     .expect("the probabilistic claim checks")
     .into_value();
@@ -248,11 +250,13 @@ fn conflicting_identity_wire(
         .into_value();
     let checked = spine::check(
         &parsed,
-        "test/conflict-source".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        spine_limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "test/conflict-source".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            spine_limits,
+            cancel,
+        ),
     )
     .expect("the claim checks")
     .into_value();

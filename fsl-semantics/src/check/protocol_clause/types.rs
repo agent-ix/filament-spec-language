@@ -171,7 +171,7 @@ fsl_foundation::debug_with_struct!(CheckedProtocolExpressionBindings, "CheckedPr
 /// mint the operation's anchor and frame node identity, and to name each
 /// contract's own checked identity.
 #[derive(Clone, Debug)]
-pub struct BoundAttempt {
+pub(crate) struct BoundAttempt {
     /// The index into the owning `ProtocolDeclarationForm::declarations` of
     /// this attempt's own static declaration.
     pub declaration: usize,

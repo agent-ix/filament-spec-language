@@ -4610,6 +4610,50 @@ fn recursive_f_emission_and_admission_terminate() {
     );
 }
 
+/// FR-093-AC-19 (TC-416): lowering's SCC refactor preserves the canonical
+/// bytes of recursive packages that exercise distinct component member orders.
+#[trace("FR-093-AC-19", "TC-416")]
+#[test]
+fn recursive_fixture_canonical_bytes_are_stable() {
+    let fixtures = [
+        (
+            Fixture::RecursiveF,
+            include_bytes!("../../../tests/fixtures/scc-order/recursive-f.json").as_slice(),
+        ),
+        (
+            Fixture::Tree,
+            include_bytes!("../../../tests/fixtures/scc-order/tree.json").as_slice(),
+        ),
+        (
+            Fixture::ExtentRecords,
+            include_bytes!("../../../tests/fixtures/scc-order/extent-records.json").as_slice(),
+        ),
+        (
+            Fixture::CyclicEquality,
+            include_bytes!("../../../tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
+        ),
+    ];
+
+    let mut mismatches = Vec::new();
+    for (fixture, expected) in fixtures {
+        let emitted = fixture.emit();
+        assert_eq!(emitted.len(), 1, "{fixture:?} emits one package");
+        let actual = emitted[0].emission.package.bytes();
+        let first_difference = actual
+            .iter()
+            .zip(expected)
+            .position(|(actual, expected)| actual != expected);
+        if actual != expected {
+            mismatches.push(format!(
+                "{fixture:?}: expected {} bytes, got {} bytes, first difference at {first_difference:?}",
+                expected.len(),
+                actual.len(),
+            ));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 /// FSpec FR-825 and FR-290 (#826): an `operation-contract` record is written
 /// only for a state clause or an operation frame. A claim owned by a model
 /// refinement or a step relation carries its own capability row, so the

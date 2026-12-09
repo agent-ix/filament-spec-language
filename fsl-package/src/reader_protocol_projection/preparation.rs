@@ -260,8 +260,11 @@ mod location_tests {
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { (x + 1) * (x - 2) }\n",
         );
-        let emission =
-            crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let emission = crate::emit::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+        )
+        .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),

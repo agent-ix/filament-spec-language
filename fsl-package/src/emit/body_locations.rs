@@ -267,8 +267,11 @@ mod tests {
             "function f using v(): Boolean pure {\n\
              let one: Float64[nearest-even] = float64(bits: 0x3ff0000000000000) in one <= one }",
         );
-        let emission =
-            super::super::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let emission = super::super::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+        )
+        .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -318,8 +321,11 @@ mod tests {
             "record Pair { left: Integer; right: Integer; }\n\
              function pair using v(x: Integer): Pair pure { Pair { right: x - 1, left: x - 1 } }\n",
         );
-        let emission =
-            super::super::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let emission = super::super::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+        )
+        .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -371,8 +377,11 @@ mod tests {
              tuple Pair(Cell, Cell);\n\
              function pair using v(x: Integer): Pair pure { Pair(Cell { n: x - 1, tag: 0 }, Cell { n: x - 1, tag: 1 }) }\n",
         );
-        let emission =
-            super::super::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let emission = super::super::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+        )
+        .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -434,8 +443,11 @@ mod tests {
             "function literal using v(): Option<Integer> pure { Some(3) }\n\
              function plus using v(x: Integer): Option<Integer> pure { Some(x + 1) }\n",
         );
-        let emission =
-            super::super::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let emission = super::super::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+        )
+        .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -524,8 +536,11 @@ mod tests {
             "function f using v(x: Integer): Integer pure {{ {}x }}\n",
             "x + ".repeat(TERMS),
         ));
-        let emission =
-            super::super::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let emission = super::super::emit(
+            &checked,
+            &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+        )
+        .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -586,9 +601,11 @@ mod tests {
         ];
         for (case, declared, declarations) in CASES {
             let (_, checked) = super::super::tests::package_from_text(declarations);
-            let emission =
-                super::super::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20))
-                    .unwrap_or_else(|refusal| panic!("{case} emits: {refusal:?}"));
+            let emission = super::super::emit(
+                &checked,
+                &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+            )
+            .unwrap_or_else(|refusal| panic!("{case} emits: {refusal:?}"));
             let package = match read_checked_package(
                 emission.package().bytes(),
                 crate::checked_v2::V2ReadLimits::fixture().for_ir(),

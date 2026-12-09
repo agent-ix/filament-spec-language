@@ -821,12 +821,14 @@ fn read_evidence(compiled: &EmittedCheckedV2) -> Result<CheckedPackageEvidence, 
 fn acquire_evidence(
     compiled: &EmittedCheckedV2,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
-    let documents = fsl_model_intake::package_input(compiled.models.iter().map(Vec::as_slice))
-        .map_err(|refused| Error::Unnameable {
-            what: format!("domain package documents: {refused:?}"),
-        })?;
+    let (documents, original_bytes) = fsl_model_intake::package_input_with_original_bytes(
+        compiled.models.iter().map(Vec::as_slice),
+    )
+    .map_err(|refused| Error::Unnameable {
+        what: format!("domain package documents: {refused:?}"),
+    })?;
     let mut evidence = compiled.emitted.evidence().clone();
-    supply_documents(&mut evidence, &documents, "the unit")?;
+    supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;
     let root = compiled.checked.package();
     let mut artifacts: BTreeMap<String, DependencyArtifact> = BTreeMap::new();
     // The root's closure, each library as the root linked it.
@@ -875,14 +877,20 @@ fn insert_direct_dependencies(
     Ok(())
 }
 
+#[implements("FR-517-AC-2")]
 fn supply_documents(
     evidence: &mut CheckedPackageEvidence,
     documents: &fsl_semantics::model::intake::ModelPackageInput,
+    original_bytes: &BTreeMap<String, Vec<u8>>,
     owner: &str,
 ) -> Result<(), Error> {
     for (identity, document) in documents {
+        let bytes = original_bytes
+            .get(identity)
+            .cloned()
+            .unwrap_or_else(|| document.to_json_bytes());
         evidence
-            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
+            .insert_domain_package_document(identity.as_str(), bytes)
             .map_err(|conflict| Error::Dependency {
                 identity: owner.to_owned(),
                 detail: format!("{conflict:?}"),

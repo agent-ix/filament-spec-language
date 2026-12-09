@@ -520,7 +520,10 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
     let text = system
         .operation_text_of(read.operation())
         .expect("the model declares the operation");
-    assert_eq!(operation_text(&source_read.operation), text);
+    assert_eq!(
+        operation_text(&source_read.operation).expect("the checked operation identity encodes"),
+        text
+    );
     assert!(successors
         .iter()
         .any(|(transition, _)| transition.operation() == text));

@@ -365,10 +365,14 @@ fn measure_redefinition(links: usize) {
     };
     let mut stats = PhaseStats::default();
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
-    let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome =
-        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
-            .expect("the redefinition fixture emits under the 4 GiB output bound");
+    let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        probe: Some(&std::cell::RefCell::new(probe)),
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .expect("the redefinition fixture emits under the 4 GiB output bound");
     let output_bytes = outcome.package_bytes().len();
     assert!(
         output_bytes > 0 && output_bytes <= (1 << 30),

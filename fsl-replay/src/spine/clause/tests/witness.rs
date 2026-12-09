@@ -3422,7 +3422,8 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     );
     let mut stale_packet = envelope
         .expect("the stale-node source envelope reconstructs")
-        .to_packet();
+        .to_packet()
+        .expect("external target encodes");
     stale_packet.clause_node = Some(
         unit.compiled
             .package

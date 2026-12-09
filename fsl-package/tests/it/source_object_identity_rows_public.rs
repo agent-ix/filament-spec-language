@@ -9,7 +9,7 @@ use filament_contract_model::{
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
-    emit_checked, CheckedPackage, EmitLimits, ReadIdentityRows, SourceObjectMemberFacts,
+    emit, CheckedPackage, EmitLimits, ReadIdentityRows, SourceObjectMemberFacts,
     SourceObjectOperationFacts,
 };
 use fsl_semantics::{
@@ -67,7 +67,11 @@ fn checked_source_object(
         )
         .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
     let package = CheckedPackage::link(graph);
-    let emission = emit_checked(&package, EmitLimits::new(10_000_000)).expect("the package emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
+    )
+    .expect("the package emits");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("wire JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -87,8 +91,11 @@ fn checked_source_object(
 /// The identity file the public constructor serializes for `source`.
 fn serialized_identities(source: &str, objects: usize) -> Value {
     let (source_package, checked_package) = checked_source_object(source.as_bytes());
-    let emission =
-        emit_checked(&source_package, EmitLimits::new(10_000_000)).expect("the package emits");
+    let emission = emit(
+        &source_package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
+    )
+    .expect("the package emits");
     let rows = emission
         .identity_rows(
             &checked_package,
@@ -177,7 +184,11 @@ fn public_source_object_rows_constructor_serializes_own_operations() {
 /// order, for `source`.
 fn member_names(source: &str) -> Vec<Vec<String>> {
     let (package, _) = checked_source_object(source.as_bytes());
-    let emission = emit_checked(&package, EmitLimits::new(10_000_000)).expect("the package emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
+    )
+    .expect("the package emits");
     emission
         .source_object_member_facts()
         .iter()
@@ -246,7 +257,11 @@ fn subtype_adding_a_field_and_an_operation_emits() {
         )
         .as_bytes(),
     );
-    let emission = emit_checked(&package, EmitLimits::new(10_000_000)).expect("the package emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::new(10_000_000)),
+    )
+    .expect("the package emits");
     let operations: Vec<Vec<&str>> = emission
         .source_object_operations()
         .iter()

@@ -885,10 +885,13 @@ fn claim_document(output: &Output, exit: i32) -> Value {
 /// The report of the request the CLI just ran, rebuilt as the admitted
 /// `ClauseRunRequest` and run in process: its exit and truth.
 fn direct_report(directory: &Path) -> (i32, Option<bool>) {
-    let prepared = fsl_command::command::prepare_run(
-        &directory.join("request.json"),
-        fsl_command::command::RunLimits::default(),
-    )
+    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+        limits: fsl_command::command::RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(
+            &directory.join("request.json"),
+            &crate::negotiation::Fr290,
+        )
+    })
     .unwrap();
     let fsl_command::command::PreparedRun::Clause(prepared) = prepared else {
         panic!("a clause request");
@@ -1460,10 +1463,13 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
         None,
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let prepared = fsl_command::command::prepare_run(
-        &directory.path().join("request.json"),
-        fsl_command::command::RunLimits::default(),
-    )
+    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+        limits: fsl_command::command::RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(
+            &directory.path().join("request.json"),
+            &crate::negotiation::Fr290,
+        )
+    })
     .unwrap();
     let fsl_command::command::PreparedRun::Clause(prepared) = prepared else {
         panic!("a clause request");

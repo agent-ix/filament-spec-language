@@ -969,11 +969,12 @@ fn drive(
                         // under a handle the stream's cancellation does not reach: a
                         // cancelled emission would remember nothing and the analyze
                         // read would emit without the clock selections.
-                        let _ = fsl_package::emit_dependency_with_temporal_selections_and_cancel(
+                        let _ = fsl_package::emit(
                             checked.package(),
-                            selections,
-                            &Cancel::new(),
-                            routed.limits.emit,
+                            &fsl_package::EmitRequest::new(routed.limits.emit)
+                                .selections(selections)
+                                .cancel(&Cancel::new())
+                                .dependency(),
                         );
                         super::analyze::settle_items(
                             checked.package(),
@@ -1234,7 +1235,7 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 /// no additional engines to the selected starting registry.
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
-    /// `run_with_providers` take (FR-961).
+    /// `command::run` take (FR-961).
     pub negotiate: &'a dyn Negotiate,
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.

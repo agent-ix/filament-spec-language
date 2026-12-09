@@ -22,8 +22,11 @@ use super::{class_unit, world_of, World};
 /// The original package's wire identities and checked declarations, with only
 /// the published provider defaults as the caller's resolved solver budget.
 fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the original checked fixture emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the original checked fixture emits");
     let wire =
         fsl_semantics::check::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
             .expect("the emitted original package has wire identities");

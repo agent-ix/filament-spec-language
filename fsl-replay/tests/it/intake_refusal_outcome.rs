@@ -60,11 +60,13 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
     };
     spine::check(
         &parsed,
-        "refused-model".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "refused-model".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect_err("the unit refuses")
 }

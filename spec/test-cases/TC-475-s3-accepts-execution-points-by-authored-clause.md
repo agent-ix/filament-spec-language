@@ -24,7 +24,7 @@ Scope: FR-104-AC-15.
 1. Using TC-459 step 7's `Flow::go` package, add equal-body invariants
    `Init` and `Handle`, a `constraint Guard`, a precondition `Before` and a
    postcondition `After` on `go`. Call
-   `fsl_replay::spine::check_with_execution_points` directly with a
+   `fsl_replay::spine::check` directly with a
    `StateClauseExecutionPoints` map containing all five entries:
    `Initialization{boot}` for `Init` and `Guard`, `Handler{wake}` for
    `Handle`, `Pre{go}` for `Before`, and `Post{go}` for `After`.
@@ -33,7 +33,7 @@ Scope: FR-104-AC-15.
    vector for `Init`, `Handle`, `Before` and `After`. Verify the adapter
    projects the matching `ClauseBinding.name` and `.execution_point` values
    into the map.
-3. Call `check_with_execution_points` directly with the `Before` entry
+3. Call `check` directly with the `Before` entry
    omitted.
 4. In a separate check, map `Before` to `Handler{wake}`.
 5. In a separate check, map `Before` to `Post{go}`.

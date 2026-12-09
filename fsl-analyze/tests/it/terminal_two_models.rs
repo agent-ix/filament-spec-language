@@ -274,7 +274,11 @@ pub(crate) fn handoff_package(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Handoff {
-    let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
     let bytes = emission.package().bytes().to_vec();
     let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
         .expect("the strict reader admits the bytes");
@@ -935,7 +939,11 @@ fn bare_terminal_keys(
     package: &CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> fsl_semantics::check::TerminalKeys {
-    let emission = fsl_package::emit_checked(package, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         packages,
@@ -1029,7 +1037,8 @@ fn two_aliases_of_one_identity_keep_their_terminals_apart() {
         "the run's input keys its declarations as the graph does"
     );
 
-    let emission = fsl_package::emit_checked(&both, EmitLimits::fixture()).expect("emits");
+    let emission = fsl_package::emit(&both, &fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        .expect("emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &packages,

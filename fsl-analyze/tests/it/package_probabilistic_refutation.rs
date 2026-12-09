@@ -784,8 +784,11 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     let witness = found.evidence();
     assert!(!witness.paths.is_empty());
     let simulation = world.subject().simulation;
-    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("the same checked owner emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the same checked owner emits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)

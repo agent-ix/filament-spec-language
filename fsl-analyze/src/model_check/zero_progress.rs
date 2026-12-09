@@ -30,7 +30,7 @@ use fsl_eval::simulation::{ConstraintError, EncodingRefusal, SubjectSystem};
 
 /// Why the search for a fair loop could not run to an answer.
 #[derive(Debug, thiserror::Error)]
-pub enum ZeroProgressError {
+pub(super) enum ZeroProgressError {
     /// A transition identity has no canonical encoding.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),
@@ -48,7 +48,7 @@ pub enum ZeroProgressError {
 /// A component of the zero-progress graph that holds a fair cycle, and what
 /// a caller needs to walk it.
 #[derive(Debug)]
-pub struct FairLoop<T> {
+pub(super) struct FairLoop<T> {
     /// The graph, whose vertices are numbered as [`ZeroProgress::vertex`]
     /// returned them and whose edge identities index [`Self::transitions`].
     pub graph: Graph,
@@ -70,7 +70,7 @@ pub struct FairLoop<T> {
 /// The states of a product that hold an interval debt open and the steps
 /// between them that do not count.
 #[derive(Debug)]
-pub struct ZeroProgress<S: SubjectSystem> {
+pub(super) struct ZeroProgress<S: SubjectSystem> {
     transitions: Vec<S::TransitionId>,
     numbers: BTreeMap<Vec<u8>, usize>,
     enabled: Vec<Vec<usize>>,
@@ -90,7 +90,7 @@ impl<S: SubjectSystem> Default for ZeroProgress<S> {
 
 impl<S: SubjectSystem> ZeroProgress<S> {
     /// An empty graph.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::default()
     }
 
@@ -116,7 +116,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
     /// # Errors
     ///
     /// [`EncodingRefusal`] when a transition has no canonical encoding.
-    pub fn vertex<'t>(
+    pub(super) fn vertex<'t>(
         &mut self,
         system: &S,
         enabled: impl IntoIterator<Item = &'t S::TransitionId>,
@@ -137,7 +137,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
     /// # Errors
     ///
     /// [`EncodingRefusal`] when the transition has no canonical encoding.
-    pub fn edge(
+    pub(super) fn edge(
         &mut self,
         system: &S,
         from: usize,
@@ -150,7 +150,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
     }
 
     /// Whether any step was added.
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.edges.is_empty()
     }
 
@@ -162,7 +162,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
     ///
     /// [`ZeroProgressError`] when a constraint names an unknown operation, a
     /// transition cannot be encoded, or `cancel` is cancelled.
-    pub fn fair_loop(
+    pub(super) fn fair_loop(
         self,
         system: &S,
         authored: &[FairnessConstraint],

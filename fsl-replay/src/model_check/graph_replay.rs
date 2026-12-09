@@ -77,24 +77,6 @@ pub fn replay_model_graph_with_temporal_selections(
     )
 }
 
-/// [`replay_model_graph`] with the caller's cancellation handle.
-pub fn replay_model_graph_with_cancel(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    replay_limits: ReplayLimits,
-    cancel: &Cancel,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_cancel_and_temporal_selections(
-        wire,
-        packages,
-        subject,
-        &[],
-        replay_limits,
-        cancel,
-    )
-}
-
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
 #[implements("FR-170-AC-5", "FR-170-AC-7")]

@@ -30,7 +30,7 @@ use crate::smt::script::Term;
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
 /// One application: a receiver, an operation of it and an argument vector.
-pub struct Application<'s, 'a> {
+pub(crate) struct Application<'s, 'a> {
     receiver: usize,
     operation: &'s SymbolicOperation<'a>,
     arguments: Vec<Value>,
@@ -43,7 +43,7 @@ pub struct Application<'s, 'a> {
 ///
 /// [`Refusal::ParameterDomain`] naming the operation and the
 /// parameter, or `result`.
-pub fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEncodingRefusal> {
+pub(crate) fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEncodingRefusal> {
     for object in &subject.objects {
         for operation in &object.operations {
             for ((name, _), domain) in operation.parameters.iter().zip(&operation.domains) {
@@ -72,7 +72,7 @@ pub fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEncodingRef
 
 /// The applications of one step: receivers times operations times argument
 /// vectors, summed over the operations. Saturates.
-pub fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
+pub(crate) fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
     let mut total: u64 = 0;
     for object in &subject.objects {
         for operation in &object.operations {
@@ -99,7 +99,7 @@ pub fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
 ///
 /// [`Refusal::TooLarge`] for `applications`, before any vector is
 /// built.
-pub fn applications<'s, 'a>(
+pub(crate) fn applications<'s, 'a>(
     subject: &'s SymbolicSubject<'a>,
     max_applications: u64,
 ) -> Result<Vec<Application<'s, 'a>>, SmtEncodingRefusal> {
@@ -152,7 +152,7 @@ fn argument_vectors(operation: &SymbolicOperation<'_>) -> Vec<Vec<Value>> {
 
 /// The step disjuncts between two copies.
 #[derive(Clone, Debug)]
-pub struct StepRelation {
+pub(crate) struct StepRelation {
     operations: Vec<Term>,
     stutter: Option<Term>,
 }
@@ -196,17 +196,17 @@ impl StepRelation {
     }
 
     /// The disjuncts in order, the stutter last.
-    pub fn disjuncts(&self) -> impl Iterator<Item = &Term> {
+    pub(crate) fn disjuncts(&self) -> impl Iterator<Item = &Term> {
         self.operations.iter().chain(self.stutter.iter())
     }
 
     /// Some operation disjunct holds (no stutter).
-    pub fn operation_step(&self) -> Term {
+    pub(crate) fn operation_step(&self) -> Term {
         Term::any(self.operations.iter().cloned())
     }
 
     /// The transition assertion: some disjunct holds.
-    pub fn transition(&self) -> Term {
+    pub(crate) fn transition(&self) -> Term {
         Term::any(self.disjuncts().cloned())
     }
 }
@@ -214,7 +214,7 @@ impl StepRelation {
 /// What reading one copy gives: each application's failures, and whether the
 /// copy is terminal.
 #[derive(Clone, Debug)]
-pub struct CopyFacts {
+pub(crate) struct CopyFacts {
     precondition_failures: Vec<Term>,
     postcondition_failures: Vec<Term>,
     terminal: Option<Term>,
@@ -389,18 +389,18 @@ impl CopyFacts {
 
     /// Some application's precondition is undefined on the copy, after the
     /// clauses before it hold.
-    pub fn precondition_failures(&self) -> &[Term] {
+    pub(crate) fn precondition_failures(&self) -> &[Term] {
         &self.precondition_failures
     }
 
     /// Some application is a candidate step with an undefined postcondition
     /// and no false one.
-    pub fn postcondition_failures(&self) -> &[Term] {
+    pub(crate) fn postcondition_failures(&self) -> &[Term] {
         &self.postcondition_failures
     }
 
     /// The copy is terminal: no application is enabled.
-    pub fn terminal(&self) -> Option<Term> {
+    pub(crate) fn terminal(&self) -> Option<Term> {
         self.terminal.clone()
     }
 }

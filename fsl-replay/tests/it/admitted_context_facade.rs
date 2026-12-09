@@ -66,7 +66,7 @@ fn admit(
     stages: StageLimits,
     replay: ReplayLimits,
 ) -> Result<AdmittedCompilation, AdmittedRefusal> {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
             package_name: "fixture".to_owned(),
@@ -77,7 +77,7 @@ fn admit(
         dependencies,
         stages,
         replay,
-    )
+    ))
 }
 
 fn admit_ok(text: &str) -> AdmittedCompilation {
@@ -112,11 +112,13 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
         .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();
@@ -149,7 +151,7 @@ fn spine_enums(text: &str) -> Vec<(NodeKey, Vec<(String, NodeKey)>)> {
 fn the_context_holds_every_case_with_the_keys_the_check_minted() {
     let text = format!("{HEADER}{COLORS}");
     let admitted = admit_ok(&text);
-    let plain = compile_package(
+    let plain = compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: unit_identity(),
             package_name: "fixture".to_owned(),
@@ -160,7 +162,7 @@ fn the_context_holds_every_case_with_the_keys_the_check_minted() {
         &DependencyInput::default(),
         limits(1 << 20),
         ReplayLimits::default(),
-    )
+    ))
     .expect("compile_package compiles the unit");
     assert_eq!(admitted.package().bytes(), plain.bytes());
     assert_eq!(
@@ -245,7 +247,7 @@ fn lookups_find_admitted_keys_and_refuse_unknown_ones() {
 /// A library compiled alone: its context names the package id and
 /// the wire id of its one enum.
 fn alone(library: &SuppliedLibrary, dependencies: &DependencyInput) -> AdmittedCompilation {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: library.source.clone(),
             package_name: library.identity.clone(),
@@ -256,7 +258,7 @@ fn alone(library: &SuppliedLibrary, dependencies: &DependencyInput) -> AdmittedC
         dependencies,
         limits(1 << 20),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the library compiles")
 }
 
@@ -354,18 +356,20 @@ fn compile_failures_are_package_or_resource_refusals() {
     };
     let text = format!("{HEADER}{COLORS}");
     let owned = DependencyInput::new([owned]).unwrap();
-    let Err(ReplayRefusal::DependencyInput(expected)) = compile_package(
-        fsl_replay::CompileUnit {
-            source: unit_identity(),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &owned,
-        limits(1 << 20),
-        defaults(),
-    ) else {
+    let Err(ReplayRefusal::DependencyInput(expected)) =
+        compile_package(fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: unit_identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &owned,
+            limits(1 << 20),
+            defaults(),
+        ))
+    else {
         panic!("compile_package refuses the owned library as a dependency input");
     };
     let expected = ReplayRefusal::DependencyInput(expected);

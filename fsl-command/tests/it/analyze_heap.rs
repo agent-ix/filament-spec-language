@@ -29,14 +29,14 @@ fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
     let emit = [(Setting::EmitOutputBytes, 1_073_741_824)]
         .into_iter()
         .collect::<std::collections::BTreeMap<_, _>>();
-    let package_bytes = command::compile_outcome_with_limits_and_overrides(
-        &compile,
-        RunLimits::default(),
-        &RequestOverrides {
+    let package_bytes = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides: RequestOverrides {
             limits: Some(&emit),
             ..RequestOverrides::default()
         },
-    )
+        ..fsl_command::command::CompileRequest::new(&compile)
+    })
     .unwrap_or_else(|error| panic!("the unit compiles: {:?}", error.cause))
     .package_bytes()
     .len();

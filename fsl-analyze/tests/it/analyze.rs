@@ -1016,8 +1016,11 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
          { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
          until holds(s.phase = 2) within 10) <= 2 }\n";
     let world = World::new(&prob_world::service(claim));
-    let before = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits Service with its random parameters, reward and workload");
+    let before = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits Service with its random parameters, reward and workload");
     assert!(!before.package().bytes().is_empty());
 
     let engines = Engines::fsl().expect("they register");
@@ -1075,8 +1078,11 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
             fsl_replay::statistical::SampledWitnessReplay::Reproduced
         );
     }
-    let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
-        .expect("Service still emits after both provider entries settle");
+    let after = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("Service still emits after both provider entries settle");
     assert_eq!(after.package().bytes(), before.package().bytes());
 }
 

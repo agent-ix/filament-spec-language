@@ -19,6 +19,8 @@ matching (a textual prefix that is not a segment boundary, such as
 reproduces the real, current pending/failing/passing state of
 the live rules against FSL's own head. T12-B, T12-C, T12-D and T12-F are
 RETIRED (the constructors they guarded no longer exist). Scope: FR-060-AC-1 through FR-060-AC-4.
+The same test case also verifies FR-060-AC-11 and FR-060-AC-12: the separate
+public-surface ratchet and per-crate `unreachable_pub` lint.
 
 ## Test Procedure
 
@@ -34,6 +36,15 @@ RETIRED (the constructors they guarded no longer exist). Scope: FR-060-AC-1 thro
    containing a call to a protected constructor, under a rule whose
    allowed caller is `model`. Run the check.
 5. Run `arch-lint api-surface` against FSL's real source tree at head.
+6. Build a fixture workspace with a provider library and a dependent library.
+   Use one public item from the dependent crate and leave a sibling item
+   unreferenced; run the public-surface checker against the fixture.
+7. Add a new unreferenced public item and a new baseline row without changing
+   the pinned baseline fingerprint; run the checker.
+8. Reference an item only from the dependent crate's integration tests. Run
+   once with the item ungated and once with it gated by `test-support`.
+9. Build a fixture crate whose public item sits below a private module while
+   `unreachable_pub` is denied.
 
 ## Expected Results
 
@@ -46,11 +57,17 @@ RETIRED (the constructors they guarded no longer exist). Scope: FR-060-AC-1 thro
   treated as inside `model`), because segment matching requires a `::`
   boundary, not a textual prefix.
 - Step 5: T12-A reports `pending` or not evaluated (no `--cg` checkout is given); the live rules report their real findings. This output is captured for the PR body as real, not synthetic, evidence -- the check is not tuned to exclude any finding.
+- Step 6: the externally referenced item passes and the unreferenced sibling
+  fails with its crate and item path.
+- Step 7: the new item and attempted baseline addition both fail.
+- Step 8: an ungated test-only user remains a finding; the same test reference
+  satisfies the checker only when the item is gated by `test-support`.
+- Step 9: compilation fails with `unreachable_pub` naming the item.
 
 ## Metadata
 
 - Priority: P1
-- Target Integration: `tools/arch-lint/api_surface.rs`
+- Target Integration: `tools/arch-lint/api_surface.rs`, `tools/arch-lint/public_surface.rs`
 - Automation: Automated Rust unit tests (steps 1-4) plus one manual real-data run (step 5)
 
 ## Dependencies

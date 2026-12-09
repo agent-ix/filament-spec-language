@@ -152,11 +152,13 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
         .into_value();
     spine::check(
         &parsed,
-        PACKAGE.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            PACKAGE.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("source checks")

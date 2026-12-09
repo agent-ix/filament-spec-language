@@ -28,11 +28,13 @@ fn check(source: &str) -> Result<(), FrontEndFailure> {
         spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)?.into_value();
     spine::check(
         &parsed,
-        "property-generators".into(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "property-generators".into(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )?;
     Ok(())
 }
@@ -234,11 +236,13 @@ fn package_generator_emits_checked_units() {
                 .into_value();
             let checked = spine::check(
                 &parsed,
-                "property-generators".into(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions::new(
+                    "property-generators".into(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits,
+                    &cancel,
+                ),
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}\n{source}")))?
             .into_value();

@@ -47,7 +47,10 @@ fn run(
     path: &std::path::Path,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult, Box<RunError>> {
-    command::run_with_overrides(path, overrides, &Fr290)
+    command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(path, &Fr290)
+    })
 }
 
 fn refusal(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Value {

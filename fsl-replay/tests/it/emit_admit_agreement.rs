@@ -71,11 +71,13 @@ fn emit_with_model_documents(
     let models = spine::select(&parsed, &packages, limits.model, &cancel)?.into_value();
     let checked = spine::check(
         &parsed,
-        "emit-admit".into(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "emit-admit".into(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )?
     .into_value();
     Ok(spine::package(&checked, PackageLimits::default(), &cancel)?.into_value())
@@ -371,14 +373,18 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         None,
     )
     .expect("admit floor law");
-    let checked = spine::check_with_integer_division(
+    let checked = spine::check(
         &parsed,
-        "fr-110-floor-law-reader".into(),
-        &models,
-        &DependencyInput::default(),
-        &law,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            integer_division: Some(law),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fr-110-floor-law-reader".into(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
+        },
     )
     .expect("check floor division")
     .into_value();

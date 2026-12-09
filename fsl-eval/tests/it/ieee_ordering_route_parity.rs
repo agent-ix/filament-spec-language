@@ -141,8 +141,11 @@ fn checked_unit(functions: &str) -> (CheckedPackage, fsl_package::Emission) {
             )
             .unwrap_or_else(|refusal| panic!("{functions}: {refusal:?}")),
     );
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the checked package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked package emits");
     (package, emission)
 }
 
@@ -850,8 +853,11 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
         index += 1;
     }
     let package = CheckedPackage::link(graph);
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the checked package emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked package emits");
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("the package is JSON");
     let mut package_names: Vec<String> = wire["checked_term_data"]["body_locations"]
@@ -918,8 +924,11 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
             )
             .unwrap_or_else(|refusal| panic!("{refusal:?}")),
     );
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits source-owner clause identities and body locations");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits source-owner clause identities and body locations");
     let bytes = emission.package().bytes();
     assert!(
         !bytes
@@ -1273,8 +1282,11 @@ fn probe_a_source_field_read_on_both_routes() {
             )
             .unwrap_or_else(|refusal| panic!("{refusal:?}")),
     );
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("S4 emits the source-object package");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("S4 emits the source-object package");
     let source_clause = package
         .graph()
         .state_clause("versioned")
@@ -1434,8 +1446,11 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
             )
             .expect("the source operation checks"),
     );
-    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the checked source operation emits");
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked source operation emits");
     let no_models =
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
     let read = fsl_package::read_evaluation_emission(

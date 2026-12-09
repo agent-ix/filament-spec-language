@@ -57,7 +57,9 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
-    fsl_command::command::compile(&compile_path).expect("the checked package compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the checked package compiles");
 
     let request = json!({"format": "native-run/1", "request": {
         "models": [model],
@@ -71,8 +73,11 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
     }});
     let request_path = directory.path().join("request.json");
     std::fs::write(&request_path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&request_path, &crate::negotiation::Fr290)
-        .expect("the checked package exports");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &request_path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the checked package exports");
     let value = result.value.as_value();
     assert_eq!(result.exit_code, 0, "{value}");
     let module = text(value);
@@ -263,7 +268,11 @@ fn init_without_a_snapshot_is_the_well_typedness() {
         .unwrap()
         .remove("initial");
     std::fs::write(&path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("exports");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("exports");
     assert_eq!(result.exit_code, 0);
     let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
     assert!(text(&value).contains("Init == TypeOK"), "{value}");
@@ -299,7 +308,10 @@ fn run_export(
         "export": member}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290);
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ));
     (directory, result)
 }
 
@@ -743,8 +755,11 @@ fn a_bounded_population_is_lowered_in_both_targets() {
             format!("{unit}bound B on Counter::counters [3]\n"),
         )
         .unwrap();
-        let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-            .expect("a bounded export document");
+        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::negotiation::Fr290,
+        ))
+        .expect("a bounded export document");
         let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
         assert_eq!(result.exit_code, 0, "{profile}: {value}");
         assert_eq!(
@@ -866,7 +881,11 @@ fn an_incomplete_export_renders_its_limit() {
     let mut export = tla();
     export["limits"] = json!({"export.output_bytes": 1});
     let path = counter_request(directory.path(), export);
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("a result");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("a result");
     assert_eq!(result.exit_code, 22);
     assert_eq!(
         render(&result),
@@ -904,7 +923,11 @@ fn render(result: &fsl_command::command::RunResult) -> Vec<String> {
 fn an_export_with_no_output_file_renders_none() {
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(directory.path(), tla());
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("a result");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("a result");
     let lines = render(&result);
     assert_eq!(
         lines[0], "export: success (exit 0) at stage packaging",
@@ -965,8 +988,11 @@ fn an_optional_self_reference_is_lowered_under_every_floor() {
                 "export": member}});
             let path = directory.path().join("request.json");
             std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-            let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-                .expect("an optional-reference export document");
+            let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+                &path,
+                &crate::negotiation::Fr290,
+            ))
+            .expect("an optional-reference export document");
             let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
             assert_eq!(result.exit_code, 0, "{profile} {floor:?}: {value}");
             assert_eq!(value["export"]["status"], "assembled", "{value}");

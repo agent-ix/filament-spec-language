@@ -3104,19 +3104,7 @@ fn hyper_step(
     Ok(component_step(step, post.clone()))
 }
 
-/// A component's `step` as a trace's step, with the state key of its post-state;
-/// `None` for a component that stays.
-fn component_step(step: &ComponentStep, post: fsl_eval::simulation::StateKey) -> Option<HyperStep> {
-    match step {
-        ComponentStep::Model(taken) => Some(HyperStep::Model(ModelStep {
-            transition: taken.clone(),
-            post_state: post,
-            delay: None,
-        })),
-        ComponentStep::Stutter => Some(HyperStep::TerminalStutter),
-        ComponentStep::Stay => None,
-    }
-}
+include!("hyper_component_step.rs");
 
 /// The body's atoms on a lasso of retained states: component `c` at joint
 /// position `p` reads its own position's state (FR-175 "Indexed atoms").

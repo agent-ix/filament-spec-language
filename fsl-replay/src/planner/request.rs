@@ -2142,12 +2142,11 @@ pub fn dependency_graphs(
     emit: fsl_package::EmitLimits,
 ) -> Result<DependencyGraphs, DependencyGraphsRefusal> {
     let mut graphs = DependencyGraphs::new();
+    let request = fsl_package::EmitRequest::new(emit);
     for (identity, dependency) in package.dependencies() {
         let name = dependency.graph().package_name().to_owned();
-        let linked = match fsl_package::emit_linked_dependency(package, identity, emit) {
-            Some(linked) => linked,
-            None => fsl_package::emit_checked(dependency, emit),
-        };
+        let linked = fsl_package::emit(package, &request.linked(identity))
+            .unwrap_or_else(|| fsl_package::emit(dependency, &request));
         let emission = linked.map_err(|refusal| DependencyGraphsRefusal::Emission {
             package: name.clone(),
             refusal: Box::new(refusal),

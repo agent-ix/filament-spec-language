@@ -64,7 +64,7 @@ FR-057-AC-10's value-function row.
    is a `Limit` outcome, not `Incomplete` and not a refusal. Separately, run
    a family's `evaluate` hook on a checked node under a meter small enough to
    exhaust mid-evaluation and confirm it returns `Incomplete`. Run `check`
-   and `fsl_package::emit_checked` across each stage's fixture set and confirm
+   and `fsl_package::emit` across each stage's fixture set and confirm
    neither returns `Incomplete`.
 7. Construct a fixture of N expression nodes nested N deep (for example,
    `not` applied N - 1 times to `true`). Check it with the `CheckingLimits`
@@ -73,9 +73,9 @@ FR-057-AC-10's value-function row.
 8. Build a checked package holding an enum `Foreign` owned by the definition
    `example-model`, which the package's lock does not select, and two
    functions: `area(value: Foreign): Boolean { value = Foreign::Ready }` and
-   `keep(): Boolean { true }`. Emit it with `emit_checked` and read the bytes
+   `keep(): Boolean { true }`. Emit it with `emit` and read the bytes
    back through FSL's I2 read. Emit the same package again through
-   `emit_package` with a region conversion that places no occurrence.
+   `emit` with a region conversion that places no occurrence.
 9. Check every family's evaluation hook for display-string reads. A
    "display string" is rendered text (`Display` or `Debug` output,
    diagnostic text, source spelling); a declared name carried on a checked
@@ -131,7 +131,7 @@ FR-057-AC-10's value-function row.
 - Step 6: the reached-limit check returns a `Limit` outcome naming the
   work-budget kind, distinct in type from a checked node, a refusal and
   `Incomplete`; the exhausted `evaluate` call returns `Incomplete`; `check`
-  and `emit_checked` return `Incomplete` in no observed case.
+  and `emit` return `Incomplete` in no observed case.
 - Step 7: with the limit at N - 1, `check` returns a `Limit` outcome naming
   the node-count limit, bound N - 1, count N and setting `s3.nodes`; with
   the limit at N on the identical fixture, `check` checks it. Varying only

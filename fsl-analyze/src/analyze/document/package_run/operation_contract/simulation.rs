@@ -27,7 +27,7 @@ use super::OperationContractFact;
 type Domains = BTreeMap<DomainKey, DomainKind>;
 
 /// The facts of one package refinement's generated occurrences.
-pub struct SimulationFacts {
+pub(super) struct SimulationFacts {
     /// Each step row's concrete operation, in declaration order.
     pub operations: Vec<ContractOperationIdentity>,
     /// Each generated occurrence's extent: the initial-state rule, then one
@@ -41,7 +41,7 @@ pub struct SimulationFacts {
 /// # Errors
 /// Names the admitted fact that is unavailable.
 #[implements("FR-940-AC-54")]
-pub fn simulation_facts(
+pub(super) fn simulation_facts(
     view: RefinementView<'_>,
     input: &PackageModelInput<'_>,
     refinement: &dyn RefinementRead,

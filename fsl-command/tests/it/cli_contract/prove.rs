@@ -209,7 +209,9 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
             "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
     }});
     let compile_path = case.json("compile.json", &compile);
-    command::compile(&compile_path).expect("source emits a checked package handoff");
+    command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("source emits a checked package handoff");
 
     let prove_path = case.json("prove-package.json", &prove_request(true));
     let result = command::prove_with_providers_and_limits_and_certification(

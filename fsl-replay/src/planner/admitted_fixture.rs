@@ -8,10 +8,10 @@ use filament_contract_model::NativeJoinBudget;
 use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
-    admit_checked_package_with_dependencies, emit_checked, read_evaluation_emission,
-    read_import_view, AdmittedPackages, BarePackage, BareSupply, CheckedPackage,
-    DependencyArtifact, DependencyJoinRefusal, Emission, EmitLimits, Import, ReadEqualityRows,
-    ReadIdentityRows, SourceWitnessSupplier, V2ReadLimits,
+    admit_checked_package_with_dependencies, emit, read_evaluation_emission, read_import_view,
+    AdmittedPackages, BarePackage, BareSupply, CheckedPackage, DependencyArtifact,
+    DependencyJoinRefusal, Emission, EmitLimits, Import, ReadEqualityRows, ReadIdentityRows,
+    SourceWitnessSupplier, V2ReadLimits,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
@@ -194,7 +194,11 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
         documents,
         &[],
     ));
-    let emission = emit_checked(&package, EmitLimits::fixture()).expect("the actual owner emits");
+    let emission = emit(
+        &package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the actual owner emits");
     let identity = LibraryName::new(identity).unwrap();
     let view = read_import_view(
         &package,
@@ -415,7 +419,11 @@ compose Sys rule {rule}{profile_alias} {{
             )
         };
         let source = compile(ROOT, &source_text, &documents, &[&producer, &consumer]);
-        let emission = emit_checked(&source, EmitLimits::fixture()).expect("the actual root emits");
+        let emission = emit(
+            &source,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("the actual root emits");
         let identity = LibraryName::new(ROOT).unwrap();
         let read = read_evaluation_emission(
             &source,

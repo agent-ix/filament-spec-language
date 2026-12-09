@@ -15,7 +15,7 @@ pub(super) fn checked_period(
     charge: &mut Charge<'_>,
 ) -> Result<Option<CheckedRational>, PlanAuthorityRefusal> {
     // emit_plan_root retains the same combined CheckedUnit passed to
-    // emit_checked. CheckedTimedModel::from_checked_time_source writes this
+    // emit. CheckedTimedModel::from_checked_time_source writes this
     // source's numerator/denominator directly into the period literal; the
     // monitor writer only rekeys references and generated record fields.
     // PlanRoot's private source/emission fields cannot be replaced. The

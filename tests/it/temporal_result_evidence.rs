@@ -338,7 +338,10 @@ fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
     assert!(!meter.admitted_charges().is_empty());
     let result = original.result();
     assert_eq!(result.truth, Some(Truth::True));
-    assert_eq!(result.settlement, Some(TemporalEvidenceSettlement::DecisiveWitness));
+    assert_eq!(
+        result.settlement,
+        Some(TemporalEvidenceSettlement::DecisiveWitness)
+    );
     assert_eq!(result.support.len(), 2);
     assert!(result.support.iter().all(|entry| entry.position == 0));
     assert_eq!(
@@ -369,7 +372,10 @@ fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
         )
         .expect("an issued correction");
     assert_eq!(corrected.result().truth, Some(Truth::False));
-    assert_eq!(corrected.result().settlement, Some(TemporalEvidenceSettlement::ClosedScope));
+    assert_eq!(
+        corrected.result().settlement,
+        Some(TemporalEvidenceSettlement::ClosedScope)
+    );
     assert_ne!(corrected.result().support, original.result().support);
     assert_ne!(corrected.result().ledger, original_ledger);
     assert_eq!(corrected.result().lineage, 1);

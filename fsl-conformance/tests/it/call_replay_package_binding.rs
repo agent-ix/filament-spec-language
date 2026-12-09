@@ -62,22 +62,24 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
     };
     let source_documents =
         crate::replay_source_documents::function_source_documents(&source_invocation, &observation);
-    run_with_replay_context(
-        SourceIdentity::new("agent-ix", "fr404:fixture"),
-        "fixture".to_owned(),
-        "unit.native",
-        source.as_bytes(),
-        &ModelPackageInput::new(),
-        &DependencyInput::default(),
-        CallerLimits::default(),
+    run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "fr404:fixture"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        packages: &ModelPackageInput::new(),
+        dependencies: &DependencyInput::default(),
+        limits: CallerLimits::default(),
         source_invocation,
         invocation,
         observation,
         source_documents,
-        &call(),
-        &ObjectEnvironment::default(),
-        &Cancel::new(),
-    )
+        call: &call(),
+        objects: &ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
     .expect("fixture call compiles and runs")
 }
 

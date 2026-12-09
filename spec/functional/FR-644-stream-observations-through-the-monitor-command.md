@@ -135,7 +135,7 @@ takes the started process providers as `providers` and the run's
 `ProviderOptions` as `options`, by FR-635's rule for every provider-routing
 entry (FR-635 "One rule for every provider-routing entry"), and the caller's
 negotiator as `negotiate: &dyn Negotiate`, the one `analyze_with_providers`
-and `run_with_providers` take (FR-961 "The negotiator is a parameter").
+and `run` take (FR-961 "The negotiator is a parameter").
 
 ### Provider-routed items
 

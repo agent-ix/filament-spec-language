@@ -1271,18 +1271,19 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     /// byte-level wire format, since no FR-322/`counterexamples` wire
     /// writer exists yet on `origin/main`).
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics for a typed model-subject envelope; use
-    /// [`Self::to_model_subject_packet`] to retain its internal selector.
+    /// Returns [`WitnessRefusal::ModelSubjectHasExternalTarget`] for a typed
+    /// model-subject envelope; use [`Self::to_model_subject_packet`] to retain
+    /// its internal selector.
     #[implements("FR-071-AC-34")]
-    pub fn to_packet(&self) -> WitnessPacket<P> {
+    pub fn to_packet(&self) -> Result<WitnessPacket<P>, WitnessRefusal> {
         if matches!(&self.replay_target, ReplayTarget::ModelSubject(_)) {
-            panic!("typed model-subject envelope requires to_model_subject_packet");
+            return Err(WitnessRefusal::ModelSubjectHasExternalTarget);
         };
         let members = ReplayTargetMembers::try_from(self.replay_target.clone())
-            .expect("external envelope target has an FR-323 member");
-        self.packet_with_target(members)
+            .map_err(|_| WitnessRefusal::ModelSubjectHasExternalTarget)?;
+        Ok(self.packet_with_target(members))
     }
 
     /// Return the in-process packet and selector needed to reconstruct this
@@ -1393,6 +1394,30 @@ mod envelope_tests {
         }
     }
 
+    /// FR-071-AC-34: an internal model-subject envelope reports its
+    /// existing typed refusal when asked for the external FR-323 packet.
+    #[trace("FR-071-AC-34")]
+    #[test]
+    fn model_subject_to_packet_returns_its_typed_refusal() {
+        let occurrence = OccurrenceKey::new(crate::fixture_node(4), origin("generated", 0));
+        let model_target = ModelSubjectTarget::from_occurrence(&occurrence)
+            .expect("generated model occurrence selects its subject");
+        let mut packet = full_packet(0);
+        packet.replay_target = ReplayTargetMembers::default();
+        packet.source = Some(EnvelopeSource::ModelTrace);
+        let envelope = WitnessEnvelope::reconstruct_model_subject(
+            packet,
+            crate::ReplayLimits::default(),
+            model_target,
+        )
+        .expect("the internal model-subject envelope reconstructs");
+
+        assert!(matches!(
+            envelope.to_packet(),
+            Err(WitnessRefusal::ModelSubjectHasExternalTarget)
+        ));
+    }
+
     /// FR-070-AC-3 (TC-182): a positive envelope's construct -> serialize
     /// (`to_packet`) -> read (`reconstruct`) round trip preserves the
     /// transcript and every O-25 member exactly, and two occurrences of the
@@ -1406,13 +1431,17 @@ mod envelope_tests {
         let envelope_b =
             WitnessEnvelope::reconstruct(full_packet(1), crate::ReplayLimits::default()).unwrap();
 
-        let round_tripped_a =
-            WitnessEnvelope::reconstruct(envelope_a.to_packet(), crate::ReplayLimits::default())
-                .unwrap();
+        let round_tripped_a = WitnessEnvelope::reconstruct(
+            envelope_a.to_packet().unwrap(),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(envelope_a, round_tripped_a);
-        let round_tripped_b =
-            WitnessEnvelope::reconstruct(envelope_b.to_packet(), crate::ReplayLimits::default())
-                .unwrap();
+        let round_tripped_b = WitnessEnvelope::reconstruct(
+            envelope_b.to_packet().unwrap(),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(envelope_b, round_tripped_b);
 
         // Same node id, distinguishable by role/ordinal, after round trip.
@@ -1438,7 +1467,7 @@ mod envelope_tests {
         let input_envelope =
             WitnessEnvelope::reconstruct(input_packet, crate::ReplayLimits::default()).unwrap();
         let input_round_tripped = WitnessEnvelope::reconstruct(
-            input_envelope.to_packet(),
+            input_envelope.to_packet().unwrap(),
             crate::ReplayLimits::default(),
         )
         .unwrap();
@@ -1500,9 +1529,11 @@ mod envelope_tests {
             declared.domain(),
             DomainKey::Node { node, .. } if *node == parameter
         )));
-        let round_tripped =
-            WitnessEnvelope::reconstruct(envelope.to_packet(), crate::ReplayLimits::default())
-                .unwrap();
+        let round_tripped = WitnessEnvelope::reconstruct(
+            envelope.to_packet().unwrap(),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(round_tripped, envelope);
 
         let mut missing = full_packet(0);
@@ -1578,9 +1609,11 @@ mod envelope_tests {
             let envelope =
                 WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default()).unwrap();
             assert_eq!(envelope.replay_target(), &target);
-            let again =
-                WitnessEnvelope::reconstruct(envelope.to_packet(), crate::ReplayLimits::default())
-                    .unwrap();
+            let again = WitnessEnvelope::reconstruct(
+                envelope.to_packet().unwrap(),
+                crate::ReplayLimits::default(),
+            )
+            .unwrap();
             assert_eq!(again.replay_target(), &target);
 
             let mut removed = full_packet(0);
@@ -1637,9 +1670,11 @@ mod envelope_tests {
         let envelope =
             WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default()).unwrap();
         assert_eq!(envelope.family_payload().bound_index, 3);
-        let round_tripped =
-            WitnessEnvelope::reconstruct(envelope.to_packet(), crate::ReplayLimits::default())
-                .unwrap();
+        let round_tripped = WitnessEnvelope::reconstruct(
+            envelope.to_packet().unwrap(),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(envelope, round_tripped);
 
         // The extension point is a generic type parameter, not a

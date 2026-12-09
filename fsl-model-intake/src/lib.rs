@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -31,17 +32,39 @@ pub use model_unit::{
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<ModelPackageInput, ModelRefusal> {
+    package_input_inner(documents, false).map(|(input, _)| input)
+}
+
+/// Reads package documents while retaining the exact bytes of direct package
+/// JSON inputs, keyed by the identity extracted by the normal intake path.
+/// Model-unit sources are compiled to neutral documents and therefore have no
+/// original package-document bytes in the returned map.
+#[implements("FR-517-AC-2")]
+pub fn package_input_with_original_bytes<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<(ModelPackageInput, BTreeMap<String, Vec<u8>>), ModelRefusal> {
+    package_input_inner(documents, true)
+}
+
+fn package_input_inner<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+    retain_original_bytes: bool,
+) -> Result<(ModelPackageInput, BTreeMap<String, Vec<u8>>), ModelRefusal> {
     let mut input = ModelPackageInput::new();
+    let mut original_bytes = BTreeMap::new();
     let context = ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&context, bytes)?;
             insert_compiled_document(&mut input, compiled)?;
         } else {
-            insert_document(&mut input, bytes)?;
+            let identity = insert_document(&mut input, bytes)?;
+            if retain_original_bytes {
+                original_bytes.insert(identity, bytes.to_vec());
+            }
         }
     }
-    Ok(input)
+    Ok((input, original_bytes))
 }
 
 /// Reads the domain-package documents from a replay provision, leaving state
@@ -159,7 +182,7 @@ fn insert_compiled_document(
         })
 }
 
-fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<(), ModelRefusal> {
+fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<String, ModelRefusal> {
     let document = parse_document(
         bytes,
         IntakeLimits {
@@ -182,7 +205,8 @@ fn insert_document(input: &mut ModelPackageInput, bytes: &[u8]) -> Result<(), Mo
                 identity: identity.clone(),
             },
             detail: format!("two supplied domain packages declare identity {identity:?}"),
-        })
+        })?;
+    Ok(identity)
 }
 
 fn refusal(detail: impl Into<String>) -> ModelRefusal {
@@ -861,6 +885,24 @@ mod conversion_tests {
     use super::{fcd_refusal, value_from_json};
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use ix_trace_rs::trace;
+
+    #[trace("FR-517-AC-2")]
+    #[test]
+    fn package_intake_retains_original_bytes_by_the_shared_identity() {
+        let fixture = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
+        let mut bytes = b" \n".to_vec();
+        bytes.extend_from_slice(fixture);
+        let (documents, original_bytes) =
+            super::package_input_with_original_bytes([bytes.as_slice()])
+                .expect("the package document admits");
+
+        assert!(documents.get("acme/orders").is_some());
+        assert_eq!(
+            original_bytes.get("acme/orders"),
+            Some(&bytes),
+            "retained bytes are exact and are keyed by the identity intake extracted"
+        );
+    }
 
     #[trace("FR-056-AC-19", "FR-506-AC-2")]
     #[test]

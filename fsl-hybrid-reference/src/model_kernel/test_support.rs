@@ -31,11 +31,13 @@ record Anchor { level: Boolean; }
         .into_value();
     fsl_replay::spine::check(
         &parsed,
-        "direct-hybrid-source".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "direct-hybrid-source".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the authored record checks")
     .into_value()

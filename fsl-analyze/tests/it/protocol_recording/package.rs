@@ -53,10 +53,12 @@ fn both_case(
             )
         })
         .collect::<Vec<_>>();
-    let emitted = fsl_package::emit_checked_with_temporal_selections(
+    let emitted = fsl_package::emit(
         &case.checked,
-        &clocks,
-        EmitLimits::fixture(),
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&clocks),
+            ..fsl_package::EmitRequest::new(EmitLimits::fixture())
+        },
     )
     .unwrap();
     let mut evidence = emitted.evidence().clone();
