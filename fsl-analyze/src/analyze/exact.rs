@@ -44,6 +44,7 @@ mod undefined;
 use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
+use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -584,8 +585,9 @@ pub(super) fn statistical_on_each(
     instances::statistical(read, subject)
 }
 
-fn not_yet() -> EngineReport {
-    EngineReport::Refused(Refusal::Unsupported(NOT_YET))
+#[implements("FR-281-AC-11")]
+fn not_yet(reason: CatalogCode) -> EngineReport {
+    EngineReport::Refused(Refusal::Unsupported(reason))
 }
 
 /// How a failed unbounded solve settles: a reached limit names itself, any
@@ -1159,7 +1161,7 @@ pub(super) fn graph_failure_at_claim(
         | ExactProbabilityGraphError::UnsupportedDraw
         | ExactProbabilityGraphError::UnsupportedInitial
         | ExactProbabilityGraphError::UnsupportedBinding
-        | ExactProbabilityGraphError::UnsupportedClaimForm => not_yet(),
+        | ExactProbabilityGraphError::UnsupportedClaimForm => not_yet(NOT_YET),
         ExactProbabilityGraphError::NoInitialState => {
             EngineReport::Exact(Box::new(ExactReport::NoInitialState))
         }
@@ -1180,8 +1182,13 @@ pub(super) fn graph_failure_at_claim(
         ExactProbabilityGraphError::NativeConstruction(stop) => {
             EngineReport::Refused(super::items::native_construction(stop))
         }
-        ExactProbabilityGraphError::ExpansionRefused
-        | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
+        ExactProbabilityGraphError::ExpansionRefused => broken(),
+        ExactProbabilityGraphError::ConflictingIdentity => EngineReport::Refused(
+            Refusal::InvalidRequest(CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            )),
+        ),
         ExactProbabilityGraphError::MissingSuccessor
         | ExactProbabilityGraphError::InvalidDigitalKey
         | ExactProbabilityGraphError::ClaimNotBound
@@ -1219,7 +1226,7 @@ fn unsupported_graph_failure(
     };
     if let Some(form) = unsupported_form {
         let Some(claim) = claim else {
-            return Some(not_yet());
+            return Some(not_yet(NOT_YET));
         };
         let Some(occurrence) = claim.occurrence() else {
             return Some(broken());
@@ -1277,7 +1284,7 @@ fn bounded_monitor_failure(
             &ExactProbabilityGraphError::UnsupportedClaimForm,
             Some(claim),
         )
-        .unwrap_or_else(not_yet),
+        .unwrap_or_else(|| not_yet(NOT_YET)),
         QualifiedBoundedError::Automaton(error) => build_refusal(
             crate::exact_probabilistic::automaton_refusal(error),
             subject,
@@ -1330,7 +1337,7 @@ fn run_timed(
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let Some(probabilistic) = simulation.input.source_probabilistic else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let limits = request.limits;
     let meter = simulation.meter;
@@ -1366,7 +1373,7 @@ fn run_timed(
                     ..
                 },
         } => bound,
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
@@ -1422,7 +1429,7 @@ fn run_timed(
     let free_timed_steps =
         timed_steps_each && !crate::exact_probabilistic::every_delay_given(&system, claim);
     if window && (region || free_under_workload || free_timed_steps) {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     // An elapsed event over a region product has no checked certificate
     // (FR-204 "Pending QSL-3683" names the measure forms; the event's
@@ -1438,7 +1445,7 @@ fn run_timed(
         }
     );
     if elapsed_event && region {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let route = if region {
         TimedProbabilityRoute::Region
@@ -1468,8 +1475,8 @@ fn run_timed(
     accounting::built(accounting, &built);
     let product = match built {
         ProbBuild::Built(product) => product,
-        ProbBuild::ActivationFrontier { .. } => return not_yet(),
-        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::ActivationFrontier { .. } => return not_yet(NOT_YET),
+        ProbBuild::Partial { .. } => return not_yet(NOT_YET),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -1562,7 +1569,7 @@ fn run_timed(
                         | FhError::MaxWorkingBytes
                 ) =>
         {
-            return not_yet();
+            return not_yet(NOT_YET);
         }
         Err(error) => return bounded_solve_failure(error, &limits, subject),
     };
@@ -1619,7 +1626,7 @@ fn run_timed(
     // A holding on-each timed Steps claim would need a Proved certificate the
     // checker rebuilds per activation; only replayable refutations are supported.
     if timed_steps_each && each && holds && tamper.is_none() {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let values = values
         .into_iter()
@@ -2513,35 +2520,6 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
     Some(included)
 }
 
-fn same_mean_time_choice(
-    left: &crate::exact_probabilistic::ProductAction,
-    right: &crate::exact_probabilistic::ProductAction,
-) -> bool {
-    use crate::exact_probabilistic::ProductAction;
-    match (left, right) {
-        (ProductAction::Reset, ProductAction::Reset) => true,
-        (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
-        (ProductAction::PostState(_), ProductAction::PostState(_))
-        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
-        | (ProductAction::UnitDelay, ProductAction::UnitDelay)
-        | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
-        | (ProductAction::IdleDelay, ProductAction::IdleDelay)
-        | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
-        (
-            ProductAction::WorkloadResolve {
-                identity: left_identity,
-                delay: left_delay,
-            },
-            ProductAction::WorkloadResolve {
-                identity: right_identity,
-                delay: right_delay,
-            },
-        ) => left_identity == right_identity && left_delay == right_delay,
-        (ProductAction::FreeDelays(left), ProductAction::FreeDelays(right)) => left == right,
-        _ => false,
-    }
-}
-
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
@@ -2561,7 +2539,7 @@ fn run_timed_mean(
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
-        return not_yet();
+        return not_yet(NOT_YET);
     };
     let fair = !claim.fairness.is_empty();
     if !matches!(
@@ -2569,7 +2547,7 @@ fn run_timed_mean(
         ProbScheduler::Every | ProbScheduler::Workload(_)
     ) || (fair && !matches!(claim.scheduler, ProbScheduler::Every))
     {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
@@ -2639,7 +2617,7 @@ fn run_timed_mean(
             product,
             lower_product,
         } => (product, Some(lower_product)),
-        ProbBuild::ActivationFrontier { .. } => return not_yet(),
+        ProbBuild::ActivationFrontier { .. } => return not_yet(NOT_YET),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -2728,7 +2706,7 @@ fn run_timed_mean(
     // infinite one that holds its bound is decided.
     let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
     if workload && !(infinite && matches!(bound, Bound::AtLeast(_))) {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let holds_for = |start: &crate::exact_probabilistic::ProbStateId| match (
         solved.values.get(start.index()),
@@ -2899,7 +2877,7 @@ fn run_timed_mean(
                 {
                     return report;
                 }
-                return not_yet();
+                return not_yet(NOT_YET);
             }
             if let Some(report) = chain_search::refute(&refutation) {
                 return report;
@@ -2907,7 +2885,7 @@ fn run_timed_mean(
         }
     }
     if !holds {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     let identity = match identity {
         Ok(identity) => identity,
@@ -2966,7 +2944,7 @@ fn run_timed_mean(
     } else {
         match mean_time_ranking(&product, &target, &included, &solved.policy) {
             Some(ranking) => ranking,
-            None => return not_yet(),
+            None => return not_yet(NOT_YET),
         }
     };
     let optimization = match objective {
@@ -3270,7 +3248,7 @@ fn run(
                 }
         )
     {
-        return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
+        return instancing_stop(&request, cancel).unwrap_or_else(|| not_yet(NOT_YET));
     }
     // The one reading of the route, and so of the time-lock search, per claim.
     let region = match region_not_built(&request, cancel, accounting) {
@@ -3598,7 +3576,7 @@ impl<'a> Shape<'a> {
                         ..
                     },
             } => (bound, Some(formula)),
-            _ => return stop(not_yet()),
+            _ => return stop(not_yet(NOT_YET)),
         };
         // `bounded_formula` means a finite temporal horizon. Probability
         // `eventually holds(P)` also has a formula and monitor, but its interval is
@@ -3620,7 +3598,7 @@ impl<'a> Shape<'a> {
             && fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
                 != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
         {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         let bounded_fair = !claim.fairness.is_empty()
             && bounded_formula.is_some()
@@ -3640,7 +3618,7 @@ impl<'a> Shape<'a> {
                 && matches!(claim.scheduler, ProbScheduler::Every)
                 && unbounded_eventual_formula);
         if !claim.fairness.is_empty() && !bounded_fair && !fair_eventual {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
         let document_limits = if fair_eventual {
@@ -3777,7 +3755,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             }
         };
         if initial.len() > 1 {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         let bindings = match claim_subject::claim_bindings(&system, claim) {
             Ok(bindings) => bindings,
@@ -3786,7 +3764,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             }
         };
         if bindings.len() > 1 {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
         Some(system)
     } else {
@@ -3798,7 +3776,7 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
             &formula.formula().evaluator_view(),
             fsl_semantics::evaluator::temporal_profile(profile),
         ) {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
     }
     Ok(Admitted {
@@ -3927,7 +3905,7 @@ fn resolve_build(
     }
     let (product, lower_product, monitor) = match built {
         (ProbBuild::Built(product), monitor) => (product, None, monitor),
-        (ProbBuild::ActivationFrontier { .. }, _) => return stop(not_yet()),
+        (ProbBuild::ActivationFrontier { .. }, _) => return stop(not_yet(NOT_YET)),
         (
             ProbBuild::Partial {
                 product,
@@ -4033,7 +4011,7 @@ fn prepare(
             &formula.formula().evaluator_view(),
             fsl_semantics::evaluator::temporal_profile(profile),
         ) {
-            return stop(not_yet());
+            return stop(not_yet(NOT_YET));
         }
     }
     let starts = product
@@ -4050,7 +4028,7 @@ fn prepare(
             .iter()
             .any(|state| state.pending.is_some() || state.accumulator.is_some())
     {
-        return stop(not_yet());
+        return stop(not_yet(NOT_YET));
     }
     let mut target: Vec<bool> = solve_product
         .labels
@@ -5168,7 +5146,7 @@ fn refute<'s>(
         return rational_bits_limit(&limits, subject);
     }
     if bounded_fair {
-        return not_yet();
+        return not_yet(NOT_YET);
     }
     if let Some(fair_policy) = fair_policy {
         let bounded_monitor = match optional_monitor(cx, bounded_formula, monitor, reference) {
@@ -5858,7 +5836,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
                 "mixed-infinite-coverage",
             )),
         ),
-        ProbabilityDocumentError::Unsupported => not_yet(),
+        ProbabilityDocumentError::Unsupported => not_yet(NOT_YET),
         // The product build reports a first undefined read itself (`ProbBuild::Undefined`);
         // one the checker finds after a build that saw none is a disagreement between them.
         ProbabilityDocumentError::UndefinedPredicate(_)
@@ -6397,7 +6375,9 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. }) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. }) => EngineReport::Refused(Refusal::Unsupported(
+            CatalogCode::new("unsupported_construct", "not-stochastic"),
+        )),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }
@@ -6688,7 +6668,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>) -> EngineReport {
                     edge.choice,
                     ProductAction::Identity(_) | ProductAction::TerminalStutter
                 ) {
-                    return not_yet();
+                    return not_yet(NOT_YET);
                 }
                 if !matches!(edge.choice, ProductAction::TerminalStutter) {
                     let Some(terminal) = terminal.get_mut(edge.from.index()) else {
@@ -6776,7 +6756,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>) -> EngineReport {
             },
         ),
         (ProbForm::Reach { bound, .. }, _) => reach_accepting(product, bound, target),
-        _ => return not_yet(),
+        _ => return not_yet(NOT_YET),
     };
     let scope = match claim.scheduler {
         ProbScheduler::Every => WitnessScope::EveryScheduler,
@@ -7038,7 +7018,7 @@ fn replay_fair_refutation(request: ReplayFairRefutation<'_, '_>) -> EngineReport
                         deterministic[state] = Some(rows[0].0 .0);
                     }
                     Some(crate::exact_probabilistic::SchedulerChoice::Randomized(_)) => {
-                        return not_yet();
+                        return not_yet(NOT_YET);
                     }
                 }
             }
@@ -7321,7 +7301,7 @@ fn replay_produced_witness<
                             | fsl_replay::ProductAction::IdleDelay
                             | fsl_replay::ProductAction::IdleObserve
                     ) {
-                        return not_yet();
+                        return not_yet(NOT_YET);
                     }
                     let mut extended = steps.clone();
                     extended.push(ProbabilityWitnessStep {
@@ -7622,7 +7602,7 @@ fn finish_replay(
             let input = system.input();
             let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
             else {
-                return not_yet();
+                return not_yet(NOT_YET);
             };
             let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
                 system
@@ -7949,7 +7929,7 @@ fn replay_timed_paths(
         let mut walk = if region {
             match initial_walk(system, claim, &initial_key, &initial_model) {
                 Ok(Some(walk)) => Some(walk),
-                Ok(None) => return not_yet(),
+                Ok(None) => return not_yet(NOT_YET),
                 Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
             }
         } else {
@@ -7990,7 +7970,7 @@ fn replay_timed_paths(
                     &step.elapsed,
                 ) {
                     Some(elapsed) => step.elapsed = elapsed,
-                    None => return not_yet(),
+                    None => return not_yet(NOT_YET),
                 }
             }
             let mut stepped = None;
@@ -8103,7 +8083,7 @@ fn replay_timed_paths(
                     .advance(system, claim, &step.elapsed, stepped, &post_key)
                     .is_none()
                 {
-                    return not_yet();
+                    return not_yet(NOT_YET);
                 }
             }
             let next_key = post_key.clone();
@@ -8473,7 +8453,7 @@ fn timed_step_failure(
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     match failure {
-        TimedStepFailure::Unbuilt => not_yet(),
+        TimedStepFailure::Unbuilt => not_yet(NOT_YET),
         TimedStepFailure::Subject(refusal) => EngineReport::Refused(subject_refusal(&refusal)),
         TimedStepFailure::Stopped(TimedStop::MaxClocks { max_clocks }) => settled(
             ExactProbBuildIssue::Limit {
@@ -8749,6 +8729,17 @@ mod threshold_tests {
 
     fn is_not_yet(report: &EngineReport) -> bool {
         matches!(report, EngineReport::Refused(Refusal::Unsupported(code)) if *code == NOT_YET)
+    }
+
+    #[trace("FR-281-AC-11")]
+    #[test]
+    fn not_yet_keeps_the_typed_reason_from_its_caller() {
+        let reason = CatalogCode::new("unsupported_construct", "specific-unbuilt-form");
+        let report = not_yet(reason);
+        assert!(matches!(
+            report,
+            EngineReport::Refused(Refusal::Unsupported(found)) if found == reason
+        ));
     }
 
     /// The witness classifier maps an absent value to the broken-invariant

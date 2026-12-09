@@ -15,7 +15,7 @@
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Meter, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::automaton::{BoundedState, BoundedTranslation, StateContext};
+use fsl_eval::automaton::{BoundedState, BoundedTranslation, OnEachStep, StateContext};
 use fsl_eval::temporal::{
     evaluate, AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, TemporalTrace,
@@ -113,7 +113,14 @@ fn rejects(translation: &BoundedTranslation, script: &Script) -> bool {
             return true;
         }
         state = if each {
-            translation.step_each(state, true, script.holds[position], script.guard[position])
+            translation.step_each(
+                state,
+                OnEachStep {
+                    counted: true,
+                    holds: script.holds[position],
+                    activates: script.guard[position],
+                },
+            )
         } else {
             translation.step(state, true, script.holds[position])
         };
@@ -126,7 +133,14 @@ fn rejects(translation: &BoundedTranslation, script: &Script) -> bool {
                 return true;
             }
             state = if each {
-                translation.step_each(state, true, script.holds[last], script.guard[last])
+                translation.step_each(
+                    state,
+                    OnEachStep {
+                        counted: true,
+                        holds: script.holds[last],
+                        activates: script.guard[last],
+                    },
+                )
             } else {
                 translation.step(state, true, script.holds[last])
             };
@@ -237,21 +251,52 @@ fn an_each_monitor_merges_its_activations_into_one_window() {
     let first = eventually.start_each(false, true);
     assert_eq!(first, open(2));
     // A second activation, unsatisfied, keeps the older deadline.
-    let second = eventually.step_each(first, true, false, true);
+    let second = eventually.step_each(
+        first,
+        OnEachStep {
+            counted: true,
+            holds: false,
+            activates: true,
+        },
+    );
     assert_eq!(second, open(1));
     // A satisfying letter discharges both, and the activation at the same
     // position is discharged by it too.
     assert_eq!(
-        eventually.step_each(second, true, true, true),
+        eventually.step_each(
+            second,
+            OnEachStep {
+                counted: true,
+                holds: true,
+                activates: true
+            }
+        ),
         BoundedState::Idle
     );
     // A step out of an exhausted window rejects before its letter is read.
     assert_eq!(
-        eventually.step_each(open(0), true, true, true),
+        eventually.step_each(
+            open(0),
+            OnEachStep {
+                counted: true,
+                holds: true,
+                activates: true
+            }
+        ),
         BoundedState::Reject
     );
     // A step that does not count leaves the deadline where it was.
-    assert_eq!(eventually.step_each(open(1), false, false, false), open(1));
+    assert_eq!(
+        eventually.step_each(
+            open(1),
+            OnEachStep {
+                counted: false,
+                holds: false,
+                activates: false
+            }
+        ),
+        open(1)
+    );
 
     let always = translation(&fixture(
         EVENT,
@@ -263,25 +308,73 @@ fn an_each_monitor_merges_its_activations_into_one_window() {
     assert_eq!(first, open(2));
     // The extent runs down with distance, a new activation restores it, and
     // the furthest is kept.
-    assert_eq!(always.step_each(first, true, true, false), open(1));
-    assert_eq!(always.step_each(open(0), true, true, true), open(2));
+    assert_eq!(
+        always.step_each(
+            first,
+            OnEachStep {
+                counted: true,
+                holds: true,
+                activates: false
+            }
+        ),
+        open(1)
+    );
+    assert_eq!(
+        always.step_each(
+            open(0),
+            OnEachStep {
+                counted: true,
+                holds: true,
+                activates: true
+            }
+        ),
+        open(2)
+    );
     // An exhausted extent discharges at its closed boundary, and the next
     // letter is read against no obligation.
     assert_eq!(
-        always.step_each(open(0), true, false, false),
+        always.step_each(
+            open(0),
+            OnEachStep {
+                counted: true,
+                holds: false,
+                activates: false
+            }
+        ),
         BoundedState::Idle
     );
     // A failing letter inside an open window, or at an activation, rejects.
     assert_eq!(
-        always.step_each(open(1), true, false, false),
+        always.step_each(
+            open(1),
+            OnEachStep {
+                counted: true,
+                holds: false,
+                activates: false
+            }
+        ),
         BoundedState::Reject
     );
     assert_eq!(
-        always.step_each(BoundedState::Idle, true, false, true),
+        always.step_each(
+            BoundedState::Idle,
+            OnEachStep {
+                counted: true,
+                holds: false,
+                activates: true
+            }
+        ),
         BoundedState::Reject
     );
     assert_eq!(
-        always.step_each(BoundedState::Idle, true, false, false),
+        always.step_each(
+            BoundedState::Idle,
+            OnEachStep {
+                counted: true,
+                holds: false,
+                activates: false
+            }
+        ),
         BoundedState::Idle
     );
     // The terminal false extension rejects an extent that still has

@@ -208,8 +208,6 @@ pub enum PendingFamily {
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
     /// the name may be that claim's, so it is not settled `unknown-claim`.
     UnnamedClaim,
-    /// A composition request whose runtime route is not yet available.
-    Composition,
     /// Owning composition execution requires the missing native before-work
     /// permission hook in the type-environment builder.
     CompositionOwningWorkPermission,
@@ -244,7 +242,6 @@ impl PendingFamily {
             Self::ValueShape => "value-validity-shape",
             Self::OperationContractRequirementRecord => "operation-contract-requirement-record",
             Self::UnnamedClaim => "unnamed-claim",
-            Self::Composition => "composition",
             Self::CompositionOwningWorkPermission => "composition-owning-work-permission",
             Self::ClauseFact(fact) => fact,
             Self::ModelForm(_) => "model-form",

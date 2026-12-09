@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The part of `arch-lint` other workspace tools share: FR-059's ecosystem
-//! repository classification and backend direction check ([`graph`]), and
-//! the source walks arch-lint and `xtask` both run ([`walk`]).
+//! Shared architecture checks for `arch-lint`, `xtask`, and other repository
+//! tools, including FR-059's ecosystem graph ([`graph`]), source walks
+//! ([`walk`]), and workspace size ratchets ([`size_ratchet`]).
 #![forbid(unsafe_code)]
 
 pub mod graph;

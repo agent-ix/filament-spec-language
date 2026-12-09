@@ -7750,7 +7750,7 @@ mod tests {
     #[trace("TC-721", "FR-255-AC-4")]
     fn limits_supplied_is_complete_and_u64_or_the_request_refuses() {
         use filament_semantic_value::supplied_stop::SuppliedLimits;
-        let read = |text: &str| serde_json::from_str::<wire::Limits>(text);
+        let read = |text: &str| serde_json::from_str::<wire::CommandWireLimits>(text);
         assert_eq!(read("{}").expect("no limits").supplied, None);
         assert_eq!(
             read(r#"{"supplied":{"admission_work_units":0,"conversion_work_units":7,"numeric_magnitude_bits":9}}"#)
