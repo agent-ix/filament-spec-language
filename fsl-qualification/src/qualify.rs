@@ -143,7 +143,7 @@ impl QualifyInputs<'_> {
     /// Inputs for `fspec` and `operands`, with no test-only replacement. A
     /// consumer outside this crate cannot tell which fields feature
     /// unification compiled in, so it builds the inputs here.
-    pub(crate) fn new(fspec: PathBuf, operands: Vec<OsString>) -> Self {
+    pub fn new(fspec: PathBuf, operands: Vec<OsString>) -> Self {
         Self {
             fspec,
             operands,
