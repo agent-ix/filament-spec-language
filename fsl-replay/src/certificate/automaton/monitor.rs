@@ -28,7 +28,7 @@ use crate::certificate::automaton::translate::PropertyAutomaton;
 
 /// An automaton a [`Monitor`] reads: its initial state, the transitions out
 /// of a state, and how many acceptance sets it carries.
-pub trait SafetyAutomaton {
+pub(crate) trait SafetyAutomaton {
     /// A viability result established by the translation itself, when it
     /// has one. `None` asks the generic cycle search to decide it.
     fn known_viability(&self, _state: StateId) -> Result<Option<bool>, AutomatonError> {
@@ -200,7 +200,7 @@ struct Known {
 /// numbered as the caller reaches them. The one rejecting state is the empty
 /// subset, reached exactly when the prefix read is a bad prefix.
 #[derive(Clone, Debug)]
-pub struct Monitor<A> {
+pub(crate) struct Monitor<A> {
     automaton: A,
     initial: Option<StateId>,
     known: BTreeMap<StateId, Known>,
@@ -211,7 +211,7 @@ impl Monitor<PropertyAutomaton> {
     /// Close a single origin-activated bounded eventuality under false
     /// extension directly from its real state. Other translations return
     /// `None`; this operation creates no artificial stutter states.
-    pub fn bounded_eventually_terminal(
+    pub(crate) fn bounded_eventually_terminal(
         &self,
         state: StateId,
     ) -> Result<Option<super::BoundedState>, AutomatonError> {
@@ -239,7 +239,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// # Errors
     ///
     /// A state lookup or resource limit failure from the real monitor.
-    pub fn false_extension_rejects(&mut self, from: StateId) -> Result<bool, AutomatonError> {
+    pub(crate) fn false_extension_rejects(&mut self, from: StateId) -> Result<bool, AutomatonError> {
         if self.is_rejecting(from)? {
             return Ok(true);
         }
@@ -264,7 +264,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// [`AutomatonError::NotSafetyAutomaton`] when `automaton` carries an
     /// acceptance set.
     #[implements("FR-315-AC-5")]
-    pub fn bad_prefix(automaton: A, max_states: u64) -> Result<Self, AutomatonError> {
+    pub(crate) fn bad_prefix(automaton: A, max_states: u64) -> Result<Self, AutomatonError> {
         let sets = automaton.acceptance_sets();
         if sets != 0 {
             return Err(AutomatonError::NotSafetyAutomaton { sets });
@@ -278,7 +278,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     }
 
     /// The automaton the monitor reads.
-    pub fn automaton(&self) -> &A {
+    pub(crate) fn automaton(&self) -> &A {
         &self.automaton
     }
 
@@ -288,7 +288,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     ///
     /// [`AutomatonError::StateLimit`] when the limit admits no state, the
     /// monitor's or the automaton's.
-    pub fn initial(&mut self) -> Result<StateId, AutomatonError> {
+    pub(crate) fn initial(&mut self) -> Result<StateId, AutomatonError> {
         let subset = self.viable_initial()?.into_iter().collect();
         Ok(self.subsets.intern(subset)?.state)
     }
@@ -298,7 +298,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// # Errors
     ///
     /// As [`Self::initial`].
-    pub fn viable_initial(&mut self) -> Result<Option<StateId>, AutomatonError> {
+    pub(crate) fn viable_initial(&mut self) -> Result<Option<StateId>, AutomatonError> {
         let start = match self.initial {
             Some(start) => start,
             None => {
@@ -318,7 +318,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// [`AutomatonError::StateLimit`] when the reached state, or an automaton
     /// state the step reads, would exceed its limit.
     #[implements("FR-315-AC-5")]
-    pub fn step(&mut self, from: StateId, letter: Letter) -> Result<StateId, AutomatonError> {
+    pub(crate) fn step(&mut self, from: StateId, letter: Letter) -> Result<StateId, AutomatonError> {
         let members = self.members_of(from)?;
         let mut next = BTreeSet::new();
         for member in members {
@@ -337,7 +337,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// [`AutomatonError::UnknownState`] when `from` is not an automaton
     /// state; [`AutomatonError::StateLimit`] when a state the step reads
     /// would exceed the automaton's limit.
-    pub fn viable_successors(
+    pub(crate) fn viable_successors(
         &mut self,
         from: StateId,
         letter: Letter,
@@ -357,14 +357,14 @@ impl<A: SafetyAutomaton> Monitor<A> {
     /// # Errors
     ///
     /// [`AutomatonError::UnknownState`] when `state` is not a monitor state.
-    pub fn is_rejecting(&self, state: StateId) -> Result<bool, AutomatonError> {
+    pub(crate) fn is_rejecting(&self, state: StateId) -> Result<bool, AutomatonError> {
         self.members(state)
             .map(BTreeSet::is_empty)
             .ok_or(AutomatonError::UnknownState { state })
     }
 
     /// The automaton states `state` stands for.
-    pub fn members(&self, state: StateId) -> Option<&BTreeSet<StateId>> {
+    pub(crate) fn members(&self, state: StateId) -> Option<&BTreeSet<StateId>> {
         self.subsets.key(state)
     }
 
@@ -376,7 +376,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     ///
     /// [`AutomatonError::UnknownState`] when `state` is not a monitor state,
     /// or the automaton's refusal to project a member.
-    pub fn configurations(
+    pub(crate) fn configurations(
         &self,
         state: StateId,
         max_key_bytes: u64,
@@ -389,7 +389,7 @@ impl<A: SafetyAutomaton> Monitor<A> {
     }
 
     /// The number of monitor states numbered so far.
-    pub fn state_count(&self) -> usize {
+    pub(crate) fn state_count(&self) -> usize {
         self.subsets.len()
     }
 

@@ -251,7 +251,7 @@ pub fn check_certificate(
 ///
 /// As [`check_certificate`].
 #[doc(hidden)]
-pub fn probe_flowpipe_claim(
+pub(crate) fn probe_flowpipe_claim(
     graph: &CheckedGraph,
     claim: &CheckedHybridClaim,
     certificate: &HybridCertificate,

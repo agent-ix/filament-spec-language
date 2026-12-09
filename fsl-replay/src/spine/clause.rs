@@ -98,7 +98,7 @@ pub use trace_subject::{
 use super::call::{
     convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select, CallSources,
 };
-pub use super::call::{CallOutcome, CallValue, RunRefusal};
+pub(crate) use super::call::{CallOutcome, CallValue, RunRefusal};
 use super::lifecycle as front_end;
 use super::{CompileRefusal, DependencyInput, RequestClocks, SpineLimits};
 use crate::proof_result::SettlementBasis;

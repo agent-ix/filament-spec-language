@@ -1816,7 +1816,7 @@ fn verify_native_protocol_owner<M: MemoryModel>(
 /// operation. This does not select an initial state or establish provenance.
 /// The real caller locus is retained unchanged on the first unpaid charge.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub fn admit_native_protocol_charge<M: MemoryModel>(
+pub(crate) fn admit_native_protocol_charge<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
@@ -1985,7 +1985,7 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
 /// The original model/identity/token ownership is verified, with no initial
 /// selector, JSON clone, alternate ledger or native-codec certification.
 #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
-pub fn admit_native_protocol_json_ownership<M: MemoryModel>(
+pub(crate) fn admit_native_protocol_json_ownership<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
@@ -2013,7 +2013,7 @@ pub fn admit_native_protocol_json_ownership<M: MemoryModel>(
 /// that association proof; this function grants no native or codec authority.
 /// No system, initial state, alternate allowance or context is constructed.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub fn admit_recording_read_charge(
+pub(crate) fn admit_recording_read_charge(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     kind: filament_contract_model::NativeJoinChargeKind,
@@ -2262,7 +2262,7 @@ pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
 /// Resolve the caller's actual object-reference triple against this original
 /// model. The result is membership only, not occurrence or lifecycle authority.
 #[implements("FR-896-AC-12", "FR-895-AC-57")]
-pub fn native_protocol_recording_root_matches<M: MemoryModel>(
+pub(crate) fn native_protocol_recording_root_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,
     cancel: &filament_exact::Cancel,

@@ -2751,7 +2751,7 @@ fn path_of(
 /// # Errors
 /// An unsupported subject, a refused expansion or predicate, the configured
 /// limits or the supplied cancellation.
-pub fn replay_on_each_witness(
+pub(crate) fn replay_on_each_witness(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2768,7 +2768,7 @@ pub fn replay_on_each_witness(
 /// [`replay_on_each_witness`] using the item's shared work allowance.
 #[implements("FR-203-AC-32", "FR-875-AC-4", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
-pub fn replay_on_each_witness_with_work_scope(
+pub(crate) fn replay_on_each_witness_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
