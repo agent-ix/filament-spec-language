@@ -32,8 +32,8 @@ pub(super) fn rows(
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         push_row(graph, occurrence, claim, &mut rows)?;
     }
-    for refinement in graph.refinements() {
-        let occurrence = refinement
+    for facts in graph.refinement_facts() {
+        let occurrence = facts
             .requirement_occurrence()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         // Refinements use their FR-375 identity, while their requirement

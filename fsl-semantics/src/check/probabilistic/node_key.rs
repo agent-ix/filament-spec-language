@@ -61,10 +61,7 @@ fn support_spelling(value: &Value) -> Option<String> {
 /// `None` when its declaring type has no `model` node or a support value
 /// is not one a node carries.
 #[must_use]
-pub(crate) fn random_parameter_node_key(
-    this: &CheckedRandomParameter,
-    package: &str,
-) -> Option<NodeKey> {
+pub fn random_parameter_node_key(this: &CheckedRandomParameter, package: &str) -> Option<NodeKey> {
     let operation = this.operation();
     let declaring = declaring_node_key(operation.declaring_key()?, package)?;
     let content = this
@@ -95,7 +92,7 @@ pub(crate) fn random_parameter_node_key(
 /// operation owners uses the package's `model_root`.
 #[implements("FR-740-AC-9")]
 #[must_use]
-pub(crate) fn workload_model_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
+pub fn workload_model_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
     if let Some(model) = this.model_key() {
         return declaring_node_key(model, package);
     }
@@ -121,7 +118,7 @@ pub(crate) fn workload_model_node_key(this: &Workload, package: &str) -> Option<
 /// written in changes nothing.
 #[implements("FR-740-AC-9")]
 #[must_use]
-pub(crate) fn workload_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
+pub fn workload_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
     let model = workload_model_node_key(this, package)?;
     let mut weights = Vec::with_capacity(this.operations().len());
     for (operation, weight) in this.operations() {
@@ -147,7 +144,7 @@ pub(crate) fn workload_node_key(this: &Workload, package: &str) -> Option<NodeKe
 /// The key of the delay's `delay_distribution` node in `package`, or
 /// `None` when its declaring type has no `model` node.
 #[must_use]
-pub(crate) fn delay_node_key(this: &CheckedDelay, package: &str) -> Option<NodeKey> {
+pub fn delay_node_key(this: &CheckedDelay, package: &str) -> Option<NodeKey> {
     let operation = this.operation();
     let declaring = declaring_node_key(operation.declaring_key()?, package)?;
     let (family, content) = match this.distribution() {
@@ -826,6 +823,139 @@ mod stack_safe_tests {
     #[test]
     fn stack_safe_drop_statement() {
         on_small_stack(|| drop(nested(1_000_000)));
+    }
+}
+
+/// The name of the one reward a published claim's form reads (FSpec FR-640);
+/// see [`ClaimDraft::reward_read`].
+#[must_use]
+pub fn claim_reward_read(
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+) -> Option<&str> {
+    use filament_checked::model::probabilistic::{BoundedMeasure, Event, ProbForm};
+    fn measure(measure: &BoundedMeasure) -> Option<&str> {
+        match measure {
+            BoundedMeasure::Accumulate { reward, .. } => Some(reward.as_str()),
+            BoundedMeasure::Fraction(fraction) => fraction
+                .weight()
+                .and_then(crate::check::weighting_reward_name),
+            BoundedMeasure::Steps { .. } | BoundedMeasure::Elapsed { .. } => None,
+        }
+    }
+    match claim.form() {
+        ProbForm::Probability {
+            event: Event::Compare { measure: read, .. },
+            ..
+        }
+        | ProbForm::Quantile { measure: read, .. } => measure(read),
+        ProbForm::MeanOfFraction { fraction, .. } => fraction
+            .weight()
+            .and_then(crate::check::weighting_reward_name),
+        ProbForm::LongRunFraction { weight, .. } => weight
+            .as_ref()
+            .and_then(crate::check::weighting_reward_name),
+        ProbForm::ExpectedReward { reward, .. } => Some(reward.as_str()),
+        ProbForm::Probability {
+            event: Event::Formula { .. },
+            ..
+        }
+        | ProbForm::Reach { .. }
+        | ProbForm::MeanTime { .. } => None,
+    }
+}
+
+/// The nodes a published claim reads, keyed in `package`; the provider-record
+/// counterpart of `ClaimDraft::reads`. `rewards` holds the key of each reward
+/// of `model`, in `model`'s order, `None` for one with no node.
+#[must_use]
+pub fn claim_reads(
+    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
+    facts: &crate::check::source_facts::ClaimFacts,
+    package: &str,
+    model: &filament_checked::model::probabilistic::CheckedProbabilisticModel,
+    rewards: &[Option<NodeKey>],
+) -> ClaimReads {
+    let identity = claim.subject().package.identity.as_str();
+    let belongs = |declaring: Option<&filament_checked::key::DeclarationKey>| {
+        declaring.is_some_and(|declaring| declaring.package == identity)
+    };
+    let mut fault = None;
+    let subject = super::super::model_root_key(&claim.subject().package).ok();
+    if subject.is_none() {
+        fault = Some(ClaimReadFault::Subject);
+    }
+    let scheduler = match claim.scheduler() {
+        ProbScheduler::Workload(name) => {
+            let node = model
+                .workload(name)
+                .filter(|workload| belongs(workload.model_key()))
+                .and_then(|workload| workload_node_key(workload, package));
+            if node.is_none() {
+                fault.get_or_insert(ClaimReadFault::Workload(name.clone()));
+            }
+            node.map(SchedulerRead::Workload)
+        }
+        ProbScheduler::Every => {
+            let mut set = Vec::with_capacity(claim.fairness().len());
+            for (constraint, declaring) in claim.fairness().iter().zip(facts.fairness_declaring()) {
+                let Some(declaring) = declaring
+                    .as_ref()
+                    .and_then(|declaring| declaring_node_key(declaring, package))
+                else {
+                    fault.get_or_insert(ClaimReadFault::Subject);
+                    continue;
+                };
+                set.push(FairnessRead {
+                    declaring,
+                    operation: constraint.operation().name().to_owned(),
+                    kind: match constraint.kind() {
+                        FairnessKind::Weak => "weak",
+                        FairnessKind::Strong => "strong",
+                    },
+                    granularity: match constraint.granularity() {
+                        FairnessGranularity::Whole => "whole",
+                        FairnessGranularity::Each => "each",
+                    },
+                });
+            }
+            set.sort();
+            set.dedup();
+            Some(SchedulerRead::Every(set))
+        }
+    };
+    let mut read_rewards = Vec::new();
+    if let Some(name) = claim_reward_read(claim) {
+        for (reward, node) in model.rewards().iter().zip(rewards) {
+            if reward.name() == name && belongs(reward.operation().declaring_key()) {
+                read_rewards.extend(node.clone());
+            }
+        }
+        if read_rewards.is_empty() {
+            fault.get_or_insert(ClaimReadFault::Reward(name.to_owned()));
+        }
+        read_rewards.sort();
+    }
+    let mut distributions: Vec<NodeKey> = model
+        .random_parameters()
+        .iter()
+        .filter(|random| belongs(random.operation().declaring_key()))
+        .filter_map(|random| random_parameter_node_key(random, package))
+        .collect();
+    distributions.sort();
+    let mut delays: Vec<NodeKey> = model
+        .delays()
+        .iter()
+        .filter(|delay| belongs(delay.operation().declaring_key()))
+        .filter_map(|delay| delay_node_key(delay, package))
+        .collect();
+    delays.sort();
+    ClaimReads {
+        subject,
+        scheduler,
+        rewards: read_rewards,
+        distributions,
+        delays,
+        fault,
     }
 }
 

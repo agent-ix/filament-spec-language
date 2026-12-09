@@ -6,6 +6,9 @@ use crate::bare_term::BareClauseRefusal;
 use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_checked::model::probabilistic::Weighting;
+use filament_checked::model::probabilistic::{
+    Bound, BoundedMeasure, CheckedPredicate, Event, FractionMeasure, ProbForm, ReachTarget,
+};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
@@ -15,10 +18,7 @@ use filament_contract_model::{
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use fsl_semantics::check::{
-    Bound, BoundedMeasure, CheckedPredicate, Event, FractionMeasure, PackageProbabilityClaimBody,
-    ProbForm, ReachTarget,
-};
+use fsl_semantics::check::PackageProbabilityClaimBody;
 use ix_trace_rs::implements;
 
 struct Reader<'a, 'p> {
@@ -170,9 +170,31 @@ impl BarePackage<'_> {
             DefinitionRef::new(profile.authority, profile.identity)
                 .map_err(|_| reader.pending("probabilistic-claim-profile"))?
         };
+        // Each `elapsed` measure of the form is located at the claim's
+        // declaration region (the provider measure carries no span).
+        let elapsed = match &read.form {
+            ProbabilisticClaimForm::Quantile { measure, .. }
+            | ProbabilisticClaimForm::Probability {
+                event: ProbabilisticEvent::Compare { measure, .. },
+                ..
+            } => usize::from(matches!(measure, ProbabilisticMeasure::Elapsed { .. })),
+            _ => 0,
+        };
+        let elapsed_spans = if elapsed == 0 {
+            Vec::new()
+        } else {
+            let span = fsl_foundation::Span {
+                start: usize::try_from(reader.row.declaration_region.start)
+                    .map_err(|_| reader.pending("probabilistic-measure-span"))?,
+                end: usize::try_from(reader.row.declaration_region.end)
+                    .map_err(|_| reader.pending("probabilistic-measure-span"))?,
+            };
+            vec![span; elapsed]
+        };
         Ok(Some(ProjectedProbabilityForm {
             body: PackageProbabilityClaimBody::Projected {
                 form: Box::new(form),
+                elapsed_spans,
             },
             profile,
             time_unit,
@@ -207,11 +229,13 @@ impl Reader<'_, '_> {
             &node,
             self.declaration_index,
         )?;
-        Ok(CheckedPredicate::of_package(
-            self.claim.clone(),
-            node,
-            projected.projection().frame_slots(),
-        ))
+        Ok(
+            filament_checked::construct::checked_probabilistic_predicate(
+                None,
+                Some((self.claim.clone(), node)),
+                projected.projection().frame_slots(),
+            ),
+        )
     }
 
     /// The temporal profile the source chose for this `long_run_fraction`
@@ -469,12 +493,14 @@ impl Reader<'_, '_> {
                 weighting,
             } => {
                 let (window, timed_window) = self.horizon(window, time_unit)?;
-                Ok(BoundedMeasure::Fraction(FractionMeasure {
-                    predicate: self.predicate(predicate)?,
-                    window,
-                    timed_window,
-                    weight: self.weight(*weighting)?,
-                }))
+                Ok(BoundedMeasure::Fraction(
+                    filament_checked::construct::fraction_measure(
+                        self.predicate(predicate)?,
+                        window,
+                        timed_window,
+                        self.weight(*weighting)?,
+                    ),
+                ))
             }
             ProbabilisticMeasure::Elapsed {
                 from,
@@ -483,12 +509,6 @@ impl Reader<'_, '_> {
             } => {
                 let (_, within) = self.horizon(within, time_unit)?;
                 Ok(BoundedMeasure::Elapsed {
-                    span: fsl_foundation::Span {
-                        start: usize::try_from(self.row.declaration_region.start)
-                            .map_err(|_| self.pending("probabilistic-measure-span"))?,
-                        end: usize::try_from(self.row.declaration_region.end)
-                            .map_err(|_| self.pending("probabilistic-measure-span"))?,
-                    },
                     from: Box::new(self.predicate(from)?),
                     until: Box::new(self.predicate(until)?),
                     within: within.ok_or_else(|| self.pending("probabilistic-measure-horizon"))?,
