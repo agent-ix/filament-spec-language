@@ -1076,8 +1076,8 @@ fn source_policy_world(start: &[(&str, serde_json::Value)]) -> World {
 #[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
 fn source_policy_reads_share_the_request_work_counter() {
     use filament_exact::LimitKind;
-    use fsl_analyze::plan_source::SourcePlan;
     use fsl_eval::simulation::TransitionSystem;
+    use fsl_replay::plan_certificate::CheckedPlanReader;
 
     let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
     let system = world_system(&world);
@@ -1089,7 +1089,7 @@ fn source_policy_reads_share_the_request_work_counter() {
         .expect("one initial state");
     let node = &world.package.graph().temporal_clauses()[0];
     let synthesis = &world.package.graph().syntheses()[0];
-    let mut calibration = SourcePlan::new(
+    let mut calibration = CheckedPlanReader::new(
         &world.package,
         synthesis,
         &system,
@@ -1110,7 +1110,7 @@ fn source_policy_reads_share_the_request_work_counter() {
     let synthesis = &world.package.graph().syntheses()[0];
     for next in ["other-policy", "advance", "terminal"] {
         let mut rules =
-            SourcePlan::new(&world.package, synthesis, &system, vec![node, node], limits)
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![node, node], limits)
                 .expect("the source plan and policies are checked");
         let MonitorStep::Continue(monitor) = rules
             .policy_start(0, &state)
