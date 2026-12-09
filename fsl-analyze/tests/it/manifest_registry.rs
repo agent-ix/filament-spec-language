@@ -40,10 +40,10 @@ fn en1_manifest_and_hybrid_requirement_select_distinct_temporal_backends() {
             "version": en1_tool.version(),
         },
         "advertises": en1_descriptor.advertises()
-            .map(|(kind, mode)| json!({"kind": capability_wire(kind), "mode": capability_wire(mode)}))
+            .map(|(kind, mode)| json!({"kind": capability_wire(kind), "mode": mode.to_wire()}))
             .collect::<Vec<_>>(),
         "domains": en1_descriptor.domains().expect("EN-1 has domains").iter()
-            .map(|domain| capability_wire(domain))
+            .map(|domain| domain.to_wire())
             .collect::<Vec<_>>(),
         "bounds": {"max_cases": en1_descriptor.max_cases().expect("EN-1 has max_cases").get()},
         "fairness_kinds": ["weak", "strong"],
@@ -67,7 +67,7 @@ fn en1_manifest_and_hybrid_requirement_select_distinct_temporal_backends() {
     assert_eq!(
         temporal_advertisements
             .into_iter()
-            .map(|(_, mode)| capability_wire(mode))
+            .map(|(_, mode)| mode.to_wire())
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([Mode::Bounded.to_wire(), Mode::Unbounded.to_wire()])
     );

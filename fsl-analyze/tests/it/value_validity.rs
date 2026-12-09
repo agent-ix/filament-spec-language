@@ -2076,7 +2076,7 @@ fn smt_descriptor_of(
     };
     let advertised = [(
         Some(capability_wire(Capability::ValueValidity)),
-        Some(capability_wire(mode)),
+        Some(mode.to_wire()),
     )];
     let candidate = fsl_route::Candidate::new(fsl_foundation::BackendId::new(SMT));
     match max_cases {

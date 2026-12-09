@@ -2349,7 +2349,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         let Counterexample::ProtocolAnalysis(large) = &original.counterexample else {
             panic!("the same original source");
         };
-        let encoded = capability_wire(large).unwrap();
+        let encoded = large.to_wire().unwrap();
         for pointer in [
             "/key/bounds/max_depth",
             "/key/bounds/max_history",
@@ -2394,7 +2394,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         let Counterexample::ProtocolAnalysis(native) = &original.counterexample else {
             panic!("the same source");
         };
-        let substituted_wire = capability_wire(native).unwrap();
+        let substituted_wire = native.to_wire().unwrap();
         let wire = std::mem::replace(&mut original.wire, Ok(substituted_wire));
         let result = fsl_analyze::analyze::analyze_item(
             &mut terminals[at],
@@ -2606,7 +2606,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
     };
     assert_eq!(
         substituted.wire.as_ref().unwrap(),
-        capability_wire(native).unwrap()
+        native.to_wire().unwrap()
     );
     assert_eq!(substituted.backend, found[0].backend);
     substituted.request_index = terminals[0].request_index();

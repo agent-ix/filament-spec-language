@@ -335,7 +335,7 @@ fn en6_advertises_temporal_satisfaction_bounded_and_unbounded() {
     assert_eq!(
         advertised
             .into_iter()
-            .map(|(kind, mode)| (capability_wire(kind), capability_wire(mode)))
+            .map(|(kind, mode)| (capability_wire(kind), mode.to_wire()))
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             (

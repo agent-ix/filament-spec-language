@@ -3,7 +3,6 @@
 //! the answer live beside [`SolverResult`] so a provider crate below layer A
 //! implements [`HybridProvider`] without depending on `fsl-analyze`.
 
-use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::fmt;
 

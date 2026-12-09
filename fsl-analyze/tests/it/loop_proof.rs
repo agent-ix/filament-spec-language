@@ -28,10 +28,7 @@ use ix_trace_rs::trace;
 #[trace("TC-2022", "FR-730-AC-4", "FSpec-TC-1520", "FSpec-FR-171-AC-6")]
 #[test]
 fn a_loop_proof_contributes_invariant_and_termination_item_kinds() {
-    let kinds: Vec<&str> = ItemKind::ALL
-        .iter()
-        .map(|kind| capability_wire(kind))
-        .collect();
+    let kinds: Vec<&str> = ItemKind::ALL.iter().map(|kind| kind.to_wire()).collect();
     for expected in ["loop-invariant", "loop-termination"] {
         assert!(
             kinds.contains(&expected),

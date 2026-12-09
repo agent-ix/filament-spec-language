@@ -420,7 +420,7 @@ fn only_value_validity_records_have_an_owner() {
         assert_eq!(record.owner(), expected, "{kind:?}");
         kinds.push(kind);
     }
-    kinds.sort_by_key(|kind| capability_wire(kind));
+    kinds.sort_by_key(|kind| capability_wire(*kind));
     // A `post` clause writes a clause record and an operation-frame record.
     kinds.dedup();
     assert_eq!(

@@ -1720,7 +1720,7 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         *self
             .observed
             .lock()
-            .expect("provider observation lock is available") = capability_wire(request.schedule);
+            .expect("provider observation lock is available") = request.schedule.to_wire();
         if self.malformed_trace {
             return fsl_replay::HybridPlanAnswer {
                 verdict: fsl_replay::HybridPlanVerdict::Validated,

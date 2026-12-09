@@ -224,7 +224,7 @@ fn reference_scalar_groups_cannot_reset_the_original_budget() {
                            scope: &mut ReferenceScope<'_, '_, '_, '_>| {
                 if restore {
                     crate::TaskProductCertificate::from_wire_with_references(
-                        capability_wire(product).unwrap(),
+                        &product.to_wire().unwrap(),
                         scope,
                     )
                     .map(|_| ())
@@ -278,7 +278,7 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
                 &mut codec.scope(&mut budget, &cancel, 64, limits),
             )
             .unwrap();
-            assert_eq!(capability_wire(restored).unwrap(), wire);
+            assert_eq!(restored.to_wire().unwrap(), wire);
         }
         for rational in [
             json!({"numerator":"1","denominator":"2"}),

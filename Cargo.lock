@@ -4032,6 +4032,7 @@ version = "0.1.0"
 dependencies = [
  "arch-lint",
  "filament-canonical",
+ "filament-checked",
  "filament-contract-model",
  "filament-eval",
  "filament-exact",

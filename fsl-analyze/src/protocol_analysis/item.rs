@@ -17,7 +17,6 @@ use fsl_replay::protocol_analysis::{
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolRecordError};
 use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
-use fsl_semantics::check::capability_wire;
 use ix_trace_rs::implements;
 
 use super::manifest::BACKEND_ID;

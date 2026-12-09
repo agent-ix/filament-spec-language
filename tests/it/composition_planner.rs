@@ -251,7 +251,7 @@ fn a_discharged_producer_consumer_composition_settles_proved_with_its_discharge_
     for slot in [RELY, DEPENDS, FAIRNESS] {
         assert!(slots.contains(&slot), "slot {slot} is discharged");
     }
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["value"], "proved");
     assert!(wire["discharge"].is_object());
 }
@@ -353,7 +353,7 @@ fn an_absent_peer_interface_refutes_the_composition_with_its_full_slot_list() {
     assert_eq!(mismatch.component, "Producer");
     assert_eq!(mismatch.premise, 2);
     assert_eq!(mismatch.reason, MismatchReason::Absent);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["value"], "refuted");
     assert_eq!(wire["basis"], "decisive-counterexample");
     assert_eq!(wire["mismatch"]["component"], "Producer");
@@ -571,7 +571,7 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     let result = chain.settled(&exhausted);
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert_eq!(
-        capability_wire(result).expect("wire")["cause"]["limit"],
+        result.to_wire().expect("wire")["cause"]["limit"],
         "max_work"
     );
 

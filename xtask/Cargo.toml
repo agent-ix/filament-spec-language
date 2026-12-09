@@ -28,6 +28,7 @@ fsl-replay = { path = "../fsl-replay" }
 fsl-command = { path = "../fsl-command" }
 fsl-inspect = { path = "../fsl-inspect" }
 fsl-semantics = { path = "../fsl-semantics" }
+filament-checked = { workspace = true }
 filament-exact = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 filament-semantic-value = { workspace = true }

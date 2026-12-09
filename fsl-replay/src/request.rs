@@ -11,7 +11,6 @@
 //! source lookup in [`ByteProvision`] (QC-1). This module performs no
 //! recompilation and no package recomputation -- that is #243's E9.
 
-use fsl_semantics::check::capability_wire;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

@@ -190,7 +190,7 @@ pub(super) fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Val
         .map(|(index, derived)| {
             let mut wire = json!({
                 "role": derived.role.as_str(),
-                "identity": capability_wire(derived.key).expect("an identity"),
+                "identity": derived.key.to_wire().expect("an identity"),
             });
             match (&derived.backing, &derived.key) {
                 (SlotBacking::Item, SlotKey::Item(key)) => {
@@ -285,7 +285,7 @@ pub(super) fn selected_cycle_request(
         .map(|(index, derived)| {
             let mut wire = json!({
                 "role": derived.role.as_str(),
-                "identity": capability_wire(derived.key).expect("slot identity"),
+                "identity": derived.key.to_wire().expect("slot identity"),
             });
             match (&derived.backing, &derived.key) {
                 (SlotBacking::Item, SlotKey::Item(_))
@@ -424,7 +424,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Proved);
 
-    let wire = capability_wire(result).expect("planner result");
+    let wire = result.to_wire().expect("planner result");
     let discharge = &wire["discharge"];
     assert_eq!(
         discharge["composition_profile"],
@@ -495,10 +495,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
         .expect("a larger settlement budget cannot enlarge the admission allowance");
     assert_eq!(limited.value, PlannerValue::Incomplete);
     assert!(limited.slots.is_empty());
-    assert_eq!(
-        capability_wire(limited).expect("wire")["cause"]["value"],
-        16
-    );
+    assert_eq!(limited.to_wire().expect("wire")["cause"]["value"], 16);
 
     let mut explicit = request;
     explicit["limits"] = json!({"max_work": 100_000});
@@ -560,7 +557,7 @@ fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
         assert_eq!(result.value, PlannerValue::Incomplete);
         assert!(result.slots.is_empty());
         assert_eq!(
-            capability_wire(result).expect("wire")["cause"],
+            result.to_wire().expect("wire")["cause"],
             json!({
                 "type": "limit-reached",
                 "limit": "max_work",
@@ -703,7 +700,7 @@ fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
     let request = selected_cycle_request(&declaration, guarantees);
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Refuted);
-    let wire = capability_wire(result).expect("planner result");
+    let wire = result.to_wire().expect("planner result");
     assert_eq!(wire["basis"], "decisive-counterexample");
     let group = &wire["discharge"]["iterations"][0];
     assert_eq!(group["rounds"].as_array().unwrap().len(), 1);
@@ -760,7 +757,7 @@ fn a_cyclic_round_preserves_the_first_typed_nonrefutation_outcome() {
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert_eq!(
-        capability_wire(result).expect("planner result")["cause"]["kind"],
+        result.to_wire().expect("planner result")["cause"]["kind"],
         "cancelled"
     );
 }
@@ -806,7 +803,7 @@ fn a_stable_proper_subset_remains_unsupported_after_its_equality_round() {
     let request = selected_cycle_request(&declaration, guarantees);
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Unsupported);
-    let wire = capability_wire(result).expect("planner result");
+    let wire = result.to_wire().expect("planner result");
     assert_eq!(
         wire["diagnostic"]["detail"]["guarantees"],
         json!(declaration.cycle_guarantees[0])
@@ -834,8 +831,7 @@ fn a_nonproved_acyclic_singleton_stops_later_scc_groups() {
         premise(&result),
         Some((0, PremiseOutcome::Label(ItemLabel::Tested)))
     );
-    let groups =
-        capability_wire(result).expect("planner result")["discharge"]["iterations"].clone();
+    let groups = result.to_wire().expect("planner result")["discharge"]["iterations"].clone();
     assert_eq!(groups.as_array().expect("groups").len(), 1);
     assert_eq!(groups[0]["scc"], 0);
     assert_eq!(groups[0]["kind"], "acyclic");
@@ -855,7 +851,7 @@ fn cancellation_in_an_acyclic_singleton_keeps_its_typed_incomplete_result() {
         selected_cycle_request(&declaration, vec![incomplete_cycle_candidate(first, 700)]);
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = capability_wire(result).expect("planner result");
+    let wire = result.to_wire().expect("planner result");
     assert_eq!(wire["cause"]["kind"], "cancelled");
     assert_eq!(wire["discharge"]["iterations"].as_array().unwrap().len(), 1);
     assert_eq!(wire["discharge"]["iterations"][0]["kind"], "acyclic");
@@ -918,7 +914,7 @@ fn selected_composition_records_dependency_first_scc_groups_and_external_peers()
     let request = selected_cycle_request(&declaration, guarantees);
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Proved);
-    let wire = capability_wire(result).expect("planner result");
+    let wire = result.to_wire().expect("planner result");
     let groups = wire["discharge"]["iterations"]
         .as_array()
         .expect("ordered SCC groups");
@@ -960,9 +956,8 @@ fn selected_composition_records_dependency_first_scc_groups_and_external_peers()
     );
     let reversed = settled(&declaration, &reversed_request);
     assert_eq!(reversed.value, PlannerValue::Proved);
-    let reversed_groups = capability_wire(reversed).expect("reversed planner result")["discharge"]
-        ["iterations"]
-        .clone();
+    let reversed_groups =
+        reversed.to_wire().expect("reversed planner result")["discharge"]["iterations"].clone();
     assert_eq!(reversed_groups, wire["discharge"]["iterations"]);
 }
 
@@ -1027,7 +1022,7 @@ fn a_producer_consumer_composition_with_every_premise_discharged_settles_proved(
         Relation::Identity
     );
 
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["value"], "proved");
     assert_eq!(wire["basis"], "decisive-witness");
     let record = wire["discharge"]["discharges"].as_array().expect("entries");
@@ -1162,7 +1157,7 @@ fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
     assert!(result.cause.is_none() && result.certification.is_none());
     assert!(result.conclusion.is_none());
     assert_eq!(result.slots.len(), declaration.slots.len());
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["basis"], "decisive-counterexample");
     assert_eq!(wire["mismatch"]["premise"], LIVENESS);
     assert_eq!(wire["mismatch"]["reason"], "weaker");
@@ -1192,7 +1187,7 @@ fn a_declaration_with_a_mismatch_honours_an_exhausted_work_limit() {
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert!(result.mismatch.is_none());
     assert!(result.slots.len() < declaration.slots.len());
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["cause"]["limit"], "max_work");
     assert!(wire.get("mismatch").is_none());
 }
@@ -1234,10 +1229,7 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
     let entry = entry_for(&result, LIVENESS);
     assert!(matches!(entry.source, DischargeSource::Pool(0)));
     assert_eq!(entry.certification, Some(Certification::Trusted));
-    assert_eq!(
-        capability_wire(result).expect("wire")["certification"],
-        "trusted"
-    );
+    assert_eq!(result.to_wire().expect("wire")["certification"], "trusted");
 
     // A premise whose only discharger is an environment record is an
     // assumption: not `proved`, not `trusted`.
@@ -1252,7 +1244,7 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
     assert_eq!(result.slots[LIVENESS].value, SlotValue::Assumption);
     assert_eq!(result.slots[ENVIRONMENT].value, SlotValue::Supplied);
     assert_eq!(result.certification, None);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["basis"], "unsettled");
     assert_eq!(wire["cause"]["result"], "assumption");
 
@@ -1270,10 +1262,7 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
     );
     let result = settled(&declaration, &unsupported);
     assert_eq!(result.value, PlannerValue::Unsupported);
-    assert_eq!(
-        capability_wire(result).expect("wire")["basis"],
-        "unavailable"
-    );
+    assert_eq!(result.to_wire().expect("wire")["basis"], "unavailable");
 
     // A failed component check leaves the item `inconclusive`, naming the
     // component's slot.
@@ -1298,7 +1287,7 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
     exhausted["limits"] = json!({"max_work": 3});
     let result = settled(&declaration, &exhausted);
     assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["basis"], "unavailable");
     assert_eq!(wire["cause"]["limit"], "max_work");
     assert_eq!(wire["cause"]["value"], 3);
@@ -1459,7 +1448,7 @@ fn a_rely_slot_with_only_an_environment_discharger_is_premise_unproved_assumptio
         premise(&result),
         Some((RELY as u64, PremiseOutcome::Assumption))
     );
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(
         wire["cause"],
         json!({"type": "premise-unproved", "premise": RELY, "result": "assumption"})

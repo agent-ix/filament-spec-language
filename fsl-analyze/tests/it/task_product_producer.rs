@@ -503,7 +503,7 @@ fn engine_shape(graph: &SymbolicGraph) -> Shape {
                 .to_string()
         }
         fsl_analyze::zone_check::SymbolicIdentity::Template(template) => {
-            capability_wire(template).expect("a spelling").to_string()
+            template.to_wire().expect("a spelling").to_string()
         }
     };
     Shape {
@@ -524,9 +524,7 @@ fn engine_shape(graph: &SymbolicGraph) -> Shape {
             .iter()
             .map(|row| {
                 (
-                    capability_wire(row.template)
-                        .expect("a spelling")
-                        .to_string(),
+                    row.template.to_wire().expect("a spelling").to_string(),
                     row.clock.clone(),
                     row.constant.to_string(),
                 )
@@ -557,9 +555,7 @@ fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape
         QuotientIdentity::Source(transition) => fsl_replay::task_source_transition_wire(transition)
             .expect("a spelling")
             .to_string(),
-        QuotientIdentity::Template(template) => {
-            capability_wire(template).expect("a spelling").to_string()
-        }
+        QuotientIdentity::Template(template) => template.to_wire().expect("a spelling").to_string(),
     };
     Shape {
         vertices: (0..quotient.vertices.len()).map(at).collect(),
@@ -579,9 +575,7 @@ fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape
             .iter()
             .map(|row| {
                 (
-                    capability_wire(row.transition)
-                        .expect("a spelling")
-                        .to_string(),
+                    row.transition.to_wire().expect("a spelling").to_string(),
                     row.clock.clone(),
                     row.constant.to_string(),
                 )

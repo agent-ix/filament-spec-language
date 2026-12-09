@@ -207,15 +207,10 @@ fn the_positive_chain_settles_proved_with_its_conclusion_bound_to_the_source() {
     let chain = chain(&source, "G");
     assert_eq!(chain.declaration.slots().len(), 7);
     let result = chain.settled(&positive(&chain));
-    assert_eq!(
-        result.value,
-        PlannerValue::Proved,
-        "{:?}",
-        capability_wire(result)
-    );
+    assert_eq!(result.value, PlannerValue::Proved, "{:?}", result.to_wire());
     assert_eq!(result.value.basis().as_str(), "decisive-witness");
     assert_eq!(result.certification, Some(Certification::Uncertified));
-    let wire = capability_wire(result).expect("a wire form");
+    let wire = result.to_wire().expect("a wire form");
     assert_eq!(wire["value"], "proved");
     assert_eq!(wire["basis"], "decisive-witness");
     // Every slot outcome carries the source of the member that produced it.
@@ -280,7 +275,7 @@ fn a_refuted_transition_simulation_leaves_the_item_inconclusive_naming_it() {
     });
     let result = chain.settled(&request);
     assert_eq!(result.value, PlannerValue::Inconclusive);
-    assert_ne!(capability_wire(result).expect("wire")["value"], "refuted");
+    assert_ne!(result.to_wire().expect("wire")["value"], "refuted");
     assert_eq!(
         premise(&result).map(|(slot, _)| slot),
         Some(TRANSITION as u64)
@@ -430,7 +425,7 @@ fn an_unregistered_backend_settles_the_item_unsupported_naming_the_capability() 
     );
     let result = chain.settled(&request);
     assert_eq!(result.value, PlannerValue::Unsupported);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["basis"], "unavailable");
     assert_eq!(wire["diagnostic"]["detail"]["kind"], "operation-contract");
     assert_eq!(wire["slots"][FRAME]["value"], "unsupported");
@@ -446,7 +441,7 @@ fn an_exhausted_work_budget_settles_the_item_incomplete_naming_max_work() {
     request["limits"] = json!({"max_work": 2});
     let result = chain.settled(&request);
     assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["cause"]["type"], "limit-reached");
     assert_eq!(wire["cause"]["limit"], "max_work");
     assert_eq!(wire["cause"]["setting"], "planner.max_work");
@@ -550,7 +545,7 @@ fn a_tested_ten_thousand_step_trace_never_settles_the_item_proved() {
     );
     let result = chain.settled(&request);
     assert_ne!(result.value, PlannerValue::Proved);
-    assert_ne!(capability_wire(result).expect("wire")["value"], "refuted");
+    assert_ne!(result.to_wire().expect("wire")["value"], "refuted");
     assert_eq!(
         premise(&result),
         Some((MODEL_CLAIM as u64, PremiseOutcome::Label(ItemLabel::Tested)))
@@ -651,7 +646,7 @@ fn an_interval_operator_under_an_unbounded_one_is_not_preserved_with_every_slot_
     let chain = chain(&source, "G");
     let result = chain.settled(&positive(&chain));
     assert_eq!(result.value, PlannerValue::Inconclusive);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["cause"]["type"], "transfer-not-preserving");
     assert_eq!(wire["cause"]["reason"], "fragment");
     assert_eq!(wire["cause"]["operator"], "always[0,1]");
@@ -903,7 +898,7 @@ fn previous_does_not_transfer_through_a_refinement_that_is_not_step_for_step() {
     let chain = chain(&source, "P");
     let result = chain.settled(&positive(&chain));
     assert_eq!(result.value, PlannerValue::Inconclusive);
-    let wire = capability_wire(result).expect("wire");
+    let wire = result.to_wire().expect("wire");
     assert_eq!(wire["cause"]["type"], "transfer-not-preserving");
     assert_eq!(wire["cause"]["reason"], "fragment");
     assert_eq!(wire["cause"]["operator"], "once[1,1]");

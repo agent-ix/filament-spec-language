@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1030: the native-run refinement-transfer route.
 
-use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 

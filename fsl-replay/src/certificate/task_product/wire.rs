@@ -11,7 +11,6 @@
 use filament_canonical::Limits;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::capability_wire;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -951,7 +950,7 @@ mod tests {
             let canonical = vector(id)["canonical_text"].as_str().map(str::to_owned);
             let read = TaskProductCertificate::from_wire(&document["task_product"])
                 .unwrap_or_else(|error| panic!("{id}: {error}"));
-            let written = capability_wire(read).expect("writes");
+            let written = read.to_wire().expect("writes");
             assert_eq!(written, document["task_product"], "{id}");
             if let Some(canonical) = canonical {
                 let text = serde_json::to_string(&written).expect("text");

@@ -353,7 +353,7 @@ fn result_value(
                         DomainKey::Node { node, path } => json!({"kind":"node", "node":fsl_foundation::node_wire::WireNodeId(node.clone()), "path":path}),
                         DomainKey::Population { member_type, ordinal } => json!({"kind":"population", "member_type":fsl_foundation::node_wire::WireNodeId(member_type.clone()), "ordinal":ordinal}),
                     };
-                    json!({"key":key, "kind":capability_wire(kind)})
+                    json!({"key":key, "kind":kind.to_wire()})
                 }).collect();
                 refusal["details"] = json!({"domains":domains});
             }

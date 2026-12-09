@@ -173,7 +173,7 @@ fn advertising(
         fsl_route::ProviderOrigin::Process,
         pairs
             .iter()
-            .map(|(kind, mode)| (Some(capability_wire(kind)), Some(capability_wire(mode))))
+            .map(|(kind, mode)| (Some(capability_wire(*kind)), Some(mode.to_wire())))
             .collect::<Vec<_>>(),
         fsl_route::ManifestMembers {
             domains: pairs

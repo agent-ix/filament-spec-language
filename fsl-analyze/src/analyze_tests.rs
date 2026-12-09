@@ -1,5 +1,6 @@
 
 
+
 #[cfg(test)]
 mod tests {
 
@@ -368,7 +369,7 @@ mod tests {
     fn engine_all(id: &str) -> Engine {
         let advertisements = ALL_CAPABILITIES
             .iter()
-            .map(|kind| (Some(capability_wire(kind)), Some(Mode::Bounded.to_wire())))
+            .map(|kind| (Some(capability_wire(*kind)), Some(Mode::Bounded.to_wire())))
             .collect::<Vec<_>>();
         Engine::new(
             descriptor_from_manifest(
@@ -1380,7 +1381,7 @@ mod tests {
             .advertises()
             .any(|(kind, _)| kind == Capability::OperationContract));
         let mut kinds: Vec<_> = protocol.advertises().map(|(kind, _)| kind).collect();
-        kinds.sort_by_key(|kind| capability_wire(kind));
+        kinds.sort_by_key(|kind| capability_wire(*kind));
         assert_eq!(
             kinds,
             [

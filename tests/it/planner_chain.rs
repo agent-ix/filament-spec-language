@@ -123,7 +123,7 @@ pub(crate) fn item_wire(
                 "ordinal": item.occurrence().origin().ordinal(),
             },
         },
-        "extent": {"classification": capability_wire(item.extent())},
+        "extent": {"classification": item.extent().to_wire()},
         "candidates": {"type": "set", "backends": ["verus"]},
         "options": {},
     });
@@ -131,7 +131,7 @@ pub(crate) fn item_wire(
         let subject = subject_text(&key.subject).expect("a subject");
         let mut temporal = json!({
             "subject": serde_json::from_str::<Value>(&subject).expect("a subject"),
-            "item_kind": capability_wire(kind),
+            "item_kind": kind.to_wire(),
             "fairness": fairness_wire(&key.fairness),
         });
         if item.stutter_closure() {
@@ -288,7 +288,7 @@ impl Chain {
 
     /// The `kind` spelling of slot `slot`'s item.
     pub(crate) fn kind(&self, slot: usize) -> &'static str {
-        self.item(slot).capability_wire(item.kind())
+        self.item(slot).item.kind().to_wire()
     }
 
     /// A proved entry for slot `slot`.
@@ -312,7 +312,7 @@ impl Chain {
             .map(|(index, derived)| {
                 let mut wire = json!({
                     "role": derived.role.as_str(),
-                    "identity": capability_wire(derived.key).expect("an identity"),
+                    "identity": derived.key.to_wire().expect("an identity"),
                 });
                 match &derived.backing {
                     fsl_replay::planner::SlotBacking::Item => {

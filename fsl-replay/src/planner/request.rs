@@ -10,7 +10,6 @@
 //! (6) each environment record against its declaration member; (7) each
 //! discharge entry.
 
-use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::NativeJoinBudget;

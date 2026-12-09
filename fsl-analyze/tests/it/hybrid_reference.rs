@@ -272,10 +272,9 @@ fn the_reference_provider_publishes_its_descriptor() {
         .find(|descriptor| descriptor.candidate().id().as_str() == REFERENCE)
         .expect("the reference provider is registered");
     assert_eq!(
-        reference.dynamics().map(|kinds| kinds
-            .iter()
-            .map(|kind| capability_wire(kind))
-            .collect::<Vec<_>>()),
+        reference
+            .dynamics()
+            .map(|kinds| kinds.iter().map(|kind| kind.to_wire()).collect::<Vec<_>>()),
         Some(vec!["hybrid"])
     );
     let bounds = reference.solver_bounds().expect("published bounds");
