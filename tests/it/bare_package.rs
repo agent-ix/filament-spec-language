@@ -1856,21 +1856,47 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
     // them, then the retained Exact projection of every node. Measure those
     // steps on one ledger.
     use fsl_package::EvaluationWitnessSupplier;
+    let project_view = |budget: &mut NativeJoinBudget| {
+        let Ok(supplied) = fsl_package::SourceWitnessSupplier::new(&built.emission)
+            .supply(ample.admitted(), budget)
+        else {
+            return false;
+        };
+        let Some(identities) = supplied.identities else {
+            return false;
+        };
+        let Ok(rebound) = identities.validate_and_rebind(ample.admitted(), budget) else {
+            return false;
+        };
+        for node in &ample.admitted().resolved_graph().nodes {
+            let _ = ample
+                .admitted()
+                .project_exact_type(&node.node_id, &rebound, budget);
+            if budget.first_unpaid().is_some() {
+                return false;
+            }
+        }
+        true
+    };
     let mut view_measure = NativeJoinBudget::new(1 << 30, 1 << 30);
-    let rebound = fsl_package::SourceWitnessSupplier::new(&built.emission)
-        .supply(ample.admitted(), &mut view_measure)
-        .expect("the supplier joins its rows")
-        .identities
-        .expect("the source supplier holds identities")
-        .validate_and_rebind(ample.admitted(), &mut view_measure)
-        .expect("the reader validates the supplied identities");
-    for node in &ample.admitted().resolved_graph().nodes {
-        let _ = ample
-            .admitted()
-            .project_exact_type(&node.node_id, &rebound, &mut view_measure);
-    }
+    assert!(project_view(&mut view_measure));
     let view_need = view_measure.consumed();
     assert!(view_need.storage > 1);
+    let mut exact_view = NativeJoinBudget::new(view_need.work, view_need.storage);
+    assert!(
+        project_view(&mut exact_view),
+        "the measured view budget admits"
+    );
+    assert_eq!(exact_view.consumed(), view_need);
+    let mut one_short_work = NativeJoinBudget::new(view_need.work - 1, view_need.storage);
+    assert!(!project_view(&mut one_short_work));
+    assert_eq!(
+        one_short_work
+            .first_unpaid()
+            .expect("one short denies a native work charge")
+            .kind,
+        filament_contract_model::NativeJoinChargeKind::Work
+    );
     let limits = |work: u64, storage: u64| {
         fsl_package::V2ReadLimits::fixture()
             .with_work(work)
@@ -1882,9 +1908,12 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
     maximum
         .evaluation_view()
         .expect("u64::MAX native-join bounds admit the evaluation view");
+    // Reader work and native-join work share V2ReadLimits::work. Give the
+    // read ample work so this boundary isolates the view's measured native
+    // storage pass; the work boundary above exercises that pass directly.
     let exact = built
-        .try_read_under(&built.emission, limits(view_need.work, view_need.storage))
-        .expect("the reader admits");
+        .try_read_under(&built.emission, limits(u64::MAX, view_need.storage))
+        .expect("the reader admits before the view uses its exact storage bound");
     assert!(exact.evaluation_view().is_ok());
     let zero_storage = built
         .try_read_under(&built.emission, limits(u64::MAX, 0))
@@ -1915,14 +1944,7 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
         Err(other) => panic!("zero storage returned the wrong refusal: {other:?}"),
         Ok(_) => panic!("zero storage admitted the first positive join charge"),
     }
-    for (work, storage, code) in [
-        (view_need.work - 1, view_need.storage, Code::ExhaustedWork),
-        (
-            view_need.work,
-            view_need.storage - 1,
-            Code::ExhaustedStorage,
-        ),
-    ] {
+    for (work, storage, code) in [(u64::MAX, view_need.storage - 1, Code::ExhaustedStorage)] {
         let short = built
             .try_read_under(&built.emission, limits(work, storage))
             .expect("the reader admits before native view admission");
