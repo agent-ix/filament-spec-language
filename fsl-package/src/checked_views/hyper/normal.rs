@@ -3,6 +3,7 @@
 
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
 use crate::BareClauseRefusal;
+use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use filament_contract_model::{CheckedNodeId, CheckedTerm};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{PackageFormulaNode, PackageHyperQuantifier};

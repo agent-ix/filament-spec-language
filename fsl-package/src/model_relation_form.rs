@@ -323,6 +323,7 @@ fn model_reads(
     package: &CheckedPackageV2,
     body: &CheckedStepRelationBody,
 ) -> Option<Vec<ModelRelationRead>> {
+    use filament_checked::model::observation::Observation;
     use filament_contract_model::{CheckedOperationMember, CheckedTerm};
     use std::collections::{BTreeMap, BTreeSet};
     let nodes: BTreeMap<_, _> = package

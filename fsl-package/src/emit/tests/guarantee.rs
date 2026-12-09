@@ -5,8 +5,8 @@
 //! read, its node is written and read back, and every refusal carries
 //! FSpec FR-490's code and cause.
 
-use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
+use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind, PropertyForm};

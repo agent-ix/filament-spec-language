@@ -9,6 +9,7 @@ use crate::protocol_selection::SlotSelectionFailure;
 use crate::CheckedPackage;
 use alloc::{format, string::String};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::function::FunctionState;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{NodeTag, Owner, SemanticNode, SourceOwner};

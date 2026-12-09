@@ -44,8 +44,8 @@ use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
 };
-use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -10250,8 +10250,17 @@ fn write_time_source(
                 owner: None,
             };
             let node = match urgency {
-                filament_checked::model::timed::CheckedUrgency::When { .. } => {
-                    CheckedUrgency::When {
+                filament_checked::model::timed::CheckedUrgency::When { .. } => CheckedUrgency::When {
+                    metadata,
+                    predicate: timed
+                        .urgency_predicate_node(at)
+                        .map(|key| node_id(ids, key))
+                        .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                            "an emitted `urgent when` has a lowered predicate",
+                        ))?,
+                },
+                filament_checked::model::timed::CheckedUrgency::Operation { operation_name, .. } => {
+                    CheckedUrgency::Operation {
                         metadata,
                         model: model.model.clone(),
                         operation_name: operation_name.clone(),
