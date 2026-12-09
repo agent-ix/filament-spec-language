@@ -554,7 +554,7 @@ fn emit_monitor_plan(
         None => {
             let id = CheckedNodeId {
                 package: package.as_str().into(),
-                path: fsl_semantics::check::node_path::builtin_scalar_names(
+                path: fsl_semantics::value::node_path::builtin_scalar_names(
                     fsl_semantics::check::BuiltinScalar::Rational,
                 )
                 .into_iter()

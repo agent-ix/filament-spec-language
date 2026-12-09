@@ -69,6 +69,11 @@
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
 use crate::check::node_walk::NodeWalk;
+pub use crate::value::node_path;
+
+#[cfg(test)]
+#[path = "../value/node_path/tests.rs"]
+mod node_path_tests;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;
@@ -158,20 +163,18 @@ pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
-pub(crate) use lowering::record_node_key;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
 mod diagnostic_join;
 mod diagnostic_points;
 mod extension;
-mod footprint_adapter;
 mod fault;
+mod footprint_adapter;
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
-pub mod node_path;
 mod operation_body;
 mod operation_clause;
 mod package_terms;
@@ -335,11 +338,11 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    declaration_location, admit_confidence, claim_application_location, claim_bounded_measure,
+    admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
-    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, delay_node_key,
-    formula_member_path, package_claim, package_probabilistic_model, package_temporal_formula,
-    probabilistic_claim_requirements, probabilistic_declaration_location,
+    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, declaration_location,
+    delay_node_key, formula_member_path, package_claim, package_probabilistic_model,
+    package_temporal_formula, probabilistic_claim_requirements, probabilistic_declaration_location,
     random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
     weighting_reward_name, workload_model_node_key, workload_node_key, ClaimMemberPath,
     ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault, FairnessRead,
@@ -425,6 +428,7 @@ pub use lowering::use_capture::{
 };
 use std::fmt;
 
+pub use crate::model::clock_reference::clock_reference_target;
 pub use check::Scope;
 pub use claims::{
     ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
@@ -493,22 +497,6 @@ pub(crate) fn clock_place_node_key(
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
 /// clock-place reference, never an object reference.
-pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
-    filament_exact::ValueType::ClockReference
-}
-
-/// Effective object type identity carried by a canonical clock-place reference.
-///
-/// Model evaluators use this identity when translating a retained
-/// `ClockPlaceReference` into the common reference-key form used by candidate
-/// enumeration.
-pub fn clock_reference_target() -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
-    )
-}
-
 /// Mint a derived node under FSpec FR-322's non-group path rule:
 /// `[node_tag, semantic_form, ...operands]` in the containing package.
 /// Recursion-group members use their producer-chosen path instead.
@@ -521,7 +509,7 @@ pub fn derived_node_key(
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
     node_path::node_key(
         package_name,
-        node_path::derived_path(node_tag, semantic_form, operands)?,
+        node_path::derived_path(node_tag.as_str(), semantic_form, operands)?,
         ordinal,
     )
 }
@@ -1041,7 +1029,9 @@ type OccurrencesByLocation =
 
 /// `occurrences` by canonical typed location, preserving each location's occurrence order.
 #[implements("FR-226-AC-13")]
-fn occurrences_by_location(occurrences: &family::DeclarationOccurrences<Location>) -> OccurrencesByLocation {
+fn occurrences_by_location(
+    occurrences: &family::DeclarationOccurrences<Location>,
+) -> OccurrencesByLocation {
     let mut index = OccurrencesByLocation::new();
     for (key, origin, at) in occurrences.iter() {
         index.entry(at.clone()).or_default().push((key, origin));

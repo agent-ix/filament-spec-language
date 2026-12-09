@@ -2965,7 +2965,11 @@ impl NamedScope {
                 name: super::source_model::qualified(alias, record.name),
                 key: record.key.clone(),
                 members: record.members,
-                domain: filament_checked::construct::population_domain(record.canonical, record.ordinal, record.bound.map(|bound| bound.maximum)),
+                domain: filament_checked::construct::population_domain(
+                    record.canonical,
+                    record.ordinal,
+                    record.bound.map(|bound| bound.maximum),
+                ),
                 bound: record.bound.cloned(),
             }));
         }
@@ -6028,7 +6032,7 @@ impl<'a> Typer<'a> {
                 place: place.clone(),
                 slots: checked_slots,
             },
-            super::clock_reference_type(),
+            crate::model::clock_reference::clock_reference_type(),
             location,
         ))
     }
@@ -6078,7 +6082,7 @@ impl<'a> Typer<'a> {
             .transpose()?;
         let value_type = ValueType::collection(CollectionType::new(
             kind,
-            super::clock_reference_type(),
+            crate::model::clock_reference::clock_reference_type(),
             cardinality,
         ));
         Ok(Some(node(

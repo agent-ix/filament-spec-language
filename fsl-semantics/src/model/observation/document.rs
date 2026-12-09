@@ -2370,7 +2370,7 @@ fn admit_union_case(
                 record,
                 crate::model::domain_package::DomainPackageRecord::Enum(_)
             ) && record.key().node == type_identity
-                && crate::check::record_node_key(record)
+                && crate::model::key::record_node_key(record)
                     .is_ok_and(|key| key == Some(handle.clone()))
         })
     });
@@ -2712,7 +2712,7 @@ fn admit_value<'a: 'w, 'w>(
                                     record,
                                     crate::model::domain_package::DomainPackageRecord::Enum(_)
                                 ) && record.key().node == type_identity
-                                    && crate::check::record_node_key(record)
+                                    && crate::model::key::record_node_key(record)
                                         .is_ok_and(|key| key == Some(handle.clone()))
                             })
                         });
@@ -3463,7 +3463,7 @@ pub(super) fn record_keys(views: &[ModelView]) -> BTreeMap<String, filament_exac
                 }
                 _ => continue,
             };
-            if let Ok(Some(key)) = crate::check::record_node_key(record) {
+            if let Ok(Some(key)) = crate::model::key::record_node_key(record) {
                 keys.entry(identity).or_insert(key);
             }
         }

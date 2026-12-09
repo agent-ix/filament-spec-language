@@ -141,41 +141,9 @@ impl ModelDeclarationTable {
         if alias == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
             return crate::model::key::source_object_node_key(declaration, source_package?);
         }
-        let (tag, form) = match record {
-            DomainPackageRecord::ObjectType(object) => (
-                "model",
-                if object.interface_features.is_some() {
-                    "systems_interface"
-                } else {
-                    "object_type"
-                },
-            ),
-            DomainPackageRecord::StateMachine(_) => ("model", "state_machine"),
-            DomainPackageRecord::Process(_) => ("model", "process"),
-            DomainPackageRecord::PersistenceInterface(_) => ("model", "persistence_interface"),
-            DomainPackageRecord::Relationship(_) => ("relation", "relationship"),
-            DomainPackageRecord::RecordValueType(_) => ("model", "record_value_type"),
-            DomainPackageRecord::TupleValueType(_) => ("model", "tuple_value_type"),
-            DomainPackageRecord::EventType(_) => ("model", "event_type"),
-            DomainPackageRecord::Enum(_) => ("model", "variant_type"),
-            DomainPackageRecord::Variant(_)
-            | DomainPackageRecord::TuplePosition(_)
-            | DomainPackageRecord::FieldMember(_)
-            | DomainPackageRecord::Clause(_)
-            | DomainPackageRecord::Namespace(_)
-            | DomainPackageRecord::ScalarType(_)
-            | DomainPackageRecord::SequenceType(_)
-            | DomainPackageRecord::OptionType(_)
-            | DomainPackageRecord::MapType(_)
-            | DomainPackageRecord::AliasType(_)
-            | DomainPackageRecord::ValueBound(_)
-            | DomainPackageRecord::OperationMember(_)
-            | DomainPackageRecord::Component(_)
-            | DomainPackageRecord::Endpoint(_)
-            | DomainPackageRecord::Allocation(_)
-            | DomainPackageRecord::Population(_) => return None,
-        };
-        crate::model::key::model_node_key(&declaration.package, tag, form, &declaration.node).ok()
+        let (tag, form) = crate::model::key::record_form(record)?;
+        crate::model::key::model_declaration_key(&declaration.package, tag, form, &declaration.node)
+            .ok()
     }
 
     /// Every population declaration in key order, with its canonical member
@@ -711,7 +679,7 @@ impl CompositeBounds {
                 }
                 // A key that cannot be formed declares no composite a value
                 // could name.
-                if let Ok(Some(node)) = crate::check::record_node_key(record) {
+                if let Ok(Some(node)) = crate::model::key::record_node_key(record) {
                     slots.insert(node, bounds);
                 }
             }
@@ -2091,7 +2059,7 @@ impl StateModel {
                 let DomainPackageRecord::RecordValueType(declared) = record else {
                     continue;
                 };
-                let Ok(Some(node)) = crate::check::record_node_key(record) else {
+                let Ok(Some(node)) = crate::model::key::record_node_key(record) else {
                     continue;
                 };
                 let mut fields: Vec<(usize, &str)> = records
@@ -2129,7 +2097,7 @@ impl StateModel {
                 let DomainPackageRecord::TupleValueType(tuple) = record else {
                     continue;
                 };
-                let Ok(Some(node)) = crate::check::record_node_key(record) else {
+                let Ok(Some(node)) = crate::model::key::record_node_key(record) else {
                     continue;
                 };
                 positions.insert(

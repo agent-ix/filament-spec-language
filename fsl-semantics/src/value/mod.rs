@@ -127,6 +127,7 @@ pub mod environment_stage;
 pub mod layer;
 pub(crate) mod member;
 pub mod model_query;
+pub mod node_path;
 pub mod nominal_payload;
 pub(crate) mod semantic_node;
 pub(crate) mod unit;

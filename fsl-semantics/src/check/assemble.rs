@@ -54,10 +54,10 @@ use super::check::{
 };
 use super::check::{UntypedKind, UntypedMember};
 use super::layer::LayerAdmission;
-use super::lowering::{model_declaration_key, strongly_connected, AdmittedModel};
+use super::lowering::{strongly_connected, AdmittedModel};
 use super::model_gate::{self, ModelGateRefusal};
 use super::model_spelling::{package_names, ModelName, ModelSpellings, PackageNames, Spelled};
-use super::node_key::{NodeKeyRefusal, NodeTag, SourceOwner};
+use super::node_key::{NodeKeyRefusal, SourceOwner};
 use super::operation_body::OperationBodyDeclaration;
 use super::operation_clause::OperationClauseDeclaration;
 use super::refusal::{AliasKind, TimedConstruct};
@@ -70,6 +70,7 @@ use super::type_form::{
 };
 use super::type_invariant::TypeInvariantDeclaration;
 use crate::library::{ImportView, LibraryName};
+use crate::model::key::model_declaration_key;
 use filament_checked::model::type_invariant::TypeSlot;
 use std::sync::Arc;
 
@@ -1439,7 +1440,7 @@ pub(crate) fn variant_type_declarations(
             .ok_or_else(|| broken(&variant_type.key.node))?;
         let node = model_declaration_key(
             &variant_type.key.package,
-            NodeTag::Model,
+            "model",
             "variant_type",
             &variant_type.key.node,
         )
@@ -1819,7 +1820,7 @@ fn model_object_types(
                 DomainPackageRecord::Enum(_) => "variant_type",
                 _ => unreachable!("the record-kind filter is exhaustive"),
             };
-            match model_declaration_key(&key.package, NodeTag::Model, form, &key.node) {
+            match model_declaration_key(&key.package, "model", form, &key.node) {
                 Ok(handle) => {
                     meaning_handles.insert(key.clone(), handle);
                 }
@@ -1889,9 +1890,7 @@ fn model_object_types(
                     _ => continue,
                 };
                 let key = record.key();
-                if let Ok(handle) =
-                    model_declaration_key(&key.package, NodeTag::Model, form, &key.node)
-                {
+                if let Ok(handle) = model_declaration_key(&key.package, "model", form, &key.node) {
                     meaning_handles.insert(key.clone(), handle);
                 }
             }
@@ -4155,7 +4154,7 @@ fn admit_types(
             // type admission and staging. Checked lowering collapses this
             // exact target to the `clock_reference` scalar node, and the
             // typer excludes it from model-object receiver routing.
-            let clock_reference_target = super::clock_reference_target();
+            let clock_reference_target = crate::model::clock_reference::clock_reference_target();
             if !typed
                 .iter()
                 .any(|object_type| object_type.key() == clock_reference_target.clone())

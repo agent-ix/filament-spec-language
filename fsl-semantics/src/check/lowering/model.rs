@@ -26,8 +26,8 @@ use super::{
 };
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
-use crate::check::node_path;
 use crate::check::refusal::internal::semantic_key as fault;
+use crate::value::node_path;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,
@@ -38,6 +38,7 @@ use crate::check::VariantTypeDeclaration;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };
+use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
 use crate::model::state::ModelDeclarationTable;
 use crate::value::nominal_payload::{
@@ -894,10 +895,7 @@ impl AdmittedModel {
             .get(&identity)
             .and_then(|key| self.declarations.records.get(key))
             .is_some_and(|record| {
-                matches!(
-                    record_form(record),
-                    Some((NodeTag::Model, "systems_interface"))
-                )
+                matches!(record_form(record), Some(("model", "systems_interface")))
             })
     }
 
@@ -2868,34 +2866,6 @@ pub(crate) fn model_node_content(
     }
 }
 
-/// The text of the two node tags a model declaration node carries.
-fn model_tag_text(tag: NodeTag) -> &'static str {
-    match tag {
-        NodeTag::Relation => "relation",
-        _ => "model",
-    }
-}
-
-/// The structural key of a model declaration node: the declaring package's
-/// identity, the path `[tag, form, node]` (the IR node string is one opaque
-/// segment, never split or hashed) and ordinal 0.
-///
-/// # Errors
-///
-/// A refusal when the identity is empty or the key cannot be formed.
-pub(crate) fn model_declaration_key(
-    identity: &str,
-    tag: NodeTag,
-    form: &str,
-    node: &str,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    node_path::node_key(
-        identity,
-        node_path::model_declaration_path(model_tag_text(tag), form, node)?,
-        0,
-    )
-}
-
 /// FSpec FR-322 `model_root`: the key of the root node of the selected
 /// model package `selection`: package `selection.identity`, path
 /// `["model", "model_root"]`, ordinal 0. It is separate from the least root
@@ -2916,68 +2886,6 @@ pub fn model_root_key(
 /// abstraction relation's population target both key.
 pub(crate) fn population_node_content(owner: ModelOwner) -> NodeContent {
     model_node_content(owner, NodeTag::Relation, "population")
-}
-
-/// The key of the model declaration node of `record`, or `None` for a record
-/// kind no checked node names: `[tag, form, node]` under the declaring
-/// package's identity (FR-322 "Model-owned members" step 2), so it is also
-/// the declaration key under which a model record value type or event type
-/// is declared in the type environment (FR-359 item 9).
-///
-/// # Errors
-///
-/// A refusal when the package identity is empty or the key cannot be formed.
-pub(crate) fn record_node_key(
-    record: &DomainPackageRecord,
-) -> Result<Option<NodeKey>, filament_exact::InvalidNodeKey> {
-    let Some((node_tag, form)) = record_form(record) else {
-        return Ok(None);
-    };
-    let key = record.key();
-    model_declaration_key(&key.package, node_tag, form, &key.node).map(Some)
-}
-
-/// A domain package record's model node tag and form, or `None` for a
-/// record kind no checked node names (FR-094 "Model declaration nodes";
-/// one arm per record kind, FR-094-CON-1).
-fn record_form(record: &DomainPackageRecord) -> Option<(NodeTag, &'static str)> {
-    match record {
-        DomainPackageRecord::ObjectType(object) => Some(match object.interface_features {
-            None => (NodeTag::Model, "object_type"),
-            Some(_) => (NodeTag::Model, "systems_interface"),
-        }),
-        DomainPackageRecord::StateMachine(_) => Some((NodeTag::Model, "state_machine")),
-        DomainPackageRecord::Process(_) => Some((NodeTag::Model, "process")),
-        DomainPackageRecord::PersistenceInterface(_) => {
-            Some((NodeTag::Model, "persistence_interface"))
-        }
-        DomainPackageRecord::Relationship(_) => Some((NodeTag::Relation, "relationship")),
-        // FR-359 item 3: a record value type and an event type are model
-        // declaration nodes with their `ModelOwner`, never a `composite_type`
-        // with a source owner.
-        DomainPackageRecord::RecordValueType(_) => Some((NodeTag::Model, "record_value_type")),
-        DomainPackageRecord::TupleValueType(_) => Some((NodeTag::Model, "tuple_value_type")),
-        DomainPackageRecord::EventType(_) => Some((NodeTag::Model, "event_type")),
-        // FR-360 item 12: a variant type is a model declaration node with
-        // its `ModelOwner`, never a unit-owned `scalar_type`/`enum`.
-        DomainPackageRecord::Enum(_) => Some((NodeTag::Model, "variant_type")),
-        DomainPackageRecord::Variant(_)
-        | DomainPackageRecord::TuplePosition(_)
-        | DomainPackageRecord::FieldMember(_)
-        | DomainPackageRecord::Clause(_)
-        | DomainPackageRecord::Namespace(_)
-        | DomainPackageRecord::ScalarType(_)
-        | DomainPackageRecord::SequenceType(_)
-        | DomainPackageRecord::OptionType(_)
-        | DomainPackageRecord::MapType(_)
-        | DomainPackageRecord::AliasType(_)
-        | DomainPackageRecord::ValueBound(_)
-        | DomainPackageRecord::OperationMember(_)
-        | DomainPackageRecord::Component(_)
-        | DomainPackageRecord::Endpoint(_)
-        | DomainPackageRecord::Allocation(_)
-        | DomainPackageRecord::Population(_) => None,
-    }
 }
 
 impl<'a> Lowering<'a> {
@@ -3190,8 +3098,18 @@ impl<'a> Lowering<'a> {
             model.declarations.records.get(declaration).ok_or_else(|| {
                 fault(location, KeyFault::UnknownDeclaration(declaration.clone()))
             })?;
-        let (node_tag, form) = record_form(record)
+        let (tag, form) = record_form(record)
             .ok_or_else(|| fault(location, KeyFault::UnnamedRecordKind(declaration.clone())))?;
+        let node_tag = match tag {
+            "model" => NodeTag::Model,
+            "relation" => NodeTag::Relation,
+            _ => {
+                return Err(fault(
+                    location,
+                    KeyFault::UnnamedRecordKind(declaration.clone()),
+                ));
+            }
+        };
         let key = if model.alias() == Some("")
             && matches!(record, DomainPackageRecord::ObjectType(_))
         {
@@ -3205,7 +3123,7 @@ impl<'a> Lowering<'a> {
         } else {
             model_declaration_key(
                 &model.declarations.selection.identity,
-                node_tag,
+                tag,
                 form,
                 &declaration.node,
             )
@@ -3385,7 +3303,7 @@ impl<'a> Lowering<'a> {
         }
         let key = model_declaration_key(
             &model.declarations.selection.identity,
-            NodeTag::Relation,
+            "relation",
             "population",
             &declaration.node,
         )
@@ -3624,7 +3542,7 @@ impl<'a> Lowering<'a> {
         target: EffectiveId,
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        if target == crate::check::clock_reference_target() {
+        if target == crate::model::clock_reference::clock_reference_target() {
             return self.scalar("clock_reference", location);
         }
         let object = self.object_node(target, location)?;

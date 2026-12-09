@@ -161,9 +161,9 @@ pub fn mint_union_member_key(
     declaration: &NodeKey,
     member: &str,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    super::node_path::node_key(
+    crate::value::node_path::node_key(
         declaration.package(),
-        super::node_path::union_member_path(declaration, member)?,
+        crate::value::node_path::union_member_path(declaration, member)?,
         0,
     )
 }
