@@ -42,6 +42,7 @@ pub(crate) struct Fixture {
     text: String,
     pub(crate) clause: filament_checked::model::temporal::CheckedTemporalClause,
     pub(crate) source_clause: CheckedTemporalClause,
+    pub(crate) facts: fsl_semantics::source::TemporalClauseFacts,
 }
 
 /// The clause `C` under the timed profile over `c: M::Counter`, `M` timed in
@@ -112,16 +113,17 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
         tick_operation_anchor: None,
     }];
     let mut checked = check_clauses(&package);
-    let clause = match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+    let (clause, facts) = match checked.pop() {
+        Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
         other => panic!("{body}: one checked clause, not {other:?}"),
     };
     assert_eq!(clause.profile(), TemporalProfile::Timed);
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause.clone();
     Fixture {
         text,
         clause: evaluator_clause,
         source_clause: clause,
+        facts,
     }
 }
 
@@ -140,7 +142,7 @@ impl TemporalLetters for Levels<'_> {
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some(FormulaNode::Holds { span }) = self
+        let Some(FormulaNode::Holds) = self
             .fixture
             .source_clause
             .formula()
@@ -149,6 +151,11 @@ impl TemporalLetters for Levels<'_> {
         else {
             panic!("the letter reads only holds atoms");
         };
+        let span = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
         let level: i64 = self.fixture.text[span.start..span.end]
             .strip_prefix("holds(c.level = ")
             .and_then(|rest| rest.strip_suffix(')'))
@@ -616,11 +623,15 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
             .atoms()
             .iter()
             .map(|node| {
-                let Some(FormulaNode::Holds { span }) =
+                let Some(FormulaNode::Holds) =
                     fixture.source_clause.formula().nodes().get(node.index())
                 else {
                     panic!("{body}: an atom is a holds atom");
                 };
+                let span = fixture
+                    .facts
+                    .atom_span(node.index())
+                    .expect("a holds atom has its source span");
                 fixture.text[span.start..span.end]
                     .strip_prefix("holds(c.level = ")
                     .and_then(|rest| rest.strip_suffix(')'))
@@ -1291,11 +1302,15 @@ fn levels_of(fixture: &Fixture, atoms: &[FormulaNodeId]) -> Vec<i64> {
     atoms
         .iter()
         .map(|node| {
-            let Some(FormulaNode::Holds { span }) =
+            let Some(FormulaNode::Holds) =
                 fixture.source_clause.formula().nodes().get(node.index())
             else {
                 panic!("an atom is a holds atom");
             };
+            let span = fixture
+                .facts
+                .atom_span(node.index())
+                .expect("a holds atom has its source span");
             fixture.text[span.start..span.end]
                 .strip_prefix("holds(c.level = ")
                 .and_then(|rest| rest.strip_suffix(')'))

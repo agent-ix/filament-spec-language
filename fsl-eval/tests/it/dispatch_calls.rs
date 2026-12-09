@@ -509,7 +509,7 @@ fn dispatch_argument_admits_a_reference_upcast() {
             CheckingLimits::default(),
         )
         .expect("a proper subtype argument must be admitted as a static upcast");
-    assert_eq!(*checked.value_type(), ValueType::Integer);
+    assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
 }
 
 /// `Money <- TaxedMoney` and the unrelated `Fee`, declared beside the
@@ -622,7 +622,7 @@ fn dispatch_argument_admits_a_conforming_record_and_refuses_the_rest() {
     };
     for admitted in [taxed, money.clone()] {
         let checked = check(admitted).expect("a record conforming to Money is admitted");
-        assert_eq!(*checked.value_type(), ValueType::Integer);
+        assert_eq!(*checked.term().body().root().value_type(), ValueType::Integer);
     }
     let refusal = check(fee).expect_err("an unrelated record is refused");
     assert_state_model_ill_typed(&refusal, IllTypedCause::TypeMismatch, "type-mismatch");
@@ -988,7 +988,7 @@ fn check_postcondition_expression_still_admits_a_real_postcondition() {
             CheckingLimits::default(),
         )
         .expect("check_postcondition_expression must still admit an ordinary postcondition");
-    assert_eq!(checked.value_type(), &ValueType::Boolean);
+    assert_eq!(checked.term().body().root().value_type(), &ValueType::Boolean);
 }
 
 /// FR-151: an out-of-range candidate body function index is refused

@@ -3696,13 +3696,13 @@ fn a_float_ordering_adds_no_connective_a_decision_could_attach_to() {
     ] {
         let ordering = operation(operator, "f", "g");
         let mut sites = Vec::new();
-        connective_sites(checked(&ordering).root(), &mut sites);
+        connective_sites(checked(&ordering).term().body().root(), &mut sites);
         assert!(!sites.is_empty() && sites.iter().all(|synthetic| *synthetic));
         // Written inside an `and`, only the written connective is one a
         // decision attaches to.
         let both = Expression::binary(BinaryOperator::And, ordering.clone(), ordering);
         let mut sites = Vec::new();
-        connective_sites(checked(&both).root(), &mut sites);
+        connective_sites(checked(&both).term().body().root(), &mut sites);
         assert_eq!(sites.iter().filter(|synthetic| !**synthetic).count(), 1);
     }
 }

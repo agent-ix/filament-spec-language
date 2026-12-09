@@ -539,15 +539,20 @@ mod operator_laws {
             _meter: &mut Meter,
         ) -> Result<AtomReading, LetterStop> {
             self.atom_reads += 1;
-            let Some(FormulaNode::Holds { span }) = self
+            let Some(FormulaNode::Holds) = self
                 .fixture
                 .source_clause
                 .formula()
                 .nodes()
                 .get(atom.index())
-            else {
-                panic!("the letter reads only holds atoms");
-            };
+        else {
+            panic!("the letter reads only holds atoms");
+        };
+        let span = self
+            .fixture
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
             let text = &self.fixture.text[span.start..span.end];
             let bit = if text.ends_with("= 1)") {
                 0

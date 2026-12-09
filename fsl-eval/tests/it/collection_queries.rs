@@ -6,6 +6,7 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
+use fsl_semantics::source::NodeWalk;
 use fsl_semantics::ExpressionRecord;
 use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
@@ -369,7 +370,7 @@ fn index_reads_ordered_collection_elements_and_returns_no_element_out_of_range()
             ));
             assert_eq!(
                 evaluation.location.as_ref(),
-                Some(checked.root().location())
+                Some(checked.term().body().root().location())
             );
             assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
             assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
@@ -433,7 +434,7 @@ fn q01_map_keeps_the_source_kind_and_derives_its_bound() {
     for (kind, minimum, source, expected, result_minimum) in cases {
         let source_type = integers(kind, minimum, 2);
         let checked = check(&package, &[("c", source_type.clone())], &body).unwrap();
-        assert_eq!(checked.value_type(), &integers(kind, result_minimum, 2));
+        assert_eq!(checked.term().body().root().value_type(), &integers(kind, result_minimum, 2));
         let result = run(
             &package,
             &[("c", source_type.clone())],
@@ -456,7 +457,7 @@ fn q02_filter_keeps_multiplicity_and_first_occurrence_order() {
         binary(BinaryOperator::Equal, name("x"), literal(1)),
     );
     let checked = check(&package, &[("b", bag.clone())], &kept).unwrap();
-    assert_eq!(checked.value_type(), &integers(CollectionKind::Bag, 0, 3));
+    assert_eq!(checked.term().body().root().value_type(), &integers(CollectionKind::Bag, 0, 3));
     let result = run(
         &package,
         &[("b", bag.clone())],
@@ -474,7 +475,7 @@ fn q02_filter_keeps_multiplicity_and_first_occurrence_order() {
     );
     let checked = check(&package, &[("o", ordered.clone())], &dropped).unwrap();
     assert_eq!(
-        checked.value_type(),
+        checked.term().body().root().value_type(),
         &integers(CollectionKind::OrderedSet, 0, 3)
     );
     let result = run(
@@ -535,7 +536,7 @@ fn q03_flatten_admits_kinds_and_derives_bounds() {
         3,
     );
     let checked = check(&package, &[("c", bounded)], &flatten).unwrap();
-    assert_eq!(checked.value_type(), &integers(CollectionKind::Set, 1, 6));
+    assert_eq!(checked.term().body().root().value_type(), &integers(CollectionKind::Set, 1, 6));
 
     for (outer, inner) in [
         (CollectionKind::Sequence, CollectionKind::Set),
@@ -554,7 +555,7 @@ fn q03_flatten_admits_kinds_and_derives_bounds() {
         2,
     );
     let checked = check(&package, &[("c", admitted)], &flatten).unwrap();
-    assert_eq!(checked.value_type(), &integers(CollectionKind::Set, 0, 4));
+    assert_eq!(checked.term().body().root().value_type(), &integers(CollectionKind::Set, 0, 4));
 }
 
 #[trace("FSpec-TC-190", "FSpec-FR-145-AC-2", "TC-1907", "FR-701-AC-3")]
@@ -850,7 +851,7 @@ fn q06_conversions_record_static_loss_and_check_the_target_bound() {
         let expression = convert(target, "a");
         let parameters = [("a", source.clone())];
         let checked = check(&package, &parameters, &expression).unwrap();
-        let losses: Vec<CollectionLoss> = checked.losses();
+        let losses: Vec<CollectionLoss> = checked.term().body().root().losses();
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].discarded, discarded);
         let result = run(
@@ -951,7 +952,7 @@ fn q09_sequence_to_set_conversion_coalesces_with_membership_charges() {
     let parameters = [("q", sequence.clone())];
     let checked = check(&package, &parameters, &expression).unwrap();
     assert_eq!(
-        checked.losses()[0].discarded,
+        checked.term().body().root().losses()[0].discarded,
         vec![CollectionProperty::Order, CollectionProperty::Multiplicity]
     );
     let result = run(
@@ -1456,11 +1457,11 @@ fn drop_first_result_bound_is_size_minus_one_only_under_a_nonempty_guard() {
     )
     .unwrap();
     assert_eq!(
-        empty_ok.value_type(),
+        empty_ok.term().body().root().value_type(),
         &integers(CollectionKind::Sequence, 0, 3)
     );
     assert_eq!(
-        guarded.value_type(),
+        guarded.term().body().root().value_type(),
         &integers(CollectionKind::Sequence, 1, 3)
     );
 }
@@ -1477,7 +1478,7 @@ fn remove_one_result_bound_needs_contains() {
     )
     .unwrap();
     assert_eq!(
-        removed.value_type(),
+        removed.term().body().root().value_type(),
         &of(CollectionKind::Set, ValueType::Integer, 1, 4),
         "without a proved member, removeOne may leave the source unchanged"
     );
@@ -1494,7 +1495,7 @@ fn tc_441_map_and_flat_map_over_an_unbounded_source_are_unbounded() {
     let mapped = query(BinderQuery::Map, "c", literal(0));
     let checked = check(&package, &parameters, &mapped).unwrap();
     assert_eq!(
-        checked.value_type(),
+        checked.term().body().root().value_type(),
         &unbounded(CollectionKind::Sequence, ValueType::Integer)
     );
     let result = run(
@@ -1514,7 +1515,7 @@ fn tc_441_map_and_flat_map_over_an_unbounded_source_are_unbounded() {
     let flat_mapped = query(BinderQuery::FlatMap, "c", name("x"));
     let checked = check(&package, &[("c", outer)], &flat_mapped).unwrap();
     assert_eq!(
-        checked.value_type(),
+        checked.term().body().root().value_type(),
         &unbounded(CollectionKind::Sequence, ValueType::Integer)
     );
 }
@@ -1532,7 +1533,7 @@ fn tc_441_filter_over_an_unbounded_source_is_unbounded() {
         binary(BinaryOperator::Equal, name("x"), literal(1)),
     );
     let checked = check(&package, &parameters, &kept).unwrap();
-    assert_eq!(checked.value_type(), &source_type);
+    assert_eq!(checked.term().body().root().value_type(), &source_type);
     let result = run(
         &package,
         &parameters,
@@ -1572,7 +1573,7 @@ fn tc_441_flatten_is_unbounded_when_either_level_is() {
     ];
     for (outer, expected) in cases {
         let checked = check(&package, &[("c", outer.clone())], &flatten).unwrap();
-        assert_eq!(checked.value_type(), &expected, "flatten of {outer:?}");
+        assert_eq!(checked.term().body().root().value_type(), &expected, "flatten of {outer:?}");
     }
 }
 
@@ -1632,8 +1633,8 @@ fn run_three_sum(source: ValueType, values: &[i64]) -> SumRun {
     SumRun {
         outcome: evaluation.outcome,
         location: evaluation.location,
-        sum: checked.root().location().clone(),
-        summand: checked.root().children()[1].location().clone(),
+        sum: checked.term().body().root().location().clone(),
+        summand: checked.term().body().root().children()[1].location().clone(),
         charges: crate::support::admitted_charge_points(&meter),
     }
 }
@@ -1803,7 +1804,7 @@ fn tc_500_an_empty_sum_whose_domain_excludes_zero_is_undefined_at_the_sum_node()
     ));
     assert_eq!(
         evaluation.location.as_ref(),
-        Some(checked.root().location())
+        Some(checked.term().body().root().location())
     );
     assert!(!crate::support::admitted_charge_points(&meter)
         .contains(&ChargePoint::CollectionResultRetain));
@@ -2170,7 +2171,7 @@ fn run_carried(alias: &str, values: &[(i64, i64)], limits: ScalarLimits) -> Carr
     CarriedRun {
         outcome: evaluation.outcome,
         location: evaluation.location,
-        sum: checked.root().location().clone(),
+        sum: checked.term().body().root().location().clone(),
         meter,
     }
 }
@@ -2433,7 +2434,7 @@ fn q14_count_kernel_refusal_records_its_domain_at_the_count() {
     );
     assert_eq!(
         evaluation.location.as_ref(),
-        Some(checked.root().location())
+        Some(checked.term().body().root().location())
     );
     let record =
         fsl_eval::value::refusal_record(&evaluation, |location| package.graph().region(location))

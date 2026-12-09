@@ -217,15 +217,15 @@ impl Unit {
     ) -> Result<AdmittedObservations, AdmissionFailure> {
         let clause = self.graph().state_clause(name).expect("the clause");
         let facts = ClauseFacts {
-            identity: clause.identity(),
+            identity: clause.identity().clone(),
             kind: clause.kind(),
-            context: clause.context(),
+            context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
-                declaring: operation.declaring.clone(),
-                declaration: operation.declaration.clone(),
+                declaring: operation.declaring().clone(),
+                declaration: operation.declaration().clone(),
             }),
             operations: self.graph().scope().operations().clone(),
-            named_populations: clause.named_reads(),
+            named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
             self.graph().model_selections(),
@@ -1039,7 +1039,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     let non_holds =
         fsl_eval::value::HoldsAtom::of_source(clause, non_holds).expect("the root is a use");
     let beyond = fsl_eval::value::HoldsAtom {
-        clause: clause.identity(),
+        clause: clause.identity().clone(),
         position: fsl_eval::value::HoldsAtom::of_source(larger_clause, beyond)
             .expect("the larger clause uses its last node")
             .position,

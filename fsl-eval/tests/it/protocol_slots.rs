@@ -179,7 +179,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         declarations
             .functions
             .iter()
-            .find(|function| function.name == "Reprice")
+            .find(|function| function.name() == "Reprice")
             .expect("the fixture declares the operation body")
             .body
             .clone(),
@@ -324,16 +324,16 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
     use std::fmt::Write as _;
 
     let function = graph.function_state(0).expect("the fixture function");
-    assert_eq!(function.name, "narrow", "fixture function selection");
+    assert_eq!(function.name(), "narrow", "fixture function selection");
     writeln!(
         facts,
         "function|index=0|name={}|parameter-count={}|body-key={}|slots={}",
-        function.name,
-        function.parameters.len(),
+        function.name(),
+        function.parameters().len(),
         graph
-            .node_key(function.body)
+            .node_key(function.body().identity())
             .map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
-        function.slots,
+        function.slots(),
     )
     .expect("writing to a string succeeds");
 
@@ -397,7 +397,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         fr400_ac8_node_key(&state.identity()),
         state.claim().role().as_str(),
         state.claim().ordinal(),
-        graph.node_key(state.body()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
+        graph.node_key(state.body().root().identity()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
         state.slots(),
         state.binds_result(),
     )

@@ -3539,7 +3539,7 @@ fn structural_function_call_charges(graph: &CheckedGraph, entry_index: usize) ->
             .expect("checked call target has a source body");
         let mut local_calls = Vec::new();
         let mut imported_calls = 0_usize;
-        let mut pending = vec![function.body];
+        let mut pending = vec![function.body()];
         while let Some(node) = pending.pop() {
             match node.kind() {
                 filament_checked::NodeKind::Call { function, .. } => local_calls.push(function),
@@ -3552,7 +3552,7 @@ fn structural_function_call_charges(graph: &CheckedGraph, entry_index: usize) ->
             + imported_calls
             + local_calls
                 .into_iter()
-                .map(|callee| called_function_charges(graph, *callee, active))
+                .map(|callee| called_function_charges(graph, callee, active))
                 .sum::<usize>();
         active.pop();
         count
@@ -3772,7 +3772,7 @@ fn observed(case: &SourceCase) -> Observation {
             package
                 .graph()
                 .function_state(*index)
-                .is_some_and(|function| function.name == "f")
+                .is_some_and(|function| function.name() == "f")
         })
         .expect("checked source function f exists");
     let structural_function_call_charges =
@@ -3791,7 +3791,7 @@ fn observed(case: &SourceCase) -> Observation {
     for (index, magnitude) in &case.quantity_parameter_arguments {
         assert_eq!(*index, arguments.len(), "quantity arguments are in order");
         let (_, parameter_type) = callable
-            .parameters
+            .parameters()
             .get(*index)
             .expect("quantity argument has a function parameter");
         let filament_exact::ValueType::Quantity(unit) = parameter_type else {

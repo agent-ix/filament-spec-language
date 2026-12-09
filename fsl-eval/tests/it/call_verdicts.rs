@@ -110,19 +110,19 @@ fn a_call_receives_the_same_verdict_from_a_declaration_body_a_clause_and_a_measu
             None => {
                 let graph = body.unwrap_or_else(|r| panic!("{label}: body refused {r:?}"));
                 let g = graph.function_state(1).expect("g is function 1");
-                assert_eq!(g.name, "g", "{label}");
-                assert_eq!(g.body.value_type(), &ValueType::Boolean, "{label}: body");
+                assert_eq!(g.name(), "g", "{label}");
+                assert_eq!(g.body().value_type(), &ValueType::Boolean, "{label}: body");
                 assert!(
-                    matches!(g.body.kind(), NodeKind::Call { function: 0, .. }),
+                    matches!(g.body().kind(), NodeKind::Call { function: 0, .. }),
                     "{label}: body: expected a call to f (function 0), got {:?}",
-                    g.body.kind()
+                    g.body().kind()
                 );
                 let checked = clause.unwrap_or_else(|r| panic!("{label}: clause refused {r:?}"));
-                assert_eq!(checked.value_type(), &ValueType::Boolean, "{label}");
+                assert_eq!(checked.term().body().root().value_type(), &ValueType::Boolean, "{label}");
                 assert!(
-                    matches!(checked.root().kind(), NodeKind::Call { function: 0, .. }),
+                    matches!(checked.term().body().root().kind(), NodeKind::Call { function: 0, .. }),
                     "{label}: expected a call to f (function 0), got {:?}",
-                    checked.root().kind()
+                    checked.term().body().root().kind()
                 );
             }
             Some(cause) => {

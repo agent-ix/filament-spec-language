@@ -216,7 +216,7 @@ fn a_literal_compares_in_a_call_a_binding_and_a_field_read() {
         .graph()
         .callable("viaField")
         .expect("viaField")
-        .parameters[0]
+        .parameters()[0]
         .1
         .clone()
     else {

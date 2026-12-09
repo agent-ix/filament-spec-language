@@ -140,8 +140,8 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         context,
         frame: frame.frame().clone(),
         operation: OperationFacts {
-            declaring: frame.operation().declaring.clone(),
-            declaration: frame.operation().declaration.clone(),
+            declaring: frame.operation().declaring().clone(),
+            declaration: frame.operation().declaration().clone(),
         },
     };
     let snapshot = |label: &str, observation: &str| {

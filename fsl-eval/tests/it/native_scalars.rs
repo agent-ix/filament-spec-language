@@ -596,7 +596,7 @@ fn a_duration_parameter_is_the_seconds_quantity_in_equality_conversion_and_arith
     ));
     let parameter = |name: &str, index: usize| {
         let callable = package.graph().callable(name).expect("a callable");
-        let ValueType::Quantity(unit) = &callable.parameters[index].1 else {
+        let ValueType::Quantity(unit) = &callable.parameters()[index].1 else {
             panic!("{name} takes a quantity");
         };
         unit.clone()

@@ -104,7 +104,7 @@ fn name(function: &str) -> QualifiedName {
 /// parameter `index`.
 fn booleans(package: &CheckedPackage, function: &str, index: usize, count: usize) -> Value {
     let callable = package.graph().callable(function).expect("declared");
-    let ValueType::Collection(declared) = &callable.parameters[index].1 else {
+    let ValueType::Collection(declared) = &callable.parameters()[index].1 else {
         panic!("a collection parameter");
     };
     let mut meter = Meter::new(UNLIMITED);
@@ -576,7 +576,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
 fn a_numeric_collection_is_admitted_under_a_and_bounded_by_b() {
     let package = package();
     let callable = package.graph().callable("digits").expect("declared");
-    let ValueType::Collection(declared) = &callable.parameters[0].1 else {
+    let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
         panic!("a collection parameter");
     };
     let mut meter = Meter::new(UNLIMITED);
@@ -645,7 +645,7 @@ fn a_decimal_type_link_over_b_names_the_endpoint_operand() {
     let package = package();
     let empty = |function: &str| {
         let callable = package.graph().callable(function).expect("declared");
-        let ValueType::Collection(declared) = &callable.parameters[0].1 else {
+        let ValueType::Collection(declared) = &callable.parameters()[0].1 else {
             panic!("a collection parameter");
         };
         let mut meter = Meter::new(UNLIMITED);

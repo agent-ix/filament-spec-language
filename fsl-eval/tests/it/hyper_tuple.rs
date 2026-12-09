@@ -19,7 +19,7 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_hyper_clauses, CheckCause, CheckedHyper, CheckedHyperClause, PackageDeclarations,
+    check_hyper_clauses, CheckCause, CheckedHyper, PackageDeclarations,
     SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -38,7 +38,50 @@ const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 struct Fixture {
     text: String,
     clause: filament_checked::model::hyper::CheckedHyperClause,
-    source_clause: CheckedHyperClause,
+    facts: fsl_semantics::source::HyperClauseFacts,
+}
+
+impl Fixture {
+    /// The source text of the `holds(..)` atom at arena index `index`. The
+    /// provider hyper clause carries no spans, so the atom's ordinal among
+    /// the formula's holds atoms picks the same occurrence in the source.
+    fn holds_text(&self, index: usize) -> &str {
+        let nodes = self.clause.formula().nodes();
+        assert!(
+            matches!(nodes.get(index), Some(FormulaNode::Holds)),
+            "the letter reads only holds atoms"
+        );
+        let ordinal = nodes[..index]
+            .iter()
+            .filter(|node| matches!(node, FormulaNode::Holds))
+            .count();
+        let mut found = 0;
+        let mut from = 0;
+        while let Some(offset) = self.text[from..].find("holds(") {
+            let start = from + offset;
+            let mut depth = 0_usize;
+            let mut end = start;
+            for (at, ch) in self.text[start..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = start + at + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if found == ordinal {
+                return &self.text[start..end];
+            }
+            found += 1;
+            from = end;
+        }
+        panic!("no holds atom number {ordinal} in the source");
+    }
 }
 
 fn fixture(body: &str) -> Fixture {
@@ -51,13 +94,14 @@ fn fixture_with(operations: Vec<serde_json::Value>, alignment: &str, body: &str)
     let (text, package) = fixture_package(operations, alignment, body);
     let mut checked = check_hyper_clauses(&package);
     let clause = match checked.pop() {
-        Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
+        Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => (*clause),
         other => panic!("{body}: one checked hyper clause, not {other:?}"),
     };
+    let (clause, facts) = clause;
     Fixture {
         text,
-        clause: clause.evaluator_view(),
-        source_clause: clause,
+        clause,
+        facts,
     }
 }
 
@@ -190,12 +234,7 @@ impl TupleLetters for Letters<'_> {
             joint.index(),
             components.iter().map(|c| c.stutter).collect(),
         ));
-        let Some(FormulaNode::Holds { span }) =
-            self.fixture.source_clause.body().nodes().get(atom.index())
-        else {
-            panic!("the letter reads only holds atoms");
-        };
-        let text = &self.fixture.text[span.start..span.end];
+        let text = self.fixture.holds_text(atom.index());
         let inner = text
             .strip_prefix("holds(")
             .and_then(|rest| rest.strip_suffix(')'))

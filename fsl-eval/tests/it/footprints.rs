@@ -1139,12 +1139,12 @@ fn a_reference_literal_in_a_clause_reads_related_population_membership() {
             .expect("the checked literal clause exists")
     };
     let created_reads = system
-        .atom_reads(&over, clause("LiteralIsCreated").body())
+        .atom_reads(&over, clause("LiteralIsCreated").body().root())
         .expect("created literal has an atom footprint");
     assert!(created_reads.contains(&any_membership("cells")));
     assert!(created_reads.contains(&any_membership("spares")));
     let fixed_reads = system
-        .atom_reads(&over, clause("LiteralIsFixed").body())
+        .atom_reads(&over, clause("LiteralIsFixed").body().root())
         .expect("fixed literal has an atom footprint");
     assert!(!fixed_reads.contains(&any_membership("cells")));
     assert!(!fixed_reads.contains(&any_membership("spares")));
@@ -1187,8 +1187,10 @@ fn atom_reads_expand_nested_pure_calls_to_the_symbolic_over_object() {
         .find_map(|(index, node)| matches!(node, FormulaNode::Holds { .. }).then_some(index))
         .expect("the formula contains its holds atom");
     let (condition, _) = temporal
-        .condition(FormulaNodeId::from_arena_index(atom))
+        .conditions()
+        .get(&atom)
         .expect("the holds atom has a checked condition");
+    let condition = condition.root();
     let reads = derive_atom_reads(graph, &subject.model(), temporal.clause().over(), condition)
         .expect("nested local calls have a derivable atom footprint");
     assert_eq!(
