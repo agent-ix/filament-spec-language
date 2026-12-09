@@ -624,10 +624,7 @@ use crate::probability_certificate::{
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Cancel, Identifier, Value};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
-use fsl_semantics::check::{
-    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event,
-    FractionMeasure, ProbForm, ProbScheduler,
-};
+use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler};
 use serde_json::{json, Value as JsonValue};
 
 /// FR-196's reward descriptor of an `accumulate` or a weighted fraction, as

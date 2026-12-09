@@ -102,7 +102,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
                             .temporal_clauses()
                             .iter()
                             .find(|node| {
-                                node.identity() == *claim.node() && node.claim() == claim.origin()
+                                node.identity() == claim.node() && node.claim() == claim.origin()
                             })
                             .ok_or_else(unlisted)?
                             .clause(),

@@ -1032,7 +1032,7 @@ fn with_hyper_replay<T>(
     }
     let claim = item
         .clause
-        .assembled_occurrence()
+        .occurrence()
         .cloned()
         .ok_or_else(fault)?;
     let replay = HyperReplayRequest {

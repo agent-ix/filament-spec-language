@@ -32,7 +32,7 @@ pub(super) fn atom_name(
         .ok_or_else(|| fault("source-atom-has-its-original-formula-span"))?;
     let graph = package.graph();
     let declaration = graph
-        .occurrence(node.identity(), node.claim())
+        .occurrence(node.identity().clone(), node.claim())
         .and_then(|location| graph.region(location))
         .ok_or_else(|| fault("clause-declaration-has-a-region"))?;
     let region = SourceRegion::new(

@@ -4,7 +4,7 @@
 use filament_exact::{Cancel, ValueType};
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
 use fsl_foundation::budget::OutputAdmission;
-use fsl_semantics::check::CheckedHyperClause;
+use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
@@ -141,7 +141,7 @@ impl ExistentialRequest<'_, '_> {
             .state_clauses()
             .iter()
             .find(|candidate| candidate.name() == name)
-            .map(|candidate| candidate.body().location().clone())
+            .map(|candidate| candidate.body().root().location().clone())
     }
 }
 
@@ -165,9 +165,9 @@ fn settle_existential_from(
 #[implements("FR-181-AC-8")]
 fn bind_instance(
     instance: ExistentialInstanceOutcome,
-    parameters: &[fsl_semantics::check::ObjectParameter],
+    parameters: &[filament_checked::model::hyper::ObjectParameter],
     mut admitted_for: impl FnMut(
-        &fsl_semantics::check::ObjectParameter,
+        &filament_checked::model::hyper::ObjectParameter,
     ) -> Result<
         fsl_eval::simulation::model::ClaimInstances,
         ProductClosureRefusal,
@@ -186,7 +186,7 @@ fn bind_instance(
         .iter()
         .zip(&instance.instance)
         .map(|(parameter, (name, key))| {
-            if name != &parameter.name {
+            if name != &parameter.name() {
                 return Err(ProductClosureRefusal::Input("HP-5-instance"));
             }
             admitted_for(parameter)?
@@ -228,7 +228,7 @@ fn settle_existential_read(
         .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
     let (instance, over) = bind_instance(instance, clause.parameters(), |parameter| {
         system
-            .claim_instances(&ValueType::Reference(parameter.object.clone()))
+            .claim_instances(&ValueType::Reference(parameter.object().clone()))
             .map_err(|refusal| match refusal {
                 NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested() {
                     Some(requested) => ProductClosureRefusal::NativeConstruction(
@@ -516,7 +516,7 @@ fn settle_closed(
         .iter()
         .zip(&over)
         .map(|(parameter, found)| ParameterBinding {
-            parameter: parameter.name.clone(),
+            parameter: parameter.name().clone(),
             instance: found.clone(),
         })
         .collect();

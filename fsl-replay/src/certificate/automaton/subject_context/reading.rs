@@ -43,7 +43,7 @@ pub(crate) fn over_for_run(
     };
     if has_reference_literal(package.graph(), node) {
         return Ok((
-            Some(node.over()),
+            Some(node.over().clone()),
             node.capture_parameters()
                 .iter()
                 .cloned()
@@ -153,9 +153,11 @@ fn has_reference_literal(
         let Some(atom) = formula.node_id(index) else {
             return false;
         };
-        node.condition(atom)
+        node.conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
-            || node.aggregate_conditions(atom).is_some_and(|conditions| {
+            || node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()).is_some_and(|conditions| {
                 [conditions.value, conditions.filter, conditions.predicate]
                     .into_iter()
                     .flatten()
@@ -166,7 +168,7 @@ fn has_reference_literal(
         .guard()
         .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         || (0..clause.captures().len()).any(|index| {
-            node.capture(index)
+            node.captures().get(index).map(|(body, slots)| (body.root(), *slots))
                 .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         })
 }

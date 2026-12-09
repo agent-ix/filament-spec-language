@@ -118,7 +118,8 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, EmitRefusal, EmittedPackage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
-use fsl_semantics::check::{CheckedRefinement, CheckedStateGraphClaim};
+use fsl_semantics::check::{CheckedRefinement};
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -1212,7 +1213,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                     .task_sets()
                     .claims()
                     .iter()
-                    .find(|own| own.name() == claim.name() && own.occurrence() == claim.occurrence())
+                    .find(|own| own.name() == claim.name() && fsl_semantics::source::schedule_claim_occurrence(own) == fsl_semantics::source::schedule_claim_occurrence(claim))
                     .ok_or_else(absent)?;
                 CertifiedItem::Schedulability { claim }
             }
@@ -1252,7 +1253,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .graph()
                 .state_graph_claim(claim.name())
                 .filter(|own| own.occurrence() == claim.occurrence())
-                .and_then(|own| own.occurrence())
+                .and_then(fsl_semantics::source::schedule_claim_occurrence)
                 .map_or(ItemIdentity::Other, |occurrence| {
                     ItemIdentity::StateGraph(occurrence.clone())
                 }),
@@ -1261,8 +1262,8 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 .task_sets()
                 .claims()
                 .iter()
-                .find(|own| own.name() == claim.name() && own.occurrence() == claim.occurrence())
-                .and_then(|own| own.occurrence())
+                .find(|own| own.name() == claim.name() && fsl_semantics::source::schedule_claim_occurrence(own) == fsl_semantics::source::schedule_claim_occurrence(claim))
+                .and_then(fsl_semantics::source::schedule_claim_occurrence)
                 .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
         }
     } else if let CertifiedItem::Clause { claim } = &request.item {

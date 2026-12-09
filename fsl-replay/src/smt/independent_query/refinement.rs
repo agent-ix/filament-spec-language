@@ -471,7 +471,7 @@ impl Sides<'_, '_> {
             for (index, object) in subject.objects.iter().enumerate() {
                 if !subject
                     .types
-                    .conforms(object.type_id.clone(), clause.context())
+                    .conforms(object.type_id.clone(), clause.context().clone())
                 {
                     continue;
                 }
@@ -484,7 +484,7 @@ impl Sides<'_, '_> {
                     &views,
                     vec![Some(Sym::Object(index))],
                 )
-                .boolean(clause.body())?;
+                .boolean(clause.body().root())?;
                 hypotheses.push(Term::all([defined, value]));
             }
         }

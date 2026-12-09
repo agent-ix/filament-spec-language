@@ -100,11 +100,7 @@ use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
-use fsl_semantics::check::{
-    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
-    CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations,
-    SemanticCheckRefusal,
-};
+use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, CorrespondenceConflict, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1285,7 +1281,7 @@ fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> Ty
             let occurrence =
                 filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), claim_origin);
             obligations.push(PendingObligation {
-                node: key,
+                node: key.clone(),
                 occurrence,
                 capability_kind: fsl_semantics::check::capability_wire(
                     filament_checked::model::capability::Capability::TemporalSatisfaction,

@@ -78,7 +78,7 @@ use filament_checked::model::hyper::HyperForm;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::CheckedHyperClause;
+use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -503,7 +503,7 @@ fn instance_of_clause(
         || parameters
             .iter()
             .zip(instance)
-            .any(|(parameter, (name, _))| parameter.name != *name)
+            .any(|(parameter, (name, _))| parameter.name() != *name)
     {
         return Err(shape_error(
             "does not bind each object parameter once, in parameter order",
@@ -516,12 +516,12 @@ fn instance_of_clause(
             .iter()
             .zip(&replay.systems)
             .find_map(|(quantifier, system)| {
-                (quantifier.alias == parameter.alias).then_some(*system)
+                (quantifier.model_alias() == parameter.alias()).then_some(*system)
             })
             .ok_or_else(|| fault("a-parameter-alias-has-a-trace"))?;
         let listed = system
             .claim_instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone(),
+                parameter.object().clone(),
             ))
             .map_err(|refusal| match refusal {
                 fsl_eval::simulation::model::NoClaimInstances::NotSimulated(refusal) => {
@@ -648,7 +648,7 @@ fn about_clause(
         return Err(shape_error("does not hold one trace per trace variable"));
     }
     for (trace, quantifier) in counterexample.traces.iter().zip(quantifiers) {
-        if trace.variable != quantifier.variable || trace.alias != quantifier.alias.as_str() {
+        if trace.variable != quantifier.variable() || trace.alias != quantifier.model_alias() {
             return Err(shape_error(
                 "names a trace variable or alias the clause does not",
             ));
@@ -1232,7 +1232,7 @@ fn unfair_trace(
     entry: usize,
 ) -> Result<Option<bool>, ReplayRefusal> {
     let system = replay.systems[component];
-    let fairness = &replay.clause.quantifiers()[component].fairness;
+    let fairness = &replay.clause.quantifiers()[component].fairness();
     let mut states = Vec::new();
     let mut stutters = 0;
     for (index, step) in trace.steps.iter().enumerate().skip(entry) {
@@ -1525,8 +1525,8 @@ fn closed_undefined(
         };
         state_keys.push(key);
         variables.push((
-            quantifier.variable.clone(),
-            quantifier.alias.as_str().to_owned(),
+            quantifier.variable().clone(),
+            quantifier.model_alias().to_owned(),
         ));
     }
     let evaluated = HyperUndefined {
@@ -1754,8 +1754,8 @@ fn evaluated(
         state_keys.push(executed[*component][found.position].state_key.clone());
         let quantifier = &quantifiers[*component];
         variables.push((
-            quantifier.variable.clone(),
-            quantifier.alias.as_str().to_owned(),
+            quantifier.variable().clone(),
+            quantifier.model_alias().to_owned(),
         ));
     }
     Ok(HyperUndefined {

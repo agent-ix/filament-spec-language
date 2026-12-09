@@ -25,7 +25,8 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
-use fsl_semantics::check::{CheckedHyperClause, PredicateRole};
+use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::execute::ReplayRefusal;
@@ -101,7 +102,7 @@ pub(super) fn replay_evidence<S>(
                     &letters,
                     &bindings,
                     lasso,
-                    &quantifier.variable,
+                    &quantifier.variable(),
                     accounting,
                     cancel,
                 )? {
@@ -198,7 +199,7 @@ fn hyper_bindings(
         .map(|(parameter, instance)| {
             let admitted = super::replay::claim_instances_for_replay(
                 system,
-                &ValueType::Reference(parameter.object.clone()),
+                &ValueType::Reference(parameter.object().clone()),
             )?;
             if !admitted.as_slice().iter().any(|candidate| {
                 candidate.population == instance.population && candidate.key == instance.key
@@ -206,7 +207,7 @@ fn hyper_bindings(
                 return Err(refused(ModelTraceRefusal::OverBinding));
             }
             Ok(ParameterBinding {
-                parameter: parameter.name.clone(),
+                parameter: parameter.name().clone(),
                 instance: instance.clone(),
             })
         })
@@ -324,7 +325,7 @@ fn replay_lasso(
         system,
         &loop_states,
         trace_lasso.clone(),
-        &clause.quantifiers()[0].fairness,
+        &clause.quantifiers()[0].fairness(),
     )?
     .is_some()
     {
@@ -419,7 +420,7 @@ fn replay_undefined(
                 .graph()
                 .state_clauses()
                 .iter()
-                .find(|candidate| candidate.body().location() == expected_locus)
+                .find(|candidate| candidate.body().root().location() == expected_locus)
                 .map(|candidate| candidate.name().to_owned())
         });
         let Some(clause_name) = clause_name else {
@@ -873,7 +874,7 @@ fn fairness_constraints(
     let fairness = clause
         .quantifiers()
         .first()
-        .map_or(&[][..], |quantifier| quantifier.fairness.as_slice());
+        .map_or(&[][..], |quantifier| quantifier.fairness().as_slice());
     let mut constraints = Vec::new();
     for constraint in fairness {
         let operation = constraint.operation();

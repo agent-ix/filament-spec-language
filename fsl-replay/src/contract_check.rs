@@ -388,7 +388,7 @@ pub fn select_contract(
             let clause = graph
                 .state_clauses()
                 .iter()
-                .find(|clause| clause.identity() == *node && clause.claim() == claim.origin())
+                .find(|clause| clause.identity() == node && clause.claim() == claim.origin())
                 .ok_or(ContractSelection::NoForm)?;
             let context = clause.context();
             if clause.kind() == StateClauseKind::Constraint {
@@ -399,7 +399,7 @@ pub fn select_contract(
                     ContractForm::Invariant,
                     Target::Invariant {
                         clause: node.clone(),
-                        context,
+                        context.clone(),
                     },
                     false,
                 ));
@@ -416,12 +416,12 @@ pub fn select_contract(
             let target = if clause.kind() == StateClauseKind::Precondition {
                 Target::Precondition {
                     clause: node.clone(),
-                    context,
+                    context.clone(),
                 }
             } else {
                 Target::Postcondition {
                     clause: node.clone(),
-                    context,
+                    context.clone(),
                     operation: (operation.declaring().clone(), name),
                 }
             };

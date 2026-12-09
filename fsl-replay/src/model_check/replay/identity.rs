@@ -17,7 +17,8 @@ use fsl_package::{
     EmissionGraph, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
     V2ReadLimits,
 };
-use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim};
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -168,14 +169,14 @@ pub(crate) fn confirms_hyper(
         .iter()
         .find(|candidate| {
             candidate.name() == clause.name()
-                && candidate.assembled_occurrence() == clause.assembled_occurrence()
+                && candidate.occurrence() == clause.occurrence()
         })
         .ok_or_else(undeclared)?;
     // A pending reference literal stays in its checked representation, which
     // the I2 read-back cannot carry: the assembled occurrence is compared as
     // the package holds it.
     if hyper_clause_has_reference_literal(package.graph(), clause) {
-        return Ok(assembled.assembled_occurrence() == Some(expected));
+        return Ok(assembled.occurrence() == Some(expected));
     }
     let read = read_back(
         package,

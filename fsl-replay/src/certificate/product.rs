@@ -19,7 +19,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelEvaluator, ModelSystem};
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, SymmetryGroup, TransitionSystem};
 use fsl_foundation::budget::OutputAdmissionFailure;
-use fsl_semantics::check::CheckedHyperClause;
+use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 mod relation;
@@ -520,12 +520,12 @@ fn complete_hyper_scope(
         let slot = clause
             .aliases()
             .iter()
-            .position(|alias| alias.as_str() == parameter.alias.as_str())
+            .position(|alias| alias.as_str() == parameter.alias())
             .ok_or(ProductClosureRefusal::Input("parameter-alias"))?;
         let system = systems
             .get(slot)
             .ok_or(ProductClosureRefusal::Input("parameter-subject"))?;
-        requests.push((parameter.name.as_str(), &parameter.object, system));
+        requests.push((parameter.name().as_str(), &parameter.object(), system));
     }
     let subjects: Vec<_> = systems.iter().collect();
     let tuples = instance_tuples(&subjects, &requests)
@@ -644,7 +644,7 @@ fn check(
         .iter()
         .map(|quantifier| {
             systems
-                .get(slot(quantifier.alias.as_str())?)
+                .get(slot(quantifier.model_alias())?)
                 .ok_or(ProductClosureRefusal::Input("model-alias"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -659,10 +659,10 @@ fn check(
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
         requests.push((
-            parameter.name.as_str(),
-            &parameter.object,
+            parameter.name().as_str(),
+            &parameter.object(),
             systems
-                .get(slot(parameter.alias.as_str())?)
+                .get(slot(parameter.alias())?)
                 .ok_or(ProductClosureRefusal::Input("parameter-alias"))?,
         ));
     }
@@ -679,7 +679,7 @@ fn check(
         }
     })?;
     for (parameter, (name, key)) in clause.parameters().iter().zip(&certificate.instance) {
-        if name != &parameter.name {
+        if name != &parameter.name() {
             return Err(ProductClosureRefusal::Input("parameter"));
         }
         let found = tuples
@@ -703,9 +703,9 @@ fn check(
         let generators_match = copy.generators().len() == evaluator_copy.generators().len()
             && copy.generators().iter().zip(evaluator_copy.generators()).all(
                 |(source, evaluator)| {
-                    source.first == evaluator.first()
-                        && source.second == evaluator.second()
-                        && source.atoms == evaluator.atoms()
+                    source.first() == evaluator.first()
+                        && source.second() == evaluator.second()
+                        && source.atoms() == evaluator.atoms()
                 },
             );
         if copy.classes() != evaluator_copy.classes() || !generators_match {
@@ -716,7 +716,7 @@ fn check(
     let variables: Vec<&str> = clause
         .quantifiers()
         .iter()
-        .map(|q| q.variable.as_str())
+        .map(|q| q.variable().as_str())
         .collect();
     let mut product = Product::build(ProductBuild {
         clause,
@@ -1071,7 +1071,7 @@ fn product_stop(
                     let slot = clause
                         .aliases()
                         .iter()
-                        .position(|alias| alias == &quantifier.alias)
+                        .position(|alias| alias == quantifier.model_alias())
                         .ok_or(ProductClosureRefusal::Recompute("halt-alias"))?;
                     let subject = request
                         .subjects
@@ -1295,7 +1295,7 @@ fn fairness_graph(
         let system = systems
             .get(component)
             .ok_or(ProductClosureRefusal::Input("component-system"))?;
-        for constraint in &quantifier.fairness {
+        for constraint in &quantifier.fairness() {
             let operation = constraint.operation();
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())

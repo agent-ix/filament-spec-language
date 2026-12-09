@@ -27,7 +27,8 @@ use filament_semantic_value::stop::{outcome_into_stop, Stop};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::{CheckedExpression, CheckedGraph};
+use filament_checked::model::expression::CheckedExpression;
+use fsl_semantics::CheckedGraph;
 use std::mem;
 
 struct Package<'a> {
@@ -118,7 +119,7 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         graph: &'a CheckedGraph,
         root: CheckedNode<'a>,
         slots: usize,
-        formed: &fsl_semantics::FormedUnits,
+        formed: &filament_checked::model::function::FormedUnits,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
@@ -168,7 +169,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         world: World<'a>,
         root: N,
         slots: usize,
-        formed: Option<&fsl_semantics::FormedUnits>,
+        formed: Option<&filament_checked::model::function::FormedUnits>,
         arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,

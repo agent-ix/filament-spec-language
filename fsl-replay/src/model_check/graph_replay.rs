@@ -18,7 +18,9 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
-use fsl_semantics::check::{CheckedHyperClause, CheckedStateGraphClaim, PredicateRole};
+use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
@@ -134,7 +136,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(envelope.occurrence_key()));
+        .find(|clause| clause.occurrence() == Some(envelope.occurrence_key()));
     if claim.is_some() == hyper_clause.is_some() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "claim_identity",
@@ -606,7 +608,7 @@ fn state_graph_subject<'a, 'p>(
         claim: occurrence,
         parameters: claim
             .over()
-            .map(|over| (over.name.as_str(), over.object.clone()))
+            .map(|over| (over.name().as_str(), over.object().clone()))
             .into_iter()
             .collect(),
         timed,
@@ -638,7 +640,7 @@ fn single_existential_subject<'a, 'p>(
         parameters: clause
             .parameters()
             .iter()
-            .map(|parameter| (parameter.name.as_str(), parameter.object.clone()))
+            .map(|parameter| (parameter.name().as_str(), parameter.object().clone()))
             .collect(),
         timed,
         occurrences,
@@ -1154,7 +1156,7 @@ fn graph_over<S>(
         (Some(parameter), [instance]) => {
             let admitted = super::replay::claim_instances_for_replay(
                 system,
-                &filament_exact::ValueType::Reference(parameter.object.clone()),
+                &filament_exact::ValueType::Reference(parameter.object().clone()),
             )?;
             let model_instance = admitted
                 .as_slice()
@@ -1164,7 +1166,7 @@ fn graph_over<S>(
                 })
                 .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
             system
-                .written_reference(parameter.object.clone(), model_instance)
+                .written_reference(parameter.object().clone(), model_instance)
                 .map(Some)
                 .map_err(|_| fault("state-graph-over-reference"))
         }
@@ -1855,7 +1857,7 @@ impl Loci<'_> {
                 .state_clauses()
                 .iter()
                 .find(|clause| {
-                    clause.body().location() == locus
+                    clause.body().root().location() == locus
                         && (!constraint
                             || clause.kind()
                                 == filament_semantic_value::temporal::StateClauseKind::Constraint)

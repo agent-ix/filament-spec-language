@@ -577,7 +577,7 @@ pub(crate) fn subject_report(
             return report;
         };
         let occurrence =
-            OccurrenceKey::new(node.identity(), Origin::new(Role::new("expression"), atom));
+            OccurrenceKey::new(node.identity().clone(), Origin::new(Role::new("expression"), atom));
         report.decisive = Some(crate::TemporalDecisive::aggregate(
             occurrence,
             position,
@@ -1212,7 +1212,7 @@ impl TraceSubjectLetters<'_> {
             );
             return Ok(reading);
         }
-        if let Some(expressions) = self.node.aggregate_conditions(atom) {
+        if let Some(expressions) = self.node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()) {
             let checked = self
                 .node
                 .clause()
@@ -1264,7 +1264,9 @@ impl TraceSubjectLetters<'_> {
         }
         let (body, slots) = self
             .node
-            .condition(atom)
+            .conditions()
+            .get(&atom.index())
+            .map(|(body, slots)| (body.root(), *slots))
             .ok_or_else(|| fault("holds-condition-retained"))?;
         let bindings = self.bindings(position)?;
         let reading = match self.evaluate(body, slots, bindings, meter)? {
@@ -1357,7 +1359,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
             bindings.push(bindings[0].clone());
         }
         for index in 0..self.node.clause().captures().len() {
-            let Some((body, slots)) = self.node.capture(index) else {
+            let Some((body, slots)) = self.node.captures().get(index).map(|(body, slots)| (body.root(), *slots)) else {
                 return Err(fault("capture-expression-retained"));
             };
             let value = self.evaluate(body, slots, bindings.clone(), meter)?;
@@ -1370,8 +1372,7 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
                     let capture = self
                         .node
                         .clause()
-                        .captures()
-                        .nth(index)
+                        .captures().get(index)
                         .map(|(name, _)| name.to_owned())
                         .ok_or_else(|| fault("capture-name-retained"))?;
                     // FR-860 "Capture faults": the undefined activation is

@@ -377,7 +377,7 @@ pub(crate) fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
 
 pub(crate) fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
     let clause = node.clause();
-    safety_shape_with_property_form(&clause, fsl_semantics::source::temporal_property_form(node))
+    safety_shape_with_property_form(&clause, node.clause().property_form())
         .is_some()
 }
 
@@ -552,7 +552,7 @@ impl SafetyKeys {
             &clause,
             context,
             subject,
-            fsl_semantics::source::temporal_property_form(node),
+            node.clause().property_form(),
             IdentityLimits::default(),
         )
     }
