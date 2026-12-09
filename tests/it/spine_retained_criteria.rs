@@ -44,11 +44,13 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
         .into_value();
     Ok(check(
         &parsed,
-        "spine-retained".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "spine-retained".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(fault)?
     .into_value())
@@ -255,11 +257,13 @@ fn spine_check_over(
         .into_value();
     Ok(check(
         &parsed,
-        "spine-edges".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "spine-edges".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(fault)?
     .into_value())

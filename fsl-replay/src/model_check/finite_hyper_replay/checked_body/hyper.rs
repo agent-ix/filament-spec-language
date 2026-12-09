@@ -295,7 +295,7 @@ pub(crate) fn evaluate_hyper_atom(
                 &context,
                 cancel,
             )
-            .map_err(CallFailure::Fault)
+            .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
         SubjectPackage::Package(input) => {
             clause
@@ -335,7 +335,7 @@ pub(crate) fn evaluate_hyper_atom(
                 &context,
                 cancel,
             )
-            .map_err(CallFailure::Fault)
+            .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
     }
 }
@@ -396,7 +396,7 @@ pub(crate) fn evaluate_hyper_match_condition(
                 &context,
                 cancel,
             )
-            .map_err(CallFailure::Fault)
+            .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
         SubjectPackage::Package(input) => {
             let steps = clause.package_steps();
@@ -445,7 +445,7 @@ pub(crate) fn evaluate_hyper_match_condition(
                 &context,
                 cancel,
             )
-            .map_err(CallFailure::Fault)
+            .map_err(|fault| CallFailure::Fault(fault.identity().clone()))
         }
     }
 }

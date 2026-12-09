@@ -237,11 +237,13 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     );
     let checked = fsl_replay::spine::check(
         &parsed,
-        "tc-1308-fcd-i2".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "tc-1308-fcd-i2".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(failure)
     .expect("field, Port and Connection references check on the spine")
@@ -296,9 +298,10 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .is_some(),
         "the field read binds to the selected Pump.id domain key"
     );
-    let emitted = fsl_package::emit_checked_for_fixture(
+    let emitted = fsl_package::emit(
         checked.package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("checked unit emits");
     assert!(
@@ -383,11 +386,13 @@ fn spine_check(
         .into_value();
     Ok(fsl_replay::spine::check(
         &parsed,
-        "fcd-refusals".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fcd-refusals".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(fault)?
     .into_value())
@@ -420,21 +425,24 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
         let refusal = spine_check(&text, &packages)
             .err()
             .unwrap_or_else(|| panic!("M::{record} is not a value type"));
-        let fsl_replay::spine::CompileRefusal::Assembly { refusal, regions } = refusal.as_ref()
+        let fsl_replay::spine::CompileRefusal::Assembly { refusal } = refusal.as_ref()
         else {
             panic!("M::{record} refuses at the assembler: {refusal:?}");
         };
-        let Some(region) = regions.first().and_then(Option::as_ref) else {
+        let [pair] = refusal.pairs().as_slice() else {
+            panic!("M::{record} refuses at the assembler: {refusal:?}");
+        };
+        let Some(region) = pair.second().as_ref() else {
             panic!("M::{record} refuses at the assembler: {refusal:?}");
         };
         let written = format!("M::{record}");
         assert!(
             matches!(
-                refusal.errors.as_slice(),
-                [fsl_semantics::check::AssemblyError {
+                pair.first(),
+                fsl_semantics::check::AssemblyError {
                     cause: fsl_semantics::check::AssemblyCause::UnresolvedTypeName { name },
                     ..
-                }] if *name == written
+                } if *name == written
             ),
             "M::{record} is an unresolved type name: {refusal:?}"
         );

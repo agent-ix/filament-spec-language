@@ -241,7 +241,13 @@ type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, NotSimulated>;
 ///
 /// [`EncodingRefusal`] when a state or transition identity reached during
 /// the run has no RFC 8785 encoding.
-#[implements("FR-752-AC-12", "FR-101-AC-3", "FR-101-AC-4", "FR-101-AC-10")]
+#[implements(
+    "FR-752-AC-12",
+    "FR-101-AC-3",
+    "FR-101-AC-4",
+    "FR-101-AC-10",
+    "FR-101-AC-14"
+)]
 fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>>(
     system: &S,
     plan: SamplePlan,
@@ -307,7 +313,9 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     return Err(NotSimulated::native_construction(*stop));
                 }
                 let state_findings = system.findings_at_stop(&current);
-                if !state_findings.is_empty() {
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                {
                     findings.push(StateFindings {
                         state: current_key.clone(),
                         depth: steps.len(),
@@ -387,11 +395,11 @@ fn push_findings<F>(
 ) where
     F: Clone,
 {
-    if !state_findings.is_empty() {
+    if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings.to_vec()) {
         output.push(StateFindings {
             state: key.clone(),
             depth,
-            findings: state_findings.to_vec(),
+            findings: state_findings,
         });
     }
 }

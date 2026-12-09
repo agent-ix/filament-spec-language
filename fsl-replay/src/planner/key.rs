@@ -364,6 +364,7 @@ impl ItemKey {
         let mut item = Map::new();
         if let Some(package) = &self.component_package {
             item.insert("component_package".to_owned(), json!(package));
+            item.insert("assumptions".to_owned(), json!(self.assumptions));
         }
         item.insert("kind".to_owned(), json!(self.kind.as_str()));
         item.insert(
@@ -382,15 +383,10 @@ impl ItemKey {
         );
         if let Some(temporal) = &self.temporal {
             let mut members = Map::new();
-            let mut subject: Value =
-                serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?;
-            if self.component_package.is_some() {
-                subject
-                    .as_object_mut()
-                    .ok_or(KeyWireError)?
-                    .insert("assumptions".to_owned(), json!(self.assumptions));
-            }
-            members.insert("subject".to_owned(), subject);
+            members.insert(
+                "subject".to_owned(),
+                serde_json::from_str(&temporal.subject).map_err(|_| KeyWireError)?,
+            );
             members.insert("item_kind".to_owned(), json!(temporal.item_kind.as_str()));
             let fairness: Result<Vec<Value>, KeyWireError> = temporal
                 .fairness
@@ -513,7 +509,7 @@ fn read_temporal(value: &Value, pointer: &str) -> Result<TemporalKey, Fault> {
     let subject_pointer = child(pointer, "subject");
     let subject = require(members, "subject", pointer)?;
     let subject_members = object(subject, &subject_pointer)?;
-    for name in ["component_package"] {
+    for name in ["assumptions", "component_package"] {
         if subject_members.contains_key(name) {
             return Err(Fault::unknown(child(&subject_pointer, name)));
         }
@@ -662,13 +658,11 @@ pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<
             None => None,
         },
         assumptions: match item
-            .get("temporal")
-            .and_then(|temporal| temporal.get("subject"))
-            .and_then(|subject| subject.get("assumptions"))
+            .get("assumptions")
             .filter(|_| kind != ClaimKind::Composition)
         {
             Some(value) => {
-                let here = format!("{pointer}/temporal/subject/assumptions");
+                let here = child(pointer, "assumptions");
                 let indices = array(value, &here)?
                     .iter()
                     .map(|value| count(value, &here))
@@ -681,9 +675,7 @@ pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<
                 indices
             }
             None if item.contains_key("component_package") => {
-                return Err(Fault::missing(format!(
-                    "{pointer}/temporal/subject/assumptions"
-                )));
+                return Err(Fault::missing(child(pointer, "assumptions")));
             }
             None => Vec::new(),
         },

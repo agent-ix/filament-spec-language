@@ -117,7 +117,7 @@ fn assert_assembly_refused(declarations: &str, code: Code, cause: &str) {
     let Err(refusal) = assemble(declarations) else {
         panic!("{declarations} assembles but should be refused");
     };
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one typed assembly error: {refusal:?}");
     };
     assert_eq!(error.cause.code(), code, "{error:?}");

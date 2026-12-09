@@ -58,10 +58,10 @@ pub(in crate::model::observation) trait Provision {
         owner: &ObjectReference,
         types: &TypeEnvironment,
     ) -> Result<bool, Self::Error>;
-    fn closure<'name>(
+    fn closure(
         &mut self,
         types: &TypeEnvironment,
-        objects: Vec<(ObjectReference, Vec<(&'name str, FieldValue)>)>,
+        objects: Vec<(ObjectReference, Vec<(&str, FieldValue)>)>,
         tolerated: &[ObjectReference],
     ) -> Result<ObjectClosure, Self::Error>;
     fn environment(
@@ -272,10 +272,10 @@ impl Provision for Legacy {
         Ok(places.contains(reference, owner, types))
     }
     #[implements("FR-120-AC-29")]
-    fn closure<'name>(
+    fn closure(
         &mut self,
         types: &TypeEnvironment,
-        objects: Vec<(ObjectReference, Vec<(&'name str, FieldValue)>)>,
+        objects: Vec<(ObjectReference, Vec<(&str, FieldValue)>)>,
         tolerated: &[ObjectReference],
     ) -> Result<ObjectClosure, Self::Error> {
         ObjectClosure::new(types, objects, tolerated)
@@ -431,10 +431,10 @@ impl<B: DiagnosticPreparationBudget + FootprintBudget + ?Sized> Provision for Ca
         places.contains_with_budget(reference, owner, types, self.budget)
     }
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn closure<'name>(
+    fn closure(
         &mut self,
         types: &TypeEnvironment,
-        objects: Vec<(ObjectReference, Vec<(&'name str, FieldValue)>)>,
+        objects: Vec<(ObjectReference, Vec<(&str, FieldValue)>)>,
         tolerated: &[ObjectReference],
     ) -> Result<ObjectClosure, Self::Error> {
         ObjectClosure::new_with_funding(types, objects, tolerated, &mut |request| {

@@ -4,7 +4,7 @@
 //!
 //! This module holds [`ValueFunctionFamily`]'s
 //! [`super::s6a::ReferenceEvaluation`] half. The checked-package producer
-//! FR-065-AC-2 verifies against is `fsl_package::emit_checked` plus its I2
+//! FR-065-AC-2 verifies against is `fsl_package::emit` plus its I2
 //! reader (`fsl-package/src/emit/tests.rs`); S4 linking is
 //! `fsl_package::CheckedPackage::link`, not a step this module repeats.
 //! ADR-011 §7.3 M-5 (FR-068) moved this module's checking-only
@@ -289,11 +289,16 @@ mod family_contract_tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
-    use fsl_semantics::check::{
-        declaration, declaration_signature, declarations_for, empty_scope, fixture_source, limits,
-        root_location, PackageDeclarations, Signatures, SCALAR_LIMITS_UNLIMITED,
+    use fsl_semantics::check::test_support::{
+        check_context, declaration_signature, declarations_for, limits, Signatures,
     };
-    use fsl_semantics::family::{DiagnosticSink, FamilyContract, ScopeStack};
+    use fsl_semantics::check::{
+        declaration, empty_scope, fixture_source, root_location, PackageDeclarations,
+        SCALAR_LIMITS_UNLIMITED,
+    };
+    use fsl_semantics::family::{
+        test_support::DiagnosticSink, test_support::ScopeStack, FamilyContract,
+    };
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use ix_trace_rs::trace;
 
@@ -323,7 +328,7 @@ mod family_contract_tests {
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
-        let mut cx = fsl_semantics::check::check_context(
+        let mut cx = check_context(
             &declarations,
             limits(),
             &mut meter,
@@ -332,7 +337,7 @@ mod family_contract_tests {
         );
         let form = declaration("f", Expression::boolean(true));
         ValueFunctionFamily::check(&form, &mut cx).unwrap();
-        assert_eq!(diagnostics.entries().len(), 1);
+        assert_eq!(diagnostics.entries_len(), 1);
         // The admitted declaration is declared once and has an identity.
         {
             let mut declarations = PackageDeclarations::new(
@@ -375,7 +380,7 @@ mod family_contract_tests {
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let mut diagnostics = DiagnosticSink::default();
         let mut scopes = ScopeStack::default();
-        let mut cx = fsl_semantics::check::check_context(
+        let mut cx = check_context(
             &declarations,
             limits(),
             &mut meter,

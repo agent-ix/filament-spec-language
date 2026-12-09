@@ -26,6 +26,7 @@ pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::timed_claim::PositionAutomaton",
     "fsl_eval::automaton::timed_window::Read",
     "fsl_eval::automaton::timed_window::Stamp",
+    "fsl_eval::automaton::timed_window::WindowAtomStop",
     "fsl_eval::automaton::timed_window::WindowClaim",
     "fsl_eval::automaton::timed_window::WindowClaim::new",
     "fsl_eval::automaton::timed_window::WindowRefusal",
@@ -80,7 +81,6 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse",
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
-    "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
 pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_replay::target::ModelSubjectTarget",
@@ -424,10 +424,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
-        "fsl_replay::model_check::replay::replay_protocol_trace",
-        &["R-51"],
-    ),
-    (
         "fsl_replay::model_check::replay::replay_protocol_trace_with_temporal_selections",
         &["R-51"],
     ),
@@ -469,10 +465,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     (
         "fsl_replay::model_check::graph_replay::replay_model_graph_with_temporal_selections",
-        &["R-54"],
-    ),
-    (
-        "fsl_replay::model_check::graph_replay::replay_model_graph_with_cancel",
         &["R-54"],
     ),
     (

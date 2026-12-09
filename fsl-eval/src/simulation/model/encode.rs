@@ -269,7 +269,7 @@ impl Drop for Enc {
     /// once per nesting level and overflows the stack on a recursive record.
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, take_children);
+        filament_walk::drop_children(self, take_children);
     }
 }
 

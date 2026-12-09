@@ -632,7 +632,7 @@ pub fn admit(
         return Err(input_bytes_exceeded(limits.input_bytes, length));
     }
     document.check_collection_maxima(limits.sequence_maximum)?;
-    let actual_identity = declared_member(&document, "identity");
+    let actual_identity = declared_member(document, "identity");
     if actual_identity != identity {
         return Err(ModelRefusal {
             code: Code::InvalidModelBinding,
@@ -3058,17 +3058,16 @@ fn read_rational_value_type(
         }
     }
 
+    let mut found = Vec::new();
     for keyword in KEYWORDS {
-        if !seen.contains_key(keyword) {
+        let Some(entry) = seen.get(keyword) else {
             return Err(ctx.malformed_in("constraints", format!("{keyword}: missing")));
-        }
+        };
+        found.push((keyword, entry));
     }
 
     let mut bounds = [0_i64; 4];
-    for (index, keyword) in KEYWORDS.into_iter().enumerate() {
-        let (constraint, constraint_at) = seen
-            .get(keyword)
-            .expect("all required Rational constraints were checked above");
+    for (index, (keyword, (constraint, constraint_at))) in found.into_iter().enumerate() {
         let operands = constraint.get("operands");
         let value = operands
             .filter(|operands| {
@@ -6283,8 +6282,7 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
                 origin: node.get("origin").cloned().unwrap_or(Value::Null),
                 path: at
                     .trim_start_matches('$')
-                    .replace('.', "/")
-                    .replace('[', "/")
+                    .replace(['.', '['], "/")
                     .replace(']', "")
                     .parse()
                     .expect("a generated JSON pointer is valid"),
@@ -6302,9 +6300,7 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
     let clauses = nested_identities(document, "clauses");
     let meanings = meaning_index(document).ok();
     let is_state_machine_member = |reference: &str| -> Option<bool> {
-        let Some((owner, _)) = reference.rsplit_once('/') else {
-            return None;
-        };
+        let (owner, _) = reference.rsplit_once('/')?;
         let kind = document
             .get("types")
             .and_then(Value::as_array)

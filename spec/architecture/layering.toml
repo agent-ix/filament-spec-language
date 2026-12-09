@@ -211,7 +211,7 @@ build = []
 [[packages]]
 name = "fsl-qualification"
 layer = "product-support"
-core = true
+core = false
 normal = [
     "filament-checked",
     "filament-contract-model",
@@ -381,6 +381,7 @@ normal = [
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-semantics",
     "filament-canonical",
@@ -392,6 +393,7 @@ exact_normal = [
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-semantics",
     "ix-trace-rs",
@@ -441,6 +443,7 @@ normal = [
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",
@@ -454,6 +457,7 @@ exact_normal = [
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
+    "filament-walk",
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",

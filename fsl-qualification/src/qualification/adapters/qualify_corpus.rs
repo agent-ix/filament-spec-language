@@ -120,31 +120,36 @@ fn admit(document: &Value, mut corpus: Deep, schemas: &Schemas) -> Result<Value,
     Ok(json!({"admitted": false, "refusals": refusals}))
 }
 
+/// Why a requested removal names nothing.
+#[derive(Debug, thiserror::Error)]
+enum RemovalError {
+    #[error("{0:?} is not a JSON pointer")]
+    NotAPointer(String),
+    #[error("{0:?} names no member")]
+    NoMember(String),
+}
+
 /// Remove the member a JSON pointer names; a pointer that names nothing is
 /// the request's defect, not a silent no-op.
-fn remove(document: &mut Value, pointer: &str) -> Result<(), String> {
+fn remove(document: &mut Value, pointer: &str) -> Result<(), RemovalError> {
+    let absent = || RemovalError::NoMember(pointer.to_owned());
     let (parent, last) = pointer
         .rsplit_once('/')
-        .ok_or_else(|| format!("{pointer:?} is not a JSON pointer"))?;
+        .ok_or_else(|| RemovalError::NotAPointer(pointer.to_owned()))?;
     let last = last.replace("~1", "/").replace("~0", "~");
-    let target = document
-        .pointer_mut(parent)
-        .ok_or_else(|| format!("{pointer:?} names no member"))?;
+    let target = document.pointer_mut(parent).ok_or_else(absent)?;
     match target {
-        Value::Object(members) => members
-            .remove(&last)
-            .map(drop)
-            .ok_or_else(|| format!("{pointer:?} names no member")),
+        Value::Object(members) => members.remove(&last).map(drop).ok_or_else(absent),
         Value::Array(items) => {
             let index = last
                 .parse::<usize>()
                 .ok()
                 .filter(|index| *index < items.len())
-                .ok_or_else(|| format!("{pointer:?} names no member"))?;
+                .ok_or_else(absent)?;
             items.remove(index);
             Ok(())
         }
-        _ => Err(format!("{pointer:?} names no member")),
+        _ => Err(absent()),
     }
 }
 

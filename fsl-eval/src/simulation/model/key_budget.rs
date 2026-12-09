@@ -117,6 +117,9 @@ pub enum ModelKeyError {
     /// The value has no model identity encoding.
     #[error("no model key encoding: {0}")]
     Unsupported(&'static str),
+    /// A package evaluation failed outside a limit or cancellation stop.
+    #[error("{0}")]
+    Fault(#[from] fsl_foundation::diagnostic::FaultEnvelope),
     /// Original native origin-copy conditions, preserving their typed data.
     #[error(transparent)]
     Origins(#[from] fsl_semantics::model::object_environment::ReferenceOriginProjectionError),
@@ -204,7 +207,7 @@ pub(super) struct KeyScope<'a> {
 impl KeyScope<'_> {
     /// Resolve admission-only operations using this same caller's retained cause.
     #[implements("FR-204-AC-45")]
-    pub fn finish_key<T>(
+    pub(super) fn finish_key<T>(
         &self,
         result: Result<T, crate::simulation::ExpansionStop>,
     ) -> Result<T, ModelKeyError> {
@@ -218,7 +221,7 @@ impl KeyScope<'_> {
         result.map_err(|_| ModelKeyError::Unsupported("model copy admission"))
     }
 
-    pub fn finish<T>(
+    pub(super) fn finish<T>(
         &self,
         result: Result<T, crate::simulation::ExpansionStop>,
     ) -> Result<T, ModelKeyExpansionError> {

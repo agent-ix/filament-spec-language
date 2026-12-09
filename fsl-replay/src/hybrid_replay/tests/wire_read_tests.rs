@@ -220,7 +220,7 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
     use crate::hybrid::hybrid_locus_wire;
     let unit = braking_unit(FLOW, "v = 0");
     let text = format!("{HEADER}{FUNCTIONS}{}{CLAIMS}", braking(FLOW, "v = 0"));
-    let compiled = crate::compile_package(
+    let compiled = crate::compile_package(crate::CompileRequest::new(
         crate::CompileUnit {
             source: SourceIdentity::new("test", "hybrid-readback"),
             package_name: "fixture".into(),
@@ -231,9 +231,9 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
         &crate::spine::DependencyInput::default(),
         crate::StageLimits::default(),
         crate::ReplayLimits::default(),
-    )
+    ))
     .expect("the unit compiles");
-    let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(compiled.bytes())
+    let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(compiled.bytes())
         .expect("the emitted graph");
     let index = unit
         .claims

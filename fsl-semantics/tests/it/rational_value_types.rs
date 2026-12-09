@@ -8,7 +8,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AggregateTerm, AssemblyRefusal, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner,
+    AggregateTerm, BindingValue, BodyTerm, LeafTerm, MemberTerm, Owner,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -97,8 +97,9 @@ fn document(types: Vec<Value>, extra_constructs: Vec<Value>, fields: &[(&str, &s
 fn assemble(document: &[u8], body: &str) -> Result<CheckedGraph, Vec<(Code, Option<String>)>> {
     let declarations = match admit_and_assemble_with_body(document, body) {
         Ok(declarations) => declarations,
-        Err(AssemblyRefusal { errors, .. }) => {
-            return Err(errors
+        Err(refusal) => {
+            return Err(refusal
+                .errors()
                 .iter()
                 .map(|error| {
                     (
@@ -454,7 +455,7 @@ fn source_refusals(declarations: &str) -> Result<(), Vec<(Code, Option<String>)>
         Ok(declarations) => declarations,
         Err(refusal) => {
             return Err(refusal
-                .errors
+                .errors()
                 .iter()
                 .map(|error| {
                     (
@@ -768,11 +769,11 @@ fn a_bare_unit_name_never_reaches_the_document_unit() {
     let refusal = admit_and_assemble_with_body(&document, body)
         .map(|_| ())
         .expect_err("the bare unit name refuses at assembly");
-    let causes: Vec<_> = refusal.errors.iter().map(|error| &error.cause).collect();
+    let causes: Vec<_> = refusal.errors().iter().map(|error| &error.cause).collect();
     assert_eq!(causes, vec![&expected, &expected]);
     assert_eq!(expected.code(), Code::MissingDeclaration);
     assert_eq!(expected.catalog_code().cause(), "missing-name");
-    let first = &refusal.errors[0].span;
+    let first = refusal.errors()[0].span;
     let (text, _) = crate::model_operations::config_unit_with_profiles(&document, "", body);
     assert_eq!(&text[first.start..first.end], "m");
     assert_eq!(
@@ -899,9 +900,9 @@ fn unit_name_causes(
         .map_err(|refusal| {
             (
                 refusal
-                    .errors
-                    .into_iter()
-                    .map(|error| error.cause)
+                    .errors()
+                    .iter()
+                    .map(|error| error.cause.clone())
                     .collect::<Vec<_>>(),
                 Vec::new(),
             )

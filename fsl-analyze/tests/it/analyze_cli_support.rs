@@ -161,7 +161,10 @@ pub(crate) fn package_selection_named_with_mode(
     }
     let compile = json!({"format": "native-compile/1", "request": compiled});
     let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
-    let package = fsl_command::command::compile(&compile_path).expect("the program compiles");
+    let package =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect("the program compiles");
     let written = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("the handoff holds its package");
     assert_eq!(written, package, "the handoff holds the compiled package");
@@ -657,7 +660,7 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     let written = std::fs::read(ws.path("analyze.json")).expect("the request document");
     let document: Value = serde_json::from_slice(&written).expect("the request is JSON");
     let (_, package) = package_selection(ws, &document["request"]);
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&package)
+    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&package)
         .expect("the package has a graph");
     let claim = graph
         .structural_value(&item["request"]["claim"]["node"])

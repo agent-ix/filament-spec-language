@@ -22,7 +22,7 @@ mod step;
 mod step_view;
 mod subject;
 
-pub use clock_enabled::{loop_segments, Segment};
+pub use clock_enabled::{loop_segments, ClockReadError, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 pub use failure::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,

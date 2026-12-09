@@ -403,8 +403,11 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
 
     let fixture = fixture_for_template_with_event(2, None, "Refund", true);
     let source = system(&fixture);
-    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
-        .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the checked protocol emits");
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
@@ -530,8 +533,11 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
     let fixture = fixture_for_template_with_event(2, None, "Refund", true);
-    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
-        .expect("the checked protocol emits");
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("the checked protocol emits");
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
@@ -630,10 +636,10 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     let target_granularity = filament_semantic_value::fairness::FairnessGranularity::Whole;
     let valid_targets = [
         CheckedProtocolTarget::AttemptNode {
-            node: filament_checked::construct::protocol_node_id(attempt.0),
+            node: filament_checked::model::protocol::ProtocolNodeId::new(attempt.0),
         },
         CheckedProtocolTarget::Branch {
-            parallel: filament_checked::construct::protocol_node_id(parallel.0),
+            parallel: filament_checked::model::protocol::ProtocolNodeId::new(parallel.0),
             branch: "left".to_owned(),
         },
         CheckedProtocolTarget::CompensationTemplate { index: 0 },
@@ -658,7 +664,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         "package route preserves typed target identities and authored properties"
     );
 
-    let absent = filament_checked::construct::protocol_node_id(usize::MAX);
+    let absent = filament_checked::model::protocol::ProtocolNodeId::new(usize::MAX);
     assert!(
         fixture
             .package

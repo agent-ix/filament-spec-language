@@ -37,7 +37,7 @@ fn unit(profile: Option<&str>, declarations: &str) -> String {
 /// `text` through the public compile path: its package wire, or the refusal.
 fn compile(text: &str) -> Result<Value, ReplayRefusal> {
     let stages: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let compiled = compile_package(
+    let compiled = compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -48,7 +48,7 @@ fn compile(text: &str) -> Result<Value, ReplayRefusal> {
         &DependencyInput::default(),
         stages,
         ReplayLimits::default(),
-    )?;
+    ))?;
     Ok(serde_json::from_slice(compiled.bytes()).expect("the package bytes are JSON"))
 }
 

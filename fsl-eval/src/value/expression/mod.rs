@@ -44,7 +44,7 @@ pub(crate) use clause_set::{
 };
 
 mod closure;
-pub mod collection_write;
+pub(super) mod collection_write;
 mod diagnostic;
 pub(crate) use diagnostic::PreparedDiagnosticPointOwner;
 pub use diagnostic::PreparedDiagnosticPoints;
@@ -53,7 +53,7 @@ mod evaluate;
 mod family;
 #[cfg(test)]
 mod native_frame_tests;
-pub mod post_targets;
+pub(super) mod post_targets;
 mod protocol_slot;
 mod s6a;
 mod slot_admission;
@@ -281,7 +281,7 @@ pub fn evaluate_reward(
 /// Evaluate an S3 reward against its assembled checked graph (FR-185). This
 /// is the graph-level half of `evaluate_reward`; it lets S3 call the same
 /// S6a interpreter before S4 has built a `CheckedPackage`.
-pub fn evaluate_reward_in_graph(
+pub(super) fn evaluate_reward_in_graph(
     graph: &fsl_semantics::CheckedGraph,
     reward: &fsl_semantics::source::Reward,
     arguments: Vec<Value>,

@@ -17,6 +17,7 @@ use arch_lint::error;
 mod metadata;
 use arch_lint::layering;
 mod crate_split;
+mod panic_ratchet;
 mod qualified_core;
 mod recursion_scan;
 mod reference_base;
@@ -49,10 +50,14 @@ fn usage() -> Error {
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
+         arch-lint public-surface --fsl <path> [--snapshot]\n\
+         arch-lint discarded-error-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
          arch-lint limit-literals --fsl <path>\n\
          arch-lint string-edge --fsl <path>\n\
+         arch-lint string-errors --fsl <path>\n\
          arch-lint import-graph --fsl <path>\n\
          arch-lint evaluator-imports --fsl <path>\n\
          arch-lint checked-input --fsl <path>\n\
@@ -347,6 +352,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 }
             })
         }
+        "public-surface" => run_public_surface(args),
         "route-lint" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -394,6 +400,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                     Err(Error::new(Code::Io, error.to_string()))
                 }
             }
+        }
+        "string-errors" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::string_errors::run(&root)
         }
         "import-graph" => {
             let mut args = args;
@@ -487,8 +501,57 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 .map(|report| (report, true))
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
         }
+        "panic-ratchet" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            let snapshot = take_bool(&mut args, "--snapshot");
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            let scan = || {
+                if snapshot {
+                    panic_ratchet::baseline_snapshot(&root)
+                } else {
+                    panic_ratchet::run(&root)
+                }
+            };
+            let result = if arch_lint::workspace::has_shared_index(&root) {
+                scan()
+            } else {
+                arch_lint::workspace::with_shared_walk(&root, |_| scan())
+                    .map_err(|error| Error::new(Code::SourceParse, error.to_string()))?
+            };
+            result
+                .map(|report| (report, true))
+                .map_err(|message| Error::new(Code::PanicRatchet, message))
+        }
+        "discarded-error-ratchet" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::discarded_error_ratchet::run(&root)
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         _ => Err(usage()),
     }
+}
+
+#[implements("FR-060-AC-11")]
+fn run_public_surface(mut args: Vec<String>) -> Result<(String, bool)> {
+    let root = require(&mut args, "--fsl")?;
+    let snapshot = take_bool(&mut args, "--snapshot");
+    if !args.is_empty() {
+        return Err(usage());
+    }
+    if snapshot {
+        let snapshot = arch_lint::public_surface::baseline_snapshot(&root)
+            .map_err(|message| Error::new(Code::SourceParse, message))?;
+        return Ok((snapshot.contents, true));
+    }
+    arch_lint::public_surface::check(&root)
+        .map_err(|message| Error::new(Code::InvalidMetadata, message))
 }
 
 #[implements("FR-059-AC-20")]
@@ -589,6 +652,18 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["panic-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["public-surface", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["discarded-error-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["trace-ids", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -602,6 +677,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["string-edge", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["string-errors", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
@@ -623,7 +702,13 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         );
     }
 
-    const SLOW_GUARDS: [&str; 3] = ["api-surface", "trusted-base", "size-ratchet"];
+    const SLOW_GUARDS: [&str; 5] = [
+        "api-surface",
+        "trusted-base",
+        "size-ratchet",
+        "public-surface",
+        "discarded-error-ratchet",
+    ];
     commands.retain(|command| {
         let is_slow = command
             .first()

@@ -144,16 +144,17 @@ impl PackageRead {
             CALL_LIMITS,
             SuppliedLimits::default(),
         );
-        let outcome = spine::run_package(
+        let outcome = spine::run_package(spine::PackageRun::new(
             &bare,
             &call,
             &ObjectEnvironment::default(),
-            DomainPackages {
+            spine::PackageViews::Domain(DomainPackages {
                 packages: &seed.documents,
                 limits: SpineLimits::default().model,
-            },
+            }),
             &Cancel::new(),
-        );
+        ))
+        .outcome;
         if let Err(refusal) = &outcome {
             assert_ne!(
                 refusal.code(),
@@ -198,11 +199,13 @@ fn compile_seed(
         .into_value();
     let checked = spine::check(
         &parsed,
-        name.to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            name.to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|error| format!("{name}: check {error:?}"))?
     .into_value();

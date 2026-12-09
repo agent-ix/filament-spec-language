@@ -100,7 +100,7 @@ fn assemble(headers: &str, declarations: &str) -> Result<PackageDeclarations, St
     )
     .map_err(|refusal| {
         let codes = refusal
-            .errors
+            .errors()
             .iter()
             .map(|error| error.cause.catalog_code().to_string())
             .collect::<Vec<_>>()

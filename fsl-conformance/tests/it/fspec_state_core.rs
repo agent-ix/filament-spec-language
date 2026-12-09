@@ -710,11 +710,13 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
     };
     match spine::check(
         &parsed,
-        "boundary".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "boundary".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     ) {
         Ok(_) => Ok(Observed::Completed(true)),
         Err(error) => Ok(refusal_of(error)),

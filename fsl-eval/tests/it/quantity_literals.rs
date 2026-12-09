@@ -4,7 +4,7 @@
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Meter, Outcome, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
@@ -22,19 +22,9 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-pub(super) const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+#[path = "../support/quantity_limits.rs"]
+mod limits;
+pub(super) use limits::UNLIMITED;
 
 const FUNCTIONS: &str = "\
     dimension Time;\n\
@@ -320,8 +310,11 @@ fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
     assert!(!truth(&package, "k1_at_three_ticks"));
     assert!(truth(&package, "chained"));
     // The emit path carries the model-owned unit nodes.
-    fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-        .expect("the package with package-owned units emits");
+    fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the package with package-owned units emits");
 }
 
 /// FR-497-AC-4 (TC-1287): a source-checked carried conversion returns its

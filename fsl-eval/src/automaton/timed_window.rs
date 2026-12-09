@@ -51,9 +51,8 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
-use fsl_foundation::walk::{
-    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
-};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_semantics::source::{TemporalClauseNode, TimedPropertyForm};
 use ix_trace_rs::implements;
 
@@ -237,14 +236,25 @@ pub enum Read {
     /// The read broke an invariant.
     Fault(WindowFault),
     /// An atom's reading stopped.
-    Atom(String),
+    Atom(WindowAtomStop),
     /// `max_states` automaton states are reached.
     AutomatonStates,
 }
 
+/// Why a position's atom gives no reading.
+#[derive(Debug, thiserror::Error)]
+pub enum WindowAtomStop {
+    /// The claim has no instance of the index read.
+    #[error("window-instance")]
+    Instance,
+    /// The letters reached no truth value.
+    #[error("{0:?}")]
+    Letter(Box<crate::model_subject::AtomStop>),
+}
+
 /// The reading of atom `atom` for the instance of index `instance` at the
 /// position being read.
-pub type Atoms<'f> = dyn FnMut(usize, FormulaNodeId) -> Result<AtomReading, String> + 'f;
+pub type Atoms<'f> = dyn FnMut(usize, FormulaNodeId) -> Result<AtomReading, WindowAtomStop> + 'f;
 
 /// FR-242's TT-2 automaton for one clause, with the states it has reached.
 pub struct WindowClaim {

@@ -119,7 +119,7 @@ impl<'a, S, T, F, R> RetainedFairGraph<'a, S, T, F, R> {
 }
 
 #[doc(hidden)]
-pub struct RetainedFairEdges<'a, T> {
+pub(crate) struct RetainedFairEdges<'a, T> {
     edges: &'a [RetainedEdge<T>],
     indices: std::slice::Iter<'a, usize>,
     labels: &'a [EdgeLabel],

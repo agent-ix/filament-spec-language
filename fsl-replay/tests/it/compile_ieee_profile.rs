@@ -20,7 +20,7 @@ const ADD32: &str = include_str!("../fixtures/ieee_float/add32.native");
 const TO_R: &str = include_str!("../fixtures/ieee_float/to_rational.native");
 
 fn compile(text: &str) -> Result<AdmittedCompilation, AdmittedRefusal> {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "ieee"),
             package_name: "fixture".to_owned(),
@@ -31,7 +31,7 @@ fn compile(text: &str) -> Result<AdmittedCompilation, AdmittedRefusal> {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
 }
 
 fn wire(text: &str) -> Value {
@@ -707,18 +707,20 @@ fn a_supplied_library_never_replaces_an_ieee_intrinsic() {
     .expect("an admissible dependency input");
     for call in ["sqrt(a)", "fma(a, a, a)"] {
         let unit = format!("{HEADER}import \"filament::value::ieee\" as q;\nfunction call using v(a: Float64[nearest-even]): Float64[nearest-even] pure {{ filament::value::ieee::{call} }}");
-        let Err(AdmittedRefusal::Package(refusal)) = compile_admitted(
-            fsl_replay::CompileUnit {
-                source: SourceIdentity::new("a", "ieee"),
-                package_name: "fixture".to_owned(),
-                path: "ieee.native",
-                bytes: unit.as_bytes(),
-            },
-            &Default::default(),
-            &dependencies,
-            StageLimits::default(),
-            ReplayLimits::default(),
-        ) else {
+        let Err(AdmittedRefusal::Package(refusal)) =
+            compile_admitted(fsl_replay::CompileRequest::new(
+                fsl_replay::CompileUnit {
+                    source: SourceIdentity::new("a", "ieee"),
+                    package_name: "fixture".to_owned(),
+                    path: "ieee.native",
+                    bytes: unit.as_bytes(),
+                },
+                &Default::default(),
+                &dependencies,
+                StageLimits::default(),
+                ReplayLimits::default(),
+            ))
+        else {
             panic!("{call}: the call must refuse");
         };
         assert_eq!(refusal.code(), Code::InvalidPackage, "{call}: {refusal:?}");
@@ -1093,11 +1095,13 @@ fn admitted_float_arithmetic_and_rational_conversion_evaluate_through_the_source
                 .into_value();
             let checked = spine::check(
                 &parsed,
-                "fixture".to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits,
+                    &cancel,
+                ),
             )
             .expect("source checks without an injected IEEE profile")
             .into_value();

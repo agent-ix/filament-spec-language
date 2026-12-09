@@ -94,6 +94,14 @@ fn unresolved_unit() -> Halt {
     invariant("quantity-unit-unresolved-past-admission")
 }
 
+#[implements("FR-090-AC-28")]
+fn byte_concat_failure(error: filament_eval::bytes::ConcatFailure) -> Halt {
+    Halt::Fault(fsl_foundation::diagnostic::FaultEnvelope::with_source(
+        InternalFault::new("S6a", "bytes-concat-failed"),
+        error,
+    ))
+}
+
 impl<'a> Values<'a, '_> {
     #[implements("FR-049-AC-3", "FR-049-AC-6")]
     pub(super) fn apply<C: Cursor<'a>>(
@@ -283,10 +291,10 @@ impl<'a> Values<'a, '_> {
                 let right = self.pop()?;
                 let left = self.pop()?;
                 let (Value::Float(left), Value::Float(right)) = (left, right) else {
-                    return Err(Halt::Fault(InternalFault::new(
-                        "S6a",
-                        "typed-ieee-equality-operands-are-not-floats",
-                    )));
+                    return Err(Halt::Fault(
+                        InternalFault::new("S6a", "typed-ieee-equality-operands-are-not-floats")
+                            .into(),
+                    ));
                 };
                 if application == Application::Standalone {
                     // A standalone `=` or `numericEqual` is the one owned
@@ -326,7 +334,7 @@ impl<'a> Values<'a, '_> {
                     *optional,
                     node.value_type(),
                 )
-                .map_err(invariant)?
+                .map_err(|fault| invariant(fault.invariant()))?
                 .value
             }
             NodeKind::Present(_) => {
@@ -350,13 +358,13 @@ impl<'a> Values<'a, '_> {
             } => {
                 let arguments = self.pop_many(arguments.len())?;
                 let value = construct_tuple(self.scope.types(), declaration, arguments)
-                    .map_err(invariant)?;
+                    .map_err(|fault| invariant(fault.invariant()))?;
                 outcome_into_stop(retain_composite(value, self.meter))?
             }
             NodeKind::Record { declaration, slots } => {
                 let values = self.pop_many(present_slots(slots))?;
                 let value = construct_record(self.scope.types(), declaration, slots, values)
-                    .map_err(invariant)?;
+                    .map_err(|fault| invariant(fault.invariant()))?;
                 outcome_into_stop(retain_composite(value, self.meter))?
             }
             NodeKind::Collection {
@@ -559,8 +567,8 @@ impl<'a> Values<'a, '_> {
                 let Value::Bytes(left) = self.pop()? else {
                     return Err(invariant("bytes-concat-left-kind"));
                 };
-                let bytes = filament_eval::bytes::concat(&left, &right)
-                    .map_err(|_| invariant("bytes-concat-failed"))?;
+                let bytes =
+                    filament_eval::bytes::concat(&left, &right).map_err(byte_concat_failure)?;
                 retain_scalar(Value::Bytes(bytes), self.meter)?
             }
             NodeKind::Contains(_, _) => {
@@ -710,5 +718,27 @@ impl<'a> Values<'a, '_> {
             return Err(invariant("collection-value-expected"));
         };
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod error_source_tests {
+    use super::byte_concat_failure;
+    use crate::model_check::finite_hyper_replay::checked_body::stop::Halt;
+    use filament_eval::bytes::ConcatFailure;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-090-AC-28")]
+    #[test]
+    fn byte_concat_fault_keeps_the_concrete_failure_as_a_source() {
+        let Halt::Fault(fault) = byte_concat_failure(ConcatFailure::AllocationFailed) else {
+            panic!("byte concatenation failure must remain a fault");
+        };
+        let source = std::error::Error::source(&fault).expect("concat failure is retained");
+        assert_eq!(
+            source.to_string(),
+            "could not reserve memory for the concatenated bytes"
+        );
+        assert!(source.downcast_ref::<ConcatFailure>().is_some());
     }
 }

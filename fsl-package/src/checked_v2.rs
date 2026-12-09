@@ -19,11 +19,11 @@ use filament_contract_model::{
 };
 
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{
     Code, JsonPointer, LimitExceeded, Locus, RefusalRecord, StageFailure, Staged,
 };
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
@@ -33,7 +33,7 @@ use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRef
 use fsl_semantics::model::intake::ModelPackageInput;
 
 use crate::checked::{CheckedPackage, EmitLimits};
-use crate::emit::{emit_checked, Emission, EmitRefusal, TemporalClockSelection};
+use crate::emit::{emit, Emission, EmitRefusal, TemporalClockSelection};
 use filament_exact::{NodeKey, Origin, Role};
 
 mod clause_root;
@@ -52,9 +52,7 @@ pub(crate) use clause_root::resolve_clause_root_base;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 #[cfg(test)]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
-pub(crate) use hybrid::{
-    decimal_range_type, decimal_range_type_using, float_rounding_type, float_rounding_type_using,
-};
+pub(crate) use hybrid::{decimal_range_type_using, float_rounding_type_using};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 pub(crate) use hyper_root::{
     emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
@@ -71,12 +69,13 @@ pub use terminal::{
     read_terminal, read_terminals, resolve_terminals, PackageTerminal, PackageTerminalDeclaration,
     ReadTerminal, ReadTerminalDeclaration, TerminalResolveRefusal,
 };
+pub(crate) use timed_model::ClockPlaces;
 pub use timed_model::{
     CheckedClockConstraint, CheckedClockGuard, CheckedClockPlace, CheckedClockReset,
     CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget,
     CheckedTimeInvariant, CheckedTimeSource, CheckedTimeSourceKind, CheckedTimedModel,
     CheckedUrgency, ClockComparison, ClockPathStep, ResolvedClockPathStep, TimedLiteralTypes,
-    TimedNodeMetadata,
+    TimedModelError, TimedNodeMetadata,
 };
 
 /// A test's view of one [`read_checked_package_v2`] outcome, T-4's
@@ -590,17 +589,6 @@ pub(crate) fn wire_graph_build_count() -> usize {
     WIRE_GRAPH_BUILD_COUNT.with(std::cell::Cell::get)
 }
 
-/// Exact unit identity carried by one admitted compound-unit type node.
-pub(crate) fn compound_unit(
-    package: &CheckedPackageV2,
-    id: &filament_contract_model::CheckedNodeId,
-) -> Option<filament_exact::UnitId> {
-    let graph = wire_graph(package).ok()?;
-    compound_unit_using(package, id, &graph, None)
-        .ok()
-        .flatten()
-}
-
 /// Borrow this preparation's existing structural graph and original scalar
 /// parts. UnitId::compound only moves the admitted canonical terms; it does
 /// not normalize, sort or validate algebra.
@@ -1011,7 +999,10 @@ pub(crate) fn read_checked_package_v2_at(
             let timed_models = match CheckedTimedModel::from_admitted(&package) {
                 Ok(models) => models,
                 Err(invariant) => {
-                    return refused(V2ReadRefusal::Fault(InternalFault::new("I2", invariant)));
+                    return refused(V2ReadRefusal::Fault(InternalFault::new(
+                        "I2",
+                        invariant.invariant(),
+                    )));
                 }
             };
             let model_correspondence = match model_correspondence::read(&package) {
@@ -1269,9 +1260,9 @@ pub fn read_evaluation_package<'package>(
         let mut owner = crate::UseEmissionBudget::new(emit, &filament_exact::Cancel::new());
         package
             .source_emission_operation(&mut owner)
-            .and_then(|mut operation| operation.emit_checked(emit))
+            .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
     } else {
-        emit_checked(package, emit)
+        crate::emit(package, &crate::EmitRequest::new(emit))
     };
     let emission = emitted.map_err(|refusal| ImportViewRefusal::Emission {
         package: identity.clone(),
@@ -1835,7 +1826,7 @@ impl ClosureReader<'_> {
         let emission = match linked {
             Some(emission) => emission,
             None => {
-                fresh = emit_checked(package, self.emit).map_err(|refusal| {
+                fresh = emit(package, &crate::EmitRequest::new(self.emit)).map_err(|refusal| {
                     ImportViewRefusal::Emission {
                         package: identity.clone(),
                         refusal: Some(Box::new(refusal)),

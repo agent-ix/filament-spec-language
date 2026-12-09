@@ -27,15 +27,12 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedTypeNode, CompositeForm};
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::CheckedGraph;
 
-use crate::bounds::ReplayLimits;
-use crate::compile::{recompile_unit_with_temporal_selections, CompileUnit, CompiledPackage};
+use crate::compile::{recompile_request, CompileRequest, CompiledPackage};
 use crate::execute::{LimitAboveReader, ReplayRefusal};
-use crate::request::StageLimits;
-use crate::spine::{CompileRefusal, DependencyInput};
+use crate::spine::CompileRefusal;
 
 /// One case of an admitted enum: its identifier and the key the checker
 /// minted for its member node.
@@ -652,7 +649,7 @@ pub enum AdmittedRefusal {
     Resource(AdmittedResource),
     /// An FSL invariant the compile relies on did not hold.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
-    Fault(FaultEnvelope),
+    Fault(#[source] FaultEnvelope),
 }
 
 impl From<ReplayRefusal> for AdmittedRefusal {
@@ -762,12 +759,10 @@ fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
     }
 }
 
-/// Compile `bytes` as [`crate::compile_package`] does and return the emitted
-/// package together with the [`AdmittedContext`] its check admitted, the
-/// package-bound enum key table a contract generator looks keys up in
+/// Compile the request as [`crate::compile_package`] does and return the
+/// emitted package together with the [`AdmittedContext`] its check admitted,
+/// the package-bound enum key table a contract generator looks keys up in
 /// instead of building them (FR-394).
-///
-/// The arguments and limits are [`crate::compile_package`]'s.
 ///
 /// # Errors
 ///
@@ -776,39 +771,9 @@ fn classify(refusal: CompileRefusal) -> AdmittedRefusal {
 /// or an S1 limit above the reader limit, and [`AdmittedRefusal::Fault`] for
 /// a broken FSL invariant.
 pub fn compile_admitted(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
+    request: CompileRequest<'_>,
 ) -> Result<AdmittedCompilation, AdmittedRefusal> {
-    compile_admitted_with_temporal_selections(
-        unit,
-        packages,
-        dependencies,
-        &[],
-        limits,
-        replay_limits,
-    )
-}
-
-/// [`compile_admitted`] with explicit per-declaration temporal clock selections.
-pub fn compile_admitted_with_temporal_selections(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    temporal_selections: &[fsl_package::TemporalClockSelection],
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<AdmittedCompilation, AdmittedRefusal> {
-    let compiled = recompile_unit_with_temporal_selections(
-        unit,
-        packages,
-        dependencies,
-        temporal_selections,
-        limits,
-        replay_limits,
-    )?;
+    let compiled = recompile_request(request)?;
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
@@ -875,7 +840,7 @@ pub(crate) fn context_of(
         }
         pending.extend(dependency.dependencies().iter());
     }
-    let graph = WireGraph::of_package_bytes(package_bytes)
+    let graph = WireGraph::read_package_bytes(package_bytes)
         .map_err(|_| InternalFault::new("replay", "emitted-node-ids-rebuild-structural-keys"))?;
     Ok(AdmittedContext {
         package: name.clone(),
@@ -1162,23 +1127,31 @@ fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, F
 
 #[cfg(test)]
 mod tests {
-    use super::qualified_name;
+    use super::{qualified_name, AdmittedRefusal};
+    use fsl_foundation::diagnostic::FaultEnvelope;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-090-AC-28")]
     fn invalid_admitted_identifier_keeps_its_concrete_source() {
-        let error = qualified_name(&[String::new()]).expect_err("empty name is not an identifier");
+        let error = qualified_name(&[String::new()])
+            .map_err(AdmittedRefusal::Fault)
+            .expect_err("empty name is not an identifier");
 
         let identity = filament_semantic_value::catalog::InternalFault::new(
             "replay",
             "admitted-unit-names-are-identifiers",
         );
-        assert_eq!(error.stage(), identity.stage());
-        assert_eq!(error.invariant(), identity.invariant());
-        assert_eq!(error.catalog_code(), identity.catalog_code());
-        assert_eq!(error.category(), identity.category());
-        let source = std::error::Error::source(&error).expect("parser source is retained");
+        let fault = std::error::Error::source(&error).expect("fault envelope is exposed");
+        assert!(fault.is::<FaultEnvelope>());
+        let fault = fault
+            .downcast_ref::<FaultEnvelope>()
+            .expect("fault envelope type");
+        assert_eq!(fault.stage(), identity.stage());
+        assert_eq!(fault.invariant(), identity.invariant());
+        assert_eq!(fault.catalog_code(), identity.catalog_code());
+        assert_eq!(fault.category(), identity.category());
+        let source = std::error::Error::source(fault).expect("parser source is retained");
         assert_eq!(
             source.downcast_ref::<filament_exact::InvalidIdentifier>(),
             Some(&filament_exact::InvalidIdentifier)

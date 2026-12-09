@@ -141,7 +141,7 @@ pub mod union_fixture;
 // FR-087-AC-13). Only the layer-4 reader's tests use it, so it is public
 // only under `test-support` (no test-only `pub`).
 #[cfg(any(test, feature = "test-support"))]
-pub mod imports;
+mod imports;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) mod imports;
 pub(crate) mod ir;
@@ -194,6 +194,93 @@ pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
     use super::{FslCheckedGraph, Reward, RewardEvaluationFailure, RewardEvaluator};
+
+    /// Test-only signature index used by downstream family contract tests.
+    #[derive(Default)]
+    pub struct Signatures(super::Signatures);
+
+    impl Signatures {
+        pub(crate) fn inner(&self) -> &super::Signatures {
+            &self.0
+        }
+    }
+
+    /// One resolved test signature accepted by [`declarations_for`].
+    pub struct Signature(super::Signature);
+
+    impl Signature {
+        pub(crate) fn new(signature: super::Signature) -> Self {
+            Self(signature)
+        }
+
+        pub(crate) fn inner(&self) -> &super::Signature {
+            &self.0
+        }
+    }
+
+    /// Test-only limits for direct family checks.
+    pub struct StageLimits(crate::family::StageLimits);
+
+    /// Unbounded stage limits used by direct family contract tests.
+    pub fn limits() -> StageLimits {
+        StageLimits(super::family::fixtures::limits())
+    }
+
+    /// Construct a family context from the test-only state wrappers.
+    pub fn check_context<'a, D>(
+        declarations: &'a D,
+        limits: StageLimits,
+        meter: &'a mut Meter,
+        diagnostics: &'a mut crate::family::test_support::DiagnosticSink,
+        scopes: &'a mut crate::family::test_support::ScopeStack,
+    ) -> crate::family::CheckContext<'a, D> {
+        super::family::fixtures::check_context(
+            declarations,
+            limits.0,
+            meter,
+            diagnostics.inner_mut(),
+            scopes.inner_mut(),
+        )
+    }
+
+    /// A `Boolean`-result fixture signature for [`declarations_for`].
+    pub fn declaration_signature(name: &str) -> Signature {
+        Signature::new(super::family::fixtures::declaration_signature(name))
+    }
+
+    /// Build a direct family declaration fixture for downstream tests.
+    pub fn declarations_for<'a>(
+        scope: &'a super::Scope,
+        signatures: &'a Signatures,
+        own_signature: &'a Signature,
+        dispatch_tables: &'a [super::DispatchTable],
+        checking_limits: filament_semantic_value::checking::CheckingLimits,
+        location: &'a filament_semantic_value::location::ExpressionLocation,
+    ) -> super::ValueDeclarations<'a> {
+        super::family::fixtures::declarations_for(
+            scope,
+            signatures.inner(),
+            own_signature.inner(),
+            dispatch_tables,
+            checking_limits,
+            location,
+        )
+    }
+
+    /// A test-only view of one imported package's exported names.
+    pub struct ImportedNames<'a>(super::imports::ImportedNames<'a>);
+
+    impl<'a> ImportedNames<'a> {
+        /// Build a name index from an admitted import view.
+        pub fn of(view: &'a crate::library::ImportView) -> Self {
+            Self(super::imports::ImportedNames::of(view))
+        }
+
+        /// Resolve one exported name through the admitted view.
+        pub fn resolve(&self, name: &str) -> Result<filament_exact::NodeKey, super::CheckCause> {
+            self.0.resolve(name)
+        }
+    }
 
     /// Explicit test fixture for checker tests that assert no reward value.
     pub struct ZeroRewardEvaluator;
@@ -284,7 +371,7 @@ pub use type_invariant::{
 };
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use check::FormedUnits;
 pub(crate) use check::NamedScope;
@@ -293,7 +380,7 @@ use check::{bind_parameters, reserved_slot_refusal, Typer};
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
 #[cfg(any(test, feature = "test-support"))]
-pub use check::{Signature, Signatures};
+pub(crate) use check::{Signature, Signatures};
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use check::{Signature, Signatures};
 use facts::Definedness;
@@ -301,13 +388,13 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
-use fsl_foundation::diagnostic::{Locus, StageFailure};
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
     NodeValueMap, Seq, ValueMap, With,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
+use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::SourceRegion;
 
 pub use lowering::use_capture::{
@@ -326,9 +413,6 @@ pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use profile::{
     integer_division_role, resolve_integer_division, resolve_profiles, ProfileCause, ProfileRefusal,
 };
-// Named only by `fixtures::measure_resolved`'s return type.
-#[cfg(any(test, feature = "test-support"))]
-pub use family::DeclarationMetrics;
 pub use lowering::{
     model_root_key, AdmittedModel, ForeignView, ModelClause, SemanticGraph, SemanticNode,
     SourceCollection, SourceEnumDeclaration, SourceEnumMember,
@@ -557,9 +641,8 @@ pub fn builtin_text_type_key(
 // the layer-5 evaluator's tests reach them without widening the items.
 #[cfg(any(test, feature = "test-support"))]
 pub use family::fixtures::{
-    admitted_source, check_context, declaration, declaration_signature, declarations_for,
-    empty_scope, fixture_source, json_depth, limits, measure_resolved, received_kernel_causes,
-    root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
+    admitted_source, declaration, empty_scope, fixture_source, json_depth,
+    received_kernel_causes, root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
     CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
@@ -667,7 +750,7 @@ pub use protocol_clause::{
 pub fn checked_protocol_node_id(
     node: ProtocolNodeId,
 ) -> filament_checked::model::protocol::ProtocolNodeId {
-    filament_checked::construct::protocol_node_id(node.0)
+    filament_checked::model::protocol::ProtocolNodeId::new(node.0)
 }
 
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
@@ -2139,16 +2222,6 @@ impl CheckedExpression {
     /// The checked expression's whole node arena.
     pub fn body(&self) -> &ir::CheckedBody {
         &self.root
-    }
-
-    /// Source-free expression projection used by evaluator consumers.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
-        filament_checked::construct::checked_expression(
-            self.parameters.clone(),
-            self.root.evaluator_view().clone(),
-            self.slots,
-        )
     }
 
     /// The evaluation slot count evaluation allocates.
@@ -4851,6 +4924,10 @@ impl FslCheckedGraph {
     /// Transform unit refusals before any retained source handle escapes.
     ///
     /// A shared source returns the unchanged graph without invoking `map`.
+    #[expect(
+        clippy::result_large_err,
+        reason = "return the unchanged graph when shared ownership prevents in-place mapping"
+    )]
     #[implements("FR-356-AC-14")]
     pub fn try_map_unit_refusals(
         mut self,

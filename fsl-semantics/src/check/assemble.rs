@@ -75,9 +75,11 @@ use crate::library::{ImportView, LibraryName};
 use std::sync::Arc;
 
 mod equivalence;
+mod refusal;
 mod source_spellings;
 mod units;
 
+pub use refusal::AssemblyRefusal;
 pub(crate) use units::{package_dimension, package_unit_key};
 
 pub use equivalence::{
@@ -890,14 +892,6 @@ pub struct AssemblyError {
     /// The span of the type form, `using` field, selection or declared
     /// name it concerns.
     pub span: Span,
-}
-
-/// The assembler's refusal: every error found in the unit, in the order
-/// found (ADR-011 §2.3 E3).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AssemblyRefusal {
-    /// Every error, never empty.
-    pub errors: Vec<AssemblyError>,
 }
 
 /// A declared record's, tuple's or union's members, as written.
@@ -4115,7 +4109,7 @@ fn predicate_names(functions: &[FunctionDeclaration]) -> BTreeSet<&str> {
 }
 
 fn refuse<T>(errors: Vec<AssemblyError>) -> Result<T, AssemblyRefusal> {
-    Err(AssemblyRefusal { errors })
+    Err(AssemblyRefusal::from_errors(errors))
 }
 
 /// The unit's records and tuples as one admitted declaration set (FR-143),
@@ -4235,7 +4229,7 @@ pub fn model_type_environment(
         &BTreeMap::new(),
         &[],
     )
-    .map_err(|errors| AssemblyRefusal { errors })?;
+    .map_err(AssemblyRefusal::from_errors)?;
     let spans = types
         .objects
         .iter()
@@ -4279,7 +4273,7 @@ pub fn model_operation_table<'v>(
             type_invariants: Vec::new(),
         };
         model_object_types(&alias, &model, span, &mut table, units, &[])
-            .map_err(|errors| AssemblyRefusal { errors })?;
+            .map_err(AssemblyRefusal::from_errors)?;
     }
     Ok(table)
 }
@@ -4323,15 +4317,15 @@ pub(crate) fn dense_model_data_environment(
         units,
         &[],
     )
-    .map_err(|errors| AssemblyRefusal { errors })?;
-    let unread = |node: String| AssemblyRefusal {
-        errors: vec![AssemblyError {
+    .map_err(AssemblyRefusal::from_errors)?;
+    let unread = |node: String| {
+        AssemblyRefusal::one(AssemblyError {
             span,
             cause: AssemblyCause::UnsupportedModelMember {
                 alias: alias.clone(),
                 node,
             },
-        }],
+        })
     };
     if let Some(member) = declared.untyped_members.first() {
         return Err(unread(member.locus.clone()));
@@ -4424,15 +4418,15 @@ pub(crate) fn state_object_environment(
         units,
         &[],
     )
-    .map_err(|errors| AssemblyRefusal { errors })?;
-    let unread = |node: String| AssemblyRefusal {
-        errors: vec![AssemblyError {
+    .map_err(AssemblyRefusal::from_errors)?;
+    let unread = |node: String| {
+        AssemblyRefusal::one(AssemblyError {
             span,
             cause: AssemblyCause::UnsupportedModelMember {
                 alias: alias.clone(),
                 node,
             },
-        }],
+        })
     };
     let identities = view.type_identities();
     let machines: BTreeSet<filament_exact::EffectiveId> = view
@@ -4838,7 +4832,7 @@ pub struct AdmittedImport {
     pub graph: Arc<FslCheckedGraph>,
 }
 
-fsl_foundation::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
+filament_semantic_value::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
 
 impl PackageDeclarations {
     /// Assemble an admitted set of source units as one declaration namespace.
@@ -4882,7 +4876,7 @@ impl PackageDeclarations {
         match canonical_result {
             Err(canonical_refusal)
                 if !units_are_canonical
-                    && canonical_refusal.errors.first().is_some_and(|error| {
+                    && canonical_refusal.errors().first().is_some_and(|error| {
                         matches!(
                             error.cause,
                             AssemblyCause::QuantityCycle { .. }
@@ -4916,12 +4910,10 @@ impl PackageDeclarations {
         cancel: &Cancel,
     ) -> Result<Self, AssemblyRefusal> {
         let Some((source, _)) = units.first() else {
-            return Err(AssemblyRefusal {
-                errors: vec![AssemblyError {
-                    cause: AssemblyCause::EmptyUnitList,
-                    span: Span { start: 0, end: 0 },
-                }],
-            });
+            return Err(AssemblyRefusal::one(AssemblyError {
+                cause: AssemblyCause::EmptyUnitList,
+                span: Span { start: 0, end: 0 },
+            }));
         };
         let source = source.clone();
         let mut source_owners = BTreeMap::new();
@@ -5653,14 +5645,11 @@ impl PackageDeclarations {
             aliases.entry(alias).or_default().push((span, source_unit));
         }
         for (alias, entries) in &aliases {
-            let model_aliases_only = entries.iter().all(|(_, source_unit)| source_unit.is_some());
-            let duplicate = if model_aliases_only {
+            let units: Option<Vec<_>> = entries.iter().map(|(s, u)| Some((*s, (*u)?))).collect();
+            let duplicate = if let Some(units) = units {
                 let mut spans_by_unit = BTreeMap::<usize, Vec<Span>>::new();
-                for (span, source_unit) in entries {
-                    spans_by_unit
-                        .entry(source_unit.expect("model aliases have a source unit"))
-                        .or_default()
-                        .push(*span);
+                for (span, source_unit) in units {
+                    spans_by_unit.entry(source_unit).or_default().push(span);
                 }
                 spans_by_unit
                     .into_values()
@@ -5973,13 +5962,13 @@ impl PackageDeclarations {
             let graph = quantities
                 .graph
                 .with_dimension_equivalences(&classes.memberships())
-                .map_err(|refusal| AssemblyRefusal {
-                    errors: vec![AssemblyError {
+                .map_err(|refusal| {
+                    AssemblyRefusal::one(AssemblyError {
                         span: equivalences
                             .first()
                             .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span),
                         cause: AssemblyCause::DimensionClassProjection(refusal),
-                    }],
+                    })
                 })?;
             filament_semantic_value::quantity::UnitTable::declared(&graph)
         } else {
@@ -6712,7 +6701,7 @@ impl PackageDeclarations {
                 .into_iter()
                 .flatten()
                 {
-                    errors.extend(refusal.errors);
+                    errors.extend(refusal.into_errors());
                 }
                 return refuse(errors);
             }
@@ -6848,11 +6837,11 @@ impl PackageDeclarations {
         let mut package = PackageDeclarations::new(source, package_name, limits.identity);
         package.source_object_identity_fields = source_object_identity_fields;
         package.integer_division = super::resolve_integer_division(&selections.profiles, None)
-            .map_err(|refusal| AssemblyRefusal {
-                errors: vec![AssemblyError {
+            .map_err(|refusal| {
+                AssemblyRefusal::one(AssemblyError {
                     span: refusal.identity_span,
                     cause: AssemblyCause::Profile(refusal),
-                }],
+                })
             })?;
         package.decimal_literal_limits = limits.decimal_literal;
         package.sources = sources;
@@ -8386,6 +8375,8 @@ fn aggregate_parts(
         .chain(std::iter::once((AggregatePart::Threshold, &atom.threshold)))
 }
 
+#[cfg(test)]
+mod refusal_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 

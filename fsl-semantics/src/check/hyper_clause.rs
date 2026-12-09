@@ -15,7 +15,7 @@
 //! claim.
 
 use crate::check::Edge;
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -59,6 +59,7 @@ use crate::model::operation::OperationLookup;
 use crate::model::state::StateModel;
 
 pub(crate) mod emission;
+mod evaluator_view;
 pub(crate) mod lowering;
 
 pub use crate::evaluator::decodable_argument;
@@ -742,6 +743,7 @@ impl CheckedHyperClause {
             .map(|parameter| {
                 filament_checked::construct::hyper_object_parameter(
                     parameter.name.clone(),
+                    parameter.alias.as_str().to_owned(),
                     parameter.object.clone(),
                 )
             })
@@ -886,6 +888,8 @@ impl CheckedHyperClause {
                 .collect(),
             parameters.clone(),
             prefix,
+            self.identity.mu_universal.clone(),
+            self.identity.mu_existential.clone(),
             self.identity.align_skip.iter().map(operation).collect(),
             self.identity.body.clone(),
             package_predicates(&self.package_mu_universal),
@@ -1555,39 +1559,6 @@ impl OperationContractClaim {
 }
 
 impl CheckedModelRelation {
-    /// Project the relation's source-free body and identity for evaluators.
-    #[implements("FR-400-AC-2")]
-    pub fn evaluator_view(&self) -> filament_checked::model::hyper::CheckedModelRelation {
-        let executions = self
-            .executions
-            .iter()
-            .map(|(alias, operation)| {
-                filament_checked::construct::relation_execution(
-                    alias.clone(),
-                    filament_checked::model::operation::OperationKey {
-                        declaring: operation.declaring.clone(),
-                        operation: operation.operation.clone(),
-                    },
-                )
-            })
-            .collect();
-        filament_checked::construct::checked_model_relation(
-            self.name.clone(),
-            executions,
-            self.aliases.clone(),
-            self.typed_body.evaluator_view().clone(),
-            self.body_parameters.clone(),
-            self.claim.evaluator_view(),
-            self.identity.clone(),
-            self.occurrence.as_ref().map(|occurrence| {
-                filament_semantic_value::provenance::OccurrenceKey::new(
-                    occurrence.node().clone(),
-                    occurrence.origin().clone(),
-                )
-            }),
-        )
-    }
-
     /// The declared relation name.
     pub fn name(&self) -> &str {
         &self.name
@@ -3393,12 +3364,7 @@ fn check_match(
                 ExprNode::Name(name) => match qualify(declarations, name) {
                     Qualified::Operation(alias, key) => {
                         if label_constant_of(node, &alias, &parents, variables) {
-                            let operation_text = operation_text(&key).map_err(|_| {
-                                StageFailure::Fault(crate::fault::internal(
-                                    "S3",
-                                    "canonical-declaration-identity-encoding-failed",
-                                ))
-                            })?;
+                            let operation_text = lowering::operation_text_for_match(&key)?;
                             labels.insert(name.name.clone(), operation_text);
                         } else {
                             found.push(Found::Hyper(HyperCause::BodyIllTyped { span: at }));
@@ -4846,21 +4812,7 @@ pub fn check_hyper_clauses(
 mod tests {
     use super::*;
 
-    /// A step argument is decoded for the types the evaluator decodes, and
-    /// the conjunct that reads any other is refused at S3.
-    #[test]
-    fn only_the_types_the_evaluator_decodes_are_readable_arguments() {
-        assert!(decodable_argument(&ValueType::Boolean));
-        assert!(decodable_argument(&ValueType::String));
-        assert!(decodable_argument(&ValueType::Integer));
-        assert!(!decodable_argument(&ValueType::Uuid));
-        assert!(decodable_argument(&ValueType::Option(std::sync::Arc::new(
-            ValueType::Boolean
-        ))));
-        assert!(!decodable_argument(&ValueType::Option(
-            std::sync::Arc::new(ValueType::Timestamp)
-        )));
-    }
+    include!("hyper_clause_tests/decoded_arguments.rs");
 
     /// A copy swap must preserve a typed `size` only when its result type is
     /// also identical; the type argument is part of the expression's shape.

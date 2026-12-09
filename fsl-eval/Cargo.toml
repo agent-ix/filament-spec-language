@@ -36,6 +36,8 @@ filament-observation = { workspace = true }
 filament-checked = { workspace = true }
 # ADR-011 §6.1 layer SV: the shared no_std semantic-value leaf.
 filament-semantic-value = { workspace = true }
+# ADR-011 §6.1 layer W: iterative drop of deep owned values.
+filament-walk = { workspace = true }
 # ADR-011 §6.1 layer E: the evaluation interface and result vocabulary (FR-401).
 filament-eval = { workspace = true }
 unicode-normalization = "0.1.25"
@@ -102,6 +104,27 @@ name = "it"
 path = "tests/it/main.rs"
 # The protocol restoration assertion reads ProtocolSystem's test-support
 # construction counter; compile this target only when that feature is enabled.
+required-features = ["test-support"]
+
+
+[[test]]
+name = "it_qualification"
+path = "tests/it/qualification.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it_temporal"
+path = "tests/it/temporal.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it_model"
+path = "tests/it/model.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it_protocol"
+path = "tests/it/protocol.rs"
 required-features = ["test-support"]
 
 [lints.rust]

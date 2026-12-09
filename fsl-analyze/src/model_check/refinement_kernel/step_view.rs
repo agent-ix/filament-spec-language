@@ -23,7 +23,7 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKi
 use super::protocol_system::AbstractProtocolSystem;
 use fsl_replay::protocol_analysis::arena::ArenaNames;
 
-pub use fsl_replay::{
+pub(super) use fsl_replay::{
     ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
 };
 
@@ -43,7 +43,7 @@ pub use fsl_replay::{
 #[implements("FR-578-AC-2")]
 #[implements("FR-578-AC-4")]
 #[implements("FR-578-AC-7")]
-pub fn step_view_over(
+pub(crate) fn step_view_over(
     mut unstepped: Vec<UnsteppedConstruct>,
     names: &ArenaNames,
     subject: &ProtocolSubject<'_>,

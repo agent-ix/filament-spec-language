@@ -42,7 +42,9 @@ fn compile_named(directory: &Path, unit: &str, package_name: &str) {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path).expect("the unit compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the unit compiles");
     std::fs::remove_file(directory.join("unit.native")).unwrap();
 }
 
@@ -71,7 +73,9 @@ fn compile_temporal_package(directory: &Path) -> Value {
     }});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    fsl_command::command::compile(&path).expect("the temporal package compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the temporal package compiles");
     let package: Value =
         serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
     let bindings = package["temporal_bindings"].as_array().unwrap();
@@ -89,7 +93,10 @@ fn run(directory: &Path, request: Value) -> (u8, Value) {
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
@@ -113,7 +120,10 @@ fn run_with_read_storage_limit(
         limits: Some(&limits),
         ..Default::default()
     };
-    match fsl_command::command::run_with_overrides(&path, &overrides, &crate::negotiation::Fr290) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
         Err(error) => {
             let outcome =
@@ -760,9 +770,11 @@ fn a_prepared_package_call_runs_through_its_executor() {
         .unwrap(),
     )
     .unwrap();
-    let prepared =
-        fsl_command::command::prepare_run(&path, fsl_command::command::RunLimits::default())
-            .unwrap_or_else(|error| panic!("the package request prepares: {error}"));
+    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+        limits: fsl_command::command::RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .unwrap_or_else(|error| panic!("the package request prepares: {error}"));
     let fsl_command::command::PreparedRun::Package(prepared) = prepared else {
         panic!("a package request prepares a package call");
     };
@@ -1030,7 +1042,9 @@ fn a_package_call_refuses_a_record_argument_beyond_its_unit_bound() {
         .unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&compile).expect("the unit compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the unit compiles");
 
     for (selected, from) in [
         ("program", json!({"source": source("unit.native")})),
@@ -1149,7 +1163,9 @@ fn compile_graph(directory: &Path) -> Value {
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    fsl_command::command::compile(&path).expect("the graph unit compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the graph unit compiles");
     models
 }
 
@@ -1311,7 +1327,9 @@ fn compile_retention(directory: &Path) {
         serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile(&path).expect("the retention unit compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the retention unit compiles");
 }
 
 fn small_call() -> Value {
@@ -1476,7 +1494,9 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
                 "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
         let path = directory.path().join("compile.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        fsl_command::command::compile(&path).expect("the record unit compiles");
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect("the record unit compiles");
         let clause = json!({"selection": {"temporal": {"name": "Settles", "trace": trace}},
             "observations": {}});
         let (from_source, from_package) =
@@ -1745,7 +1765,9 @@ fn compile_config_version(
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    fsl_command::command::compile(&path).expect("the ConfigVersion unit compiles");
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the ConfigVersion unit compiles");
     models
 }
 

@@ -111,7 +111,11 @@ fn refusal(error: &command::RunError, operation: Operation) -> (String, String, 
 
 /// The integer a completed run returned.
 fn returned(path: &Path) -> String {
-    let result = command::run(path, &crate::negotiation::Fr290).expect("the run completes");
+    let result = command::run(&fsl_command::command::RunRequest::new(
+        path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the run completes");
     assert_eq!(result.exit_code, 0);
     assert_eq!(
         result.value.as_value()["outcome"]["value"]["type"],
@@ -139,8 +143,9 @@ fn request_member_selects_each_law_for_compile_and_run() {
             "native-compile/1",
             compile_body(Some(json!(law))),
         );
-        let bytes =
-            command::compile(&path).unwrap_or_else(|error| panic!("{law} compiles: {error}"));
+        let bytes = command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .unwrap_or_else(|error| panic!("{law} compiles: {error}"));
         assert_eq!(division_laws(&bytes), vec![law_identity(law); 2], "{law}");
         for (function, expected) in [("q", quotient), ("r", remainder)] {
             let path = request(
@@ -212,8 +217,11 @@ fn program_and_library_laws_are_selected_independently_during_run() {
         .unwrap()
         .remove("integer_division");
     let missing_library_law = request(directory.path(), None, "native-run/1", body);
-    let error = command::run(&missing_library_law, &crate::negotiation::Fr290)
-        .expect_err("the program law does not supply an imported library's law");
+    let error = command::run(&fsl_command::command::RunRequest::new(
+        &missing_library_law,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("the program law does not supply an imported library's law");
     let (code, cause, _) = refusal(&error, Operation::Execute);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -237,8 +245,11 @@ fn malformed_or_unknown_run_law_refuses_before_reading_the_program() {
             "native-run/1",
             run_body(Some(law.clone()), "q"),
         );
-        let error = command::run(&path, &crate::negotiation::Fr290)
-            .expect_err("the malformed member refuses before the missing source is read");
+        let error = command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::negotiation::Fr290,
+        ))
+        .expect_err("the malformed member refuses before the missing source is read");
         let document = error.value().expect("a refusal document");
         assert_eq!(document["code"], code, "{law}: {document}");
         if !cause.is_empty() {
@@ -255,9 +266,12 @@ fn native_run_package_and_integer_division_refuse_before_reading_files() {
     let mut body = run_body(Some(json!("floor")), "q");
     body["package"] = json!({"file":"package.json"});
     let path = request(directory.path(), None, "native-run/1", body);
-    let error = command::prepare_run(&path, command::RunLimits::default())
-        .err()
-        .expect("a package cannot be combined with a request-selected law");
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: command::RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .err()
+    .expect("a package cannot be combined with a request-selected law");
     let (code, _, message) = refusal(&error, Operation::Execute);
     assert_eq!(code, "invalid-request");
     assert!(message.contains("integer_division"), "{message}");
@@ -274,7 +288,9 @@ fn request_member_and_header_agree_or_conflict() {
         "native-compile/1",
         compile_body(Some(json!("floor"))),
     );
-    command::compile(&agreeing).expect("an agreeing member compiles");
+    command::compile(&fsl_command::command::CompileRequest::new(&agreeing))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("an agreeing member compiles");
 
     let conflicting = request(
         directory.path(),
@@ -282,7 +298,9 @@ fn request_member_and_header_agree_or_conflict() {
         "native-compile/1",
         compile_body(Some(json!("truncating"))),
     );
-    let error = command::compile(&conflicting).expect_err("the laws conflict");
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&conflicting))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("the laws conflict");
     let (code, cause, message) = refusal(&error, Operation::Package);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -310,7 +328,9 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
             "native-compile/1",
             compile_body(Some(law.clone())),
         );
-        let error = command::compile(&path).expect_err("the member refuses");
+        let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .expect_err("the member refuses");
         let (actual_code, actual_cause, message) = refusal(&error, Operation::Package);
         assert_eq!(actual_code, code, "{law}");
         if !cause.is_empty() {
@@ -326,9 +346,12 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
     let mut body = run_body(Some(json!("floor")), "q");
     body["package"] = json!({"file":"package.json"});
     let path = request(directory.path(), None, "native-run/1", body);
-    let error = command::prepare_run(&path, command::RunLimits::default())
-        .err()
-        .expect("package and integer_division together refuse");
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: command::RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .err()
+    .expect("package and integer_division together refuse");
     let (code, _, message) = refusal(&error, Operation::Execute);
     assert_eq!(code, "invalid-request");
     assert!(message.contains("integer_division"), "{message}");
@@ -345,7 +368,9 @@ fn no_member_and_no_header_still_refuses_missing_selection() {
         "native-compile/1",
         compile_body(None),
     );
-    let error = command::compile(&path).expect_err("no law is chosen by default");
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("no law is chosen by default");
     let document = outcome(&error, Operation::Package);
     let diagnostics = document["diagnostics"].as_array().expect("diagnostics");
     assert_eq!(diagnostics.len(), 2, "one refusal per operator: {document}");
@@ -361,7 +386,9 @@ fn no_member_and_no_header_still_refuses_missing_selection() {
         "native-compile/1",
         compile_body(None),
     );
-    command::compile(&path).expect("mod needs no law");
+    command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("mod needs no law");
 }
 
 #[test]
@@ -400,8 +427,11 @@ fn library_entry_takes_its_own_law() {
     assert_eq!(returned(&path), "-3");
 
     let path = request(directory.path(), None, "native-run/1", body(None, "q"));
-    let error =
-        command::run(&path, &crate::negotiation::Fr290).expect_err("the library has no law");
+    let error = command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("the library has no law");
     let (code, cause, _) = refusal(&error, Operation::Execute);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -420,14 +450,18 @@ fn member_over_a_unit_without_div_or_rem_leaves_the_package_unchanged() {
         "native-compile/1",
         compile_body(None),
     );
-    let without = command::compile(&without).expect("compiles without a law");
+    let without = command::compile(&fsl_command::command::CompileRequest::new(&without))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("compiles without a law");
     let with = request(
         directory.path(),
         None,
         "native-compile/1",
         compile_body(Some(json!("floor"))),
     );
-    let with = command::compile(&with).expect("compiles with an unused law");
+    let with = command::compile(&fsl_command::command::CompileRequest::new(&with))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("compiles with an unused law");
     assert_eq!(with, without);
 }
 
@@ -460,7 +494,9 @@ fn top_level_law_reaches_every_unit_of_a_multi_unit_program() {
         "native-compile/1",
         body(Some("floor")),
     );
-    let bytes = command::compile(&path).expect("every unit compiles under floor");
+    let bytes = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("every unit compiles under floor");
     // The package graph shares the identical `a div b` node of the two units, so
     // every `div` it holds, whichever unit it came from, binds floor.
     let laws = division_laws(&bytes);
@@ -478,7 +514,9 @@ fn top_level_law_reaches_every_unit_of_a_multi_unit_program() {
     }
 
     let path = request(directory.path(), None, "native-compile/1", body(None));
-    let error = command::compile(&path).expect_err("no unit has a law");
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("no unit has a law");
     let document = outcome(&error, Operation::Package);
     assert_eq!(
         document["diagnostics"][0]["cause"], "missing-selection",
@@ -508,7 +546,9 @@ fn package_only_run_uses_the_recorded_integer_division_law() {
             "native-compile/1",
             compile,
         );
-        command::compile(&path).unwrap_or_else(|error| panic!("{law} compiles: {error}"));
+        command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .unwrap_or_else(|error| panic!("{law} compiles: {error}"));
         std::fs::remove_file(directory.path().join("program.native")).unwrap();
         for (function, expected) in [("q", quotient), ("r", remainder)] {
             let mut body = run_body(None, function);

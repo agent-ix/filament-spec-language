@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! Product qualification APIs shared by FSL and its driver.
 
 #![forbid(unsafe_code)]

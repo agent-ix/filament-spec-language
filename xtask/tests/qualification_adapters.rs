@@ -76,7 +76,12 @@ fn replay_with_packages(
     let packages =
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
             .expect("qualification replay package inputs admit");
-    fsl_replay::replay(request, &packages, limits, output_owner)
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        request,
+        &packages,
+        limits,
+        output_owner,
+    ))
 }
 
 fn replay_source_strict_refusal_parity(
@@ -98,22 +103,26 @@ fn replay_source_strict_refusal_parity_with_code(
     expected_code: Option<fsl_foundation::Code>,
 ) -> fsl_replay::ReplayRefusal {
     let mut source_owner = fixture_output_owner();
-    let source = fsl_replay::replay_with_cancel(
-        wire.clone(),
-        packages,
-        fsl_replay::ReplayLimits::default(),
-        cancel,
-        &mut source_owner,
-    );
+    let source = fsl_replay::replay(fsl_replay::ReplayJob {
+        cancel: Some(cancel),
+        ..fsl_replay::ReplayJob::new(
+            wire.clone(),
+            packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut source_owner,
+        )
+    });
     let mut strict_owner = fixture_output_owner();
-    let strict = fsl_replay::replay_checked_package(
-        wire,
-        packages,
-        supply,
-        fsl_replay::ReplayLimits::default(),
-        cancel,
-        &mut strict_owner,
-    );
+    let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+        cancel: Some(cancel),
+        ..fsl_replay::ReplayJob::new(
+            wire,
+            packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut strict_owner,
+        )
+    });
     let (source, strict) = match (source, strict) {
         (Err(source), Err(strict)) => (source, strict),
         (source, strict) => panic!(
@@ -138,22 +147,24 @@ fn replay_source_strict_success_parity(
     supply: fsl_replay::HandoffSupply<'_>,
 ) {
     let mut source_owner = fixture_output_owner();
-    let source = fsl_replay::replay(
+    let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wire.clone(),
         packages,
         fsl_replay::ReplayLimits::default(),
         &mut source_owner,
-    )
+    ))
     .expect("source replay succeeds with an identical repeat");
     let mut strict_owner = fixture_output_owner();
-    let strict = fsl_replay::replay_checked_package(
-        wire,
-        packages,
-        supply,
-        fsl_replay::ReplayLimits::default(),
-        &filament_exact::Cancel::new(),
-        &mut strict_owner,
-    )
+    let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_replay::ReplayJob::new(
+            wire,
+            packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut strict_owner,
+        )
+    })
     .expect("strict replay succeeds with an identical repeat");
     let source: Value =
         serde_json::from_str(&source.to_function_json(Some(&mut source_owner)).unwrap()).unwrap();
@@ -502,15 +513,14 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.calls.set(self.calls.get() + 1);
-        fsl_command::command::run_with_providers_and_limits_and_overrides(
-            path,
+        fsl_command::command::run(&fsl_command::command::RunRequest {
             limits,
-            overrides,
-            &RejectItems(&self.negotiations),
-            Vec::new(),
-            &fsl_analyze::provider::ProviderOptions::default(),
-            cancel,
-        )
+            overrides: *overrides,
+            providers: Vec::new(),
+            options: fsl_analyze::provider::ProviderOptions::default(),
+            cancel: Some(cancel),
+            ..fsl_command::command::RunRequest::new(path, &RejectItems(&self.negotiations))
+        })
     }
 }
 
@@ -1362,7 +1372,7 @@ fn runtime_limits_remain_incomplete_and_are_fresh_for_siblings() {
 fn compiler_vectors_admit_the_actual_model_documents() {
     let source = include_str!("../../tests/fixtures/spine-model.native");
     let model = include_bytes!("../../tests/fixtures/spine-model.semantic-ir.json");
-    let expected = fsl_replay::compile_package(
+    let expected = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
             package_name: "qualification".into(),
@@ -1373,7 +1383,7 @@ fn compiler_vectors_admit_the_actual_model_documents() {
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .expect("real model-backed compiler fixture");
     let mut fixture = Fixture::new(
         "language",
@@ -1595,18 +1605,21 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     )
     .expect("the function has no model imports")
     .into_value();
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "qualification".to_owned(),
-        &spine::StateClauseExecutionPoints::default(),
-        spine::SourceInputs {
-            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
-            ..Default::default()
+    let checked = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&spine::StateClauseExecutionPoints::default()),
         },
-        &models,
-        &fsl_replay::DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "qualification".to_owned(),
+                &models,
+                &fsl_replay::DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            )
+        },
     )
     .expect("the function body checks under Kernel")
     .into_value();
@@ -1673,7 +1686,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         source,
         json!({"disposition":"value","value":null}),
     );
-    let graph = fsl_replay::WireGraph::of_package_bytes(native_request.package.bytes()).unwrap();
+    let graph = fsl_replay::WireGraph::read_package_bytes(native_request.package.bytes()).unwrap();
     let node = |key| graph.wire_value(key).unwrap();
     let declaration = native_request
         .replay_target
@@ -1828,14 +1841,16 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
         )
         .expect("source replay completes");
         let mut strict_owner = fixture_output_owner();
-        let strict = fsl_replay::replay_checked_package(
-            wire,
-            &packages,
-            supply,
-            fsl_replay::ReplayLimits::default(),
-            &filament_exact::Cancel::new(),
-            &mut strict_owner,
-        )
+        let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+            route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_replay::ReplayJob::new(
+                wire,
+                &packages,
+                fsl_replay::ReplayLimits::default(),
+                &mut strict_owner,
+            )
+        })
         .expect("strict checked-package replay completes");
         let source: Value =
             serde_json::from_str(&source.to_function_json(Some(&mut source_owner)).unwrap())
@@ -1899,22 +1914,24 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
     )
     .unwrap();
     let mut source_owner = fixture_output_owner();
-    let source = fsl_replay::replay(
+    let source = fsl_replay::replay(fsl_replay::ReplayJob::new(
         wrong_claim.clone(),
         &packages,
         fsl_replay::ReplayLimits::default(),
         &mut source_owner,
-    )
+    ))
     .unwrap_err();
     let mut strict_owner = fixture_output_owner();
-    let strict = fsl_replay::replay_checked_package(
-        wrong_claim,
-        &packages,
-        supply,
-        fsl_replay::ReplayLimits::default(),
-        &filament_exact::Cancel::new(),
-        &mut strict_owner,
-    )
+    let strict = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_replay::ReplayJob::new(
+            wrong_claim,
+            &packages,
+            fsl_replay::ReplayLimits::default(),
+            &mut strict_owner,
+        )
+    })
     .unwrap_err();
     assert_eq!(source.code(), strict.code());
     assert_eq!(source.cause(), strict.cause());
@@ -1961,22 +1978,26 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
     for strict in [false, true] {
         let mut owner = fixture_output_owner();
         let refusal = if strict {
-            fsl_replay::replay_checked_package(
-                bounded.clone(),
-                &packages,
-                supply,
-                fsl_replay::ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
-                &mut owner,
-            )
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    bounded.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
         } else {
-            fsl_replay::replay_with_cancel(
-                bounded.clone(),
-                &packages,
-                fsl_replay::ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
-                &mut owner,
-            )
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    bounded.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
         }
         .unwrap_err();
         assert!(matches!(refusal, fsl_replay::ReplayRefusal::Admission(_)));
@@ -1988,22 +2009,26 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
     for strict in [false, true] {
         let mut owner = fixture_output_owner();
         let refusal = if strict {
-            fsl_replay::replay_checked_package(
-                malformed.clone(),
-                &packages,
-                supply,
-                fsl_replay::ReplayLimits::default(),
-                &cancel,
-                &mut owner,
-            )
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+                cancel: Some(&cancel),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
         } else {
-            fsl_replay::replay_with_cancel(
-                malformed.clone(),
-                &packages,
-                fsl_replay::ReplayLimits::default(),
-                &cancel,
-                &mut owner,
-            )
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                cancel: Some(&cancel),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
         }
         .unwrap_err();
         assert!(matches!(
@@ -2021,22 +2046,26 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
             },
         );
         let refusal = if strict {
-            fsl_replay::replay_checked_package(
-                malformed.clone(),
-                &packages,
-                supply,
-                fsl_replay::ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
-                &mut owner,
-            )
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                route: fsl_replay::ReplayRoute::CheckedPackage(supply),
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
         } else {
-            fsl_replay::replay_with_cancel(
-                malformed.clone(),
-                &packages,
-                fsl_replay::ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
-                &mut owner,
-            )
+            fsl_replay::replay(fsl_replay::ReplayJob {
+                cancel: Some(&filament_exact::Cancel::new()),
+                ..fsl_replay::ReplayJob::new(
+                    malformed.clone(),
+                    &packages,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+            })
         }
         .unwrap_err();
         assert!(matches!(
@@ -2413,7 +2442,7 @@ fn replay_corruption_is_an_attributed_tool_failure() {
 #[test]
 #[trace("TC-875", "FR-350-AC-3", "FR-350-AC-19")]
 fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
-    let compiled = fsl_replay::compile_package(
+    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: fsl_foundation::SourceIdentity::new("agent-ix", "inputs/unit.native"),
             package_name: "qualification".to_owned(),
@@ -2424,7 +2453,7 @@ fn compiler_limits_preserve_the_stage_setting_and_refusal_partition() {
         &fsl_replay::DependencyInput::default(),
         fsl_replay::StageLimits::default(),
         fsl_replay::ReplayLimits::default(),
-    )
+    ))
     .unwrap();
     let fixture = Fixture::new(
         "language",

@@ -25,7 +25,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use fsl_foundation::walk::drop_children;
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use super::ledger::ObservedPosition;

@@ -73,10 +73,6 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> 
     )
 }
 
-fn mismatch() -> CheckCause {
-    CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-}
-
 /// The one refusal of `declarations`, which must be a type mismatch located
 /// in the body of `function` at child-index `path` from its root expression:
 /// the argument, record field or operand it names, not just any site.

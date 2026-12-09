@@ -42,27 +42,27 @@ impl fsl_semantics::check::RewardEvaluator for NoRewards {
 }
 
 /// The abstract package.
-pub const QUEUE: &str = "example/ring-queue-spec";
+pub(crate) const QUEUE: &str = "example/ring-queue-spec";
 /// The concrete package.
-pub const RING: &str = "example/ring-queue-impl";
+pub(crate) const RING: &str = "example/ring-queue-impl";
 
 const INTEGER: &str = "ix://filament/native/Integer";
 const BOOLEAN: &str = "ix://filament/native/Boolean";
 
 /// The identity text of `path` in `package`.
-pub fn node(package: &str, path: &str) -> String {
+pub(crate) fn node(package: &str, path: &str) -> String {
     format!("ix://{package}/{path}")
 }
 
 /// The declaration key of `path` in `package`.
-pub fn key(package: &str, path: &str) -> DeclarationKey {
+pub(crate) fn key(package: &str, path: &str) -> DeclarationKey {
     DeclarationKey {
         package: package.to_owned(),
         node: node(package, path),
     }
 }
 
-pub fn origin(package: &str, path: &str) -> Value {
+pub(super) fn origin(package: &str, path: &str) -> Value {
     let identity = node(package, path);
     json!({"generated": {
         "generatorIdentity": identity,
@@ -71,7 +71,7 @@ pub fn origin(package: &str, path: &str) -> Value {
     }})
 }
 
-pub fn construct(package: &str, name: &str, semantic_meaning: &str) -> Value {
+pub(super) fn construct(package: &str, name: &str, semantic_meaning: &str) -> Value {
     json!({
         "kind": {"module": package, "name": name},
         "moduleVersion": "1.0.0",
@@ -82,7 +82,7 @@ pub fn construct(package: &str, name: &str, semantic_meaning: &str) -> Value {
     })
 }
 
-pub fn declaration(package: &str, path: &str, kind: &str, members: Value) -> Value {
+pub(super) fn declaration(package: &str, path: &str, kind: &str, members: Value) -> Value {
     let mut value = json!({
         "identity": node(package, path), "displayName": node(package, path),
         "kind": {"module": package, "name": kind},
@@ -97,12 +97,12 @@ pub fn declaration(package: &str, path: &str, kind: &str, members: Value) -> Val
 }
 
 /// `Int[0, upper]` as a declared value type.
-pub fn bounded(package: &str, name: &str, upper: u32) -> Value {
+pub(crate) fn bounded(package: &str, name: &str, upper: u32) -> Value {
     ranged(package, name, 0, upper)
 }
 
 /// `Int[lower, upper]` as a declared value type.
-pub fn ranged(package: &str, name: &str, lower: u32, upper: u32) -> Value {
+pub(super) fn ranged(package: &str, name: &str, lower: u32, upper: u32) -> Value {
     let constraints: Vec<Value> = [("min", lower.to_string()), ("max", upper.to_string())]
         .iter()
         .map(|(keyword, value)| {
@@ -125,7 +125,7 @@ pub fn ranged(package: &str, name: &str, lower: u32, upper: u32) -> Value {
 }
 
 /// An `Option<T>` value type used as a required object field.
-pub fn option(package: &str, name: &str, inner: &str) -> Value {
+pub(super) fn option(package: &str, name: &str, inner: &str) -> Value {
     let identity = node(package, name);
     json!({
         "identity": identity, "displayName": identity,
@@ -137,7 +137,7 @@ pub fn option(package: &str, name: &str, inner: &str) -> Value {
 
 /// A field with the multiplicity `lower..upper`: `(1, 1, false)` is a single
 /// value, `(0, n, true)` a sequence and `(0, n, false)` a set.
-pub fn field(
+pub(super) fn field(
     package: &str,
     owner: &str,
     name: &str,
@@ -153,13 +153,13 @@ pub fn field(
     })
 }
 
-pub fn single(package: &str, owner: &str, name: &str, type_ref: &str) -> Value {
+pub(crate) fn single(package: &str, owner: &str, name: &str, type_ref: &str) -> Value {
     field(package, owner, name, type_ref, (1, 1, false))
 }
 
 /// The operation `name` of `owner`, taking `parameters` (name, type) and
 /// returning `returns`, whose frame modifies `modifies`.
-pub fn operation(
+pub(crate) fn operation(
     package: &str,
     owner: &str,
     name: &str,
@@ -206,7 +206,7 @@ pub fn operation(
     value
 }
 
-pub fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Vec<Value>) -> Value {
+pub(crate) fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Vec<Value>) -> Value {
     declaration(
         package,
         name,
@@ -220,7 +220,7 @@ pub fn object_type(package: &str, name: &str, fields: Vec<Value>, operations: Ve
     )
 }
 
-pub fn population(package: &str, name: &str, member: &str) -> Value {
+pub(crate) fn population(package: &str, name: &str, member: &str) -> Value {
     json!({
         "identity": node(package, name), "displayName": node(package, name),
         "kind": {"module": package, "name": "population"},
@@ -229,7 +229,7 @@ pub fn population(package: &str, name: &str, member: &str) -> Value {
     })
 }
 
-pub fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Vec<u8> {
+pub(crate) fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Vec<u8> {
     let has_record = types
         .iter()
         .any(|ty| ty["kind"]["name"] == "record_value_type");
@@ -283,7 +283,7 @@ pub fn document(package: &str, types: Vec<Value>, populations: Vec<Value>) -> Ve
 
 /// The abstract package: `Queue` with `enq(x)` and `deq()`, and `Cell`, over
 /// `Digit = Int[0, 1]` and `Two = Int[0, 2]`.
-pub fn queue_spec() -> Vec<u8> {
+pub(super) fn queue_spec() -> Vec<u8> {
     let digit = node(QUEUE, "Digit");
     let two = node(QUEUE, "Two");
     document(
@@ -325,7 +325,7 @@ pub fn queue_spec() -> Vec<u8> {
 
 /// The concrete package: `Ring { head, size }` and `Slot { ring, index,
 /// value }` with `put(x)` and `take()`, the populations `rings` and `slots`.
-pub fn ring_buffer() -> Vec<u8> {
+pub(super) fn ring_buffer() -> Vec<u8> {
     let digit = node(RING, "Digit");
     document(
         RING,
@@ -364,7 +364,7 @@ pub fn ring_buffer() -> Vec<u8> {
 
 /// The `items` row of ADR-020 §8. `s.index + 0` is `s.index` as an
 /// `Integer`, which is what an equality with the `mod` result types.
-pub const ITEMS: &str = "items = seq(i in 0 .. self.size - 1: \
+pub(crate) const ITEMS: &str = "items = seq(i in 0 .. self.size - 1: \
      only(s in R::slots where s.ring = self and s.index + 0 = (self.head + i) mod 2: s.value));";
 
 /// The `Queue` object row's field rows: the `items` row of ADR-020 §8 and
@@ -372,7 +372,7 @@ pub const ITEMS: &str = "items = seq(i in 0 .. self.size - 1: \
 /// `ghost` keeps `s.index + 0`: without it `self.head + 2` is coerced into
 /// `Digit` and its range obligation refuses at evaluation, instead of no slot
 /// satisfying the condition.
-pub fn all_rows() -> String {
+pub(super) fn all_rows() -> String {
     format!(
         "{ITEMS}\n\
          used = count(s in R::slots where s.ring = self);\n\
@@ -388,12 +388,12 @@ pub fn all_rows() -> String {
 /// `RingIsQueue` with the `Queue` object row's field rows `rows`, after a
 /// state clause under the complete value profile, which is what admits `mod`
 /// in the rows (the profile is the unit's, not the row's).
-pub fn ring_is_queue(rows: &str) -> String {
+pub(super) fn ring_is_queue(rows: &str) -> String {
     ring_is_queue_over(rows, "value = self.value;")
 }
 
 /// [`ring_is_queue`] whose `Cell` object row holds `cell_rows`.
-pub fn ring_is_queue_over(rows: &str, cell_rows: &str) -> String {
+pub(super) fn ring_is_queue_over(rows: &str, cell_rows: &str) -> String {
     format!(
         "invariant Anything using v on R::Ring at current {{ true }}\n\
          refinement RingIsQueue using inf abstract Q concrete R {{\n\
@@ -408,7 +408,7 @@ pub fn ring_is_queue_over(rows: &str, cell_rows: &str) -> String {
 }
 
 /// A refusal with the text of the unit it is located at.
-pub struct Refused {
+pub(super) struct Refused {
     /// The refusal.
     pub refusal: SemanticCheckRefusal,
     /// The text of the unit at its region.
@@ -416,7 +416,7 @@ pub struct Refused {
 }
 
 /// A checked unit and what built it.
-pub struct Checked {
+pub(crate) struct Checked {
     /// The checked graph.
     pub graph: CheckedGraph,
     /// The domain packages, by declared identity.
@@ -424,19 +424,19 @@ pub struct Checked {
 }
 
 /// The unit holding `body` over both models, checked, or its refusals.
-pub fn check(body: &str) -> Result<Checked, Vec<Refused>> {
+pub(super) fn check(body: &str) -> Result<Checked, Vec<Refused>> {
     check_over(&queue_spec(), body)
 }
 
 /// [`check`] over the abstract package `queue`.
-pub fn check_over(queue: &[u8], body: &str) -> Result<Checked, Vec<Refused>> {
+pub(super) fn check_over(queue: &[u8], body: &str) -> Result<Checked, Vec<Refused>> {
     check_models(queue, ("R", RING, &ring_buffer()), false, body)
 }
 
 /// The unit holding `body` over the abstract package `queue` as `Q` and the
 /// concrete package `concrete` (alias, identity, document), which `timed`
 /// selects the complete temporal profile for; checked, or its refusals.
-pub fn check_models(
+pub(super) fn check_models(
     queue: &[u8],
     concrete: (&str, &str, &[u8]),
     timed: bool,
@@ -447,7 +447,7 @@ pub fn check_models(
 
 /// [`check_models`] with additional profile selections before model selections.
 /// `profiles` contains complete declarations, including their trailing newline.
-pub fn check_models_with_profiles(
+pub(super) fn check_models_with_profiles(
     queue: &[u8],
     concrete: (&str, &str, &[u8]),
     timed: bool,
@@ -536,12 +536,12 @@ pub fn check_models_with_profiles(
 }
 
 /// [`check`], which must succeed.
-pub fn checked(body: &str) -> Checked {
+pub(super) fn checked(body: &str) -> Checked {
     checked_over(&queue_spec(), body)
 }
 
 /// [`check_over`], which must succeed.
-pub fn checked_over(queue: &[u8], body: &str) -> Checked {
+pub(super) fn checked_over(queue: &[u8], body: &str) -> Checked {
     check_over(queue, body).unwrap_or_else(|refusals| {
         panic!(
             "{body}: {:?}",
@@ -554,7 +554,7 @@ pub fn checked_over(queue: &[u8], body: &str) -> Checked {
 }
 
 /// [`check`], which must be refused.
-pub fn refused(body: &str) -> Vec<Refused> {
+pub(super) fn refused(body: &str) -> Vec<Refused> {
     match check(body) {
         Ok(_) => panic!("{body}: expected a refusal"),
         Err(refusals) => refusals,
@@ -564,22 +564,22 @@ pub fn refused(body: &str) -> Vec<Refused> {
 /// The timed concrete package `example/clock-calls`: `Call { n, d, x }` with the
 /// clock `x`, over the population `calls`. The refinement-row fixture of
 /// FR-1040-AC-3 (TC-3084): the same `Call` shape as FSpec FR-415-AC-15's.
-pub const CLOCKS: &str = "example/clock-calls";
+pub(crate) const CLOCKS: &str = "example/clock-calls";
 
 /// The package `example/clock-calls`: a `Call` with `n` in `0..=2` and the
 /// clock field `x`.
-pub fn clock_calls() -> Vec<u8> {
+pub(super) fn clock_calls() -> Vec<u8> {
     clock_calls_with_heap_fields(false, false)
 }
 
 /// The same timed Clock package with required and optional arbitrary
 /// integers used by the evaluator's observation-backed allocation controls.
-pub fn clock_calls_with_heap_integer() -> Vec<u8> {
+pub(super) fn clock_calls_with_heap_integer() -> Vec<u8> {
     clock_calls_with_heap_fields(true, false)
 }
 
 /// The same package with both required and optional heap-backed integers.
-pub fn clock_calls_with_optional_heap_integer() -> Vec<u8> {
+pub(super) fn clock_calls_with_optional_heap_integer() -> Vec<u8> {
     clock_calls_with_heap_fields(true, true)
 }
 
@@ -614,7 +614,7 @@ fn clock_calls_with_heap_fields(include_heap: bool, include_optional_heap: bool)
 /// The refinement `CallsAreQueue` from the timed `C::Call` to the abstract
 /// `Queue`, whose `Queue` object row holds `rows`, under `time C dense unit
 /// ms`.
-pub fn clock_refinement(rows: &str) -> String {
+pub(super) fn clock_refinement(rows: &str) -> String {
     format!(
         "dimension Time;\nunit s : Time = rational(1, 1);\n\
          unit ms : Time = rational(1, 1000) * s;\n\
@@ -629,12 +629,12 @@ pub fn clock_refinement(rows: &str) -> String {
 }
 
 /// [`check_over`] with the timed concrete package `C` ([`clock_calls`]).
-pub fn check_clock_refinement(body: &str) -> Result<Checked, Vec<Refused>> {
+pub(super) fn check_clock_refinement(body: &str) -> Result<Checked, Vec<Refused>> {
     check_models(&queue_spec(), ("C", CLOCKS, &clock_calls()), true, body)
 }
 
 /// [`check_clock_refinement`] with the observation-backed heap integer fields.
-pub fn check_clock_refinement_with_heap_integer(body: &str) -> Result<Checked, Vec<Refused>> {
+pub(super) fn check_clock_refinement_with_heap_integer(body: &str) -> Result<Checked, Vec<Refused>> {
     check_models(
         &queue_spec(),
         ("C", CLOCKS, &clock_calls_with_heap_integer()),
@@ -644,7 +644,7 @@ pub fn check_clock_refinement_with_heap_integer(body: &str) -> Result<Checked, V
 }
 
 /// [`check_clock_refinement`] with required and optional observation-backed heap integers.
-pub fn check_clock_refinement_with_optional_heap_integer(
+pub(super) fn check_clock_refinement_with_optional_heap_integer(
     body: &str,
 ) -> Result<Checked, Vec<Refused>> {
     check_models(

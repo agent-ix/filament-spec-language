@@ -323,6 +323,11 @@ pub(super) fn new_unmetered<'a>(
 }
 
 #[implements("FR-226-AC-13")]
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "used by the wire ID index-segment stress test through the parent module"
+)]
 pub(super) fn index_segments_unmetered(id: &CheckedNodeId) -> Vec<u64> {
     indices(id, &mut UnmeteredKey)
         .expect("unmetered index enumeration makes no fallible conversion")
@@ -760,6 +765,127 @@ impl WireGraph {
     }
 }
 
+/// Copy one original checked-ID link under this caller. Arc-held package,
+/// names and nested IDs remain original shared payloads; only the new path
+/// buffer and each new strong reference are admitted. No recursive ID clone
+/// or structural normalization is performed.
+///
+/// # Errors
+/// The original caller denial, vector reservation refusal or size overflow.
+#[implements("FR-226-AC-13")]
+pub fn try_clone_node_id_with(
+    id: &CheckedNodeId,
+    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+) -> Result<CheckedNodeId, WireGraphPreparationError> {
+    budget
+        .work(1)
+        .map_err(|_| WireGraphPreparationError::Denied)?;
+    budget
+        .reserve(8)
+        .map_err(|_| WireGraphPreparationError::Denied)?;
+    let package = Arc::clone(&id.package);
+    let mut path = Vec::new();
+    for segment in &id.path {
+        budget
+            .work(1)
+            .map_err(|_| WireGraphPreparationError::Denied)?;
+        budget
+            .reserve(std::mem::size_of::<CheckedNodePathSegment>())
+            .map_err(|_| WireGraphPreparationError::Denied)?;
+        path.try_reserve_exact(1)?;
+        path.push(match segment {
+            CheckedNodePathSegment::Name(text) => {
+                budget
+                    .reserve(8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                CheckedNodePathSegment::Name(Arc::clone(text))
+            }
+            CheckedNodePathSegment::Node(node) => {
+                budget
+                    .reserve(8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                CheckedNodePathSegment::Node(Arc::clone(node))
+            }
+            CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
+            CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
+            CheckedNodePathSegment::Dependency { package, node } => {
+                budget
+                    .reserve(8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                CheckedNodePathSegment::Dependency {
+                    package: Arc::clone(package),
+                    node: *node,
+                }
+            }
+        });
+    }
+    Ok(CheckedNodeId {
+        package,
+        path,
+        ordinal: id.ordinal,
+    })
+}
+
+impl WireGraph {
+    /// The original document-held key lookup and native held-ID validation,
+    /// with local structural-key copies admitted by this same caller.
+    ///
+    /// # Errors
+    /// The original graph/slot/key refusal or caller/native allocation stop.
+    #[implements("FR-226-AC-13")]
+    pub fn try_key_with(
+        &self,
+        id: &CheckedNodeId,
+        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<NodeKey, WireGraphPreparationError> {
+        let mut provision = CallerKey { budget };
+        provision.work()?;
+        for (candidate, position) in self.slots.iter() {
+            provision.work()?;
+            if compare_node_ids_with(candidate, id, provision.budget)?.is_eq() {
+                if let Some(position) = position {
+                    return provision.reference(&self.keys[*position]);
+                }
+                // Preserve the original ambiguous-slot fallback and refusal.
+                break;
+            }
+        }
+        let held = resolve_held_id(
+            id,
+            HeldIn::Document {
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
+        self.key_of_held_using(id, &held, None, &mut provision)
+    }
+}
+
+/// Admit the original allocation-free native NodeKey comparison recipe for
+/// every possible entry of an actual map operation. Identity inspection uses
+/// the shared projection and admits its own traversal stack before growth.
+/// This never admits CheckedNodeId's different, private Ord spill path.
+///
+/// # Errors
+/// The caller's original admission refusal or actual traversal reservation.
+#[implements("FR-226-AC-13")]
+pub fn admit_node_key_comparisons_with(
+    key: &NodeKey,
+    entries: usize,
+    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+) -> Result<(), WireGraphPreparationError> {
+    if entries == 0 {
+        return Ok(());
+    }
+    let (one, _) = comparison_profile_with(key, budget)?;
+    let amount = one
+        .checked_mul(entries)
+        .ok_or(WireGraphPreparationError::SizeOverflow)?;
+    budget
+        .work(u64::try_from(amount).map_err(|_| WireGraphPreparationError::SizeOverflow)?)
+        .map_err(|_| WireGraphPreparationError::Denied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1166,125 +1292,4 @@ mod tests {
             }
         }
     }
-}
-
-/// Copy one original checked-ID link under this caller. Arc-held package,
-/// names and nested IDs remain original shared payloads; only the new path
-/// buffer and each new strong reference are admitted. No recursive ID clone
-/// or structural normalization is performed.
-///
-/// # Errors
-/// The original caller denial, vector reservation refusal or size overflow.
-#[implements("FR-226-AC-13")]
-pub fn try_clone_node_id_with(
-    id: &CheckedNodeId,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-) -> Result<CheckedNodeId, WireGraphPreparationError> {
-    budget
-        .work(1)
-        .map_err(|_| WireGraphPreparationError::Denied)?;
-    budget
-        .reserve(8)
-        .map_err(|_| WireGraphPreparationError::Denied)?;
-    let package = Arc::clone(&id.package);
-    let mut path = Vec::new();
-    for segment in &id.path {
-        budget
-            .work(1)
-            .map_err(|_| WireGraphPreparationError::Denied)?;
-        budget
-            .reserve(std::mem::size_of::<CheckedNodePathSegment>())
-            .map_err(|_| WireGraphPreparationError::Denied)?;
-        path.try_reserve_exact(1)?;
-        path.push(match segment {
-            CheckedNodePathSegment::Name(text) => {
-                budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
-                CheckedNodePathSegment::Name(Arc::clone(text))
-            }
-            CheckedNodePathSegment::Node(node) => {
-                budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
-                CheckedNodePathSegment::Node(Arc::clone(node))
-            }
-            CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
-            CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
-            CheckedNodePathSegment::Dependency { package, node } => {
-                budget
-                    .reserve(8)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
-                CheckedNodePathSegment::Dependency {
-                    package: Arc::clone(package),
-                    node: *node,
-                }
-            }
-        });
-    }
-    Ok(CheckedNodeId {
-        package,
-        path,
-        ordinal: id.ordinal,
-    })
-}
-
-impl WireGraph {
-    /// The original document-held key lookup and native held-ID validation,
-    /// with local structural-key copies admitted by this same caller.
-    ///
-    /// # Errors
-    /// The original graph/slot/key refusal or caller/native allocation stop.
-    #[implements("FR-226-AC-13")]
-    pub fn try_key_with(
-        &self,
-        id: &CheckedNodeId,
-        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<NodeKey, WireGraphPreparationError> {
-        let mut provision = CallerKey { budget };
-        provision.work()?;
-        for (candidate, position) in self.slots.iter() {
-            provision.work()?;
-            if compare_node_ids_with(candidate, id, provision.budget)?.is_eq() {
-                if let Some(position) = position {
-                    return provision.reference(&self.keys[*position]);
-                }
-                // Preserve the original ambiguous-slot fallback and refusal.
-                break;
-            }
-        }
-        let held = resolve_held_id(
-            id,
-            HeldIn::Document {
-                keys: &self.resolved,
-            },
-        )
-        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
-        self.key_of_held_using(id, &held, None, &mut provision)
-    }
-}
-
-/// Admit the original allocation-free native NodeKey comparison recipe for
-/// every possible entry of an actual map operation. Identity inspection uses
-/// the shared projection and admits its own traversal stack before growth.
-/// This never admits CheckedNodeId's different, private Ord spill path.
-///
-/// # Errors
-/// The caller's original admission refusal or actual traversal reservation.
-#[implements("FR-226-AC-13")]
-pub fn admit_node_key_comparisons_with(
-    key: &NodeKey,
-    entries: usize,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-) -> Result<(), WireGraphPreparationError> {
-    if entries == 0 {
-        return Ok(());
-    }
-    let (one, _) = comparison_profile_with(key, budget)?;
-    let amount = one
-        .checked_mul(entries)
-        .ok_or(WireGraphPreparationError::SizeOverflow)?;
-    budget
-        .work(u64::try_from(amount).map_err(|_| WireGraphPreparationError::SizeOverflow)?)
-        .map_err(|_| WireGraphPreparationError::Denied)
 }

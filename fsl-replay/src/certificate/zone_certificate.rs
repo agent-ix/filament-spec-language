@@ -101,7 +101,8 @@ use filament_exact::{Cancel, Integer, Meter, Rational, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
-    position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowClaim, WindowRefusal,
+    position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowAtomStop, WindowClaim,
+    WindowRefusal,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -816,6 +817,7 @@ fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
         ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Cancelled(_) => Code::Cancelled,
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
+        ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Encoding(error) => match error {
             fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
             fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
@@ -1301,7 +1303,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 });
             };
             let emitted = |package: &CheckedPackage| {
-                fsl_package::emit_checked(package, simulation.emit)
+                fsl_package::emit(package, &fsl_package::EmitRequest::new(simulation.emit))
                     .map(|emission| emission.package().clone())
                     .map_err(|refusal| ZoneCertificateRefusal::Package(Box::new(refusal)))
             };
@@ -2488,14 +2490,12 @@ impl<O> Checker<'_, '_, O> {
         };
         let limits = self.timed.system().meter_limits();
         let mut atoms = |instance: usize, atom| {
-            let instance = claim
-                .instances
-                .get(instance)
-                .ok_or_else(|| "window-instance".to_owned())?;
+            let instance = claim.instances.get(instance);
+            let instance = instance.ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
                 .atom(atom, instance, state, &mut Meter::new(limits))
-                .map_err(|stop| format!("{stop:?}"))
+                .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let mut automaton = window.claim.borrow_mut();
         let read = match from {

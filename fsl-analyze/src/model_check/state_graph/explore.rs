@@ -615,31 +615,9 @@ impl Exploration<'_, '_, '_> {
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
         let state_key = self.system.canonical_state_key(&state)?;
-        let mut keys = Vec::new();
-        let mut predicates = Vec::new();
-        for view in self.views.iter().flatten() {
-            for (role, claim) in &view.predicates {
-                if let Some(claim) = claim {
-                    keys.push((view.item, view.instance, *role));
-                    predicates.push((*claim, *role, view.over.as_ref()));
-                }
-            }
+        if let Err(halt) = self.label_node(walk, at, &state)? {
+            return Ok(Err(halt));
         }
-        let readings = match self.system.state_graph_predicates(&state, &predicates) {
-            Ok(readings) => readings,
-            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
-        };
-        let labels = keys
-            .into_iter()
-            .zip(readings)
-            .map(|((item, instance, role), reading)| PredicateLabel {
-                item,
-                instance,
-                role,
-                reading,
-            })
-            .collect();
-        walk.graph.nodes[at].labels = labels;
         if let Some(name) = self.constraint {
             match self.system.constraint_value(&state, name) {
                 Ok(ConstraintValue::Holds) => {}
@@ -911,6 +889,46 @@ impl Exploration<'_, '_, '_> {
                 walk.graph.outgoing[at].push(edge);
             }
         }
+        Ok(Ok(()))
+    }
+
+    #[implements(
+        "FR-167-AC-7",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13",
+        "FR-168-AC-16"
+    )]
+    fn label_node(
+        &self,
+        walk: &mut Walk,
+        at: usize,
+        state: &ModelSimState,
+    ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
+        let mut keys = Vec::new();
+        let mut predicates = Vec::new();
+        for view in self.views.iter().flatten() {
+            for (role, claim) in &view.predicates {
+                if let Some(claim) = claim {
+                    keys.push((view.item, view.instance, *role));
+                    predicates.push((*claim, *role, view.over.as_ref()));
+                }
+            }
+        }
+        let readings = match self.system.state_graph_predicates(state, &predicates) {
+            Ok(readings) => readings,
+            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+        };
+        walk.graph.nodes[at].labels = keys
+            .into_iter()
+            .zip(readings)
+            .map(|((item, instance, role), reading)| PredicateLabel {
+                item,
+                instance,
+                role,
+                reading,
+            })
+            .collect();
         Ok(Ok(()))
     }
 

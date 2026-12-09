@@ -12,7 +12,7 @@ use super::ClauseRunStage;
 
 /// Trace-refusal reasons accepted by the evaluated-record form of the
 /// native result reader. Admission records retain their generic fields.
-pub const REASONS: [&str; 4] = [
+pub(crate) const REASONS: [&str; 4] = [
     "trace-kind-mismatch",
     "empty-finite-trace",
     "empty-lasso-loop",
@@ -144,7 +144,7 @@ fn spelled(kinds: &[&str]) -> String {
 /// Where a trace refusal locates its clause: the clause itself and, on the
 /// source route, the region of its declaration. A checked package carries no
 /// source, so its site holds no region.
-pub trait TraceSite {
+pub(super) trait TraceSite {
     /// The temporal clause the refusal concerns.
     fn clause(&self) -> &CheckedTemporalClause;
 
@@ -219,7 +219,7 @@ pub trait TraceSite {
 
 /// The package and sources a refusal locates its clause in.
 #[derive(Clone, Copy)]
-pub struct ClauseSite<'a> {
+pub(super) struct ClauseSite<'a> {
     /// The compiled package.
     pub package: &'a fsl_package::CheckedPackage,
     /// The temporal clause.
@@ -242,7 +242,7 @@ impl TraceSite for ClauseSite<'_> {
 /// A temporal clause a checked package carries, read from its nodes: the
 /// package holds no source, so its refusals name the clause and no region.
 #[derive(Clone, Copy)]
-pub struct PackageClauseSite<'a> {
+pub(super) struct PackageClauseSite<'a> {
     /// The package form of the clause.
     pub clause: &'a CheckedTemporalClause,
 }

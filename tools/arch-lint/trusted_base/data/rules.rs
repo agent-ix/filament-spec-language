@@ -6,7 +6,6 @@ use super::super::RouteRule;
 const GRAPH_SOURCE: &[&str] = &[
     "fsl_replay::model_check::graph_replay::replay_model_graph",
     "fsl_replay::model_check::graph_replay::replay_model_graph_with_temporal_selections",
-    "fsl_replay::model_check::graph_replay::replay_model_graph_with_cancel",
     "fsl_replay::model_check::graph_replay::replay_model_graph_with_cancel_and_temporal_selections",
 ];
 const GRAPH_PACKAGE: &[&str] =
@@ -52,7 +51,6 @@ pub(super) const RULES: &[RouteRule] = &[
         id: "protocol-trace",
         owner: "fsl_replay::model_check::replay::ProtocolReplay::settle",
         source: &[
-            "fsl_replay::model_check::replay::replay_protocol_trace",
             "fsl_replay::model_check::replay::replay_protocol_trace_with_temporal_selections",
         ],
         package: &["fsl_replay::model_check::replay::replay_protocol_trace_from_package"],
@@ -62,7 +60,6 @@ pub(super) const RULES: &[RouteRule] = &[
         id: "protocol-capacities",
         owner: "fsl_replay::model_check::replay::admit_protocol_capacities",
         source: &[
-            "fsl_replay::model_check::replay::replay_protocol_trace",
             "fsl_replay::model_check::replay::replay_protocol_trace_with_temporal_selections",
         ],
         package: &["fsl_replay::model_check::replay::replay_protocol_trace_from_package"],

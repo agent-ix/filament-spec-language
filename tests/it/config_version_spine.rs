@@ -273,11 +273,13 @@ fn parent_order_decision_path(
         .into_value();
     let checked = check(
         &parsed,
-        request.package_name.clone(),
-        &models,
-        &request.dependencies,
-        request.limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            request.package_name.clone(),
+            &models,
+            &request.dependencies,
+            request.limits,
+            &cancel,
+        ),
     )
     .expect("the selected unit checks")
     .into_value();
@@ -431,9 +433,11 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         )
         .expect("the report is JSON");
         assert_eq!(value["witness"], reported["witness"]);
-        let driver =
-            fsl_command::command::run(&path.join("request.json"), &crate::negotiation::Fr290)
-                .unwrap();
+        let driver = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path.join("request.json"),
+            &crate::negotiation::Fr290,
+        ))
+        .unwrap();
         assert_eq!(output.stdout, format!("{}\n", driver.value).into_bytes());
         assert_eq!(driver.exit_code, exit as u8);
     }

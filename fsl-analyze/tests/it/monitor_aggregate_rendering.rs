@@ -88,19 +88,22 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
         declaration.span(),
         clock,
     )];
-    let unit = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        "fixture".to_owned(),
-        &StateClauseExecutionPoints::new(),
-        spine::SourceInputs {
+    let unit = spine::check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&StateClauseExecutionPoints::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
             temporal_selections: &selections,
             check_mode: Some(CheckMode::Kernel),
-            ..spine::SourceInputs::default()
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
     )
     .expect("the actual source checks")
     .into_value();
@@ -548,6 +551,7 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         }),
     };
     let report = spine::run_package_temporal(&spine::PackageTemporalRequest {
+        bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &documents.packages,
         model_limits: ModelNormalizationLimits::default(),

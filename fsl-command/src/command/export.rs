@@ -375,9 +375,9 @@ pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result
 /// The shared reader preserves duplicate names until it can refuse them;
 /// the typed envelope rejects additional top-level members.
 pub(super) fn admitted_document(bytes: &[u8]) -> Result<crate::unique_json::Deep> {
-    let document = crate::unique_json::read(bytes).map_err(|reason| RunCause::ClauseRequest {
+    let document = crate::unique_json::read(bytes).map_err(|error| RunCause::ClauseRequest {
         member: "request".to_owned(),
-        reason,
+        reason: error.to_string(),
     })?;
     if document.get("format").and_then(Value::as_str)
         == Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())

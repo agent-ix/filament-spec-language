@@ -41,7 +41,6 @@ pub struct RecordingNativeFacts {
     admitted: Option<AdmittedRecording>,
     original_count: usize,
     selected: Option<SelectedWorkflow>,
-    unbound_unexpected_observation: Option<usize>,
     authority: NativeAuthority,
     lifecycle: Option<PreparedLifecycle>,
 }
@@ -247,12 +246,12 @@ pub(super) enum Evidence {
 }
 
 impl Evidence {
-    pub fn definition(&self) -> &NodeKey {
+    pub(super) fn definition(&self) -> &NodeKey {
         match self {
             Self::Activation { definition, .. } | Self::Recovery { definition, .. } => definition,
         }
     }
-    pub fn checkpoint(&self) -> usize {
+    pub(super) fn checkpoint(&self) -> usize {
         match self {
             Self::Activation { checkpoint, .. } | Self::Recovery { checkpoint, .. } => *checkpoint,
         }
@@ -373,6 +372,7 @@ pub(super) fn preserve_causality(
         let Some(right) = document.observations.get(to) else {
             return Ok(());
         };
+        super::charge_comparison(left, Some(right), charge)?;
         let original_left = original_indices[from];
         let original_right = original_indices[to];
         let (Some(a), Some(b)) = (
@@ -419,6 +419,7 @@ pub(super) fn preserve_causality(
     // local-order edge connects its two admitted occurrences.
     for (right, observation) in document.observations.iter().enumerate() {
         for (left, previous) in document.observations[..right].iter().enumerate() {
+            super::charge_comparison(previous, Some(observation), charge)?;
             if replay(previous, observation) {
                 let a = prepared.by_observation[original_indices[left]];
                 let b = prepared.by_observation[original_indices[right]];
@@ -1708,7 +1709,6 @@ fn inspect_origin<'p, M: MemoryModel>(
     original_indices: &[usize],
     original_count: usize,
     prepared: &PreparedLifecycle,
-    unbound_unexpected_observation: Option<usize>,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
     if document.observations.len() != original_count || protocol.on_each {
         return Ok(incomplete());
@@ -1777,10 +1777,6 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         let original = original_indices[position];
         let Some(step) = prepared.by_observation[original] else {
-            if unbound_unexpected_observation == Some(original) {
-                covered[position] = true;
-                continue;
-            }
             if fanout_observation_reaches_join(
                 prefix,
                 protocol,
@@ -1830,7 +1826,6 @@ fn inspect_origin<'p, M: MemoryModel>(
             system,
             prefix,
             protocol,
-            document.input_bytes,
             step,
             observation,
         )?;
@@ -1883,7 +1878,6 @@ fn inspect_origin<'p, M: MemoryModel>(
         document,
         original_indices,
         prepared,
-        unbound_unexpected_observation,
     )? {
         return Ok(authority);
     }
@@ -2109,7 +2103,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2117,7 +2111,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         }
                     }
                     if let Some(previous) = activation {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::pair_units(document, previous, position))?;
                         if !replay(
                             &document.observations[previous],
                             &document.observations[position],
@@ -2156,7 +2150,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                     return Ok(incomplete());
                 };
                 if let Some(label) = generation.registration_label {
-                    prefix.admit_work(document.input_bytes as u128)?;
+                    prefix.admit_work(super::offered_units(document, label, offered))?;
                     if document.observations[label].keys.get("registration") != Some(offered) {
                         return evidence_invalid_at(
                             prefix,
@@ -2197,7 +2191,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2205,7 +2199,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                         }
                     }
                     if let Some(previous) = recovery {
-                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        prefix.admit_work(super::pair_units(document, previous, position))?;
                         if !replay(
                             &document.observations[previous],
                             &document.observations[position],
@@ -2240,7 +2234,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 let Some(label) = generation.registration_label else {
                     return Ok(incomplete());
                 };
-                prefix.admit_work(document.input_bytes as u128)?;
+                prefix.admit_work(super::offered_units(document, label, offered))?;
                 if document.observations[label].keys.get("registration") != Some(offered) {
                     return evidence_invalid_at(
                         prefix,
@@ -2288,7 +2282,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 let Some(label) = generation.registration_label else {
                     return Ok(incomplete());
                 };
-                prefix.admit_work(document.input_bytes as u128)?;
+                prefix.admit_work(super::compared_units(
+                    &observation.keys.get("registration"),
+                    &document.observations[label].keys.get("registration"),
+                ))?;
                 if observation.keys.get("registration")
                     != document.observations[label].keys.get("registration")
                 {
@@ -2322,7 +2319,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 if attempt.retry_of().is_some() && retry.is_none() {
                     return Ok(incomplete());
                 }
-                prefix.admit_work(document.input_bytes as u128)?;
+                prefix.admit_work(super::compared_units(
+                    &observation.keys.get("retry_of"),
+                    &retry,
+                ))?;
                 if observation.keys.get("retry_of") != retry {
                     return evidence_invalid_at(prefix, "/observations", original, "keys/retry_of");
                 }
@@ -2361,7 +2361,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         let mut replayed = false;
         for previous in 0..covered.len() {
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            prefix.admit_work(super::pair_units(document, previous, position))?;
             if covered[previous]
                 && replay(
                     &document.observations[previous],
@@ -2384,7 +2384,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             else {
                 continue;
             };
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            prefix.admit_work(super::key_units(document, a, b, "registration"))?;
             if generation.registration.template_index() == other.registration.template_index()
                 && document.observations[a].keys.get("registration")
                     == document.observations[b].keys.get("registration")
@@ -2491,7 +2491,6 @@ fn record_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
     protocol: &super::CheckedProtocol<'_>,
-    original_bytes: usize,
     step: usize,
     observation: &Observation,
 ) -> Result<(Option<bool>, Option<filament_exact::Value>), NativeProtocolPrefixRefusal> {
@@ -2531,7 +2530,7 @@ fn record_matches<M: MemoryModel>(
         value_type,
         system.model().input().types,
         prefix,
-        original_bytes,
+        super::value_bytes(record),
     )?
     else {
         return Ok((Some(false), None));
@@ -2694,8 +2693,7 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
             + 1,
     )?;
     prefix.admit_work(
-        (document.input_bytes
-            + observation.node.len()
+        (observation.node.len()
             + observation.role.len()
             + instance.map_or(0, |instance| {
                 instance.authority().len() + instance.identity().len()
@@ -2820,7 +2818,6 @@ fn inspect_on_each<M: MemoryModel>(
             system,
             prefix,
             protocol,
-            document.input_bytes,
             step,
             observation,
         )?
@@ -3099,7 +3096,7 @@ fn same_message<M: MemoryModel>(
 }
 /// Bind opaque supplied message/delivery labels to actual occurrences without
 /// requiring distinct copies of one message to reuse the original delivery.
-#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11", "FR-895-AC-5")]
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn inspect_communications<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -3107,7 +3104,6 @@ fn inspect_communications<M: MemoryModel>(
     document: &AdmittedRecording,
     indices: &[usize],
     prepared: &PreparedLifecycle,
-    unbound_unexpected_observation: Option<usize>,
 ) -> Result<Option<NativeAuthority>, NativeProtocolPrefixRefusal> {
     let mut observations = document.observations.iter().enumerate();
     loop {
@@ -3119,9 +3115,6 @@ fn inspect_communications<M: MemoryModel>(
             observation.kind,
             ObservationKind::Send | ObservationKind::Receive
         ) {
-            continue;
-        }
-        if unbound_unexpected_observation == Some(indices[position]) {
             continue;
         }
         let Some(step) = prepared.by_observation[indices[position]] else {
@@ -3142,9 +3135,6 @@ fn inspect_communications<M: MemoryModel>(
             ) {
                 continue;
             }
-            if unbound_unexpected_observation == Some(indices[previous_position]) {
-                continue;
-            }
             let Some(previous_step) = prepared.by_observation[indices[previous_position]] else {
                 return Ok(Some(incomplete()));
             };
@@ -3154,8 +3144,10 @@ fn inspect_communications<M: MemoryModel>(
                 return Ok(Some(incomplete()));
             };
             let same_message = same_message(prefix, message, previous_message)?;
-            // Original admitted input bytes bound both JSON key comparisons.
-            prefix.admit_work(document.input_bytes as u128 * 2 + 1)?;
+            prefix.admit_work(super::compared_units(
+                &observation.keys.get("message"),
+                &previous.keys.get("message"),
+            ))?;
             if (observation.keys.get("message") == previous.keys.get("message")) != same_message {
                 return Ok(Some(evidence_invalid_at(
                     prefix,
@@ -3263,7 +3255,7 @@ fn inspect_effect_sources<M: MemoryModel>(
         };
         let mut covered = false;
         for (candidate, attempt) in document.observations.iter().enumerate() {
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            prefix.admit_work(super::observation_units(attempt, Some(observation)))?;
             if attempt.kind == ObservationKind::Attempt
                 && prepared.by_observation[indices[candidate]] == Some(original_attempt)
                 && attempt.checked_node == Some(source)
@@ -3823,33 +3815,6 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         remap_assessment_to_original(&mut assessment, &indices, &mut charge)?;
         document.original_indices = Some(indices);
     }
-    let unbound_unexpected_observation = assessment.trace_position.filter(|original| {
-        if assessment.global.label != "refuted" {
-            return false;
-        }
-        let Some(position) = document
-            .original_indices
-            .as_ref()
-            .and_then(|indices| indices.iter().position(|index| index == original))
-            .or_else(|| (*original < document.observations.len()).then_some(*original))
-        else {
-            return false;
-        };
-        let Some(observation) = document.observations.get(position) else {
-            return false;
-        };
-        if observation.kind != ObservationKind::Send {
-            return false;
-        }
-        assessment.obligations.iter().any(|row| {
-            row.verdict == super::RecordingVerdict::Violated
-                && row.cause == Some(super::RecordingCause::Unexpected)
-                && row.witness.as_slice() == [*original]
-                && row.obligation.kind == "enabledness"
-                && row.obligation.node.as_deref() == Some(observation.node.as_str())
-                && row.obligation.instance == observation.instance
-        })
-    });
     let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
     let prepared = before_prefix(&assessment, &document, deciding_key);
     let mut preparation_refusal = None;
@@ -3867,7 +3832,6 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         admitted: None,
         original_count: count,
         selected: None,
-        unbound_unexpected_observation,
         authority: match preparation_refusal {
             Some(error) => NativeAuthority::OwnerRefused(error),
             None => incomplete(),
@@ -4058,27 +4022,6 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
     let Some(prepared) = facts.lifecycle.as_mut() else {
         return Ok(());
     };
-    let causal_work = (document.input_bytes as u128 + 1)
-        .checked_mul((document.observations.len() as u128 + 1).pow(2));
-    let Some(causal_work) = causal_work else {
-        facts.authority = NativeAuthority::OwnerRefused(RecordingRefusal::native_prefix_failure(
-            NativeProtocolPrefixRefusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-            ),
-        ));
-        return Ok(());
-    };
-    if let Err(error) = fsl_replay::protocol_analysis::admit_native_protocol_charge(
-        system,
-        original,
-        cancel,
-        NativeJoinChargeKind::Work,
-        causal_work,
-        locus,
-    ) {
-        facts.authority = NativeAuthority::OriginalStopped(error);
-        return Ok(());
-    }
     let mut charge = |kind, amount| {
         fsl_replay::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
@@ -4139,7 +4082,6 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
                     indices,
                     facts.original_count,
                     prepared,
-                    facts.unbound_unexpected_observation,
                 )
             }
         },

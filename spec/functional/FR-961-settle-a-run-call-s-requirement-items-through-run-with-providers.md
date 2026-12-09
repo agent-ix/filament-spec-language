@@ -1,6 +1,6 @@
 ---
 id: FR-961
-title: "Settle a run call's requirement items through run_with_providers"
+title: "Settle a run call's requirement items through run"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-spec-language/US-029
@@ -34,20 +34,15 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/FR-967
     type: depends_on
 ---
-# FR-961: Settle a run call's requirement items through run_with_providers
+# FR-961: Settle a run call's requirement items through run
 
 ## Description
 
 FSL's run-side provider entry SHALL be
 
 ```rust
-fsl_command::command::run_with_providers(
-    request: &Path,
-    negotiate: &dyn Negotiate,
-    providers: Vec<Engine>,
-    options: &ProviderOptions,
-    cancel: &Cancel,
-) -> Result<RunResult, Box<RunError>>
+fsl_command::command::run(request: &RunRequest<'_>)
+    -> Result<RunResult, Box<RunError>>
 ```
 
 It runs the call the native-run/1 request names as FR-100 does and, when the
@@ -60,41 +55,31 @@ option is absent) and the limits it resolved from `--provider-limit` as
 
 ### Caller overrides
 
-The provider entry SHALL take the same caller overrides as the plain entry
-`run_with_limits_and_overrides`:
+The run entry takes every caller input in one request:
 
 ```rust
-fsl_command::command::run_with_providers_and_limits_and_overrides(
-    request: &Path,
-    limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-    negotiate: &dyn Negotiate,
-    providers: Vec<Engine>,
-    options: &ProviderOptions,
-    cancel: &Cancel,
-) -> Result<RunResult, Box<RunError>>
+fsl_command::command::run(request: &RunRequest<'_>)
+    -> Result<RunResult, Box<RunError>>
 ```
 
-`run_with_providers` SHALL be this entry with `RunLimits::default()` and
-`RequestOverrides::default()`. `limits` are the request and dependent-file
-byte ceilings (FR-312), and `overrides` the request members a caller supplies
-beside the request file (FR-640): the `accounting` counters the caller names,
-`clocks`, `output`, and the stage and observation settings `limits` (FR-312,
-FR-869). The entry SHALL apply each of them to the call exactly as
-`run_with_limits_and_overrides` applies it to the same request: the call
-compiles and evaluates under the caller's settings, never under the published
-default of a setting the caller named, whether or not the
-call carries `requirements`. A bound the call reaches SHALL settle FR-255's
-typed limit outcome naming the setting and its configured value, category
-`incomplete`, exit 22, the outcome the plain entry gives for the same request
-and overrides.
+`RunRequest::new(path, negotiate)` holds `RunLimits::default()`,
+`RequestOverrides::default()`, an empty `providers`,
+`ProviderOptions::default()` and no cancel handle. `limits` are the request
+and dependent-file byte ceilings (FR-312), and `overrides` the request
+members a caller supplies beside the request file (FR-640): the `accounting`
+counters the caller names, `clocks`, `output`, and the stage and observation
+settings `limits` (FR-312, FR-869). The entry SHALL apply each of them to the
+call whether or not `providers` is empty: the call compiles and evaluates
+under the caller's settings, never under the published default of a setting
+the caller named, whether or not the call carries `requirements`. A bound the
+call reaches SHALL settle FR-255's typed limit outcome naming the setting and
+its configured value, category `incomplete`, exit 22, the same outcome with
+and without providers for the same request and overrides.
 
 The reason is that every FSL-enforced bound of a run is caller-configurable
-(FR-287, FR-312), and `fsl run` routes a request whose call carries
-`requirements` to this entry. If the entry dropped the caller's limits, a
-`--limit` the driver resolved would reach a call without `requirements` and
-silently not reach the same call with them, so one call would have two
-limit behaviours.
+(FR-287, FR-312). A `--limit` the driver resolved that reached a call without
+`requirements` and silently not the same call with them would give one call
+two limit behaviours.
 
 ### Decision: the negotiator is a parameter
 
@@ -107,26 +92,23 @@ and FSL calls no negotiation of its own. The driver passes its adapter over CG's
 and analyze therefore settle the same item over the same registry with the
 same disposition, and a test passes a conforming FSpec FR-290 double.
 
-### Decision: plain `command::run` settles with the linked engines
+### Decision: a run without providers settles with the linked engines
 
-`fsl_command::command::run` and its siblings (`run_with_overrides`,
-`run_with_limits`, `run_with_limits_and_overrides`) SHALL take the caller's
-negotiator as one more parameter, `negotiate: &dyn Negotiate`, and SHALL be
-`run_with_providers` with an empty `providers`, `ProviderOptions::default()`
-and a handle that is never cancelled. A call carrying `requirements` through
-them therefore settles every item of the call with the linked engines alone:
-an item that negotiates to a linked engine is decided by it, and an item that
-names a backend the linked registry does not hold settles `invalid-request`
-`unknown-backend` (FR-960). No provider is called, because none is
-registered. The negotiator is called only for the items of a call carrying
-`requirements`; a request without them, and a `native-monitor/1` or
-`native-replay/1` request the same entry reads, never calls it.
+A `RunRequest` carries the caller's negotiator, `negotiate: &dyn Negotiate`,
+also when `providers` is empty. A call carrying `requirements` then settles
+every item of the call with the linked engines alone: an item that negotiates
+to a linked engine is decided by it, and an item that names a backend the
+linked registry does not hold settles `invalid-request` `unknown-backend`
+(FR-960). No provider is called, because none is registered. The negotiator is
+called only for the items of a call carrying `requirements`; a request
+without them, and a `native-monitor/1` or `native-replay/1` request the same
+entry reads, never calls it.
 
 ## Inputs
 
 - The native-run/1 request file, prepared by FR-100's one preparation path.
 - `limits` and `overrides`: the caller's byte ceilings and request overrides
-  ("Caller overrides"); `run_with_providers` passes the defaults.
+  ("Caller overrides").
 - The caller's negotiator.
 - `providers`: the started process providers, each an `Engine::external` over
   its `Process` descriptor and its `ExternalProvider` transport.
@@ -151,7 +133,7 @@ The entry SHALL work in this order:
    `analyze_with_providers` does.
 3. Compile and run the call through FR-395's `run_with_requirements`, under
    the caller's `limits` and `overrides` ("Caller overrides"), which
-   returns the call's outcome, the same as `run` returns for the same inputs,
+   returns the call's outcome, the same as a run with no providers returns for the same inputs,
    with the items of the call. A refusal, or a compile-stage limit stop
    (FR-255), before the call settles no item and is the run's outcome.
    FR-621's missing-temporal-selection exception applies after source checking:
@@ -196,12 +178,12 @@ The entry SHALL work in this order:
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-961-AC-1 | `run_with_providers` over a run of `Even using v(n: Integer): Boolean pure { n * 2 - n = n }` with `n = 4` and `call.requirements` `{"backend": "fsl.test-recording-provider"}`, the recording provider (advertising `value-validity` `unbounded`) in `providers` and `options.provider_limits.deadline_ms` 250, calls the negotiator once per item of `Even`, then the provider's `settle` exactly once with one `ProviderRequest` holding every item of `Even` in package order, whose `package` decodes with the v2 reader to the run's admitted package and whose `request.deadline_ms` is 250; the result holds `{"boolean": true}` and each item `proved` naming the provider with certification `trusted`. | Test (TC-2701) |
-| FR-961-AC-2 | The same request through `command::run` with the same negotiator settles each item `invalid-request` `invalid_capability`/`unknown-backend` naming `fsl.test-recording-provider`, holds the same `{"boolean": true}`, and no provider is called; the same call with `requirements` `{}` and no providers settles each item by the negotiation of its linked candidates and calls no provider. | Test (TC-2701) |
-| FR-961-AC-3 | A run without `call.requirements` through `run_with_providers` with the recording provider registered never calls the negotiator or the provider, and its result equals `command::run`'s for the same request with no `requirements` member in it. | Test (TC-2701) |
+| FR-961-AC-1 | `run` over a run of `Even using v(n: Integer): Boolean pure { n * 2 - n = n }` with `n = 4` and `call.requirements` `{"backend": "fsl.test-recording-provider"}`, the recording provider (advertising `value-validity` `unbounded`) in `providers` and `options.provider_limits.deadline_ms` 250, calls the negotiator once per item of `Even`, then the provider's `settle` exactly once with one `ProviderRequest` holding every item of `Even` in package order, whose `package` decodes with the v2 reader to the run's admitted package and whose `request.deadline_ms` is 250; the result holds `{"boolean": true}` and each item `proved` naming the provider with certification `trusted`. | Test (TC-2701) |
+| FR-961-AC-2 | The same request through `command::run` with the same negotiator and no providers settles each item `invalid-request` `invalid_capability`/`unknown-backend` naming `fsl.test-recording-provider`, holds the same `{"boolean": true}`, and no provider is called; the same call with `requirements` `{}` and no providers settles each item by the negotiation of its linked candidates and calls no provider. | Test (TC-2701) |
+| FR-961-AC-3 | A run without `call.requirements` through `run` with the recording provider registered never calls the negotiator or the provider, and its result equals that of a run with no providers over the same request with no `requirements` member in it. | Test (TC-2701) |
 | FR-961-AC-4 | Negative: two providers with one `BackendId` refuse the request `invalid-request` naming `providers` before any stage, and neither provider is called; a call whose compile refuses settles no item and calls neither the negotiator nor a provider. | Test (TC-2701) |
 | FR-961-AC-5 | A recording provider that reports `refuted` with counterexample `n = 4` for an item that the native evaluator does not violate at `n = 4` settles that item `inconclusive` with cause `replay-parity`, never `refuted`; a handle cancelled before the run settles every item `incomplete` with `cancelled{source: requested}` and sends no request. | Test (TC-2701) |
-| FR-961-AC-6 | FR-961-AC-1's `Even` request, run through `run_with_providers_and_limits_and_overrides` with the recording provider and `overrides.limits` naming `s1.nodes` 1, settles the typed limit outcome naming `s1.nodes` with configured value 1, category `incomplete`, exit 22, the same outcome `run_with_limits_and_overrides` gives for that request and those overrides; the compile does not finish, so no item settles and neither the negotiator nor the provider is called (Behavior step 3). With the setting named at its published default, the result equals AC-1's, `{"boolean": true}` with each item `proved`. A run whose call runs under the published defaults whatever the caller supplied fails the first clause. | Test (TC-2701) |
+| FR-961-AC-6 | FR-961-AC-1's `Even` request, run through `run` with the recording provider and `overrides.limits` naming `s1.nodes` 1, settles the typed limit outcome naming `s1.nodes` with configured value 1, category `incomplete`, exit 22, the same outcome a run with no providers gives for that request and those overrides; the compile does not finish, so no item settles and neither the negotiator nor the provider is called (Behavior step 3). With the setting named at its published default, the result equals AC-1's, `{"boolean": true}` with each item `proved`. A run whose call runs under the published defaults whatever the caller supplied fails the first clause. | Test (TC-2701) |
 | FR-961-AC-7 | Negative: a run request missing both required envelope members `/format` and `/request`, combined with two providers that repeat one `BackendId`, refuses with the request-envelope error naming both missing members before the provider registry error; neither provider nor negotiator is called. | Test (TC-2701) |
 
 ## Dependencies

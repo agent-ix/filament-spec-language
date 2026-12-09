@@ -45,9 +45,10 @@ use crate::model_check::replay::{
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, RecordWarnings, SettlementBasis, SharedCertificateLocus,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
-    TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
+    MemoryBoundMember, ProofBasis, RecordWarning, RecordWarnings, SettlementBasis,
+    SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord,
+    TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
+    WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ProtocolSubject;
@@ -139,9 +140,6 @@ pub enum Truth {
     /// No truth was settled.
     Unavailable,
 }
-
-/// A warning on an EN-1 terminal record's `warnings` (FSpec FR-331).
-pub type RecordWarning = fsl_foundation::diagnostic::LoadBufferingWarning<ModelTransition>;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
@@ -1054,9 +1052,9 @@ pub fn settle_model_check_over_stutter_closure(
 /// closure) or [`check_protocol_components`] (a component certificate, the
 /// only proof of a TP-4 clause);
 /// a `Violated` outcome's counterexample is handed to `replay` (in
-/// production [`replay_protocol_trace`]).
+/// production [`replay_protocol_trace_with_temporal_selections`]).
 ///
-/// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+/// [`replay_protocol_trace_with_temporal_selections`]: crate::model_check::replay::replay_protocol_trace_with_temporal_selections
 /// # Errors
 ///
 /// Returns the original physical native construction failure or the original

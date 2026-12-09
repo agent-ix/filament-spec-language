@@ -10,8 +10,7 @@ use fsl_forms::{
 };
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_replay::spine::{
-    check_with_execution_points_and_source_inputs, parse, select, CompileRefusal, DependencyInput,
-    ParseRequest, SourceInputs, SpineLimits,
+    check, parse, select, CompileRefusal, DependencyInput, ParseRequest, SpineLimits,
 };
 use fsl_semantics::check::{CheckCause, CheckedInterval, TemporalCause};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -101,15 +100,20 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
     )
     .expect("I1 selects the domain model")
     .into_value();
-    check_with_execution_points_and_source_inputs(
-        &parsed,
-        "acme/timed-claims".to_owned(),
-        &BTreeMap::new(),
-        SourceInputs::default(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+    check(
+        fsl_replay::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&BTreeMap::new()),
+        },
+        fsl_replay::spine::UnitCheckOptions {
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "acme/timed-claims".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &cancel,
+            )
+        },
     )
     .map(|checked| checked.into_value())
     .map_err(|failure| failure.into_refused().expect("the result is a refusal"))

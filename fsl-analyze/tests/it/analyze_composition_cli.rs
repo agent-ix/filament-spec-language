@@ -2104,10 +2104,10 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
     let ws = Workspace::new("compose-held-assumptions");
     let plain = analyze(&request(&ws, &system(), json!([composition("SysAGRely")])));
     let listed = plain.item(0)["request"]["premises"].clone();
-    assert_eq!(
-        listed[1]["key"]["temporal"]["subject"]["assumptions"],
-        json!([0])
-    );
+    assert_eq!(listed[1]["key"]["assumptions"], json!([0]));
+    assert!(listed[1]["key"]["temporal"]["subject"]
+        .get("assumptions")
+        .is_none());
     let restated = analyze(&request(
         &ws,
         &system(),
@@ -2129,7 +2129,7 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
         json!([]),
     ] {
         let mut changed = listed.clone();
-        changed[1]["key"]["temporal"]["subject"]["assumptions"] = forged.clone();
+        changed[1]["key"]["assumptions"] = forged.clone();
         let run = analyze(&request(
             &ws,
             &system(),
@@ -2150,15 +2150,25 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
             "{forged}: {document}"
         );
     }
-    let mut extra = listed.clone();
-    extra[1]["key"]["temporal"]["subject"]["unknown"] = json!(0);
-    let run = analyze(&request(
-        &ws,
-        &system(),
-        json!([with_premises("SysAGRely", &extra)]),
-    ));
-    assert_eq!(run.document()["items"].as_array().expect("items").len(), 1);
-    assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
+    for member in ["assumptions", "unknown"] {
+        let mut extra = listed.clone();
+        extra[1]["key"]["temporal"]["subject"][member] = json!([0]);
+        let run = analyze(&request(
+            &ws,
+            &system(),
+            json!([with_premises("SysAGRely", &extra)]),
+        ));
+        let document = run.document();
+        assert_eq!(
+            document["items"].as_array().expect("items").len(),
+            1,
+            "{member}: {document}"
+        );
+        assert_eq!(
+            document["items"][0]["category"], "refusal",
+            "{member}: {document}"
+        );
+    }
 }
 
 /// A step relation, a hyperproperty and a schedulability claim beside the

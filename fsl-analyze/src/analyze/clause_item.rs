@@ -61,7 +61,7 @@ pub const CLAUSE_TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 /// the bound the crate's own EN-1 fixtures run under. `analyze` admission
 /// itself is unbounded because it expands nothing; a run that expands states
 /// takes a finite default, and a caller with a larger subject raises it.
-pub const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
+pub(super) const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
 
 /// A negotiated temporal form already carries its effective item profile.
 /// Caller settings supply the identity allowance only when that form is absent.
@@ -1976,23 +1976,19 @@ impl<'a> PackageProtocolWork<'a> {
                     Some(letters) => letters,
                     None => &NoLetters,
                 };
-                let make_item = || match self.clause.as_ref() {
-                    Some(clause) => ModelCheckItem::Clause { clause, letters },
-                    None if loop_repeat.is_some() && self.form.item_kind == fsl_route::request::ItemKind::LoopTermination => ModelCheckItem::LoopTermination {
-                        repeat: loop_repeat.expect("the admitted repeat was validated"),
-                    },
-                    None if loop_repeat.is_some() => ModelCheckItem::LoopInvariant {
-                        repeat: loop_repeat.expect("the admitted repeat was validated"),
-                    },
-                    None if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom => {
+                let make_item = || match (self.clause.as_ref(), loop_repeat) {
+                    (Some(clause), _) => ModelCheckItem::Clause { clause, letters },
+                    (None, Some(repeat)) if self.form.item_kind == fsl_route::request::ItemKind::LoopTermination => ModelCheckItem::LoopTermination { repeat },
+                    (None, Some(repeat)) => ModelCheckItem::LoopInvariant { repeat },
+                    (None, None) if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom => {
                         ModelCheckItem::RaceFreedom
                     }
-                    None if self.form.item_kind
+                    (None, None) if self.form.item_kind
                         == fsl_route::request::ItemKind::DeadlockFreedom =>
                     {
                         ModelCheckItem::DeadlockFreedom
                     }
-                    None => ModelCheckItem::DeadlockFreedom,
+                    (None, None) => ModelCheckItem::DeadlockFreedom,
                 };
                 let make_subject = || ProtocolSubject {
                     model: ModelSubject {
@@ -2404,11 +2400,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             .into_value();
         let checked = check(
             &parsed,
-            "replay-clock".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "replay-clock".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the real source passes checking")
         .into_value();
@@ -2520,7 +2518,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             fsl_package::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
             .expect("the replay package identities");
         let node = graph
             .wire_id(

@@ -32,9 +32,10 @@ mod history;
 mod internal_list;
 mod protocol;
 mod rows;
+mod side_tables;
 mod step_label;
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::wire_id::structural_id;
@@ -97,6 +98,7 @@ use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use ix_trace_rs::implements;
+use side_tables::ModelInvariant;
 
 /// One `refinement` declaration the assembler resolved: its form and the
 /// profile selection its `using` alias resolved to.
@@ -2126,68 +2128,6 @@ enum RefinementTypeKind {
     StateMachine,
 }
 
-impl<'a> Side<'a> {
-    /// Every population of the model, or the invariant an admitted
-    /// population breaks by having no artifact name.
-    fn populations(&self) -> Result<Vec<Population<'a>>, &'static str> {
-        self.model
-            .population_domains()
-            .map(|(_, record, _)| {
-                let segment = type_identity_segment(&record.key.package, &record.key.node)
-                    .ok_or("population-identity-is-an-artifact-name")?;
-                Ok(Population {
-                    name: format!("{}::{segment}", self.alias),
-                    record,
-                })
-            })
-            .collect()
-    }
-
-    /// Every object type of the model, or the invariant an admitted object
-    /// type breaks by being absent from the type environment.
-    fn object_types(&self, types: &TypeEnvironment) -> Result<Vec<ObjectType>, &'static str> {
-        self.model
-            .object_types()
-            .map(|(key, id)| {
-                Ok(ObjectType {
-                    name: types
-                        .object_type(id.clone())
-                        .ok_or("admitted-object-type-is-in-the-environment")?
-                        .name()
-                        .to_owned(),
-                    id,
-                    key: key.clone(),
-                    kind: RefinementTypeKind::ObjectType,
-                })
-            })
-            .collect()
-    }
-
-    /// Every object-type or state-machine field set a refinement can map.
-    fn refinement_types(&self, types: &TypeEnvironment) -> Result<Vec<ObjectType>, &'static str> {
-        let mut found = self.object_types(types)?;
-        found.extend(
-            self.model
-                .state_machine_types()
-                .map(|(key, id)| {
-                    let name = types
-                        .object_type(id.clone())
-                        .ok_or("admitted-state-machine-is-in-the-type-environment")?
-                        .name()
-                        .to_owned();
-                    Ok(ObjectType {
-                        name,
-                        id,
-                        key: key.clone(),
-                        kind: RefinementTypeKind::StateMachine,
-                    })
-                })
-                .collect::<Result<Vec<_>, &'static str>>()?,
-        );
-        Ok(found)
-    }
-}
-
 /// The refusals found in one declaration, in the order they were found.
 struct Findings {
     refinement: String,
@@ -3885,9 +3825,9 @@ impl<'c, 'a> Checker<'c, 'a> {
 
     /// `found`, or an empty list and the internal fault of the invariant it
     /// reports broken.
-    fn or_fault<T>(&mut self, found: Result<Vec<T>, &'static str>) -> Vec<T> {
-        found.unwrap_or_else(|invariant| {
-            self.fault(invariant);
+    fn or_fault<T>(&mut self, found: Result<Vec<T>, ModelInvariant>) -> Vec<T> {
+        found.unwrap_or_else(|broken| {
+            self.fault(broken.invariant());
             Vec::new()
         })
     }

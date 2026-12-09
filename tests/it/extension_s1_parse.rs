@@ -352,7 +352,8 @@ fn compile_applies_request_extension_definitions() {
     }});
     let path = directory.path().join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let package = fsl_command::command::compile(&path)
+    let package = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     let package = String::from_utf8(package).unwrap();
     assert!(package.contains("\"retention\""), "{package}");

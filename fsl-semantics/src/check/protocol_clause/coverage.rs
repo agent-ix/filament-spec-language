@@ -89,7 +89,7 @@ fn covered_construct(kind: ProtocolConstructKind) -> bool {
 /// event's and commit's `by`, and each `choice`'s and `repeat`'s owner,
 /// names a declared role; and each binder's declared type resolves against
 /// the package `scope`. Refusals are in source position order.
-pub fn content(
+pub(crate) fn content(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
     scope: &Scope,
@@ -234,7 +234,7 @@ pub fn content(
 
 /// Checks every profile alias declared at a protocol use site against that
 /// site's closed profile family, retaining refusal spans for source ordering.
-pub fn profile_uses(
+pub(crate) fn profile_uses(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
     profiles: &[AuthoredProfileSelection],

@@ -125,11 +125,13 @@ fn positive_multi_unit_package() -> Vec<u8> {
     .into_value();
     let checked = spine::check_units(
         &admitted,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .unwrap()
     .into_value();
@@ -328,11 +330,13 @@ fn d10_units(reverse: bool) -> D10Units {
     .into_value();
     let checked = spine::check_units(
         &admitted,
-        "d10-package".to_owned(),
-        &models,
-        &dependencies,
-        spine::SpineLimits::default(),
-        &Cancel::new(),
+        fsl_replay::spine::UnitCheckOptions::new(
+            "d10-package".to_owned(),
+            &models,
+            &dependencies,
+            spine::SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("D10 links")
     .into_value();
@@ -346,9 +350,10 @@ fn d10_units(reverse: bool) -> D10Units {
         clause_node.clone(),
         clause.claim().clone(),
     );
-    let package_bytes = fsl_package::emit_checked_for_fixture(
+    let package_bytes = fsl_package::emit(
         checked[0].package(),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .expect("D10 package emits")
     .package()
@@ -879,13 +884,17 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             output_bytes: u64::MAX,
         },
     );
-    let refused = fsl_replay::replay_with_temporal_selections(
-        wire,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &[selection],
-        ReplayLimits::default(),
-        &mut output_owner,
-    )
+    let refused = fsl_replay::replay(fsl_replay::ReplayJob {
+        route: fsl_replay::ReplayRoute::Source {
+            temporal_selections: &[selection],
+        },
+        ..fsl_replay::ReplayJob::new(
+            wire,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            ReplayLimits::default(),
+            &mut output_owner,
+        )
+    })
     .expect_err("a selection naming no temporal declaration is surplus");
     assert!(
         matches!(refused, ReplayRefusal::Recompile { .. }),

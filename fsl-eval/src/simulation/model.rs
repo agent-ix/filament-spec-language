@@ -3654,9 +3654,11 @@ impl<'a> ModelSystem<'a> {
             | ModelKeyError::TransitionIdentity(_) => {
                 unreachable!("raw state encoding does not construct origins or model transitions")
             }
-            ModelKeyError::Denied | ModelKeyError::Cancelled(_) => unreachable!(
-                "an unmetered state key has no caller admission or cancellation source"
-            ),
+            ModelKeyError::Denied | ModelKeyError::Cancelled(_) | ModelKeyError::Fault(_) => {
+                unreachable!(
+                    "an unmetered state key has no caller admission or cancellation source"
+                )
+            }
         })?;
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
@@ -6988,7 +6990,9 @@ fn rebuild_model_trace(
                     return Ok(None);
                 }
                 let state_findings = view.findings_at_stop(&current);
-                if !state_findings.is_empty() {
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                {
                     let (_, state_key) = system
                         .state_key(
                             &current,
@@ -7007,7 +7011,7 @@ fn rebuild_model_trace(
                 break;
             }
         };
-        if !at_state.is_empty() {
+        if let Ok(at_state) = fsl_foundation::NonEmptyVec::try_from_vec(at_state) {
             let (_, state_key) = system
                 .state_key(
                     &current,

@@ -953,6 +953,52 @@ fn a_derived_item_over_a_temporal_clause_is_an_unknown_claim() {
     assert_eq!(run.exit, 20);
 }
 
+/// FR-620-AC-17, FSpec FR-071-AC-34: a protocol subject's function-target
+/// replay needs the caller-selected invocation and source observation, and the
+/// request is refused at the missing member before any item runs; the model
+/// subject of the deadlock test above needs neither.
+#[trace("FR-620-AC-17", "FSpec-FR-071-AC-34")]
+#[test]
+fn a_protocol_function_target_item_without_its_identities_is_refused_before_any_item_runs() {
+    for member in ["invocation", "source_observation"] {
+        let ws = Workspace::new(&format!("cli-function-target-without-{member}"));
+        let path = litmus_request(
+            &ws,
+            &order_protocol(true),
+            json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+                "trace": {"authority": "test", "identity": "trace"}}]}),
+        );
+        ws.write("trace.json", b"{}");
+        let mut document: Value = serde_json::from_slice(&std::fs::read(&path).expect("request"))
+            .expect("the request is JSON");
+        document["request"]["documents"]
+            .as_array_mut()
+            .expect("documents")
+            .push(json!({"file": "trace.json", "identity": {"authority": "test", "identity": "trace"}}));
+        assert!(
+            document["request"][member].is_object(),
+            "the fixture selects {member}"
+        );
+        document["request"]
+            .as_object_mut()
+            .expect("request members")
+            .remove(member);
+        std::fs::write(&path, document.to_string()).expect("the request is rewritten");
+        let run = analyze(&path);
+        let outcome = run.document();
+        assert_eq!(run.exit, 20, "{member}: {outcome}");
+        assert_eq!(outcome["items"], json!([]), "{member}: {outcome}");
+        assert_eq!(
+            outcome["diagnostics"][0]["code"], "invalid-request",
+            "{member}: {outcome}"
+        );
+        let message = outcome["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(message.contains(member), "{member}: {outcome}");
+    }
+}
+
 /// Explicit derived items keep their model identity when an authored
 /// temporal clause exists, including when no terminal state is intended.
 #[trace("TC-1586", "FR-626-AC-1")]
@@ -1000,20 +1046,21 @@ fn global_conformance_is_decided_over_every_behaviour() {
 #[test]
 fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     let ws = Workspace::new("cli-replay-mode");
+    let instance = crate::recording_fixture::workflow_instance();
     let recording = json!({
         "format": "filament.protocol-recording/1",
         "protocol": "Flow",
         "observations": [
             {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": instance, "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}},
             {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+             "instance": instance, "keys": {"message": "m-1", "delivery": "d-1"},
              "record": {"ok": true}},
             {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
-             "instance": "w-1", "keys": {}},
+             "instance": instance, "keys": {}},
             {"kind": "finish", "node": "Flow::Done", "role": "Seller",
-             "instance": "w-1", "keys": {}, "record": {"zz": true}}
+             "instance": instance, "keys": {}}
         ],
         "local_order": {"Seller": [1, 2, 3], "Buyer": [0]},
         "correlations": [{"send": 0, "receive": 1}],
@@ -1023,15 +1070,44 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes"}
         ]}
     });
+    let unit = order_protocol(true);
+    let recording = crate::recording_fixture::complete_litmus_origin_document(
+        recording,
+        &unit,
+        "Flow",
+        "cores",
+        "core",
+        instance.clone(),
+        &[],
+    )
+    .expect("the conforming recording has a covering prefix");
     ws.write("recording.json", recording.to_string().as_bytes());
+    let selected = |identity: &str| {
+        crate::recording_fixture::complete_item(
+            json!({"claim": "Flow", "kind": "global-conformance",
+                "recording": {"authority": "test", "identity": identity}}),
+            crate::recording_fixture::litmus_root(&unit, "Flow", "Core", "cores", "core"),
+            instance.clone(),
+            Some(crate::recording_fixture::litmus_subject(
+                &unit, "Flow", "cores", "core",
+            )),
+        )
+    };
+    let item = selected("recording");
+    let documents_with = |recording: Value| {
+        let mut documents: Vec<Value> = (0..crate::litmus::Documents::new().snapshots.len())
+            .map(|n| json!({"file": format!("snapshot-{n}.json")}))
+            .collect();
+        documents.push(recording);
+        documents
+    };
+    let documents = documents_with(json!({"file": "recording.json", "identity": {
+        "authority": "test", "identity": "recording"
+    }}));
     let run = analyze(&litmus_request(
         &ws,
-        &order_protocol(true),
-        json!({"items": [{"claim": "Flow", "kind": "global-conformance",
-                  "recording": {"authority": "test", "identity": "recording"}}],
-        "documents": [{"file": "recording.json", "identity": {
-            "authority": "test", "identity": "recording"
-        }}]}),
+        &unit,
+        json!({"items": [item], "documents": documents}),
     ));
     let item = run.item(0);
     assert_eq!(label(&item), "proved", "{item}");
@@ -1076,9 +1152,8 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     let declared_run = analyze(&litmus_request(
         &declared_ws,
         &order_protocol(true),
-        json!({"items": [{"claim": "Flow", "kind": "global-conformance",
-                   "recording": {"authority": "test", "identity": "recording"}}],
-         "documents": [{"file": "recording.json"}]}),
+        json!({"items": [selected("recording")],
+         "documents": documents_with(json!({"file": "recording.json"}))}),
     ));
     let declared_item = declared_run.item(0);
     assert_eq!(label(&declared_item), "proved", "{declared_item}");
@@ -1094,11 +1169,10 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
     let other_run = analyze(&litmus_request(
         &other_ws,
         &order_protocol(true),
-        json!({"items": [{"claim": "Flow", "kind": "global-conformance",
-                  "recording": {"authority": "test", "identity": "other"}}],
-        "documents": [{"file": "recording.json", "identity": {
+        json!({"items": [selected("other")],
+        "documents": documents_with(json!({"file": "recording.json", "identity": {
             "authority": "test", "identity": "other"
-        }}]}),
+        }}))}),
     ));
     let other_item = other_run.item(0);
     assert_eq!(label(&other_item), "proved", "{other_item}");
@@ -1121,15 +1195,14 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
         let declined = analyze(&litmus_request(
             &declined_ws,
             &order_protocol(true),
-            json!({"items": [{"claim":"Flow", "kind":"global-conformance",
-                "recording":{"authority":"test", "identity":"admitted"}}],
-                "documents":[{"file":"recording.json", "identity":{"authority":"test", "identity":"admitted"}}]}),
+            json!({"items": [selected("admitted")],
+                "documents": documents_with(json!({"file":"recording.json", "identity":{"authority":"test", "identity":"admitted"}}))}),
         ));
         let declined_item = declined.item(0);
         assert_eq!(label(&declined_item), "declined", "{declined_item}");
         assert_eq!(declined_item["record"]["settled_by"], "result");
         assert_eq!(
-            declined_item["recording"],
+            declined_item["request"]["recording"],
             json!({"authority":"test", "identity":"admitted"})
         );
         for absent in ["obligations", "closure", "global", "replay"] {

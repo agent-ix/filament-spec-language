@@ -56,11 +56,13 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
         .into_value();
     let unit = check(
         &parsed,
-        "fixture".to_owned(),
-        &admitted,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &admitted,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .map_err(|_| "check")
     .unwrap()

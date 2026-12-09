@@ -90,7 +90,7 @@ the driver writes FR-286's machine outcome document as FR-287 specifies.
 
 The request-file owner is the non-core `fsl_command::command` module
 ([ADR-011](../decisions/ADR-011-stage-dag-and-dependency-architecture.md)
-§6.1). Its existing `run` and `run_with_limits` entries retain the library
+§6.1). Its existing `run` entry retains the library
 result and native-document behavior specified here. The driver instead
 uses the typed preparation boundary below and renders FR-286's
 `filament-outcome/1`; FR-286 explicitly replaces the native result document

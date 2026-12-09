@@ -13,17 +13,17 @@ use crate::smt::{Refusal, SmtEncodingRefusal};
 
 /// One state copy: the prefix of the names of its constants, `s<i>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StateCopy(String);
+pub(crate) struct StateCopy(String);
 
 impl StateCopy {
     /// The copy at `position` of a single subject.
-    pub fn at(position: u64) -> Self {
+    pub(crate) fn at(position: u64) -> Self {
         Self(format!("s{position}"))
     }
 
     /// The copy of trace variable `variable` at joint position `position` of
     /// a hyper query, `s<i>.<t>`.
-    pub fn hyper(position: u64, variable: &str) -> Self {
+    pub(crate) fn hyper(position: u64, variable: &str) -> Self {
         Self(format!("s{position}.{variable}"))
     }
 }
@@ -32,7 +32,7 @@ impl StateCopy {
 /// that takes literals for the fields an operation may write and the base
 /// copy's constants for every other field (FR-120 "Post-states").
 #[derive(Clone, Debug)]
-pub enum StateRef {
+pub(crate) enum StateRef {
     /// A declared copy.
     Copy(StateCopy),
     /// A candidate over `base`.
@@ -46,7 +46,7 @@ pub enum StateRef {
 
 impl StateRef {
     /// The terms of `field` of `object` in this state.
-    pub fn terms(&self, layout: &StateLayout, object: usize, field: usize) -> Option<FieldTerms> {
+    pub(crate) fn terms(&self, layout: &StateLayout, object: usize, field: usize) -> Option<FieldTerms> {
         match self {
             Self::Copy(copy) => layout.terms(copy, object, field),
             Self::Candidate { base, written } => written
@@ -60,15 +60,20 @@ impl StateRef {
 
 /// The SMT sort of one field's value constant.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum FieldSort {
+pub(crate) enum FieldSort {
     /// `Bool`.
     Bool,
     /// `Int`, with the inclusive range its declared type admits.
     Int(Option<(Integer, Integer)>),
 }
 
+/// The name of a value type that has no SMT sort.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{0} has no SMT sort")]
+struct NoSort(&'static str);
+
 /// The sort `value_type` has, or the name of the type that has none.
-fn sort_of(value_type: &ValueType) -> Result<FieldSort, &'static str> {
+fn sort_of(value_type: &ValueType) -> Result<FieldSort, NoSort> {
     match value_type {
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),
@@ -83,31 +88,31 @@ fn sort_of(value_type: &ValueType) -> Result<FieldSort, &'static str> {
                 Integer::from(count.saturating_sub(1)),
             ))))
         }
-        ValueType::Rational(_) => Err("a Rational"),
-        ValueType::Decimal(_) => Err("a Decimal"),
-        ValueType::Float(_) => Err("a Float"),
-        ValueType::Quantity(_) => Err("a Quantity"),
-        ValueType::BoundedQuantity(_) => Err("a BoundedQuantity"),
-        ValueType::CarriedQuantity(_) => Err("a CarriedQuantity"),
-        ValueType::Map(_) => Err("a Map"),
-        ValueType::Text(_) => Err("a Text"),
-        ValueType::String => Err("a String"),
-        ValueType::Bytes => Err("Bytes"),
-        ValueType::JsonObject => Err("JsonObject"),
-        ValueType::Uuid => Err("a Uuid"),
-        ValueType::Timestamp => Err("a Timestamp"),
-        ValueType::Option(_) => Err("an Option"),
-        ValueType::Composite(_) => Err("a record, tuple or union"),
-        ValueType::Collection(_) => Err("a collection"),
-        ValueType::Reference(_) => Err("a Reference"),
-        ValueType::ClockReference => Err("a ClockReference"),
-        ValueType::Population(_) => Err("a Population"),
+        ValueType::Rational(_) => Err(NoSort("a Rational")),
+        ValueType::Decimal(_) => Err(NoSort("a Decimal")),
+        ValueType::Float(_) => Err(NoSort("a Float")),
+        ValueType::Quantity(_) => Err(NoSort("a Quantity")),
+        ValueType::BoundedQuantity(_) => Err(NoSort("a BoundedQuantity")),
+        ValueType::CarriedQuantity(_) => Err(NoSort("a CarriedQuantity")),
+        ValueType::Map(_) => Err(NoSort("a Map")),
+        ValueType::Text(_) => Err(NoSort("a Text")),
+        ValueType::String => Err(NoSort("a String")),
+        ValueType::Bytes => Err(NoSort("Bytes")),
+        ValueType::JsonObject => Err(NoSort("JsonObject")),
+        ValueType::Uuid => Err(NoSort("a Uuid")),
+        ValueType::Timestamp => Err(NoSort("a Timestamp")),
+        ValueType::Option(_) => Err(NoSort("an Option")),
+        ValueType::Composite(_) => Err(NoSort("a record, tuple or union")),
+        ValueType::Collection(_) => Err(NoSort("a collection")),
+        ValueType::Reference(_) => Err(NoSort("a Reference")),
+        ValueType::ClockReference => Err(NoSort("a ClockReference")),
+        ValueType::Population(_) => Err(NoSort("a Population")),
     }
 }
 
 /// One field of one object.
 #[derive(Clone, Debug)]
-pub struct FieldLayout {
+pub(crate) struct FieldLayout {
     name: String,
     optional: bool,
     sort: FieldSort,
@@ -115,31 +120,31 @@ pub struct FieldLayout {
 
 impl FieldLayout {
     /// The field's declared name.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// Whether the field may be absent.
-    pub const fn is_optional(&self) -> bool {
+    pub(crate) const fn is_optional(&self) -> bool {
         self.optional
     }
 
     /// The sort of the field's value constant.
-    pub const fn sort(&self) -> &FieldSort {
+    pub(crate) const fn sort(&self) -> &FieldSort {
         &self.sort
     }
 }
 
 /// One universe object and its fields.
 #[derive(Clone, Debug)]
-pub struct ObjectLayout {
+pub(crate) struct ObjectLayout {
     key: String,
     fields: Vec<FieldLayout>,
 }
 
 impl ObjectLayout {
     /// The object's fields in ascending name order.
-    pub fn fields(&self) -> &[FieldLayout] {
+    pub(crate) fn fields(&self) -> &[FieldLayout] {
         &self.fields
     }
 }
@@ -147,7 +152,7 @@ impl ObjectLayout {
 /// The terms of one field at one copy: the value constant and, for an
 /// optional field, the presence constant.
 #[derive(Clone, Debug)]
-pub struct FieldTerms {
+pub(crate) struct FieldTerms {
     /// The value constant.
     pub value: Term,
     /// The presence constant; `None` for a required field.
@@ -156,7 +161,7 @@ pub struct FieldTerms {
 
 /// The objects and fields every state copy of a subject declares.
 #[derive(Clone, Debug)]
-pub struct StateLayout {
+pub(crate) struct StateLayout {
     objects: Vec<ObjectLayout>,
 }
 
@@ -195,11 +200,12 @@ impl StateLayout {
         for object in &subject.objects {
             let mut fields = Vec::new();
             for field in &object.fields {
-                let sort = sort_of(&field.value_type).map_err(|sort| Refusal::FieldSort {
-                    object: object.key.clone(),
-                    field: field.name.clone(),
-                    sort,
-                })?;
+                let sort =
+                    sort_of(&field.value_type).map_err(|NoSort(sort)| Refusal::FieldSort {
+                        object: object.key.clone(),
+                        field: field.name.clone(),
+                        sort,
+                    })?;
                 fields.push(FieldLayout {
                     name: field.name.clone(),
                     optional: field.optional,
@@ -215,7 +221,7 @@ impl StateLayout {
     }
 
     /// The objects in ascending key order.
-    pub fn objects(&self) -> &[ObjectLayout] {
+    pub(crate) fn objects(&self) -> &[ObjectLayout] {
         &self.objects
     }
 
@@ -232,7 +238,7 @@ impl StateLayout {
     }
 
     /// The terms of `field` of `object` at `copy`.
-    pub fn terms(&self, copy: &StateCopy, object: usize, field: usize) -> Option<FieldTerms> {
+    pub(crate) fn terms(&self, copy: &StateCopy, object: usize, field: usize) -> Option<FieldTerms> {
         let object = self.objects.get(object)?;
         let field = object.fields.get(field)?;
         Some(FieldTerms {
@@ -245,7 +251,7 @@ impl StateLayout {
 
     /// Declare every constant of `copy`, in ascending (object, field) order;
     /// an optional field's value constant precedes its presence constant.
-    pub fn declare(&self, copy: &StateCopy, script: &mut Script) {
+    pub(crate) fn declare(&self, copy: &StateCopy, script: &mut Script) {
         for object in &self.objects {
             for field in &object.fields {
                 for (suffix, sort) in std::iter::once((
@@ -267,7 +273,7 @@ impl StateLayout {
 
     /// The range assertion of each ranged value constant of `copy`, in
     /// declaration order.
-    pub fn ranges(&self, copy: &StateCopy) -> Vec<Term> {
+    pub(crate) fn ranges(&self, copy: &StateCopy) -> Vec<Term> {
         let mut ranges = Vec::new();
         for object in &self.objects {
             for field in &object.fields {
@@ -322,7 +328,7 @@ impl StateLayout {
     /// optional field `(and (= P<later> P<earlier>) (or (not P<later>)
     /// (= V<later> V<earlier>)))`, so an absent field's value constant is not
     /// part of the state.
-    pub fn unchanged(
+    pub(crate) fn unchanged(
         &self,
         later: &StateCopy,
         earlier: &StateCopy,
@@ -343,7 +349,7 @@ impl StateLayout {
     }
 
     /// The field equalities of `later` with `earlier`, in declaration order.
-    pub fn agreements(&self, later: &StateCopy, earlier: &StateCopy) -> Vec<Term> {
+    pub(crate) fn agreements(&self, later: &StateCopy, earlier: &StateCopy) -> Vec<Term> {
         let mut agreements = Vec::new();
         for (object, layout) in self.objects.iter().enumerate() {
             for field in 0..layout.fields.len() {
@@ -356,7 +362,7 @@ impl StateLayout {
 
 #[cfg(test)]
 mod carried_quantity_tests {
-    use super::sort_of;
+    use super::{sort_of, NoSort};
     use ix_trace_rs::trace;
 
     fn carried() -> filament_exact::ValueType {
@@ -387,7 +393,7 @@ mod carried_quantity_tests {
     #[trace("FR-497-AC-2")]
     #[test]
     fn a_carried_quantity_has_no_sort() {
-        assert_eq!(sort_of(&carried()).err(), Some("a CarriedQuantity"));
+        assert_eq!(sort_of(&carried()).err(), Some(NoSort("a CarriedQuantity")));
     }
 
     /// FR-230-AC-71: a clock-place reference has no SMT sort; the layout names it.
@@ -396,7 +402,7 @@ mod carried_quantity_tests {
     fn a_clock_reference_has_no_sort() {
         assert_eq!(
             sort_of(&filament_exact::ValueType::ClockReference).err(),
-            Some("a ClockReference")
+            Some(NoSort("a ClockReference"))
         );
     }
 }

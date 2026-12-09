@@ -11,6 +11,8 @@ pub mod walk;
 pub mod canonical_types;
 /// Checked-input source guard for stage crate boundaries.
 pub mod checked_input;
+/// Per-crate ratchet for ignored `map_err` sources.
+pub mod discarded_error_ratchet;
 /// Architecture-check diagnostic types.
 pub mod error;
 /// Evaluator checker-dependency source guard.
@@ -27,8 +29,12 @@ pub mod limit_literals;
 pub mod route_lint;
 mod size_baseline;
 pub mod size_ratchet;
+/// Shrink-only unused-public-item inventory.
+pub mod public_surface;
 /// String comparison edge source guard.
 pub mod string_edge;
+/// Typed production errors source guard.
+pub mod string_errors;
 /// Workspace requirement-citation integrity check.
 pub mod trace_ids;
 /// Shipped Rust source scanner used by workspace architecture guards.

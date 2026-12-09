@@ -84,13 +84,17 @@ mod task_product;
 mod timed;
 mod undefined;
 pub use native_wire::{
-    admit_native_protocol_charge, admit_native_protocol_json_ownership,
-    admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json,
-    materialize_recording_read_json_with_ordinary_items, native_protocol_recording_root_matches,
+    clone_recording_read_json, materialize_recording_read_json,
+    materialize_recording_read_json_with_ordinary_items,
     project_native_protocol_node_text, project_native_protocol_output,
     read_native_protocol_node_key, read_native_protocol_step_owned, replay_model_wire,
     replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+};
+pub(crate) use native_wire::{
+    admit_native_protocol_charge, admit_native_protocol_json_ownership,
+    admit_recording_read_charge,
+    native_protocol_recording_root_matches,
 };
 pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
@@ -2266,35 +2270,9 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
 /// differs from the recompiled one refuses `stale_dependency`/
 /// `content-mismatch`, and an unfair lasso `invalid_runtime_input`/
 /// `invalid-value`.
-#[implements(
-    "FR-1051-AC-4",
-    "FR-217-AC-1",
-    "FR-217-AC-2",
-    "FR-217-AC-3",
-    "FR-217-AC-10"
-)]
-pub fn replay_protocol_trace<
-    P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
->(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    replay_limits: ReplayLimits,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_protocol_trace_with_temporal_selections(
-        wire,
-        packages,
-        subject,
-        envelope,
-        reference_budget,
-        &[],
-        replay_limits,
-    )
-}
-
-/// Replay a protocol trace while recompiling with explicit temporal clock selections.
+///
+/// `temporal_clock_selections` are the explicit clock configurations the
+/// recompilation reads.
 #[implements(
     "FR-1051-AC-4",
     "FR-217-AC-1",

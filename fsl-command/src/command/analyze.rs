@@ -24,6 +24,7 @@ use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 
+use crate::replay_request::RequestDefect;
 use deadline::with_deadline;
 
 use super::limits::CommandLimits;
@@ -207,9 +208,9 @@ mod receipt_failure_tests {
 fn validate_activated_population(
     position: usize,
     population: &serde_json::Value,
-) -> std::result::Result<(), (String, String)> {
+) -> std::result::Result<(), RequestDefect> {
     let base = format!("/items/{position}/population");
-    let invalid_at = |pointer: String, reason: String| Err((pointer, reason));
+    let invalid_at = |pointer: String, reason: String| Err(RequestDefect::new(pointer, reason));
     let Some(groups) = population.as_array() else {
         return invalid_at(base, "population must be an array".to_owned());
     };
@@ -300,21 +301,21 @@ fn is_premise_role(role: fsl_replay::planner::SlotRole) -> bool {
 fn validate_composition_premises(
     position: usize,
     premises: &serde_json::Value,
-) -> std::result::Result<(), (String, String)> {
+) -> std::result::Result<(), RequestDefect> {
     let base = format!("/items/{position}/premises");
     let Some(entries) = premises.as_array() else {
-        return Err((base, "premises must be an array".to_owned()));
+        return Err(RequestDefect::new(base, "premises must be an array"));
     };
     for (entry_index, entry) in entries.iter().enumerate() {
         let pointer = format!("{base}/{entry_index}");
         let Some(entry) = entry.as_object() else {
-            return Err((pointer, "a premise must be an object".to_owned()));
+            return Err(RequestDefect::new(pointer, "a premise must be an object"));
         };
         if let Some(member) = entry
             .keys()
             .find(|member| !matches!(member.as_str(), "role" | "key"))
         {
-            return Err((
+            return Err(RequestDefect::new(
                 format!("{pointer}/{}", pointer_token(member)),
                 format!("unknown premise member `{member}`"),
             ));
@@ -323,20 +324,23 @@ fn validate_composition_premises(
             Some(role)
                 if fsl_replay::planner::SlotRole::parse(role).is_some_and(is_premise_role) => {}
             Some(role) => {
-                return Err((
+                return Err(RequestDefect::new(
                     format!("{pointer}/role"),
                     format!("`{role}` is not a premise role"),
                 ));
             }
             None => {
-                return Err((
+                return Err(RequestDefect::new(
                     format!("{pointer}/role"),
-                    "role must be a string".to_owned(),
+                    "role must be a string",
                 ));
             }
         }
         if !entry.get("key").is_some_and(serde_json::Value::is_object) {
-            return Err((format!("{pointer}/key"), "key must be an object".to_owned()));
+            return Err(RequestDefect::new(
+                format!("{pointer}/key"),
+                "key must be an object",
+            ));
         }
     }
     Ok(())
@@ -574,20 +578,6 @@ fn run_package_with<R>(
         invocation,
         source_observation,
     } = *members;
-    if items
-        .as_deref()
-        .is_some_and(selects_protocol_function_target)
-        && (invocation.is_none() || source_observation.is_none())
-    {
-        return Err(invalid(
-            if invocation.is_none() {
-                "invocation"
-            } else {
-                "source_observation"
-            },
-            "a selected protocol function-target replay requires caller-selected invocation and source observation identities",
-        ));
-    }
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
         package
@@ -741,7 +731,7 @@ fn package_input_refusal(
         }
         PendingPackageForm::Operations(failure) => {
             let catalog = failure
-                .errors
+                .errors()
                 .first()
                 .map(|error| error.cause.catalog_code());
             RunCause::AnalyzePackage {
@@ -883,12 +873,19 @@ mod package_intake_tests {
                 "invalid_model_binding",
             ),
             (
-                PendingPackageForm::Operations(AssemblyRefusal {
-                    errors: vec![AssemblyError {
-                        cause: AssemblyCause::TypeLimit(LimitExceeded::new(Setting::S3Nodes, 7, 8)),
-                        span: Span { start: 0, end: 0 },
-                    }],
-                }),
+                PendingPackageForm::Operations(AssemblyRefusal::new(
+                    fsl_foundation::NonEmptyVec::new(
+                        AssemblyError {
+                            cause: AssemblyCause::TypeLimit(LimitExceeded::new(
+                                Setting::S3Nodes,
+                                7,
+                                8,
+                            )),
+                            span: Span { start: 0, end: 0 },
+                        },
+                        [],
+                    ),
+                )),
                 "stage_limit_exceeded",
             ),
             (
@@ -2698,25 +2695,6 @@ fn with_settled_items<'u, R>(
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
     let started = std::time::Instant::now();
-    // A protocol-derived item kind is a function-target replay. Refuse the
-    // missing caller-selected identities before either package or source
-    // settlement can execute the selected protocol.
-    let selects_protocol_function_target = routed
-        .items
-        .as_deref()
-        .is_some_and(selects_protocol_function_target);
-    if selects_protocol_function_target
-        && (routed.invocation.is_none() || routed.source_observation.is_none())
-    {
-        return Err(invalid(
-            if routed.invocation.is_none() {
-                "invocation"
-            } else {
-                "source_observation"
-            },
-            "a selected protocol function-target replay requires caller-selected invocation and source observation identities",
-        ));
-    }
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
         if selects_only_admitted_families(
@@ -3207,7 +3185,7 @@ fn read_run_members(
     if let Some(protocol) = &subject.protocol {
         protocol
             .validate_quire_assignments()
-            .map_err(|reason| invalid("subject.protocol.roles", reason))?;
+            .map_err(|reason| invalid("subject.protocol.roles", reason.message()))?;
     }
     Ok(RunMembers {
         documents,
@@ -3264,28 +3242,6 @@ fn engine_conflict((position, setting): (usize, fsl_foundation::Setting)) -> Run
     )
 }
 
-/// Whether the caller selected an item kind that emits a protocol function-target replay.
-#[implements("FR-620-AC-22")]
-fn selects_protocol_function_target(items: &[ItemSelection]) -> bool {
-    items.iter().any(|item| {
-        matches!(
-            item.kind.as_deref(),
-            Some("temporal-satisfaction" | "global-conformance")
-        ) && item.temporal.as_ref().is_some_and(|temporal| {
-            matches!(
-                temporal.item_kind,
-                Some(
-                    fsl_analyze::analyze::document::ItemKindSelection::DeadlockFreedom
-                        | fsl_analyze::analyze::document::ItemKindSelection::TimeLockFreedom
-                        | fsl_analyze::analyze::document::ItemKindSelection::RaceFreedom
-                        | fsl_analyze::analyze::document::ItemKindSelection::LoopInvariant
-                        | fsl_analyze::analyze::document::ItemKindSelection::LoopTermination
-                )
-            )
-        })
-    })
-}
-
 /// FR-620's item checks that need no compiled program: `recording` and
 /// `population` belong to a global-conformance item, and FR-634's
 /// `simulation` member to a simulation item alone.
@@ -3296,7 +3252,7 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
         if item.kind.as_deref() == Some(fsl_semantics::check::Capability::Composition.to_wire()) {
             if let Some(premises) = &item.premises {
                 validate_composition_premises(position, premises)
-                    .map_err(|(pointer, reason)| invalid(&pointer, reason))?;
+                    .map_err(|defect| invalid(defect.pointer(), defect.message()))?;
             }
         }
         if item.recording.is_some()
@@ -3330,7 +3286,7 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
                 ));
             }
             validate_activated_population(position, population)
-                .map_err(|(pointer, reason)| invalid(&pointer, reason))?;
+                .map_err(|defect| invalid(defect.pointer(), defect.message()))?;
             serde_json::from_value::<Vec<fsl_analyze::analyze::document::ActivatedRolePopulation>>(
                 population.clone(),
             )
@@ -3563,24 +3519,31 @@ pub(super) fn read_documents(
     Ok(documents)
 }
 
+/// Why a provisioned document's own `identity` member does not read.
+#[derive(Debug, thiserror::Error)]
+enum DocumentIdentityError {
+    #[error(transparent)]
+    Shape(#[from] serde_json::Error),
+    #[error("invocation identity labels must be nonempty")]
+    EmptyLabel,
+}
+
 fn read_provisioned_document_identity(
     format: Option<&str>,
     value: &serde_json::Value,
-) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, String> {
+) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, DocumentIdentityError> {
     if format == Some("filament.state.invocation/v1") {
-        let selected = serde_json::from_value::<wire::InvocationSelection>(value.clone())
-            .map_err(|error| error.to_string())?;
+        let selected = serde_json::from_value::<wire::InvocationSelection>(value.clone())?;
         let reference = selected.document_ref();
         if !reference.is_named() {
-            return Err("invocation identity labels must be nonempty".to_owned());
+            return Err(DocumentIdentityError::EmptyLabel);
         }
         Ok(fsl_analyze::analyze::document::DocumentSelection {
             authority: reference.authority,
             identity: reference.identity,
         })
     } else {
-        serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(value.clone())
-            .map_err(|error| error.to_string())
+        Ok(serde_json::from_value(value.clone())?)
     }
 }
 

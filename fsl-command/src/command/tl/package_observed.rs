@@ -243,6 +243,8 @@ fn trace(
         clause: Some((clause, key)),
         types: model.input().types,
         trace,
+        authenticated: None,
+        native_join_budget: None,
         accounting: run.accounting,
     };
     match fsl_replay::spine::run_package_valuation(&request) {

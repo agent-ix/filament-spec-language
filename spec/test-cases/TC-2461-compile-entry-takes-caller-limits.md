@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify `compile_outcome_with_limits_and_overrides`. Scope: FR-869-AC-1, FR-869-AC-2.
+Verify `compile`. Scope: FR-869-AC-1, FR-869-AC-2.
 
 ## Test Procedure
 

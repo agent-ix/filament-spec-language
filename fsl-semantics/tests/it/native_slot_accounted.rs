@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! Verify native slot accounting preserves its typed admission result.
+
 use std::sync::Arc;
 
 use filament_contract_model::NativeJoinBudget;

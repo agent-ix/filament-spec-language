@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-991: replay evidence carried by a global-conformance result.
 
+mod cut_parity;
 mod pending_delivery;
+mod pointer_bound;
 mod recording_payload;
 
 use pending_delivery::{
@@ -70,12 +72,20 @@ fn empty_population_report(
     }))
 }
 
+/// Why recording bytes are not admitted as a payload.
+#[derive(Debug, thiserror::Error)]
+enum RecordingAdmissionError {
+    #[error("recording document admission: {0}")]
+    Read(#[from] filament_canonical::ReadError),
+    #[error("recording document must be an object")]
+    NotObject,
+}
+
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], String> {
-    let document = filament_canonical::read(bytes, max_input_bytes)
-        .map_err(|error| format!("recording document admission: {error}"))?;
+fn recording_payload(bytes: &[u8], max_input_bytes: u64) -> Result<&[u8], RecordingAdmissionError> {
+    let document = filament_canonical::read(bytes, max_input_bytes)?;
     if !matches!(document.root().node(), filament_canonical::Node::Object(_)) {
-        return Err("recording document must be an object".to_owned());
+        return Err(RecordingAdmissionError::NotObject);
     }
     Ok(bytes)
 }
@@ -381,7 +391,7 @@ fn recording_result(
                         fsl_replay::ProofRefusalCause::InvalidInput,
                         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                        [("detail".to_owned(), serde_json::json!(detail))]
+                        [("detail".to_owned(), serde_json::json!(detail.to_string()))]
                             .into_iter()
                             .collect(),
                     ),
@@ -763,15 +773,21 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         ));
     };
-    // Original text member tokens cannot exceed their original encoded input.
-    // Separately selected indexed members add the fixed invocation path and at
-    // most three usize decimal spellings (the bit width bounds those lengths).
-    let pointer_capacity = match recording.len().checked_add(
-        "/request/items//workflow_bindings/entries//activation".len() + 3 * usize::BITS as usize,
-    ) {
-        Some(capacity) => capacity,
-        None => return internal_fault(),
-    };
+    // The pointer buffers are sized by the recording's longest string token
+    // and its nesting, charged before the scan runs.
+    let pointer_capacity =
+        match pointer_bound::recording_pointer_capacity(system, original, cancel, locus, recording)
+        {
+            Ok(Some(capacity)) => capacity,
+            Ok(None) => return internal_fault(),
+            Err(error) => {
+                return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                    Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                        error,
+                    )),
+                ));
+            }
+        };
     let terminal_storage = (|| {
         let diagnostic = fsl_replay::outcome::RecordingDiagnosticStorage::prepare(
             system,
@@ -1136,14 +1152,6 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_native_stop_terminal(index, stopped, diagnostic_storage)
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
-    } else if assessment.global.label == "inconclusive" {
-        recording_complete_terminal(
-            index,
-            &assessment,
-            diagnostic_storage
-                .take_backend()
-                .expect("original backend was prepared"),
-        )
     } else {
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
@@ -1444,40 +1452,54 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
         )
         .map_err(super::recording::RecordingRefusal::native_prefix_failure)
     };
-    let (bytes, semantic, kept, position) =
-        super::recording::recording_counterexample_retained_funded(
-            assessment,
-            admitted,
-            Some(deciding),
-            system,
-            original,
-            cancel,
-            locus,
+    // The shortest causal-order cut that holds the deciding observation and
+    // its witnesses and in which the same row is still violated (FR-895).
+    let mut at_least = 0;
+    let (bytes, semantic, kept, position) = loop {
+        let (bytes, semantic, kept, position) =
+            super::recording::recording_counterexample_retained_funded(
+                assessment,
+                admitted,
+                Some(deciding),
+                system,
+                original,
+                cancel,
+                locus,
+                at_least,
+            )?;
+        // FR-255 Behavior 12: each candidate replay pays the encoded bytes of its
+        // operands plus one for each kept observation, before it runs, with no
+        // refund; the search never replenishes the original allowance.
+        admit(
+            K::Work,
+            (bytes.len() as u128 + 1).saturating_mul(kept.len() as u128 + 1),
         )?;
-    // This is the actual raw candidate replay, over the same original model
-    // input and its spent controls. It grants no native lifecycle authority.
-    let (replayed, same_deciding) = super::recording::assess_selected_recording_against_decision(
-        system.model().input(),
-        system.protocol_name(),
-        &bytes,
-        population,
-        capacities,
-        compensation_limits,
-        execution,
-        bindings,
-        deciding,
-        cancel,
-    )?;
-    if replayed.global.label != "refuted"
-        || replayed.trace_position != position
-        || !same_deciding
-        || (position.is_none() && !replayed.absence_is_eligible())
-    {
-        return Err(super::recording::RecordingRefusal::fault(
-            "recording-causal-counterexample-parity",
-            "the original causal subset must reproduce its actual checked deciding association",
-        ));
-    }
+        // This is the actual raw candidate replay, over the same original model
+        // input and its spent controls. It grants no native lifecycle authority.
+        let (replayed, same_deciding) =
+            super::recording::assess_selected_recording_against_decision(
+                system.model().input(),
+                system.protocol_name(),
+                &bytes,
+                population,
+                capacities,
+                compensation_limits,
+                execution,
+                bindings,
+                deciding,
+                cancel,
+            )?;
+        if cut_parity::row_is_violated(&replayed, position, same_deciding) {
+            if !cut_parity::cut_reproduces_row(assessment, &replayed, &kept) {
+                return Err(cut_parity::parity_fault());
+            }
+            break (bytes, semantic, kept, position);
+        }
+        if position.is_none() || kept.len() >= admitted.observation_count() {
+            return Err(cut_parity::parity_fault());
+        }
+        at_least = kept.len() + 1;
+    };
     // Pinned Exact's NodeKey clone is an Arc-handle retention, not a key walk.
     admit(K::Work, 1)?;
     admit(
@@ -2978,12 +3000,10 @@ fn every_behavior_result(
                 hints: Vec::new(),
                 terminals: Default::default(),
             }),
-            Err(refusal) if refusal.bound.is_some() => Err(fsl_replay::ReplayRefusal::Request(
-                fsl_replay::ReplayRequestRefusal::BoundExceeded(
-                    *refusal
-                        .bound
-                        .expect("the replay refusal guard retains the bound"),
-                ),
+            Err(ConformanceReplayRefusal {
+                bound: Some(bound), ..
+            }) => Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::BoundExceeded(*bound),
             )),
             _ => {
                 let refusal = counterexample
@@ -3031,7 +3051,7 @@ fn every_behavior_result(
             )
         {
             return Err(crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(
-                record,
+                Box::new(record),
             ));
         }
         if let fsl_replay::TerminalValue::Proved { certification, .. } = &mut record.value {

@@ -19,7 +19,7 @@ Scope: FR-767-AC-1, FR-767-AC-2, FR-767-AC-3, FR-767-AC-4, FR-767-AC-5, FR-767-A
 ## Test Procedure
 
 All tests are in `fsl-command/tests/it/integer_division_request.rs`, through
-`fsl_command::command::compile_outcome` and `fsl_command::command::run`.
+`fsl_command::command::compile` and `fsl_command::command::run`.
 
 1. For each law, compile and run FR-670-AC-1's unit without its header, with the member set to the law. Test: `request_member_selects_each_law_for_compile_and_run`.
 2. Compile the unit with a floor header and the member `floor`, then `truncating`. Test: `request_member_and_header_agree_or_conflict`.

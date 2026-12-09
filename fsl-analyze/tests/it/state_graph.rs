@@ -47,6 +47,16 @@ use crate::graph_world::{
     World, CAN_STILL_WIN, DIVIDES, REACHES_THREE, REACHES_TWO,
 };
 
+#[allow(
+    dead_code,
+    reason = "the fixtures are shared by split integration test binaries that each use part of them"
+)]
+#[path = "../support/state_graph_fixtures.rs"]
+mod state_graph_fixtures;
+pub(crate) use state_graph_fixtures::{
+    assert_graph_locus_fields, assert_incomplete_fields, assert_terminal_fields,
+};
+
 #[path = "state_graph/evidence_reader.rs"]
 mod evidence_reader;
 #[path = "state_graph/false_claim.rs"]
@@ -63,86 +73,6 @@ pub(crate) fn run(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> StateGraphRun {
     check_state_graph(request, output_owner, &Cancel::new()).expect("the subject is checked")
-}
-
-// These assertions inspect native fields; they do not supply Eq on runtime carriers.
-pub(crate) fn assert_incomplete_fields(
-    actual: &IncompleteCause,
-    expected: &IncompleteCause,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) {
-    if let (Some(actual), Some(expected)) = (actual.semantic_cause(), expected.semantic_cause()) {
-        assert!(
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                actual, expected, owner
-            )
-            .expect("the same request funds typed cause comparison")
-        );
-        return;
-    }
-    match (actual, expected) {
-        (IncompleteCause::TimedOut, IncompleteCause::TimedOut)
-        | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted)
-        | (IncompleteCause::UnresolvedDynamics, IncompleteCause::UnresolvedDynamics)
-        | (IncompleteCause::CertificateUnchecked, IncompleteCause::CertificateUnchecked)
-        | (
-            IncompleteCause::RouteUnavailableRegionMdp,
-            IncompleteCause::RouteUnavailableRegionMdp,
-        ) => {}
-        (
-            IncompleteCause::Cancelled { source: actual },
-            IncompleteCause::Cancelled { source: expected },
-        ) => assert_eq!(actual, expected),
-        (
-            IncompleteCause::LimitReached {
-                limit: al,
-                value: av,
-                required: ar,
-            },
-            IncompleteCause::LimitReached {
-                limit: el,
-                value: ev,
-                required: er,
-            },
-        ) => {
-            assert_eq!(al, el);
-            assert_eq!(av, ev);
-            assert_eq!(ar, er);
-        }
-        (
-            IncompleteCause::PrecisionBudget {
-                lower: al,
-                upper: au,
-            },
-            IncompleteCause::PrecisionBudget {
-                lower: el,
-                upper: eu,
-            },
-        ) => {
-            assert_eq!(
-                al.value()
-                    .compare_with_funding(el.value(), &mut |charge| owner
-                        .admit_value_funding(charge))
-                    .expect("the parent owner admits exact endpoint comparison"),
-                std::cmp::Ordering::Equal
-            );
-            assert_eq!(
-                au.value()
-                    .compare_with_funding(eu.value(), &mut |charge| owner
-                        .admit_value_funding(charge))
-                    .expect("the parent owner admits exact endpoint comparison"),
-                std::cmp::Ordering::Equal
-            );
-        }
-        (
-            IncompleteCause::IdleTailUndecided(actual),
-            IncompleteCause::IdleTailUndecided(expected),
-        ) => {
-            assert_eq!(actual.state, expected.state);
-            assert_eq!(actual.reason, expected.reason);
-        }
-        _ => panic!("the native incomplete variants must match"),
-    }
 }
 
 pub(crate) fn assert_end_fields(
@@ -164,87 +94,6 @@ pub(crate) fn assert_end_fields(
             assert_incomplete_fields(actual, expected, owner);
         }
         _ => panic!("completed and stopped ends must remain distinct"),
-    }
-}
-
-pub(crate) fn assert_terminal_fields(
-    actual: &TerminalValue,
-    expected: &TerminalValue,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) {
-    use fsl_replay::InconclusiveCause as Cause;
-    match (actual.incomplete_cause(), expected.incomplete_cause()) {
-        (Some(actual), Some(expected)) => {
-            assert_incomplete_fields(actual, expected, owner);
-            return;
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            panic!("only an incomplete value may carry an incomplete cause")
-        }
-        (None, None) => {}
-    }
-    match (actual.native_value(), expected.native_value()) {
-        (
-            TerminalValue::Proved {
-                basis: ab,
-                certification: ac,
-            },
-            TerminalValue::Proved {
-                basis: eb,
-                certification: ec,
-            },
-        ) => {
-            assert_eq!(ab, eb);
-            assert_eq!(ac, ec);
-        }
-        (TerminalValue::Refuted, TerminalValue::Refuted)
-        | (TerminalValue::Failed, TerminalValue::Failed)
-        | (TerminalValue::Tested, TerminalValue::Tested) => {}
-        (TerminalValue::Inconclusive(actual), TerminalValue::Inconclusive(expected)) => {
-            match (actual, expected) {
-                (Cause::NoInitialState, Cause::NoInitialState)
-                | (Cause::NoInstance, Cause::NoInstance)
-                | (Cause::UndecidedSuccessor, Cause::UndecidedSuccessor) => {}
-                (
-                    Cause::BoundReached { depth: actual },
-                    Cause::BoundReached { depth: expected },
-                ) => assert_eq!(actual, expected),
-                (
-                    Cause::ConstraintReached {
-                        boundary_states: actual,
-                    },
-                    Cause::ConstraintReached {
-                        boundary_states: expected,
-                    },
-                ) => assert_eq!(actual, expected),
-                (
-                    Cause::WellDefinednessUnchecked { sources: actual },
-                    Cause::WellDefinednessUnchecked { sources: expected },
-                ) => assert_eq!(actual, expected),
-                (
-                    Cause::StateGraphReductionNotPreserving {
-                        reduction: ar,
-                        form: af,
-                    },
-                    Cause::StateGraphReductionNotPreserving {
-                        reduction: er,
-                        form: ef,
-                    },
-                ) => {
-                    assert_eq!(ar, er);
-                    assert_eq!(af, ef);
-                }
-                (
-                    Cause::CertificateRejected { rule: ar, at: aa },
-                    Cause::CertificateRejected { rule: er, at: ea },
-                ) => {
-                    assert_eq!(ar, er);
-                    assert_graph_locus_fields(aa.as_locus(), ea.as_locus());
-                }
-                _ => panic!("the native inconclusive fields must match the authored control"),
-            }
-        }
-        _ => panic!("the native terminal variant must match the authored control"),
     }
 }
 
@@ -710,24 +559,6 @@ pub(crate) fn assert_deadlock_fields(
         (Some(actual), Some(expected)) => assert_model_outcome_fields(actual, expected, owner),
         (None, None) => {}
         _ => panic!("the native deadlock outcome presence must match"),
-    }
-}
-
-pub(crate) fn assert_graph_locus_fields(
-    actual: &fsl_replay::CertificateLocus,
-    expected: &fsl_replay::CertificateLocus,
-) {
-    use fsl_replay::CertificateLocus as Locus;
-    match (actual, expected) {
-        (Locus::ModelKey(actual), Locus::ModelKey(expected))
-        | (Locus::ModelState(actual), Locus::ModelState(expected)) => assert_eq!(actual, expected),
-        (Locus::Entry { index: actual }, Locus::Entry { index: expected }) => {
-            assert_eq!(actual, expected)
-        }
-        (Locus::Query { part: actual }, Locus::Query { part: expected }) => {
-            assert_eq!(actual, expected)
-        }
-        _ => panic!("the graph certificate rule must retain its complete typed locus"),
     }
 }
 

@@ -148,12 +148,12 @@ pub(super) struct Failure {
 }
 
 impl Failure {
-    fn decode(pointer: impl Into<String>, message: impl Into<String>) -> Self {
+    fn decode(pointer: impl Into<String>, message: impl ToString) -> Self {
         Self {
             code: "qualification_input",
             cause: Some("corpus-decode"),
             pointer: pointer.into(),
-            message: message.into(),
+            message: message.to_string(),
         }
     }
 
@@ -293,7 +293,7 @@ fn compile_native_request(
 ) -> Result<Execution, Failure> {
     let directory = listed_request_directory(inputs, request_file, request_bytes, &[])?;
     let request_path = directory.path().join(&request_file.path);
-    match fsl_command::command::compile_outcome(&request_path) {
+    match fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request_path)) {
         Ok(outcome) => {
             let bytes = outcome.package_bytes();
             let actual = serde_json::from_slice(bytes)
@@ -678,7 +678,7 @@ fn execute(
             let packages = fsl_model_intake::package_input(inputs.models()).map_err(|refusal| {
                 Failure::decode("/input/files", format!("model package intake: {refusal:?}"))
             })?;
-            match fsl_replay::compile_package(
+            match fsl_replay::compile_package(fsl_replay::CompileRequest::new(
                 fsl_replay::CompileUnit {
                     source: fsl_foundation::SourceIdentity::new("agent-ix", &source.path),
                     package_name: "qualification".to_owned(),
@@ -689,7 +689,7 @@ fn execute(
                 &spine::DependencyInput::default(),
                 fsl_replay::StageLimits::from_iter(limits.spine.bounds()),
                 limits.replay,
-            ) {
+            )) {
                 Ok(compiled) => Ok(Execution {
                     actual: Deep::new(
                         serde_json::from_slice(compiled.bytes())
@@ -821,11 +821,13 @@ fn run(
     };
     let checked = match spine::check(
         &parsed,
-        "qualification".to_owned(),
-        &selected,
-        &spine::DependencyInput::default(),
-        limits.spine,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "qualification".to_owned(),
+            &selected,
+            &spine::DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        ),
     ) {
         Ok(checked) => checked.into_value(),
         Err(failure) => return front_end_failure(failure),
@@ -834,7 +836,7 @@ fn run(
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return front_end_failure(failure),
     };
-    let wire_graph = fsl_replay::WireGraph::of_package_bytes(emitted.package().bytes())
+    let wire_graph = fsl_replay::WireGraph::read_package_bytes(emitted.package().bytes())
         .map_err(|message| Failure::decode("/input/files", message))?;
     let mut objects = fsl_replay::ObjectEnvironment::new(Default::default());
     let mut snapshot = None;
@@ -1029,18 +1031,20 @@ fn run(
             output_bytes: limits.spine.package.emit().output_bytes,
         },
     );
-    let mut result = spine::run(
-        source_identity,
-        "qualification".to_owned(),
-        &source.path,
-        bytes,
+    let mut result = spine::run(fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: source_identity,
+            package_name: "qualification".to_owned(),
+            path: &source.path,
+            bytes,
+        },
         &packages,
         &spine::DependencyInput::default(),
         limits.spine,
         &call,
         &objects,
         &cancel,
-    );
+    ));
     let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
         Ok(document) => document,
         Err(error) => OutcomeDocument::new(

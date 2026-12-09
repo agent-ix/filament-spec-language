@@ -26,9 +26,11 @@ use filament_checked::node::{
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
 use filament_contract_model::{
-    CheckedBodyLocationOrigin, CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
     OperationModeKind,
 };
+#[cfg(test)]
+use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_exact::{
     admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
     Timestamp, Uuid, Value, ValueType,
@@ -698,6 +700,7 @@ impl ReaderProtocolProjection {
     /// Original root-context locations, with caller admission before each
     /// worklist slot, owner-text copy and actual native parent-chain link.
     #[implements("FR-226-AC-13")]
+    #[cfg(test)]
     fn locate_under_with(
         &mut self,
         owner: Origin,
@@ -901,7 +904,7 @@ pub enum ReaderSlot {
 
 /// Every protocol slot of one reader-backed package, keyed by the slot's root
 /// node and its type-declaration origin name (FR-383's site name).
-pub struct ReaderProtocolSlots {
+pub(crate) struct ReaderProtocolSlots {
     slots: BTreeMap<(NodeKey, String), ReaderSlot>,
 }
 
@@ -2094,13 +2097,6 @@ impl<'wire> BareWalker<'wire> {
         &self.index.graph
     }
     #[implements("FR-226-AC-13")]
-    pub(crate) fn types_with<'a>(&'a self, caller: &'a dyn ReaderProvision) -> TypeReader<'a> {
-        let mut types = self.index.types();
-        types.preparation = Some(caller);
-        types
-    }
-
-    #[implements("FR-226-AC-13")]
     fn request_with(
         &self,
         root: &NodeKey,
@@ -3061,18 +3057,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
-    fn same_id(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
-        self.work(1)?;
-        match self.preparation {
-            Some(caller) => caller
-                .compare_ids(left, right)
-                .map(|order| order.is_eq())
-                .map_err(|_| BuildError::Preparation),
-            None => Ok(left == right),
-        }
-    }
-
     fn admitted(&self) -> &'wire CheckedPackageV2 {
         self.index.admitted
     }
@@ -3595,16 +3579,16 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .as_ref()
                 .is_some_and(|frame| frame.finished.contains_key(&ordinal));
             if !known {
-                if shared.is_none() {
-                    let copied = locals
-                        .copy(self.preparation)
-                        .map_err(|_| BuildError::Preparation)?;
-                    self.storage(256 + 8)?;
-                    shared = Some(std::rc::Rc::new(copied));
-                }
-                let locals = shared
-                    .as_ref()
-                    .expect("the same actual frame was retained above");
+                let locals = match &mut shared {
+                    Some(retained) => retained,
+                    empty => {
+                        let copied = locals
+                            .copy(self.preparation)
+                            .map_err(|_| BuildError::Preparation)?;
+                        self.storage(256 + 8)?;
+                        empty.insert(std::rc::Rc::new(copied))
+                    }
+                };
                 let target = self.copy_id(target)?;
                 self.work(1)?;
                 self.storage(8)?;
@@ -6419,22 +6403,22 @@ pub(crate) fn node_value_type(
         && error.form.as_deref() == Some("bounded_domain/decimal_range")
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return Ok(crate::checked_v2::decimal_range_type_using(
+        return crate::checked_v2::decimal_range_type_using(
             index.admitted,
             declaration,
             index.preparation,
-        )?);
+        );
     }
     if unresolved && error.form.as_deref() == Some("bounded_domain/float_rounding") {
         // Only the requested node's own float type is typed here; a float
         // nested in an option, collection, tuple, record or map is refused
         // like the sibling scalar forms.
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return Ok(crate::checked_v2::float_rounding_type_using(
+        return crate::checked_v2::float_rounding_type_using(
             index.admitted,
             declaration,
             index.preparation,
-        )?);
+        );
     }
     match error.form.as_deref().and_then(split_tag_form) {
         Some((WireTag::ScalarType, WireForm::Text)) if unresolved => {
@@ -7193,9 +7177,9 @@ impl UnionMembers<'_> {
 /// Reconstruct through the admitted lending cursor. An exhausted cursor or an
 /// unrepresentable coordinate fails the whole function before any projection
 /// node receives a location.
+#[cfg(test)]
 struct CapturedBodyLocation {
     location: Location,
-    occurrence: filament_contract_model::CheckedOccurrence,
 }
 
 #[cfg(test)]
@@ -7216,13 +7200,9 @@ fn reconstructed_body_locations(
         let location = body_location(&view.row.location, &previous)
             .ok_or_else(|| fault("body-location-coordinates-fit"))?;
         previous = location.clone();
-        let occurrence = view.row.occurrence.clone();
         rows.entry(view.row.application.clone())
             .or_default()
-            .push(CapturedBodyLocation {
-                location,
-                occurrence,
-            });
+            .push(CapturedBodyLocation { location });
     }
     Ok(rows)
 }
@@ -7627,7 +7607,7 @@ fn literal_text_outcome(
             Some(source) => Err(DiagnosticStop::Budget(BudgetStop::Cancelled(source))),
             None => Err(DiagnosticStop::KernelAccounting {
                 configured_limit: diagnostic_configured_limit(meter, &record),
-                record,
+                record: Box::new(record),
             }),
         },
     }
@@ -7903,7 +7883,7 @@ mod order_tests {
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .emit(&crate::EmitRequest::fixture().selections(&selections))
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8086,7 +8066,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+            .emit(&crate::EmitRequest::fixture().selections(&selections))
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
@@ -8249,7 +8229,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = checked
             .original_source_operation()
             .unwrap()
-            .emit_with_temporal_selections(&clocks, crate::EmitLimits::fixture())
+            .emit(&crate::EmitRequest::fixture().selections(&clocks))
             .unwrap();
         let mut evidence = emission.evidence().clone();
         evidence
@@ -8435,8 +8415,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { (x + 1) * (x - 2) }\n",
         );
-        let emission =
-            crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
             crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -8483,8 +8463,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let (_, checked) = crate::emit::tests::package_from_text(
             "function f using v(x: Integer): Integer pure { x + 1 }\n",
         );
-        let emission =
-            crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20)).unwrap();
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let emission = crate::emit(&checked, &request).unwrap();
         let mut wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).unwrap();
         wire["checked_term_data"]["body_locations"][0]["location"]["down"] =

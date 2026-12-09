@@ -76,7 +76,7 @@ pub enum Flow {
 
 /// A node the adapter has queued: the caller's handle and the open node
 /// (by position on the open-frame stack) that owns it.
-pub struct Slot<N> {
+pub(super) struct Slot<N> {
     node: N,
     parent: Option<usize>,
 }

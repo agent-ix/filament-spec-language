@@ -39,15 +39,18 @@ use ix_trace_rs::implements;
 use super::model_graph::poll;
 use crate::exact_probabilistic::ProbProduct;
 
+test_support_public!(pub(super),
 /// The producer's reading of a measure claim: the terminal payoff it solves
 /// with and the objective members it writes.
-pub struct MeasureSelection {
+struct MeasureSelection {
     /// The decided-state payoff (FR-1043 "Product and payoff").
     pub payoff: MeasurePayoff,
     /// The document's objective members (FR-1043 "Objective").
     pub objective: MeasureObjective,
 }
+);
 
+test_support_public!(pub(super),
 /// Read `claim`'s finite-horizon measure objective for the payoff `payoff`.
 ///
 /// # Errors
@@ -56,7 +59,7 @@ pub struct MeasureSelection {
 /// form does not have; the reward's or fairness records' refusal; the
 /// ceilings; or the cancellation cause.
 #[implements("FR-203-AC-29")]
-pub fn measure_objective(
+fn measure_objective(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     payoff: MeasurePayoffKind,
@@ -210,6 +213,7 @@ pub fn measure_objective(
         },
     })
 }
+);
 
 enum Measured<'a> {
     Bounded(&'a BoundedMeasure),
@@ -229,6 +233,7 @@ fn reward_objective(
     super::reward_admission::reward_objective(system, claim, name, limits, cancel, storage)
 }
 
+test_support_public!(pub(super),
 /// FR-196's complete measure product key of a model state: the canonical
 /// model bytes `raw`, the measure control and amounts, the pending draw and
 /// the reward descriptor, under the identity byte policy and the item's work
@@ -240,7 +245,7 @@ fn reward_objective(
 /// cancellation cause.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
-pub fn measure_product_key(
+fn measure_product_key(
     binding: Option<&ObjectReference>,
     raw: &[u8],
     control: MonitorState,
@@ -283,12 +288,14 @@ pub fn measure_product_key(
                 budget: &budget,
                 max_bytes: identity.input_bytes,
             };
-            key.validate().map_err(ModelKeyError::Unsupported)?;
+            key.validate()
+                .map_err(|defect| ModelKeyError::Unsupported(defect.message()))?;
             encode(&key, identity, &budget).map(ProbabilityProductKey::from_canonical_bytes)
         })()
     };
     result.map_err(|error| admission.refusal(error))
 }
+);
 
 /// A reservation charged to the shared key budget.
 struct Charged<'a, 'b>(&'a RefCell<&'b mut dyn ModelKeyBudget>);
@@ -337,13 +344,14 @@ fn encode(
     )
 }
 
+test_support_public!(pub(super),
 /// FR-1043's rank of a measure control: its `remaining` count while
 /// undecided, 0 once decided.
 ///
 /// # Errors
 /// `Malformed` for a control that is not a measure or fraction control.
 #[implements("FR-1042-AC-12")]
-pub fn measure_rank(control: MonitorState) -> Result<u64, ProbabilityDocumentError> {
+fn measure_rank(control: MonitorState) -> Result<u64, ProbabilityDocumentError> {
     if control.is_decided() {
         return Ok(0);
     }
@@ -354,6 +362,7 @@ pub fn measure_rank(control: MonitorState) -> Result<u64, ProbabilityDocumentErr
         _ => Err(ProbabilityDocumentError::Malformed),
     }
 }
+);
 
 /// The ranking of `certificate`'s rows, in its order, over `product`'s keys.
 fn ranking(

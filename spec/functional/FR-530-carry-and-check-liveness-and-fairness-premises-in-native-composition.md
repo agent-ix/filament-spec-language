@@ -15,6 +15,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-529
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-259
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-489
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-491
@@ -37,6 +39,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1044
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-1061
+    type: depends_on
 ---
 # FR-530: Carry and check liveness dependencies and fairness premises in native composition
 
@@ -52,6 +56,9 @@ FSpec FR-348's routed `composition` item. For a cyclic assume-guarantee
 composition, source may select FSpec FR-176's versioned guarantee-powerset
 profile through the declaration's `using` alias; the checked package retains
 that exact profile reference and lock selection for planner admission.
+When a caller requests a paired result for a settled composition, FSL SHALL
+emit a QSL-owned `quire.planner-result/v1` envelope pairing the exact admitted
+settlement request with the unchanged FSpec FR-492 planner result.
 
 ## Inputs
 
@@ -71,6 +78,8 @@ that exact profile reference and lock selection for planner admission.
   FR-491's located refusals.
 - At settlement: FSpec FR-492's planner result with FR-489's premise
   discharge record, or its `invalid_runtime_input` refusal.
+- When requested by a caller, a `quire.planner-result/v1` envelope containing
+  the complete admitted request and the unchanged FSpec FR-492 planner result.
 
 ## Behavior
 
@@ -101,6 +110,69 @@ composition request into the same `SettlementRequest`, whose pool holds one
 `PremiseResult` per supplied component guarantee and whose discharge records
 pair a slot index with a pool index; FSpec FR-492 "Admission" applies,
 including step 7 for a discharge record.
+
+### Pairable producer output
+
+FSL SHALL use the immutable three-member envelope declared by
+[`quire.planner-result/v1`](./FR-1061-quire-planner-result-v1-paired-envelope.md),
+with the exact admitted request and the exact FSpec FR-492 result produced
+from that request. The inner FR-492 result carries its complete producing
+request as specified by FSpec FR-492; that value SHALL equal the outer
+envelope's `request`. The outer Quire envelope remains a distinct QSL-owned
+pairing format. The emitter SHALL NOT rewrite either FSpec document.
+The complete request value is its semantic identity under FSpec FR-492.
+Whenever a consumer compares request values, it SHALL compare their RFC 8785
+canonical JSON bytes through
+[`FR-259`](./FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md).
+Equal complete request values compare equal regardless of JSON object-member
+order; changing any request member or value changes the comparison result.
+This comparison is an equality operation over the complete request value and
+adds no members to the envelope.
+
+The envelope binds the result to the request structurally: the producer emits
+the unchanged result produced by settling the exact complete request carried
+in the same envelope, and the consumer treats those two members as one pair.
+The consumer SHALL validate the result's references against that paired
+request before accepting or persisting it. This binding does not authenticate
+the producer or re-run the composition theorem, and SHALL NOT change the
+result's trust or certification.
+
+For each `result.discharge.discharges` entry whose `by` member is
+`{"guarantee": n}`, `n` SHALL resolve directly to exactly the `request.guarantees[n]`
+entry in the paired request. It SHALL NOT be resolved by guarantee name,
+subject display text, pool search, or positional inference. The referenced
+request entry is the complete premise result whose request identity and
+assumptions were admitted for that slot; the planner's existing FR-489
+discharge checks determine whether it discharges that slot. Repeated pool
+indices may legitimately discharge different slots. An out-of-range index,
+duplicate discharge for one slot, or reference that fails the existing
+slot-to-guarantee discharge checks SHALL prevent the envelope from being
+emitted. A consumer SHALL reject a pair whose discharge reference does not
+resolve to exactly one entry in the paired request or fails the slot-to-
+guarantee checks. This check compares the producer's typed references; it
+does not re-run the composition theorem.
+
+The consumer SHALL be able to compare a current
+`filament.planner-settlement/v1` request without settling it. It SHALL compare
+the stored paired request's canonical bytes with the producer-supplied current
+request's canonical bytes. Equal bytes classify the evidence as current;
+different bytes classify it as stale/invalidated. This freshness
+classification is separate from the retained planner outcome: an
+already-refuted result remains refuted as originally reported, while a
+changed request alone never creates a refutation. If the current request is
+unavailable, the consumer SHALL report that freshness is unavailable; it
+SHALL NOT infer staleness or refutation. A stale/invalidated classification
+SHALL NOT rewrite the retained planner result's original value, cause, trust,
+certification, fairness, extent, or bounds, and SHALL NOT turn a non-refuted
+result into `refuted`.
+
+FSL SHALL expose one reachable Rust example that builds the real
+`Producer`/`Consumer` composition, admits and settles its request through the
+public planner API, and writes the resulting `quire.planner-result/v1` JSON
+envelope to stdout. The example SHALL derive its output from the real producer
+path at run time; it SHALL NOT copy a checked-in result fixture. The request
+member inside its output SHALL be accepted by the public settlement-request
+reader.
 
 ### What is reused from TL-9 and what FSL adds
 
@@ -270,6 +342,11 @@ and Quoin consumes the result without validating the theorem anew.
 | FR-530-AC-11 | A source `compose` declaration whose `using` alias selects `filament.composition.guarantee-powerset/v1` retains that exact DefinitionRef in the checked composition body and exactly one matching `composition_profile` lock selection; no selection emits null and authorizes no cycle, while a missing alias, wrong selection role, absent lock row, or mismatched body/lock identity cannot authorize fixed-point settlement. | Test (TC-1330) |
 | FR-530-AC-12 | For each selected cyclic assume-guarantee composition, the existing composition `discharge` record carries the exact profile DefinitionRef and one dependency-first group per SCC, including acyclic singleton groups, with deterministic lexicographic slot-vector tie-breaking. Each cyclic group records its local zero-based rounds and exact prior-round local assumption set; each result entry names its `scc` and slot. Request keys retain already-proved source-authorized peers outside the SCC and only prior-round proved peers inside it. Refuted evidence retains its exact FR-331 `counterexamples` value. Acyclic singleton groups have one round with empty local assumptions and retain the complete exact source-derived key. The planner derives sets and group order from the declaration and checked results, not caller summaries; malformed or changed group, round, slot or request evidence is refused at the first differing entry. | Test (TC-1330) |
 | FR-530-AC-13 | Each cyclic SCC settles `proved` only after all its guarantees enter the local set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. The planner validates the complete cyclic round before settlement; any valid refutation wins, with the lowest refuted slot supplying its counterexample. Without refutation the first typed `unsupported`/`incomplete` outcome by slot wins; a premise result's cancellation retains its typed incomplete result. An acyclic singleton proceeds only when proved; unsupported/incomplete or a premise result's cancellation retains its type, and every other non-proved result settles inconclusive at that slot. Terminal outcomes stop later SCC groups. Applicable limits and malformed evidence retain FR-489/FR-492 precedence. | Test (TC-1330) |
+| FR-530-AC-14 | The Rust Producer/Consumer example emits a `quire.planner-result/v1` document from the real planner path. Its `request` is the complete admitted `filament.planner-settlement/v1` input, and its `result` is the unchanged `filament.planner-result/v1` output from that settlement, including the complete producing request equal to the outer `request`; the request re-admits through the public planner reader, and no copied result fixture is used. | Test |
+| FR-530-AC-15 | The complete request value is its semantic identity: canonical RFC 8785 bytes compare equal regardless of JSON object-member order, and changing any request member or value changes the comparison result. The envelope reader accepts exactly the three declared members and rejects a missing or extra member, wrong format, or request/result object with the wrong FSpec format. | Test |
+| FR-530-AC-16 | Each `by.guarantee` index in the result resolves to exactly one `request.guarantees` array entry and matches FR-492's selected slot-to-guarantee discharge for the paired request; a missing, out-of-range, duplicate-for-slot, alternate in-range, or slot-mismatched reference is rejected before persistence. The consumer checks the retained request/result binding without settling the composition again. | Test |
+| FR-530-AC-17 | Comparing a retained pair's complete request with an equal current request by canonical bytes yields current evidence; differing bytes yield stale/invalidated evidence, never a refutation, while preserving the stored result value, cause, trust, certification, fairness, extent and bounds. An unavailable current request remains unavailable and is not inferred stale or refuted. | Test |
+| FR-530-AC-18 | Pair emission and read-back preserve each existing planner outcome and its original fields, including proved/trusted or certified, refuted with its counterexample, unsupported, incomplete, inconclusive, and bounded extent. The paired request retains each complete failed premise result. Pairing does not promote or demote trust or change an outcome. | Test |
 
 ## Dependencies
 
@@ -280,6 +357,8 @@ and Quoin consumes the result without validating the theorem anew.
   (checked-package body and lock binding), FR-489, FR-491 and FR-492 (with
   their TC-207, TC-983, TC-985 and TC-986);
   FSpec FR-348, FR-176, FR-177 and FR-380, reused as the table above states.
+- [FR-259](./FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md):
+  canonical request bytes for semantic equality comparisons.
 - [FR-529](FR-529-settle-a-temporal-guarantee-of-implementation-rust-natively.md):
   the `planner` module, its input type and the closed causes.
 - This requirement adds no parallel evidence store and no theorem import.

@@ -67,7 +67,7 @@ behind the Cargo feature `checked-handoff` and adding no dependency:
   domain package documents, as the bytes `emit_checked_v2::Request` takes (the
   `emit_checked_v2::emit` entry, not its command line);
 - `package_name`, `execution_points` and `temporal_selections` as
-  `emit_checked_v2` and `fsl_package::emit_checked_with_temporal_selections`
+  `emit_checked_v2` and `fsl_package::emit`
   take them (`temporal_selections` is a new optional member of the request and
   also selects a `compensate` template by its template name and an `await`
   by the selector defined in "Await clock selections");
@@ -240,7 +240,7 @@ The writer builds `equality.json` from the in-process unit's `Emission` rows
 `selected_source_unit_rows`). The emitted package bytes are used for one join only:
 every node and key member is written as the wire value of that node's `CheckedNodeId`
 (the node id object of FR-531 "The identity file"), which the
-writer reads from `WireGraph::of_package_bytes` over the emitted bytes, as for the
+writer reads from `WireGraph::read_package_bytes` over the emitted bytes, as for the
 `node` member of `inventory.json`. A unit that holds no
 equality application writes the file with `applications`, `facts` and `source_units`
 empty, so the directory has the same paths for every unit.
@@ -355,7 +355,7 @@ used for one join only: a requirement row holds a structural `CheckedNodeId`
 (`fsl_semantics::check::wire_id::structural_id` of the occurrence's node key),
 and its `node` member is the wire value of that node's `CheckedNodeId` in the package (an object
 with `package`, `path` and `ordinal`, as `selection.json` and `identities.json` spell node ids), which the writer
-reads from `WireGraph::of_package_bytes` over the emitted bytes, as
+reads from `WireGraph::read_package_bytes` over the emitted bytes, as
 `Selection::derive` does for `selection.json`. A node the package does not
 name is the writer's `Error::Unnameable`, and nothing is written.
 
@@ -607,5 +607,5 @@ the three directories. The packages hold:
 ## Dependencies
 
 - **Upstream:** the inventory writer (FR-517-AC-11, AC-17) runs the replay spine over the unit and calls `fsl_inventory` over it (FR-514). FR-517-AC-12 needs no spine change: FR-505 admits a Rational value type without a unit, and the criterion fixes only what **R**'s model declares and the source reaches. FR-517-AC-13 is gated on the three spine capabilities of FR-517-AC-18 to AC-20 (the unit a model type names is emitted, a model alias is a source type name, `sum` over a quantity), all delivered. FR-517-AC-14 holds: the reader admits a binder that a protocol slot introduces itself, such as the `sum` query binder inside `recover`. FR-042-AC-10 and AC-15 (retired), FR-337, FR-383, FR-480,
-  FR-505, FR-514, FR-515, `emit_checked_v2`, `fsl_package::emit_checked_with_temporal_selections`.
+  FR-505, FR-514, FR-515, `emit_checked_v2`, `fsl_package::emit`.
 - **Downstream:** filament-protocol IT-001 (QSL-1549).

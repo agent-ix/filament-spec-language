@@ -163,7 +163,7 @@ impl Drop for VerificationPlanNodeIdentity {
     /// Moves every nested identity onto one heap stack and drops each with its
     /// path already taken, so dropping a deep identity never recurses.
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, |identity, out| {
+        filament_walk::drop_children(self, |identity, out| {
             for segment in identity.path.drain(..) {
                 if let VerificationPlanPathSegment::Node(nested) = segment {
                     out.push(*nested);

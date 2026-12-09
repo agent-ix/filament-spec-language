@@ -524,9 +524,11 @@ fn witness_replay_spends_the_remainder_after_production() {
     use fsl_package::{BarePackage, BareSupply};
 
     let simulation = package_world.subject().simulation;
-    let emission =
-        fsl_package::emit_checked(&package_world.package, fsl_package::EmitLimits::fixture())
-            .expect("the checked Link package emits");
+    let emission = fsl_package::emit(
+        &package_world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked Link package emits");
     let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

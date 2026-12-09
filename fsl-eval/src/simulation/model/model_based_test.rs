@@ -4158,19 +4158,18 @@ fn shortest_partition_path(
                     successors,
                     findings,
                 }) => {
-                    if !findings.is_empty() {
-                        current
-                        .findings
-                        .push(crate::simulation::expansion::StateFindings {
-                        state: system
-                            .state_key(
-                                &current.state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )?
-                            .1,
-                        depth: current.depth,
-                        findings,
-                    });
+                    if let Ok(findings) = fsl_foundation::NonEmptyVec::try_from_vec(findings) {
+                        current.findings.push(crate::simulation::expansion::StateFindings {
+                            state: system
+                                .state_key(
+                                    &current.state,
+                                    filament_semantic_value::identity_limits::IdentityLimits::
+                                        default(),
+                                )?
+                                .1,
+                            depth: current.depth,
+                            findings,
+                        });
                     }
                     successors
                 }
@@ -4416,7 +4415,7 @@ fn build_partition_trace(
                 });
             }
         };
-    if !final_findings.is_empty() {
+    if let Ok(final_findings) = fsl_foundation::NonEmptyVec::try_from_vec(final_findings) {
         findings.push(crate::simulation::expansion::StateFindings {
             state: system
                 .state_key(

@@ -15,17 +15,17 @@
 /// `filament-core-data` revision's `schema.rs::semantic_ir`, which
 /// `forbid_extra`s every member outside its own closed `IR_OPTIONAL_MEMBERS`
 /// list).
-pub const DOMAIN_PACKAGE: &str = include_str!("model.semantic-ir.json");
+pub(crate) const DOMAIN_PACKAGE: &str = include_str!("model.semantic-ir.json");
 
 /// The package identity FR-108's own unit text selects:
 /// `model Config = "example/config-version";`.
-pub const PACKAGE_IDENTITY: &str = "example/config-version";
+pub(crate) const PACKAGE_IDENTITY: &str = "example/config-version";
 
 /// FR-108's own `1-draft` unit text, selecting [`DOMAIN_PACKAGE`] by its
 /// identity: one fixed unit, shared by
 /// every case (the corpus table selects different clauses and functions
 /// *within* it, never a different unit).
-pub fn unit_text() -> String {
+pub(crate) fn unit_text() -> String {
     format!(
         "// SPDX-License-Identifier: AGPL-3.0-only\n\
          language \"ix:native\" edition \"1-draft\";\n\

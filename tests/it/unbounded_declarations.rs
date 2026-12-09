@@ -87,9 +87,9 @@ fn has_collection_bounds(graph: &CheckedGraph) -> bool {
 
 /// The S4 document, including its structural node ids.
 fn emitted(graph: CheckedGraph) -> serde_json::Value {
-    let emission = fsl_package::emit_checked(
+    let emission = fsl_package::emit(
         &CheckedPackage::link(graph),
-        fsl_package::EmitLimits::fixture(),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the checked unit emits");
     assert!(emission.omitted().is_empty(), "every fixture node emits");
@@ -242,7 +242,7 @@ fn an_inverted_bound_refuses_and_a_non_numeric_bound_fails_at_s1() {
     let refusal = try_assemble(declaration)
         .map(|_| ())
         .expect_err("an inverted bound refuses at assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one error: {refusal:?}");
     };
     assert_eq!(

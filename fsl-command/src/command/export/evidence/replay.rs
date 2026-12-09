@@ -16,6 +16,74 @@ use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+/// Why a decoded TLC trace does not replay as the native violation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub(super) enum ReplayMismatch {
+    /// The source export has no admitted initial observation.
+    #[error("the source export has no admitted initial observation")]
+    NoInitialObservation,
+    /// The checked source package has no matching temporal clause.
+    #[error("the checked source package has no matching temporal clause")]
+    NoTemporalClause,
+    /// A TLC state could not be decoded through the export name map.
+    #[error("a TLC state could not be decoded through the export name map")]
+    StateNotDecoded,
+    /// A decoded TLC state could not be encoded as a native snapshot.
+    #[error("a decoded TLC state could not be encoded as a native snapshot")]
+    StateNotEncoded,
+    /// A decoded TLC state was not admitted as a native snapshot.
+    #[error("a decoded TLC state was not admitted as a native snapshot")]
+    StateNotAdmitted,
+    /// A decoded TLC state could not bind to the checked model.
+    #[error("a decoded TLC state could not bind to the checked model")]
+    StateNotBound,
+    /// A decoded TLC state has no native model state.
+    #[error("a decoded TLC state has no native model state")]
+    NoModelState,
+    /// A decoded TLC state has no canonical native state key.
+    #[error("a decoded TLC state has no canonical native state key")]
+    NoStateKey,
+    /// The first TLC state does not match an admitted native initial state.
+    #[error("the first TLC state does not match an admitted native initial state")]
+    InitialStateMismatch,
+    /// A TLC state pair is not a native transition.
+    #[error("a TLC state pair is not a native transition")]
+    NotATransition,
+    /// A native successor has no state key.
+    #[error("a native successor has no state key")]
+    NoSuccessorKey,
+    /// The export retains its original checked replay subject.
+    #[error("the export retains its original checked replay subject")]
+    NoReplaySubject,
+    /// The temporal clause does not bind a model reference.
+    #[error("the temporal clause does not bind a model reference")]
+    NotAModelReference,
+    /// The temporal clause model type is absent from the checked model.
+    #[error("the temporal clause model type is absent from the checked model")]
+    AbsentModelType,
+    /// The final TLC state has no candidate model binding.
+    #[error("the final TLC state has no candidate model binding")]
+    NoCandidateBinding,
+    /// The temporal clause has no replay obligation identity.
+    #[error("the temporal clause has no replay obligation identity")]
+    NoObligationIdentity,
+    /// The temporal clause name is not a replay identifier.
+    #[error("the temporal clause name is not a replay identifier")]
+    NotAnIdentifier,
+    /// The temporal clause qualified name is invalid.
+    #[error("the temporal clause qualified name is invalid")]
+    InvalidQualifiedName,
+    /// The selected replay target is internal.
+    #[error("the selected replay target is internal")]
+    InternalTarget,
+    /// Native replay did not reproduce the TLC violation.
+    #[error("native replay did not reproduce the TLC violation")]
+    NotReproduced,
+    /// Native state expansion was refused.
+    #[error("native state expansion was refused")]
+    ExpansionRefused,
+}
+
 /// Whether a decoded trace is a legal native path that replays the selected
 /// temporal clause as violated. Every mapping or replay failure is a
 /// non-reproducing observation.
@@ -25,9 +93,9 @@ pub(super) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,
     obligation: &str,
-) -> Result<Result<(), &'static str>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Result<(), ReplayMismatch>, fsl_eval::simulation::ExpansionStop> {
     let Some(system) = assembled.replay.model_system() else {
-        return Ok(Err("the source export has no admitted initial observation"));
+        return Ok(Err(ReplayMismatch::NoInitialObservation));
     };
     let checked = assembled.replay.checked.package();
     let Some(node) = checked
@@ -36,9 +104,7 @@ pub(super) fn reproduces(
         .iter()
         .find(|node| node.clause().name() == obligation)
     else {
-        return Ok(Err(
-            "the checked source package has no matching temporal clause",
-        ));
+        return Ok(Err(ReplayMismatch::NoTemporalClause));
     };
     let name_map = assembled.export["name_map"]
         .as_array()
@@ -46,22 +112,16 @@ pub(super) fn reproduces(
     let mut keys = Vec::with_capacity(trace.states.len());
     for state in &trace.states {
         let Some(document) = trace_snapshot(&assembled.replay, &system, state, name_map) else {
-            return Ok(Err(
-                "a TLC state could not be decoded through the export name map",
-            ));
+            return Ok(Err(ReplayMismatch::StateNotDecoded));
         };
         let Ok(bytes) = serde_json::to_vec(&document) else {
-            return Ok(Err(
-                "a decoded TLC state could not be encoded as a native snapshot",
-            ));
+            return Ok(Err(ReplayMismatch::StateNotEncoded));
         };
         let Ok(supplied) = fsl_replay::spine::SuppliedObservation::from_document(
             &format!("tlc-trace-state-{}", state.number),
             bytes,
         ) else {
-            return Ok(Err(
-                "a decoded TLC state was not admitted as a native snapshot",
-            ));
+            return Ok(Err(ReplayMismatch::StateNotAdmitted));
         };
         let snapshots = fsl_semantics::model::observation::DocumentProvision::from([(
             supplied.reference.clone(),
@@ -71,15 +131,13 @@ pub(super) fn reproduces(
             .replay
             .model_system_for(&supplied.reference, &snapshots)
         else {
-            return Ok(Err(
-                "a decoded TLC state could not bind to the checked model",
-            ));
+            return Ok(Err(ReplayMismatch::StateNotBound));
         };
         let Some(state) = trace_system.initial_iter().next().transpose()? else {
-            return Ok(Err("a decoded TLC state has no native model state"));
+            return Ok(Err(ReplayMismatch::NoModelState));
         };
         let Some(key) = state_key(&trace_system, &state) else {
-            return Ok(Err("a decoded TLC state has no canonical native state key"));
+            return Ok(Err(ReplayMismatch::NoStateKey));
         };
         keys.push(key);
     }
@@ -95,9 +153,7 @@ pub(super) fn reproduces(
         }
     }
     let (Some(initial_state), Some(mut current)) = (initial_index, current) else {
-        return Ok(Err(
-            "the first TLC state does not match an admitted native initial state",
-        ));
+        return Ok(Err(ReplayMismatch::InitialStateMismatch));
     };
     let mut steps = Vec::with_capacity(keys.len().saturating_sub(1));
     for expected in keys.iter().skip(1) {
@@ -107,10 +163,10 @@ pub(super) fn reproduces(
             .into_iter()
             .find(|(_, post)| state_key(&system, post).as_ref() == Some(expected));
         let Some((transition, post_state)) = next else {
-            return Ok(Err("a TLC state pair is not a native transition"));
+            return Ok(Err(ReplayMismatch::NotATransition));
         };
         let Some((_, post_key)) = state_key_pair(&system, &post_state) else {
-            return Ok(Err("a native successor has no state key"));
+            return Ok(Err(ReplayMismatch::NoSuccessorKey));
         };
         steps.push(ModelStep {
             transition,
@@ -130,18 +186,14 @@ pub(super) fn reproduces(
             terminal_stutter_delay: None,
         });
     let Some(subject) = assembled.replay.checked_subject() else {
-        return Ok(Err(
-            "the export retains its original checked replay subject",
-        ));
+        return Ok(Err(ReplayMismatch::NoReplaySubject));
     };
     let (_, over_type) = node.clause().over();
     let ValueType::Reference(effective) = over_type else {
-        return Ok(Err("the temporal clause does not bind a model reference"));
+        return Ok(Err(ReplayMismatch::NotAModelReference));
     };
     let Some(type_key) = system.reference_model().type_key(effective.clone()) else {
-        return Ok(Err(
-            "the temporal clause model type is absent from the checked model",
-        ));
+        return Ok(Err(ReplayMismatch::AbsentModelType));
     };
     let final_state = &current;
     let candidates = system
@@ -166,7 +218,7 @@ pub(super) fn reproduces(
         .flatten()
         .collect::<Vec<_>>();
     if candidates.is_empty() {
-        return Ok(Err("the final TLC state has no candidate model binding"));
+        return Ok(Err(ReplayMismatch::NoCandidateBinding));
     }
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         node.identity(),
@@ -175,18 +227,18 @@ pub(super) fn reproduces(
     let Ok(obligation_identity) =
         fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence)
     else {
-        return Ok(Err("the temporal clause has no replay obligation identity"));
+        return Ok(Err(ReplayMismatch::NoObligationIdentity));
     };
     let Ok(identifier) = fsl_replay::Identifier::new(node.clause().name().to_owned()) else {
-        return Ok(Err("the temporal clause name is not a replay identifier"));
+        return Ok(Err(ReplayMismatch::NotAnIdentifier));
     };
     let Ok(name) = fsl_replay::QualifiedName::new(vec![identifier]) else {
-        return Ok(Err("the temporal clause qualified name is invalid"));
+        return Ok(Err(ReplayMismatch::InvalidQualifiedName));
     };
     let target = ReplayTarget::state_clause(name);
     let replay_target = match fsl_replay::ReplayTargetMembers::try_from(target) {
         Ok(target) => target,
-        Err(_) => return Ok(Err("the selected replay target is internal")),
+        Err(_) => return Ok(Err(ReplayMismatch::InternalTarget)),
     };
     let run_limits = fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS);
     for over_binding in candidates {
@@ -241,7 +293,7 @@ pub(super) fn reproduces(
             return Ok(Ok(()));
         }
     }
-    Ok(Err("native replay did not reproduce the TLC violation"))
+    Ok(Err(ReplayMismatch::NotReproduced))
 }
 
 fn state_key(

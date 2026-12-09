@@ -30,11 +30,10 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use super::{
-    admit_parsed_unit_list, check, check_units, check_units_with_options,
-    check_with_refinement_internals, failure_of, package, package_with_temporal_selections, parse,
-    preflight_unit_list, refusal_or_fault, select, select_units, temporal_selections_for_source,
-    AdmittedModels, CheckedUnit, EmittedUnit, FrontEndFailure, PackageLimits, ParseRequest,
-    ParsedUnitSource, UnitCheckOptions,
+    admit_parsed_unit_list, check, check_units, check_units_controlled, failure_of, package,
+    package_with_temporal_selections, parse, preflight_unit_list, refusal_or_fault, select,
+    select_units, temporal_selections_for_source, AdmittedModels, CheckedUnit, EmittedUnit,
+    FrontEndFailure, PackageLimits, ParseRequest, ParsedUnitSource, UnitCheckOptions,
 };
 use crate::bounds::ReplayLimits;
 use crate::limits::CallerLimits;
@@ -659,6 +658,21 @@ fn emission_results_preserve_order_and_prior_refusals() {
     ));
 }
 
+/// [`check`](super::check) of the `fixture` package with no dependencies.
+fn check_fixture(
+    parsed: &ParsedUnitSource,
+    models: &AdmittedModels,
+    limits: SpineLimits,
+    cancel: &Cancel,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    let dependencies = DependencyInput::default();
+    let name = "fixture".to_owned();
+    check(
+        parsed,
+        UnitCheckOptions::new(name, models, &dependencies, limits, cancel),
+    )
+}
+
 fn protocol_check_stage(
     bytes: &[u8],
     checking: CheckingLimits,
@@ -689,14 +703,7 @@ fn protocol_check_stage_with_packages(
         checking,
         ..SpineLimits::default()
     };
-    super::check(
-        &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
-    )
+    check_fixture(&parsed, &models, limits, &cancel)
 }
 
 fn standalone_protocol_check_code(bytes: &[u8]) -> Code {
@@ -714,15 +721,8 @@ fn standalone_protocol_check_code(bytes: &[u8]) -> Code {
     )
     .expect("fixture model admits")
     .into_value();
-    let failure = check(
-        &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
-    )
-    .expect_err("the standalone protocol refuses");
+    let failure = check_fixture(&parsed, &models, SpineLimits::default(), &cancel)
+        .expect_err("the standalone protocol refuses");
     refusal_or_fault(failure)
         .expect("the standalone check returns a refusal")
         .code()
@@ -1104,15 +1104,17 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
     .into_value();
     let result = super::check_with_profile_catalog(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
         super::ProfileCatalogInput {
             catalog: &catalog,
             limits: PackageLimits::default(),
         },
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     );
     let Err(super::ProfileCheckFailure::Check {
         failure,
@@ -1197,15 +1199,17 @@ fn profile_aware_spine_check_admits_registered_finite_global_protocol() {
     .into_value();
     let checked = super::check_with_profile_catalog(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
         super::ProfileCatalogInput {
             catalog: &catalog,
             limits: PackageLimits::default(),
         },
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("registered finite-global selection admits")
     .into_value();
@@ -1269,15 +1273,17 @@ fn profile_aware_spine_check_refuses_an_omitted_protocol_definition() {
     .into_value();
     let result = super::check_with_profile_catalog(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
         super::ProfileCatalogInput {
             catalog: &catalog,
             limits: PackageLimits::default(),
         },
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     );
     let Err(super::ProfileCheckFailure::Closure { profile_uses }) = result else {
         panic!("a profile with an omitted dependency refuses before package admission: {result:?}");
@@ -1327,16 +1333,9 @@ fn protocol_check_proof_retains_goals_and_refuses_adverse_correspondence() {
     )
     .expect("fixture model admits")
     .into_value();
-    let checked = check(
-        &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &Cancel::new(),
-    )
-    .expect("the typed protocol check passes S3")
-    .into_value();
+    let checked = check_fixture(&parsed, &models, SpineLimits::default(), &Cancel::new())
+        .expect("the typed protocol check passes S3")
+        .into_value();
     let [site] = checked.protocol_check_sites() else {
         panic!(
             "one checked protocol check site: {:?}",
@@ -1553,11 +1552,13 @@ fn t0_inventory_gives_every_obligation_its_owning_requirement_form() {
     .into_value();
     let checked = check(
         &parsed,
-        "t0-inventory".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "t0-inventory".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     );
     let unit = checked.as_ref().expect("T0 checks").value();
     let obligations = unit.type_report().obligations();
@@ -1655,11 +1656,13 @@ fn checked_unit_type_report_lists_its_checked_declarations() {
     .into_value();
     let checked = check(
         &parsed,
-        "type-report".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "type-report".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("function, post-claim, and protocol checks")
     .into_value();
@@ -1838,11 +1841,13 @@ fn aggregate_check_returns_source_bound_units_and_reports() {
         .expect("the distinct source units are admitted");
     let checked = check_units(
         &admitted,
-        "aggregate-package".to_owned(),
-        &AdmittedModels::default(),
-        &dependencies,
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "aggregate-package".to_owned(),
+            &AdmittedModels::default(),
+            &dependencies,
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("cross-unit type references check")
     .into_value();
@@ -1894,11 +1899,13 @@ fn aggregate_check_resolves_profiles_selected_under_later_unit_aliases() {
         .expect("distinct source units are admitted");
     let checked = check_units(
         &admitted,
-        "aggregate-profile-package".to_owned(),
-        &AdmittedModels::default(),
-        &dependencies,
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "aggregate-profile-package".to_owned(),
+            &AdmittedModels::default(),
+            &dependencies,
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("both source-local profile aliases resolve")
     .into_value();
@@ -1930,11 +1937,13 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
             .expect("distinct source documents are admitted");
         let Err(StageFailure::Refused(refusal)) = check_units(
             &admitted,
-            "aggregate-quantity-cycle".to_owned(),
-            &AdmittedModels::default(),
-            &DependencyInput::default(),
-            SpineLimits::default(),
-            &Cancel::new(),
+            crate::spine::UnitCheckOptions::new(
+                "aggregate-quantity-cycle".to_owned(),
+                &AdmittedModels::default(),
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &Cancel::new(),
+            ),
         ) else {
             panic!("the invalid aggregate quantity declarations are refused");
         };
@@ -2029,7 +2038,7 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
     // FR-091-AC-47: a unit-graph cycle is a topology refusal retaining its
     // edges from the least unit by source position.
     assert_eq!(
-        assembly_refusal.errors[0].cause,
+        assembly_refusal.pairs()[0].first().cause,
         fsl_semantics::check::AssemblyCause::UnitGraphTopology {
             fault: fsl_semantics::check::TopologyFault::TargetCycle,
             retained: vec![fsl_semantics::check::TopologyRetained::Edge {
@@ -2066,7 +2075,7 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
         panic!("quantity cycles are assembler refusals");
     };
     assert_eq!(
-        assembly_refusal.errors[0].cause,
+        assembly_refusal.pairs()[0].first().cause,
         fsl_semantics::check::AssemblyCause::UnitGraphTopology {
             fault: fsl_semantics::check::TopologyFault::TargetCycle,
             retained: vec![
@@ -2103,7 +2112,7 @@ fn aggregate_quantity_cycles_and_zero_scale_name_the_declaration_source() {
         panic!("dimension cycles are assembler refusals");
     };
     assert!(matches!(
-        &assembly_refusal.errors[0].cause,
+        &assembly_refusal.pairs()[0].first().cause,
         fsl_semantics::check::AssemblyCause::QuantityCycle { edges }
             if edges == &[("A".to_owned(), "B".to_owned()), ("B".to_owned(), "A".to_owned())]
     ));
@@ -2221,11 +2230,13 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
     .into_value();
     let checked = check_units(
         &admitted,
-        "aggregate-temporal-package".to_owned(),
-        &models,
-        &dependencies,
-        SpineLimits::default(),
-        &Cancel::new(),
+        crate::spine::UnitCheckOptions::new(
+            "aggregate-temporal-package".to_owned(),
+            &models,
+            &dependencies,
+            SpineLimits::default(),
+            &Cancel::new(),
+        ),
     )
     .expect("the aggregate temporal clause checks")
     .into_value();
@@ -2289,14 +2300,18 @@ fn aggregate_package_accepts_temporal_selection_from_later_source() {
 #[test]
 fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
     use crate::spine::ProtocolResult;
-    use fsl_package::{emit_checked_with_protocol_results_for_fixture, ProtocolEmissionResult};
+    use fsl_package::{emit, ProtocolEmissionResult};
 
     let source = |protocols: &str| format!("{HEADER}model M = \"acme/orders\";\n{protocols}");
     let standalone_nodes = |name: &str| {
         let checked = checked_protocol_source(source(&protocol_source(name, true)).as_bytes());
-        let emission =
-            emit_checked_with_protocol_results_for_fixture(&checked.package, EmitLimits::fixture())
-                .expect("a standalone protocol emits");
+        let emission = emit(
+            &checked.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture())
+                .through_original_operation()
+                .protocol_results(),
+        )
+        .expect("a standalone protocol emits");
         let [ProtocolEmissionResult::Emitted { nodes, .. }] = emission.results() else {
             panic!("one standalone protocol emits: {:?}", emission.results());
         };
@@ -2311,7 +2326,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
         protocol_source("X", false),
         protocol_source("Z", true)
     ));
-    let failure = crate::compile::compile_package(
+    let failure = crate::compile::compile_package(crate::CompileRequest::new(
         crate::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -2322,7 +2337,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect_err("X's syntax refusal prevents a unit package");
     assert_eq!(failure.code(), Code::InvalidSyntax);
     let results = failure
@@ -2377,18 +2392,15 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
     .expect("the fixture model admits")
     .into_value();
     let checked = super::check_for_continuation(
-        &parsed,
-        super::ContinuationInputs {
-            integer_division: None,
-            function_modes: None,
-            package_name: "fixture".to_owned(),
-            execution_points: &BTreeMap::new(),
-            temporal_selections: &[],
-        },
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+        super::CheckSubject::from(&parsed),
+        UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &cancel,
+        ),
+        None,
     )
     .expect("the compiler retains the clean sibling graph")
     .into_value();
@@ -2435,24 +2447,19 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
         )
         .expect("the fixture model admits")
         .into_value();
-        check_units_with_options(
+        check_units_controlled(
             &admitted,
-            "fixture".to_owned(),
-            &models,
-            &dependencies,
-            UnitCheckOptions {
-                integer_division: None,
-                temporal_selections: &[],
-                clocks: None,
+            UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &dependencies,
+                SpineLimits::default(),
+                &cancel,
+            ),
+            super::CheckControls {
                 continue_protocol_refusals,
-                refinement_internals: None,
-                check_mode: None,
-                function_modes: None,
-                extension_catalog: None,
-                external_package_bytes: None,
+                ..Default::default()
             },
-            SpineLimits::default(),
-            &cancel,
         )
     };
     assert!(run(false).is_err(), "the first protocol refusal stops");
@@ -2492,15 +2499,8 @@ fn check_retains_the_owning_protocol_locus() {
     )
     .expect("fixture model admits")
     .into_value();
-    let failure = check(
-        &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
-    )
-    .expect_err("X's missing type refuses check");
+    let failure = check_fixture(&parsed, &models, SpineLimits::default(), &cancel)
+        .expect_err("X's missing type refuses check");
     let x_start = unit.find("protocol X").expect("X's declaration") + "protocol ".len();
     let x_declaration_start = x_start - "protocol ".len();
     let x_end = x_declaration_start + broken.len();
@@ -2629,15 +2629,8 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
     )
     .expect("fixture model admits")
     .into_value();
-    let failure = check(
-        &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
-    )
-    .expect_err("the state clause's missing member refuses check");
+    let failure = check_fixture(&parsed, &models, SpineLimits::default(), &cancel)
+        .expect_err("the state clause's missing member refuses check");
     let StageFailure::RefusedWithPayload(refusal, results) = failure else {
         panic!("state-clause refusal keeps protocol results: {failure:?}");
     };
@@ -2661,7 +2654,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
         without_payload.code().category().exit_code()
     );
 
-    let compile_failure = crate::compile::compile_package(
+    let compile_failure = crate::compile::compile_package(crate::CompileRequest::new(
         crate::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -2672,7 +2665,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect_err("the state clause prevents a unit package");
     assert_eq!(compile_failure.code(), expected_code);
     assert!(matches!(
@@ -2711,11 +2704,13 @@ fn chain_of(
     let models = select(&parsed, packages, limits.model, &cancel)?.into_value();
     let checked = check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        dependencies,
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            dependencies,
+            limits,
+            &cancel,
+        ),
     )?
     .into_value();
     let emitted = package(&checked, limits.package, &cancel)?.into_value();
@@ -2828,11 +2823,9 @@ fn each_operation_takes_exactly_its_predecessors_output() {
     let cancel = Cancel::new();
     // `check` takes the `ParsedUnitSource` and `AdmittedModels` of one source,
     // `package` the `CheckedUnit` of that check, and `execute` the same.
-    let rechecked = check(
+    let rechecked = check_fixture(
         &chain.parsed,
-        "fixture".to_owned(),
         &chain.models,
-        &DependencyInput::default(),
         SpineLimits::default(),
         &cancel,
     )
@@ -3079,11 +3072,9 @@ fn a_handle_cancelled_before_the_call_stops_every_operation() {
         limits.model,
         &cancelled,
     ));
-    assert_requested(check(
+    assert_requested(check_fixture(
         &chain.parsed,
-        "fixture".to_owned(),
         &chain.models,
-        &DependencyInput::default(),
         limits,
         &cancelled,
     ));
@@ -3200,14 +3191,7 @@ fn assert_check_cancelled_at(
 ) {
     let gate = gated(Some(at));
     let outcome = gate.run(cause, |cancel| {
-        check(
-            parsed,
-            "fixture".to_owned(),
-            models,
-            &DependencyInput::default(),
-            *limits,
-            cancel,
-        )
+        check_fixture(parsed, models, *limits, cancel)
     });
     match outcome {
         Err(StageFailure::Cancelled(seen)) => assert_eq!(seen, cause),
@@ -3237,16 +3221,7 @@ fn assert_check_cancelled_at(
 fn a_check_cancelled_from_another_thread_stops_within_one_charge() {
     let _heavy = crate::heavy_test::heavy_test();
     let unit = parsed_declarations(DECLARATIONS);
-    let total = charges_of(|cancel| {
-        check(
-            &unit.0,
-            "fixture".to_owned(),
-            &unit.1,
-            &DependencyInput::default(),
-            unit.2,
-            cancel,
-        )
-    });
+    let total = charges_of(|cancel| check_fixture(&unit.0, &unit.1, unit.2, cancel));
     assert!(total > 1_000, "the check made only {total} charges");
     assert_check_cancelled_at(&unit, 1_000, CancelCause::Deadline);
 }
@@ -3285,16 +3260,7 @@ fn a_cancel_inside_one_large_body_stops_within_one_charge() {
     .expect("a unit with no model selects nothing")
     .into_value();
     let unit = (parsed, models, limits);
-    let total = charges_of(|cancel| {
-        check(
-            &unit.0,
-            "fixture".to_owned(),
-            &unit.1,
-            &DependencyInput::default(),
-            unit.2,
-            cancel,
-        )
-    });
+    let total = charges_of(|cancel| check_fixture(&unit.0, &unit.1, unit.2, cancel));
     // Every term is a node that the measure pass and the typer each charge:
     // a site that did not poll would leave `total` below the node count.
     assert!(
@@ -3482,11 +3448,13 @@ fn a_cancelled_call_is_incomplete_and_exits_22() {
 #[test]
 fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
     let run_under = |cancel: &Cancel| {
-        crate::spine::run(
-            identity(),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        crate::spine::run(crate::RunRequest::new(
+            crate::CompileUnit {
+                source: identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: FIXTURE.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -3504,7 +3472,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )
+        ))
     };
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();
@@ -3516,15 +3484,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             cancel,
         )?
         .into_value();
-        let checked = check(
-            &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            cancel,
-        )?
-        .into_value();
+        let checked = check_fixture(&parsed, &models, limits, cancel)?.into_value();
         package(&checked, PackageLimits::default(), cancel).map(|_| ())
     });
     let total = charges_of(run_under);
@@ -3648,20 +3608,17 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
     )
     .expect("the root unit has no model selections")
     .into_value();
-    let failure = check_with_refinement_internals(
+    let failure = check(
         &parsed,
-        "fixture".to_owned(),
-        super::SourceInputs {
-            refinement_internals: None,
-            temporal_selections: &[],
-            clocks: None,
-            check_mode: None,
-            integer_division: None,
+        crate::spine::UnitCheckOptions {
+            ..crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
     )
     .expect_err("the unimported library value is still checked");
     let refusal = refusal_or_fault(failure).expect("this is a typed refusal");
@@ -3693,9 +3650,11 @@ fn read_back(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     identity: &str,
 ) {
-    let emission =
-        fsl_package::emit_checked_for_fixture(chain.checked.package(), EmitLimits::fixture())
-            .expect("the package emits");
+    let emission = fsl_package::emit(
+        chain.checked.package(),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the package emits");
     assert_eq!(emission.package(), chain.emitted.package());
     read_import_view(
         chain.checked.package(),
@@ -3772,17 +3731,8 @@ fn each_operation_refuses_at_the_stage_that_owns_the_defect() {
     )
     .expect("a unit with no model selects nothing")
     .into_value();
-    let refused = refusal(
-        check(
-            &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &live,
-        )
-        .expect_err("the unit is ill typed"),
-    );
+    let refused =
+        refusal(check_fixture(&parsed, &models, limits, &live).expect_err("the unit is ill typed"));
     assert_eq!(refused.code().as_str(), "ill_typed");
     assert_eq!(refused.stage(), SpineStage::Check);
 }
@@ -3854,15 +3804,7 @@ fn each_operation_reports_the_work_of_its_own_stages() {
     assert_eq!(models.work().s1, 0);
     let models = models.into_value();
 
-    let checked = check(
-        &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
-    )
-    .expect("the fixture checks");
+    let checked = check_fixture(&parsed, &models, limits, &cancel).expect("the fixture checks");
     let check_work = checked.work();
     assert_eq!((check_work.s1, check_work.s2), (0, 0));
     assert!(check_work.s3 > 0, "check reported no S3 work");
@@ -4186,11 +4128,9 @@ fn check_names_the_checking_limit_field_it_reached() {
         let chain = &chain;
         move |value: u64| {
             let limits = edit(SpineLimits::default(), value);
-            reached(check(
+            reached(check_fixture(
                 &chain.parsed,
-                "fixture".to_owned(),
                 &chain.models,
-                &DependencyInput::default(),
                 limits,
                 &Cancel::new(),
             ))
@@ -4263,14 +4203,7 @@ fn selected_model_formal_node_limit_is_exact() {
         limits.checking = CheckingLimits::new(bound)
             .with_input_bytes(limits.checking.input_bytes())
             .with_work_budget(limits.checking.work_budget());
-        reached(check(
-            &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &Cancel::new(),
-        ))
+        reached(check_fixture(&parsed, &models, limits, &Cancel::new()))
     };
     assert_field(
         Setting::S3Nodes,
@@ -4311,11 +4244,9 @@ fn a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request() {
         }
     };
     let check_under = |limits: SpineLimits| {
-        reached(check(
+        reached(check_fixture(
             &chain.parsed,
-            "fixture".to_owned(),
             &chain.models,
-            &DependencyInput::default(),
             limits,
             &Cancel::new(),
         ))
@@ -4416,16 +4347,9 @@ fn the_effective_limits_a_checked_package_records_are_the_defaults() {
         limits.source.bounds(),
         chain.parsed.syntax().effective_limits().bounds()
     );
-    let checked = check(
-        &chain.parsed,
-        "fixture".to_owned(),
-        &chain.models,
-        &DependencyInput::default(),
-        limits,
-        &Cancel::new(),
-    )
-    .unwrap_or_else(|failure| panic!("the fixture checks: {failure:?}"))
-    .into_value();
+    let checked = check_fixture(&chain.parsed, &chain.models, limits, &Cancel::new())
+        .unwrap_or_else(|failure| panic!("the fixture checks: {failure:?}"))
+        .into_value();
     assert_eq!(
         checked.package.graph().effective_limits(),
         CheckingLimits::default()
@@ -4450,11 +4374,9 @@ fn check_names_the_type_environment_limit_field_it_reached() {
         move |value: u64| {
             let mut limits = SpineLimits::default();
             edit(&mut limits, value);
-            reached(check(
+            reached(check_fixture(
                 &model.parsed,
-                "fixture".to_owned(),
                 &model.models,
-                &DependencyInput::default(),
                 limits,
                 &Cancel::new(),
             ))
@@ -4513,11 +4435,13 @@ fn check_names_the_dependency_limit_field_it_reached() {
             );
             reached(check(
                 parsed,
-                "fixture".to_owned(),
-                models,
-                dependencies,
-                limits,
-                &Cancel::new(),
+                crate::spine::UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    models,
+                    dependencies,
+                    limits,
+                    &Cancel::new(),
+                ),
             ))
         }
     };
@@ -4948,11 +4872,13 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     };
     let checked = check(
         &parsed,
-        "deep-body".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        raised,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "deep-body".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            raised,
+            &cancel,
+        ),
     )
     .expect("the deep body checks under raised limits")
     .into_value();
@@ -5000,17 +4926,19 @@ fn the_recompile_checks_under_the_given_check_mode() {
         )
         .expect("no model is selected")
         .into_value();
-        check_units_with_options(
+        check_units_controlled(
             &admitted,
-            "fixture".to_owned(),
-            &models,
-            &dependencies,
             UnitCheckOptions {
                 check_mode,
-                ..UnitCheckOptions::default()
+                ..UnitCheckOptions::new(
+                    "fixture".to_owned(),
+                    &models,
+                    &dependencies,
+                    SpineLimits::default(),
+                    &cancel,
+                )
             },
-            SpineLimits::default(),
-            &cancel,
+            super::CheckControls::default(),
         )
     };
     assert!(run(None).is_err(), "Linked refuses the unproved divisor");
@@ -5070,17 +4998,19 @@ fn library_packages_are_charged_as_each_is_emitted() {
         )
         .expect("no model is selected")
         .into_value();
-        check_units_with_options(
+        check_units_controlled(
             &admitted,
-            "fixture".to_owned(),
-            &models,
-            &dependencies,
-            UnitCheckOptions {
+            UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &dependencies,
+                SpineLimits::default(),
+                &cancel,
+            ),
+            super::CheckControls {
                 external_package_bytes,
-                ..UnitCheckOptions::default()
+                ..Default::default()
             },
-            SpineLimits::default(),
-            &cancel,
         )
     };
     super::UNIT_FINISHES.with(|finishes| finishes.set(0));

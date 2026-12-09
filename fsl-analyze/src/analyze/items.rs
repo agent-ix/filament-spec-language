@@ -125,7 +125,7 @@ pub struct ModelItem<'a> {
 }
 
 /// The replay of an EN-1 counterexample (FR-128).
-pub type CounterexampleReplayFn<'a> = dyn FnOnce(
+pub(crate) type CounterexampleReplayFn<'a> = dyn FnOnce(
         &TemporalCounterexample,
         &Cancel,
         &mut OutputAdmission,
@@ -371,7 +371,7 @@ fn settle_model_item_inner(
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate
 /// request that re-admits its subject for the protocol closure checker, and the replay of a counterexample
-/// (FR-217), which in production is `replay_protocol_trace` over the same
+/// (FR-217), which in production is `replay_protocol_trace_with_temporal_selections` over the same
 /// source.
 pub struct ProtocolItem<'a> {
     /// The EN-1 run over the protocol subject.
@@ -2096,6 +2096,9 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Unsupported(_)) => {
             Refusal::Failed(INVALID_VALUE)
         }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Fault(ref fault)) => {
+            Refusal::Failed(fault.catalog_code())
+        }
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Origins(ref error)) => match error {
             OriginError::Denied | OriginError::SizeOverflow => {
                 Refusal::Incomplete(IncompleteCause::ResourceExhausted)
@@ -2343,7 +2346,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
         ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
             Refusal::Failed(
                 refusal
-                    .errors
+                    .errors()
                     .first()
                     .map(|error| error.cause.catalog_code())
                     .unwrap_or(BROKEN),

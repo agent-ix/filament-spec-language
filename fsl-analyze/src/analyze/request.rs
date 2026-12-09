@@ -939,7 +939,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 record
                     .protocol_conformance
                     .take()
-                    .map(|output| (record.request_index, output))
+                    .map(|output| (record.request_index, *output))
             })
             .collect();
         let closed_form = settled
@@ -962,7 +962,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 record
                     .provider_diagnostic
                     .clone()
-                    .map(|d| (record.request_index, d))
+                    .map(|d| (record.request_index, *d))
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
@@ -1084,7 +1084,8 @@ fn add_dependencies(
         let Some((_, Some(identity))) = open.pop() else {
             continue;
         };
-        let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+        let emission =
+            fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?.ok()?;
         closure.push(fsl_replay::HybridProcessDependency {
             identity: identity.to_string(),
             package: emission.package().bytes().to_vec(),
@@ -1856,17 +1857,13 @@ fn work<'a>(
             )
             .unwrap_or_else(absent)
         }
-        None if item.kind == Capability::OperationContract
-            && negotiated.disposition.target().is_some_and(|backend| {
-                engines
+        None if let Some(backend) = negotiated.disposition.target().filter(|backend| {
+            item.kind == Capability::OperationContract
+                && engines
                     .get(backend.id())
                     .is_some_and(|engine| engine.provider().is_some())
-            }) =>
+        }) =>
         {
-            let backend = negotiated
-                .disposition
-                .target()
-                .expect("the provider target");
             let routed = crate::provider::routed_contract_item(
                 package,
                 engines.registrations(),
@@ -2224,11 +2221,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "probability-default".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "probability-default".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link claim checks")
         .into_value();
@@ -2356,11 +2355,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "operation-contract-extent".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "operation-contract-extent".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link package checks")
         .into_value();
@@ -2624,7 +2625,9 @@ mod dependency_walk_tests {
                 continue;
             }
             add_dependencies_recursive(root, dependency, emit, seen, closure)?;
-            let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+            let emission =
+                fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?
+                    .ok()?;
             closure.push(fsl_replay::HybridProcessDependency {
                 identity: identity.to_string(),
                 package: emission.package().bytes().to_vec(),

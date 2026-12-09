@@ -64,7 +64,7 @@ use super::key_budget::{reserve, KeyPolicy};
 use local_admission::{map_entry, text_copy, visit};
 mod over_time;
 pub use over_time::{DelayInterval, ScheduledWindow, TimeLock, TimedTerminalClass};
-pub mod admission;
+pub(super) mod admission;
 mod claim_predicate;
 pub use claim_predicate::{DelaySet, DelaySpan, TimedReading};
 mod window_start;

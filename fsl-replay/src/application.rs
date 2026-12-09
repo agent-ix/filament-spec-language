@@ -27,7 +27,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
 use crate::bounds::ReplayLimits;
-use crate::compile::{recompile_unit, CompileUnit, CompiledPackage};
+use crate::compile::{recompile_request, CompileRequest, CompileUnit, CompiledPackage};
 use crate::request::StageLimits;
 use crate::spine::DependencyInput;
 
@@ -799,7 +799,13 @@ pub fn acquire_checked_closure(
     limits: StageLimits,
     replay_limits: ReplayLimits,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_unit(unit, packages, dependencies, limits, replay_limits)?;
+    let compiled = recompile_request(CompileRequest::new(
+        unit,
+        packages,
+        dependencies,
+        limits,
+        replay_limits,
+    ))?;
     retain_compiled_closure(compiled)
 }
 
@@ -814,16 +820,10 @@ pub fn acquire_checked_closure_with_integer_division(
     limits: StageLimits,
     replay_limits: ReplayLimits,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = crate::compile::recompile_with_integer_division(
-        unit,
-        packages,
-        dependencies,
-        &crate::spine::StateClauseExecutionPoints::new(),
-        &[],
-        Some(*integer_division),
-        limits,
-        replay_limits,
-    )?;
+    let compiled = recompile_request(CompileRequest {
+        integer_division: Some(integer_division),
+        ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
+    })?;
     retain_compiled_closure(compiled)
 }
 
@@ -1123,7 +1123,7 @@ mod tests {
             .into_bytes(),
         }])
         .expect("dependency input");
-        let expected = crate::compile_admitted(
+        let expected = crate::compile_admitted(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: identity("unit"),
                 package_name: "fixture".to_owned(),
@@ -1134,7 +1134,7 @@ mod tests {
             &input,
             StageLimits::default(),
             ReplayLimits::default(),
-        )
+        ))
         .expect("admitted");
         let spine_runs = crate::execute::spine_run_count();
         let acquired = acquire(&text, &input);
@@ -1472,7 +1472,7 @@ mod tests {
     fn compile_refusals_and_cancelled_begin_preserve_leaf_results() {
         let malformed = "not an FSL unit";
         let input = DependencyInput::default();
-        let expected = crate::compile_admitted(
+        let expected = crate::compile_admitted(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: identity("unit"),
                 package_name: "fixture".to_owned(),
@@ -1483,7 +1483,7 @@ mod tests {
             &input,
             StageLimits::default(),
             ReplayLimits::default(),
-        )
+        ))
         .unwrap_err();
         let actual = acquire_checked_closure(
             crate::CompileUnit {
@@ -1880,7 +1880,7 @@ mod tests {
             (valid.as_str(), &empty, short),
             (valid.as_str(), &empty, above),
         ] {
-            let expected = crate::compile_admitted(
+            let expected = crate::compile_admitted(crate::CompileRequest::new(
                 crate::CompileUnit {
                     source: identity("unit"),
                     package_name: "fixture".to_owned(),
@@ -1891,7 +1891,7 @@ mod tests {
                 dependencies,
                 stages.clone(),
                 ReplayLimits::default(),
-            )
+            ))
             .expect_err("existing refusal");
             let actual = acquire_checked_closure(
                 crate::CompileUnit {
@@ -2752,8 +2752,11 @@ mod tests {
             .iter()
             .next()
             .expect("dependency package");
-        let independent = fsl_package::emit_checked(dependency, fsl_package::EmitLimits::fixture())
-            .expect("independent emission");
+        let independent = fsl_package::emit(
+            dependency,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("independent emission");
         assert_eq!(bytes, independent.package().bytes());
         assert!(!bytes.is_empty());
         let clone = handle.clone();

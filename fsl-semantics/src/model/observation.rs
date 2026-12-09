@@ -5149,6 +5149,10 @@ mod helpers {
         Ok(ObjectReference::new(universe, type_identity, object))
     }
 
+    pub(crate) fn admission_record(code: Code, cause: &'static str) -> AdmissionRecord {
+        super::admission_record(code, cause)
+    }
+
     #[cfg(test)]
     mod reference_key_tests {
         use super::*;
@@ -5448,10 +5452,6 @@ mod helpers {
             // Native ObjectId::new/into_boxed_str and its error construction
             // retain their original allocator contract beyond this boundary.
         }
-    }
-
-    pub(crate) fn admission_record(code: Code, cause: &'static str) -> AdmissionRecord {
-        super::admission_record(code, cause)
     }
 }
 

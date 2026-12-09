@@ -34,7 +34,9 @@ use super::{
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::{value_enc, Enc};
-use crate::simulation::model::{ModelFinding, ModelKeyExpansionError, ModelSimState};
+use crate::simulation::model::{
+    ModelFinding, ModelKeyError, ModelKeyExpansionError, ModelSimState,
+};
 
 /// How many entries of `queue` ahead of `position` have the bytes of the one
 /// at `position`.
@@ -110,6 +112,43 @@ struct IntervalSend<'a, 'p> {
 /// reserved a later index while the send was blocked.
 fn resume_delivery_index(pending_next: u64, reserved_next: Option<u64>) -> u64 {
     pending_next.max(reserved_next.unwrap_or(0))
+}
+
+/// Keep a package evaluator's cancellation or resource stop in the expansion
+/// result; only unexpected refusals and faults become an invariant stop.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
+fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyExpansionError {
+    match failure {
+        filament_eval::CallFailure::Cancelled(_) => crate::simulation::CANCELLED_STOP.into(),
+        filament_eval::CallFailure::Limit(limit) => ExpansionStop {
+            cause: filament_semantic_value::catalog::CatalogCode::new(
+                limit.code(),
+                limit.setting.name(),
+            ),
+            limit: None,
+            allocation_requested: None,
+        }
+        .into(),
+        failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
+            ExpansionStop {
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "resource_exhausted",
+                    "insufficient-next-charge",
+                ),
+                limit: None,
+                allocation_requested: None,
+            }
+            .into()
+        }
+        failure => ModelKeyError::Fault(fsl_foundation::diagnostic::FaultEnvelope::with_source(
+            filament_semantic_value::catalog::InternalFault::new(
+                "S6a",
+                "established-invariant-broken",
+            ),
+            failure,
+        ))
+        .into(),
+    }
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
@@ -202,7 +241,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 match self
                     .evaluator
                     .evaluate_package_protocol_slot(slot, &supply, &mut meter)
-                    .map_err(|_| broken())?
+                    .map_err(package_evaluation_failure)?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
@@ -1062,8 +1101,12 @@ fn store(instance: &mut Instance, key: QueueKey, queue: Vec<Entry>) {
 
 #[cfg(test)]
 mod delivery_index_tests {
-    use super::resume_delivery_index;
+    use super::{package_evaluation_failure, resume_delivery_index};
+    use crate::simulation::model::ModelKeyExpansionError;
     use crate::simulation::protocol::{DeliveryIdentity, MessageOccurrence, ThreadPath};
+    use crate::simulation::{ExpansionStop, CANCELLED_STOP};
+    use filament_exact::CancelCause;
+    use ix_trace_rs::trace;
 
     #[test]
     fn a_pending_interval_resumes_after_a_duplicate_reserved_an_index() {
@@ -1078,5 +1121,70 @@ mod delivery_index_tests {
         assert_eq!(duplicate.index(), 2);
         assert_eq!(resumed_delivery.index(), 3);
         assert_ne!(duplicate, resumed_delivery);
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn package_key_cancellation_remains_an_expansion_stop() {
+        let failure = filament_eval::CallFailure::Cancelled(CancelCause::Requested);
+        let ModelKeyExpansionError::Expansion(stop) = package_evaluation_failure(failure) else {
+            panic!("cancellation must stay an expansion stop");
+        };
+        assert_eq!(stop, CANCELLED_STOP);
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn package_key_resource_failure_remains_an_incomplete_stop() {
+        let failure = filament_eval::CallFailure::Storage {
+            parameter: 0,
+            failure: filament_semantic_value::declaration::EnvironmentFailure::Allocation(
+                filament_semantic_value::declaration::StorageRequest::new(
+                    usize::MAX,
+                    filament_semantic_value::declaration::StorageUnit::Bytes,
+                ),
+            ),
+        };
+        let ModelKeyExpansionError::Expansion(ExpansionStop { cause, .. }) =
+            package_evaluation_failure(failure)
+        else {
+            panic!("resource failure must stay an expansion stop");
+        };
+        assert_eq!(cause.code(), "resource_exhausted");
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn package_key_limit_remains_an_incomplete_stop() {
+        let failure = filament_eval::CallFailure::Limit(filament_eval::PrepareLimitReached {
+            setting: filament_eval::PrepareSetting::CodeBytes,
+            bound: 8,
+            actual: 9,
+        });
+        let ModelKeyExpansionError::Expansion(ExpansionStop { cause, .. }) =
+            package_evaluation_failure(failure)
+        else {
+            panic!("package preparation limit must stay an expansion stop");
+        };
+        assert_eq!(
+            cause,
+            filament_semantic_value::catalog::CatalogCode::new(
+                "stage_limit_exceeded",
+                "prepare.code_bytes",
+            )
+        );
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn package_key_failure_keeps_the_evaluator_error_as_its_source() {
+        let failure = filament_eval::CallFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new("S6a", "test-fault"),
+        );
+        let error = package_evaluation_failure(failure);
+        let source = std::error::Error::source(&error).expect("model key fault is the source");
+        assert!(source.is::<fsl_foundation::diagnostic::FaultEnvelope>());
+        let source = std::error::Error::source(source).expect("fault envelope is the source");
+        assert!(source.is::<filament_eval::CallFailure>());
     }
 }

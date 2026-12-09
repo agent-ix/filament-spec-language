@@ -20,6 +20,7 @@ pub(crate) fn recording_counterexample_indices_funded<
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
+    at_least: usize,
 ) -> Result<(Vec<usize>, Option<usize>), RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
     let mut charge = |kind, amount| {
@@ -29,7 +30,7 @@ pub(crate) fn recording_counterexample_indices_funded<
         .map_err(RecordingRefusal::native_prefix_failure)
     };
     charge(Work, 1)?;
-    assessment.decisive_obligation().ok_or_else(|| {
+    let decisive = assessment.decisive_obligation().ok_or_else(|| {
         RecordingRefusal::fault(
             "recording-counterexample-owner",
             "original decisive obligation absent",
@@ -47,20 +48,16 @@ pub(crate) fn recording_counterexample_indices_funded<
     let local_position = causal_local_position(assessment.trace_position, admitted, &mut charge)?;
     let order = causal_prefix_order_admitted(admitted, &mut charge)?;
     let through = if let Some(position) = local_position {
-        let mut found = None;
-        for (rank, index) in order.iter().copied().enumerate() {
-            charge(Work, 1)?;
-            if index == position {
-                found = Some(rank + 1);
-                break;
+        // The cut holds the deciding observation and every witness of the
+        // decisive row, and is at least as long as the caller asks.
+        let mut through = causal_cut(&order, position, &mut charge)?;
+        for witness in &decisive.witness {
+            let witness = causal_local_position(Some(*witness), admitted, &mut charge)?;
+            if let Some(witness) = witness {
+                through = through.max(causal_cut(&order, witness, &mut charge)?);
             }
         }
-        found.ok_or_else(|| {
-            RecordingRefusal::fault(
-                "recording-counterexample-owner",
-                "deciding observation absent",
-            )
-        })?
+        through.max(at_least).min(order.len())
     } else {
         // This exact ORIGINAL decision was selected before publication sorting.
         // The closed rule that produced its Violation/Missing/[] owns absence;
@@ -97,6 +94,28 @@ pub(crate) fn recording_counterexample_indices_funded<
             .expect("the actual deciding observation belongs to its prepared prefix")
     });
     Ok((kept, compact_position))
+}
+
+/// The shortest causal-order prefix length that contains `position`.
+#[implements("FR-895-AC-61")]
+fn causal_cut(
+    order: &[usize],
+    position: usize,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<usize, RecordingRefusal> {
+    for (rank, index) in order.iter().copied().enumerate() {
+        charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+        if index == position {
+            return Ok(rank + 1);
+        }
+    }
+    Err(RecordingRefusal::fault(
+        "recording-counterexample-owner",
+        "deciding observation absent",
+    ))
 }
 
 #[implements("FR-895-AC-58", "FR-895-AC-61")]
@@ -354,6 +373,7 @@ pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol:
         original,
         cancel,
         locus,
+        0,
     )?;
     let output = recording_prefix_bytes_funded(
         assessment, admitted, &kept, system, original, cancel, locus,
@@ -1723,6 +1743,7 @@ pub(crate) fn recording_counterexample_retained_funded<
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
+    at_least: usize,
 ) -> Result<(Vec<u8>, serde_json::Value, Vec<usize>, Option<usize>), RecordingRefusal> {
     let (mut kept, position) = recording_counterexample_indices_funded(
         assessment,
@@ -1732,6 +1753,7 @@ pub(crate) fn recording_counterexample_retained_funded<
         original,
         cancel,
         locus,
+        at_least,
     )?;
     let bytes = recording_prefix_bytes_funded(
         assessment, admitted, &kept, system, original, cancel, locus,
@@ -1828,4 +1850,130 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-895-AC-61")]
 fn prefix_binding_observation(field: &str) -> bool {
     field == "observation"
+}
+
+struct OperandBytes(u128);
+impl std::io::Write for OperandBytes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len() as u128);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The encoded bytes of one observation's compared members, counted without
+/// allocating. An uncountable operand costs more than any allowance.
+fn operand_bytes(observation: &Observation) -> u128 {
+    let members = (
+        &observation.node,
+        &observation.role,
+        &observation.instance,
+        &observation.role_instance,
+        &observation.keys,
+        &observation.record,
+        &observation.outcome,
+        &observation.clocks,
+        &observation.occurrence,
+        observation
+            .evidence
+            .as_ref()
+            .map(|evidence| &evidence.value),
+    );
+    let mut count = OperandBytes(0);
+    match serde_json::to_writer(&mut count, &members) {
+        Ok(()) => count.0,
+        Err(_) => u128::MAX,
+    }
+}
+
+/// The units of comparing two retained members: their encoded bytes plus one.
+#[implements("FR-895-AC-56")]
+pub(super) fn compared_units<T: serde::Serialize + ?Sized>(left: &T, right: &T) -> u128 {
+    let mut count = OperandBytes(0);
+    match serde_json::to_writer(&mut count, &(left, right)) {
+        Ok(()) => count.0.saturating_add(1),
+        Err(_) => u128::MAX,
+    }
+}
+
+/// The units of comparing two observations.
+#[implements("FR-895-AC-56")]
+pub(super) fn observation_units(left: &Observation, right: Option<&Observation>) -> u128 {
+    operand_bytes(left)
+        .saturating_add(right.map_or(0, operand_bytes))
+        .saturating_add(1)
+}
+
+/// FR-255 Behavior 12: an observation comparison pays the bytes of its
+/// operands plus one immediately before it runs, with no refund.
+#[implements("FR-895-AC-56")]
+pub(super) fn charge_comparison(
+    left: &Observation,
+    right: Option<&Observation>,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    let operands = operand_bytes(left).saturating_add(right.map_or(0, operand_bytes));
+    charge(
+        filament_contract_model::NativeJoinChargeKind::Work,
+        operands.saturating_add(1),
+    )
+}
+
+/// The units of comparing the `key` member of two admitted observations.
+#[implements("FR-895-AC-56")]
+pub(super) fn key_units(
+    document: &AdmittedRecording,
+    left: usize,
+    right: usize,
+    key: &str,
+) -> u128 {
+    let (Some(left), Some(right)) = (
+        document.observations.get(left),
+        document.observations.get(right),
+    ) else {
+        return u128::MAX;
+    };
+    compared_units(&left.keys.get(key), &right.keys.get(key))
+}
+
+/// The units of comparing the registration of an admitted observation with an
+/// offered registration value.
+#[implements("FR-895-AC-56")]
+pub(super) fn offered_units(
+    document: &AdmittedRecording,
+    label: usize,
+    offered: &serde_json::Value,
+) -> u128 {
+    let Some(label) = document.observations.get(label) else {
+        return u128::MAX;
+    };
+    compared_units(&label.keys.get("registration"), &Some(offered))
+}
+
+/// The units of comparing two admitted observations.
+#[implements("FR-895-AC-56")]
+pub(super) fn pair_units(document: &AdmittedRecording, left: usize, right: usize) -> u128 {
+    let (Some(left), Some(right)) = (
+        document.observations.get(left),
+        document.observations.get(right),
+    ) else {
+        return u128::MAX;
+    };
+    observation_units(left, Some(right))
+}
+
+/// The encoded bytes of one retained value, counted without allocating: the
+/// extent a number inside it can have (FR-255 Behavior 12).
+#[implements("FR-895-AC-56")]
+pub(super) fn value_bytes(value: &serde_json::Value) -> usize {
+    let mut count = OperandBytes(0);
+    match serde_json::to_writer(&mut count, value) {
+        Ok(()) => usize::try_from(count.0).unwrap_or(usize::MAX),
+        Err(_) => usize::MAX,
+    }
 }

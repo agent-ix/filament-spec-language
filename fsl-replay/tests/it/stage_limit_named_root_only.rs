@@ -47,7 +47,7 @@ fn admit(
     stages: StageLimits,
     replay: ReplayLimits,
 ) -> Result<AdmittedCompilation, AdmittedRefusal> {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
             package_name: "fixture".to_owned(),
@@ -58,7 +58,7 @@ fn admit(
         &DependencyInput::default(),
         stages,
         replay,
-    )
+    ))
 }
 
 /// The text of the stage-limit refusal a compile returned.

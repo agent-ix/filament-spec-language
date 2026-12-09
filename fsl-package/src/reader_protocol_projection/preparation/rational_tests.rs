@@ -12,7 +12,7 @@ use fsl_foundation::budget::{
 };
 use ix_trace_rs::trace;
 
-use super::caller::{PreparationCaller, ReaderProvision};
+use super::caller::PreparationCaller;
 use super::rational::construct;
 use crate::BareProtocolPreparationError;
 
@@ -25,8 +25,11 @@ fn admitted_parts(literal: &str) -> (Integer, Integer) {
     let source =
         format!("function f using v(): Rational[-{BIG}, {BIG}; 1, 97] pure {{ {literal} }}\n");
     let (_, checked) = crate::emit::tests::package_from_text(&source);
-    let emission = crate::emit::emit_checked(&checked, crate::checked::EmitLimits::new(1 << 20))
-        .expect("the real typed literal emits");
+    let emission = crate::emit::emit(
+        &checked,
+        &crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20)),
+    )
+    .expect("the real typed literal emits");
     let package = match filament_contract_model::read_checked_package(
         emission.package().bytes(),
         crate::checked_v2::V2ReadLimits::fixture().for_ir(),
@@ -206,7 +209,7 @@ fn admitted_rational_parts_keep_native_data_at_the_normalization_work_boundary()
                 let result = construct(
                     &numerator,
                     &denominator,
-                    &mut **caller.meter.borrow_mut(),
+                    &mut caller.meter.borrow_mut(),
                     &caller,
                 );
                 if bound < total {
@@ -215,11 +218,11 @@ fn admitted_rational_parts_keep_native_data_at_the_normalization_work_boundary()
                         "the required normalization prepayment is denied"
                     );
                     assert!(
-                        matches!(caller.take_failure(), Some(BareProtocolPreparationError::Native(
-                        DiagnosticStop::KernelAccounting { record, configured_limit }
-                    )) if record.charge_point == ChargePoint::RationalArithmeticNormalize
-                        && record.consumed == 5 && configured_limit == bound
-                        && record.next_charge == Integer::from(total - 5))
+                        matches!(caller.take_failure(), Some(BareProtocolPreparationError::Native(stop))
+                        if matches!(&*stop, DiagnosticStop::KernelAccounting { record, configured_limit }
+                        if record.charge_point == ChargePoint::RationalArithmeticNormalize
+                        && record.consumed == 5 && *configured_limit == bound
+                        && record.next_charge == Integer::from(total - 5)))
                     );
                     assert_eq!(owner.usage().work_units, 5);
                 } else {
@@ -263,16 +266,16 @@ fn native_normalization_denial_keeps_the_original_record_and_configured_grant() 
         assert!(construct(
             &numerator,
             &denominator,
-            &mut **caller.meter.borrow_mut(),
+            &mut caller.meter.borrow_mut(),
             &caller
         )
         .is_err());
         assert!(
-            matches!(caller.take_failure(), Some(BareProtocolPreparationError::Native(
-            DiagnosticStop::KernelAccounting { record, configured_limit }
-        )) if configured_limit == 100_000 && record.limit == 5 && record.consumed == 5
+            matches!(caller.take_failure(), Some(BareProtocolPreparationError::Native(stop))
+            if matches!(&*stop, DiagnosticStop::KernelAccounting { record, configured_limit }
+            if *configured_limit == 100_000 && record.limit == 5 && record.consumed == 5
             && record.next_charge == Integer::from(1_184_u64)
-            && record.charge_point == ChargePoint::RationalArithmeticNormalize)
+            && record.charge_point == ChargePoint::RationalArithmeticNormalize))
         );
     });
 }
@@ -288,7 +291,7 @@ fn a_denied_limb_request_returns_no_rational_and_keeps_the_first_owner_stop() {
         assert!(construct(
             &numerator,
             &denominator,
-            &mut **caller.meter.borrow_mut(),
+            &mut caller.meter.borrow_mut(),
             &caller
         )
         .is_err());
@@ -341,14 +344,14 @@ fn original_diagnostic_cancellation_is_observed_before_and_after_native_construc
                 assert!(construct(
                     &numerator,
                     &denominator,
-                    &mut **caller.meter.borrow_mut(),
+                    &mut caller.meter.borrow_mut(),
                     &caller
                 )
                 .is_err());
                 assert!(
-                    matches!(caller.take_failure(), Some(BareProtocolPreparationError::Native(
-                    DiagnosticStop::Budget(BudgetStop::Cancelled(actual))
-                )) if actual == cause)
+                    matches!(caller.take_failure(), Some(BareProtocolPreparationError::Native(stop))
+                    if matches!(*stop, DiagnosticStop::Budget(BudgetStop::Cancelled(actual))
+                    if actual == cause))
                 );
             });
             assert_eq!(input.permissions, if after { requests.0 } else { 0 });

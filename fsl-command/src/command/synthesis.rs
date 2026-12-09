@@ -960,7 +960,7 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
             compiled.emitted.package().bytes(),
         )
         .map_err(|_| {

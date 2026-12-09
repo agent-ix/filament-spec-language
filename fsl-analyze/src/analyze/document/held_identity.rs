@@ -355,9 +355,9 @@ mod tests {
         json!({"request": {"kind": "composition", "premises": [{
             "role": "component-guarantee",
             "key": {"component_package": "test/part-b",
+                "assumptions": [],
                 "claim": {"node": id("test/part-b", "test/part-b", "wrap")},
-                "temporal": {"subject": {"identity": "test/part-b using test/m",
-                    "assumptions": []}}}}]}})
+                "temporal": {"subject": {"identity": "test/part-b using test/m"}}}}]}})
     }
 
     /// FR-621-AC-17: a component-guarantee key is held in the component's
@@ -481,11 +481,10 @@ mod tests {
             unavailable: None,
         };
         let mut value = item();
-        value["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"] =
-            json!([3, 7]);
+        value["request"]["premises"][0]["key"]["assumptions"] = json!([3, 7]);
         let held = hold(&value, &graph("own"), Some(&scope), None).expect("held");
         assert_eq!(
-            held["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"],
+            held["request"]["premises"][0]["key"]["assumptions"],
             json!([3, 7])
         );
         let other = ComponentScope {

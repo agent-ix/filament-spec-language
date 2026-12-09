@@ -56,6 +56,8 @@ mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use reward::RewardProbabilityPhase;
 mod cyclic_state;
 mod state_predicate;
 pub(crate) use bounded::probabilistic_formula_monitor_context;
@@ -1921,7 +1923,7 @@ pub struct ClaimBinding {
 /// its classification reached its limit; [`ExactProbabilityGraphError::ExpansionRefused`]
 /// when the subject cannot otherwise enumerate or reference them.
 #[implements("FR-125-AC-9", "FR-203-AC-35")]
-pub fn claim_binding(
+pub(crate) fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {

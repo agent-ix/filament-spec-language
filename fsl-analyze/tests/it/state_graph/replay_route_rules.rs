@@ -206,17 +206,12 @@ fn request_proved_over(
         fsl_foundation::BackendId::new("fsl-en-1"),
         crate::fixture_ids::evidence_document(&world.package, simulation.clone(), claim, &payload),
     );
-    let mut wire = crate::model_settle_support::request(
+    let mut wire = crate::model_settle_support::model_graph_request(
         &world.package,
-        &[],
         &world.documents.document,
         world.documents.snapshots.iter(),
         &world.extra.unit,
     );
-    wire.replay_target = fsl_replay::RequestTargetWire::default();
-    wire.invocation = None;
-    wire.source_invocation = None;
-    wire.observation = None;
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
     wire.accounting_limits = simulation.meter;
@@ -251,9 +246,12 @@ fn from_source(
 
 /// The bytes of `identities.json` and `equality.json` for the world's package.
 pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
-    let emission =
-        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits");
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
+    )
+    .expect("the package emits");
     let simulation = world.request();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -435,12 +433,15 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
     use fsl_foundation::Setting;
 
     let world = guarded("self.x >= 1 ms");
-    let size =
-        fsl_package::emit_checked_for_fixture(&world.package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits")
-            .package()
-            .bytes()
-            .len();
+    let size = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
+    )
+    .expect("the package emits")
+    .package()
+    .bytes()
+    .len();
     let run = |bound: usize| {
         let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
         wire.stage_limits

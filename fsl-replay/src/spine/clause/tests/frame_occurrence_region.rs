@@ -181,9 +181,9 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
         .original_source_operation()
         .expect("the fixture retains its original source operation");
     operation
-        .emit_package(
-            |location| graph.region(location),
-            fsl_package::EmitLimits::fixture(),
+        .emit(
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+                .regions(&|location| graph.region(location)),
         )
         .expect("every occurrence placed emits");
     drop(operation);
@@ -192,13 +192,14 @@ fn frame_occurrence_region_is_the_first_naming_clauses_operation_reference() {
         .original_source_operation()
         .expect("the fixture retains its original source operation");
     let refusal = operation
-        .emit_package(
-            |location| {
-                (location != frame_location)
-                    .then(|| graph.region(location))
-                    .flatten()
-            },
-            fsl_package::EmitLimits::fixture(),
+        .emit(
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()).regions(
+                &|location| {
+                    (location != frame_location)
+                        .then(|| graph.region(location))
+                        .flatten()
+                },
+            ),
         )
         .expect_err("the unplaced frame occurrence refuses");
     assert!(

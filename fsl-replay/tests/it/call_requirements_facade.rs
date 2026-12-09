@@ -69,18 +69,24 @@ fn with_requirements(
     call: &Call,
     cancel: &Cancel,
 ) -> Result<RunWithRequirements, Box<RunRefusal>> {
-    run_with_requirements(&fsl_replay::RequirementsRun {
-        source: identity(),
-        package_name: "fixture".to_owned(),
-        path: "unit.native",
-        bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        dependencies: &DependencyInput::default(),
-        limits: SpineLimits::default(),
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let objects = ObjectEnvironment::default();
+    let request = fsl_replay::RunRequest::new(
+        fsl_replay::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        SpineLimits::default(),
         call,
-        objects: &ObjectEnvironment::default(),
+        &objects,
         cancel,
-    })
+    );
+    run_with_requirements(request, |_, _| ()).map(|(run, ())| run)
 }
 
 fn members(source: &str, call: &Call) -> Vec<(OccurrenceKey, usize)> {
@@ -119,11 +125,13 @@ fn record_keys(source: &str) -> Vec<OccurrenceKey> {
     .into_value();
     let checked = spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("checks")
     .into_value();
@@ -238,18 +246,20 @@ fn package_name_and_outcome_equal_run() {
         call("two", vec![], 1_000_000),
         call("sq", vec![argument("x", integer(3))], 0),
     ] {
-        let direct = spine::run(
-            identity(),
-            "fixture".to_owned(),
-            "unit.native",
-            source.as_bytes(),
+        let direct = spine::run(fsl_replay::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: source.as_bytes(),
+            },
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("run runs");
         let result = with_requirements(&source, &call, &Cancel::new()).expect("the call runs");
         assert_eq!(result.package_name().as_str(), "fixture");

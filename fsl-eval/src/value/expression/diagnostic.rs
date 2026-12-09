@@ -7,6 +7,7 @@ pub use points::PreparedDiagnosticPoints;
 pub(crate) use points::PreparedDiagnosticSelection;
 
 use super::evaluate::{DiagnosticRun, ReferenceOrigins, UnavailableRead};
+use std::boxed::Box;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Cancel, Meter, Outcome};
 use fsl_foundation::budget::{BudgetStop, DiagnosticStop};
@@ -201,7 +202,7 @@ pub(super) fn evaluation(
                 Some(source) => DiagnosticStop::Budget(BudgetStop::Cancelled(source)),
                 None => DiagnosticStop::KernelAccounting {
                     configured_limit: configured_limit(meter, &record),
-                    record,
+                    record: Box::new(record),
                 },
             },
         },
@@ -714,7 +715,7 @@ mod tests {
             else {
                 panic!("native accounting remains a distinct original record");
             };
-            assert_eq!(record, original);
+            assert_eq!(record.as_ref(), &original);
             assert_eq!(configured_limit, cap);
             assert_eq!(owner.usage().work_units, 0);
             assert_eq!(owner.usage().retained_bytes, 0);
@@ -748,7 +749,7 @@ mod tests {
         else {
             panic!("native injection remains accounting");
         };
-        assert_eq!(record, original, "do not rewrite the native record's limit");
+        assert_eq!(record.as_ref(), &original, "do not rewrite the native record's limit");
         assert_eq!(configured_limit, limits().work_units);
         assert_eq!(owner.usage().work_units, 0);
         assert_eq!(request.tripped(), None);
@@ -812,7 +813,7 @@ mod tests {
                         &result,
                         DiagnosticEvaluation::Stopped {
                             cause: DiagnosticStop::KernelAccounting { record, configured_limit }, ..
-                        } if *record == original && *configured_limit == policy.work_units
+                        } if record.as_ref() == &original && *configured_limit == policy.work_units
                     ),
                     "another invocation cannot relabel the original denial: {result:?}"
                 );

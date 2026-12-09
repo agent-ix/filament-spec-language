@@ -21,7 +21,7 @@ use super::state_clause::PopulationDomain;
 
 /// What one requirement record references (ADR-017 AR-4).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ModelReferences {
+pub(crate) struct ModelReferences {
     pub(crate) objects: BTreeSet<EffectiveId>,
     pub(crate) populations: BTreeSet<PopulationDomain>,
     /// The declaring object type and name of the operation a frame,

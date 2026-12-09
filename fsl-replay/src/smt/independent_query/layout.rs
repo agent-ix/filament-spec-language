@@ -73,8 +73,13 @@ pub(super) enum FieldSort {
     Int(Option<(Integer, Integer)>),
 }
 
+/// The name of a value type that has no SMT sort.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{0} has no SMT sort")]
+struct NoSort(&'static str);
+
 /// The sort `value_type` has, or the name of the type that has none.
-fn sort_of(value_type: &ValueType) -> Result<FieldSort, &'static str> {
+fn sort_of(value_type: &ValueType) -> Result<FieldSort, NoSort> {
     match value_type {
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),
@@ -89,25 +94,25 @@ fn sort_of(value_type: &ValueType) -> Result<FieldSort, &'static str> {
                 Integer::from(count.saturating_sub(1)),
             ))))
         }
-        ValueType::Rational(_) => Err("a Rational"),
-        ValueType::Decimal(_) => Err("a Decimal"),
-        ValueType::Float(_) => Err("a Float"),
-        ValueType::Quantity(_) => Err("a Quantity"),
-        ValueType::BoundedQuantity(_) => Err("a BoundedQuantity"),
-        ValueType::CarriedQuantity(_) => Err("a CarriedQuantity"),
-        ValueType::Map(_) => Err("a Map"),
-        ValueType::Text(_) => Err("a Text"),
-        ValueType::String => Err("a String"),
-        ValueType::Bytes => Err("Bytes"),
-        ValueType::JsonObject => Err("JsonObject"),
-        ValueType::Uuid => Err("a Uuid"),
-        ValueType::Timestamp => Err("a Timestamp"),
-        ValueType::Option(_) => Err("an Option"),
-        ValueType::Composite(_) => Err("a record, tuple or union"),
-        ValueType::Collection(_) => Err("a collection"),
-        ValueType::Reference(_) => Err("a Reference"),
-        ValueType::ClockReference => Err("a ClockReference"),
-        ValueType::Population(_) => Err("a Population"),
+        ValueType::Rational(_) => Err(NoSort("a Rational")),
+        ValueType::Decimal(_) => Err(NoSort("a Decimal")),
+        ValueType::Float(_) => Err(NoSort("a Float")),
+        ValueType::Quantity(_) => Err(NoSort("a Quantity")),
+        ValueType::BoundedQuantity(_) => Err(NoSort("a BoundedQuantity")),
+        ValueType::CarriedQuantity(_) => Err(NoSort("a CarriedQuantity")),
+        ValueType::Map(_) => Err(NoSort("a Map")),
+        ValueType::Text(_) => Err(NoSort("a Text")),
+        ValueType::String => Err(NoSort("a String")),
+        ValueType::Bytes => Err(NoSort("Bytes")),
+        ValueType::JsonObject => Err(NoSort("JsonObject")),
+        ValueType::Uuid => Err(NoSort("a Uuid")),
+        ValueType::Timestamp => Err(NoSort("a Timestamp")),
+        ValueType::Option(_) => Err(NoSort("an Option")),
+        ValueType::Composite(_) => Err(NoSort("a record, tuple or union")),
+        ValueType::Collection(_) => Err(NoSort("a collection")),
+        ValueType::Reference(_) => Err(NoSort("a Reference")),
+        ValueType::ClockReference => Err(NoSort("a ClockReference")),
+        ValueType::Population(_) => Err(NoSort("a Population")),
     }
 }
 
@@ -202,11 +207,12 @@ impl StateLayout {
         for object in &subject.objects {
             let mut fields = Vec::new();
             for field in &object.fields {
-                let sort = sort_of(&field.value_type).map_err(|sort| Refusal::FieldSort {
-                    object: object.key.clone(),
-                    field: field.name.clone(),
-                    sort,
-                })?;
+                let sort =
+                    sort_of(&field.value_type).map_err(|NoSort(sort)| Refusal::FieldSort {
+                        object: object.key.clone(),
+                        field: field.name.clone(),
+                        sort,
+                    })?;
                 fields.push(FieldLayout {
                     name: field.name.clone(),
                     optional: field.optional,

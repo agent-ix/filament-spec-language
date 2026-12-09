@@ -48,7 +48,7 @@ use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, ConnectiveOrigin, NodeKind, OrderedKind, RecordField,
     RecordSlot, Visit,
 };
-use fsl_foundation::source::node_table::{
+use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList,
 };
 use fsl_foundation::Span;
@@ -1196,7 +1196,7 @@ pub struct Scope {
     imports: BTreeMap<String, super::AdmittedImport>,
 }
 
-fsl_foundation::debug_with_struct!(Scope, "Scope" { types: plain, model_records: with, relationships: plain, enums: plain, variant_types: with, operations: plain, ieee_profile: plain, ieee_operation: plain, integer_division: plain, complete_value: plain, known_populations: plain, clock_places: plain, clock_presence_places: plain, clock_reading: plain, history_names: plain, complete_model: plain, dispatch_operations: plain, symmetric_objects: plain, index: plain, imports: values });
+filament_semantic_value::debug_with_struct!(Scope, "Scope" { types: plain, model_records: with, relationships: plain, enums: plain, variant_types: with, operations: plain, ieee_profile: plain, ieee_operation: plain, integer_division: plain, complete_value: plain, known_populations: plain, clock_places: plain, clock_presence_places: plain, clock_reading: plain, history_names: plain, complete_model: plain, dispatch_operations: plain, symmetric_objects: plain, index: plain, imports: values });
 
 /// Drops the chain of imported checked graphs over an explicit stack
 /// (ADR-030): each import holds its library's graph, whose scope holds that
@@ -2725,7 +2725,7 @@ pub(crate) fn source_import_key(
 /// functions, with a by-name index built once so resolving a call
 /// is a map lookup, not a scan of every signature.
 #[derive(Clone, Debug, Default)]
-pub struct Signatures {
+pub(crate) struct Signatures {
     entries: Vec<Signature>,
     /// Each declared name's first positions in `entries`.
     names: BTreeMap<String, NamePositions>,
@@ -2742,7 +2742,7 @@ struct NamePositions {
 
 impl Signatures {
     /// Index `entries` by name.
-    pub fn new(entries: Vec<Signature>) -> Self {
+    pub(crate) fn new(entries: Vec<Signature>) -> Self {
         let mut names: BTreeMap<String, NamePositions> = BTreeMap::new();
         for (index, signature) in entries.iter().enumerate() {
             let callable = signature.callable_by_name.then_some(index);
@@ -2778,7 +2778,7 @@ impl Signatures {
     }
 
     /// Every signature, in declaration order.
-    pub fn as_slice(&self) -> &[Signature] {
+    pub(crate) fn as_slice(&self) -> &[Signature] {
         &self.entries
     }
 }
@@ -2800,7 +2800,7 @@ pub(crate) struct SignatureBounds {
 
 /// A function's declared signature.
 #[derive(Clone, Debug)]
-pub struct Signature {
+pub(crate) struct Signature {
     pub(crate) name: String,
     pub(crate) parameters: Vec<(String, ValueType)>,
     pub(crate) result: ValueType,

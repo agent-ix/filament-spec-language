@@ -60,6 +60,7 @@ use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
+pub use operation_contract::OperationContractFact;
 mod probability;
 mod schedule;
 
@@ -1414,7 +1415,7 @@ fn with_package_settlement<R>(
                 record
                     .provider_diagnostic
                     .clone()
-                    .map(|diagnostic| (record.request_index, diagnostic))
+                    .map(|diagnostic| (record.request_index, *diagnostic))
             })
             .collect();
         let shared_recording_outputs = records
@@ -1434,7 +1435,7 @@ fn with_package_settlement<R>(
                 record
                     .protocol_conformance
                     .take()
-                    .map(|output| (record.request_index, output))
+                    .map(|output| (record.request_index, *output))
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
@@ -2602,9 +2603,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
         if let Err(member) = subject.bind_abstract_protocol(&mut form) {
-            return Ok(Resolution::Settled(super::invalid_member(
-                index, name, member,
-            )));
+            let refused = super::invalid_member(index, name, member.path());
+            return Ok(Resolution::Settled(refused));
         }
         form.pending_reductions.clone_from(&selection.reductions);
         let own_subject = self.own_subject(index, selection)?;
@@ -3747,7 +3747,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     request_index: Some(index),
                     family: PendingFamily::OperationContractRequirementRecord,
                     node: Some(declaration.clone()),
-                    note: Some(fact.to_owned()),
+                    note: Some(fact.fact().to_owned()),
                 })
             })?;
             let extent = operation_contract.extent().ok_or_else(fault)?;

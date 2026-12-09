@@ -517,7 +517,7 @@ pub(super) fn item<'a>(
                                         return Err(super::AnalyzeRefusal::TaskProofRetention {
                                             failure,
                                             report,
-                                            accounting,
+                                            accounting: Box::new(accounting),
                                         });
                                     }
                                 }

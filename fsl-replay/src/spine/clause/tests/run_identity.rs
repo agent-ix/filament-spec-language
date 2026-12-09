@@ -16,15 +16,22 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
         let mut retain = |emission: &fsl_package::Emission| {
             wire = Some(serde_json::from_slice(emission.package().bytes()).expect("wire"));
         };
-        super::super::run_clause_reading_with_source_map(
+        let mut binding = None;
+        let mut report = super::super::run_compiling(
             request,
             &[],
             false,
             None,
             None,
-            Some(&mut retain),
+            super::super::ClauseObservers {
+                retain_source_map: Some(&mut retain),
+                consequent_limits: None,
+            },
+            &mut binding,
         )
-        .expect("a well-formed request always reports")
+        .expect("a well-formed request always reports");
+        report.binding = binding;
+        report
     };
     (report, wire)
 }

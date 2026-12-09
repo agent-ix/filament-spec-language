@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! The root surfaces filament-protocol uses:
 //! complete-V1 editor tooling over `fsl-cst`, and the
 //! editor tooling. The language stages live in the `fsl-*` layer crates

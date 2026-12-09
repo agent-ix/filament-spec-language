@@ -140,7 +140,8 @@ fn checked_package(source_text: &str) -> CheckedPackage {
 fn i2_reads_the_thousand_nested_expression_package_at_its_exact_byte_bound() {
     let package = checked_package(&nested_source());
     let emit = EmitLimits::new(1 << 32);
-    let emission = fsl_package::emit_checked(&package, emit).expect("the package emits");
+    let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
+        .expect("the package emits");
     let package_bytes = emission.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(package_bytes).expect("package JSON");
     let node_count = wire["semantic_graph"]["nodes"]
@@ -202,7 +203,8 @@ fn i2_reads_the_thousand_nested_expression_package_at_its_exact_byte_bound() {
 fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
     let package = checked_package(&enum_source());
     let emit = EmitLimits::new(1 << 32);
-    let emission = fsl_package::emit_checked(&package, emit).expect("the package emits");
+    let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
+        .expect("the package emits");
     let package_bytes = emission.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(package_bytes).expect("package JSON");
     let node_count = wire["semantic_graph"]["nodes"]
@@ -275,7 +277,8 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
 fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     let package = checked_package(&flat_source());
     let emit = EmitLimits::new(1 << 32);
-    let emission = fsl_package::emit_checked(&package, emit).expect("the package emits");
+    let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
+        .expect("the package emits");
     let package_bytes = emission.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(package_bytes).expect("package JSON");
     let node_count = wire["semantic_graph"]["nodes"]
@@ -362,7 +365,8 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
 
     let inheritance = checked_package(&link_source(false));
     let inheritance_emission =
-        fsl_package::emit_checked(&inheritance, emit).expect("inheritance package emits");
+        fsl_package::emit(&inheritance, &fsl_package::EmitRequest::new(emit))
+            .expect("inheritance package emits");
     let inheritance_bytes = inheritance_emission.package().bytes();
     let inheritance_wire: serde_json::Value =
         serde_json::from_slice(inheritance_bytes).expect("inheritance package JSON");
@@ -412,7 +416,8 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
 
     let redefinition = checked_package(&link_source(true));
     let redefinition_emission =
-        fsl_package::emit_checked(&redefinition, emit).expect("redefinition package emits");
+        fsl_package::emit(&redefinition, &fsl_package::EmitRequest::new(emit))
+            .expect("redefinition package emits");
     let redefinition_bytes = redefinition_emission.package().bytes();
     let redefinition_wire: serde_json::Value =
         serde_json::from_slice(redefinition_bytes).expect("redefinition package JSON");
@@ -482,7 +487,8 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
 fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() {
     let package = checked_package(&sequence_source());
     let emit = EmitLimits::new(1 << 32);
-    let emission = fsl_package::emit_checked(&package, emit).expect("the package emits");
+    let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
+        .expect("the package emits");
     let bytes = emission.package().bytes();
     let wire: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
     let node_count = wire["semantic_graph"]["nodes"]

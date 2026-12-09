@@ -31,11 +31,17 @@ use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
+mod recording_header;
+mod schema;
+mod unspelled;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 pub use recording::{
     read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
     RecordingResultCause,
 };
+use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
+use schema::outcome_schema;
+pub use unspelled::UnspelledMember;
 mod counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
@@ -564,58 +570,6 @@ enum ItemDiagnosticDetail {
     Recording(RecordingHeaderDetail),
     #[serde(serialize_with = "shared_recording_detail")]
     Shared(RecordingDiagnostic),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RecordingHeaderDetail {
-    values: [RecordingHeaderValue; 22],
-    used: u32,
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct RecordingHeaderValue {
-    text: String,
-    scalar: RecordingHeaderScalar,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RecordingHeaderScalar {
-    Text,
-    Unsigned(u128),
-    Signed(i128),
-    Bool(bool),
-    Null,
-    Static(&'static str),
-}
-impl Serialize for RecordingHeaderScalar {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Unsigned(value) => serializer.serialize_u128(*value),
-            Self::Signed(value) => serializer.serialize_i128(*value),
-            Self::Bool(value) => serializer.serialize_bool(*value),
-            Self::Null => serializer.serialize_none(),
-            Self::Static(value) => serializer.serialize_str(value),
-            Self::Text => Err(serde::ser::Error::custom(
-                "recording text uses its funded buffer",
-            )),
-        }
-    }
-}
-impl Serialize for RecordingHeaderDetail {
-    #[implements("FR-621-AC-42")]
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
-        for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
-            if self.used & (1 << at) == 0 {
-                continue;
-            }
-            let value = &self.values[at];
-            match value.scalar {
-                RecordingHeaderScalar::Text => map.serialize_entry(field, &value.text)?,
-                _ => map.serialize_entry(field, &value.scalar)?,
-            }
-        }
-        map.end()
-    }
 }
 
 impl ItemDiagnostic {
@@ -2823,13 +2777,17 @@ impl RecordingFailureStorage {
             ))
         })?;
         for &index in indices {
-            let mut detail = RecordingHeaderDetail {
-                values: std::array::from_fn(|_| RecordingHeaderValue {
-                    text: String::new(),
-                    scalar: RecordingHeaderScalar::Text,
-                }),
-                used: 0,
-            };
+            let fields = RecordingHeaderStorage::FIELDS.len();
+            let header_bytes = fields * std::mem::size_of::<RecordingHeaderValue>();
+            charge(NativeJoinChargeKind::Storage, header_bytes as u128, locus)?;
+            let mut values = Vec::new();
+            values.try_reserve_exact(fields).map_err(|_| {
+                Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                        requested: header_bytes,
+                    },
+                ))
+            })?;
             for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
@@ -2850,8 +2808,10 @@ impl RecordingFailureStorage {
                         },
                     ))
                 })?;
-                detail.values[at].text = text;
+                let scalar = RecordingHeaderScalar::Text;
+                values.push(RecordingHeaderValue { text, scalar });
             }
+            let detail = RecordingHeaderDetail { values, used: 0 };
             let code_capacity = Code::all()
                 .iter()
                 .map(|code| code.as_str().len())
@@ -4387,15 +4347,14 @@ impl OutcomeItem {
         Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
     }
 
-    #[implements("FSpec-FR-331-AC-87")]
-    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn terminal_item_with_basis(
+    /// The cause member of a terminal item, built outside the caller's frame.
+    #[inline(never)]
+    fn terminal_cause(
         record: &TerminalRecord,
-        mut preparation: BasisPreparation,
-    ) -> Self {
-        let value = record.value();
-        let result = ItemLabel::of(value);
-        let cause = match value {
+        value: &TerminalValue,
+        preparation: &mut BasisPreparation,
+    ) -> Option<ItemCause> {
+        match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
@@ -4404,7 +4363,7 @@ impl OutcomeItem {
             | TerminalValue::Inconclusive(_)
             | TerminalValue::ProofView(_) => value
                 .inconclusive_cause()
-                .map(|cause| ItemCause::inconclusive_with_basis(&cause, &mut preparation)),
+                .map(|cause| ItemCause::inconclusive_with_basis(&cause, preparation)),
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
             TerminalValue::Unsupported(UnavailabilityCause::Disposition) => None,
             TerminalValue::Declined { cause, code } => Some(ItemCause {
@@ -4611,7 +4570,18 @@ impl OutcomeItem {
                 ..ItemCause::kind("spill-storage-failed")
             }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
-        };
+        }
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn terminal_item_with_basis(
+        record: &TerminalRecord,
+        mut preparation: BasisPreparation,
+    ) -> Self {
+        let value = record.value();
+        let result = ItemLabel::of(value);
+        let cause = Self::terminal_cause(record, value, &mut preparation);
         let (basis, certification) = match value.proof_view() {
             Some((basis, certification)) => {
                 if result == ItemLabel::Proved {
@@ -5394,15 +5364,6 @@ fn statistical_interval_wire(
             "upper": rational_wire(upper),
         })
     })
-}
-
-/// The first member of a sampled witness that has no FSpec FR-410 spelling,
-/// so the witness is not in its verdict's `witnesses`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnspelledMember {
-    /// The RFC 6901 pointer to the member, rooted at the witness object;
-    /// empty for a witness nothing spelled.
-    pub at: String,
 }
 
 /// One witness a verdict leaves out, and the member that keeps it out: the
@@ -7265,7 +7226,8 @@ fn read_outcome_document_owned_in_context(
             accounting_omissions.push(recording::accounting_may_be_absent(item, &wire)?);
         }
     }
-    let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
+    let schema =
+        outcome_schema().map_err(|error| OutcomeReadError::SchemaDefinition(error.to_string()))?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
             .into_iter()
@@ -7409,17 +7371,6 @@ fn read_outcome_document_owned_in_context(
         })
         .collect::<Result<_, OutcomeReadError>>()?;
     Ok(document)
-}
-
-/// The published outcome schema, compiled for one read: the reader keeps no
-/// process-wide cache (FR-284-AC-4).
-fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
-    let schema: serde_json::Value =
-        serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
-    jsonschema::JSONSchema::options()
-        .with_draft(jsonschema::Draft::Draft202012)
-        .compile(&schema)
-        .map_err(|error| error.to_string())
 }
 
 /// The settled requirement items of an `execute` call (FR-963): one FR-621
@@ -8256,7 +8207,7 @@ impl OutcomeDocument {
             .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(error)]);
         }
         if let Some(failure) = refusal.output_admission_failure() {
-            let (code, cause) = crate::execute::output_admission_catalog(failure);
+            let (code, cause) = crate::shared_wire::diagnostic::output_admission_catalog(failure);
             return Self::new(Operation::Replay, replay_stage(refusal), code.category())
                 .with_diagnostics(vec![OutcomeDiagnostic::new(
                     Some(cause),
@@ -9629,6 +9580,16 @@ mod tests {
         PackageLimits, ParseRequest, SpineLimits,
     };
 
+    /// One unit of the `fixture` package.
+    fn fixture_unit(bytes: &str) -> crate::CompileUnit<'_> {
+        crate::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "test:outcome"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: bytes.as_bytes(),
+        }
+    }
+
     const FIXTURE: &str = include_str!("../../tests/fixtures/spine-compile.native");
     const ILL_TYPED: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -9661,11 +9622,13 @@ mod tests {
         .into_value();
         let checked = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         );
         let emitted = checked
             .as_ref()
@@ -9833,18 +9796,15 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -11796,18 +11756,15 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run(
-                SourceIdentity::new("agent-ix", "test:outcome"),
-                "fixture".to_owned(),
-                "unit.native",
-                FIXTURE.as_bytes(),
+            let mut outcome = run(crate::RunRequest::new(
+                fixture_unit(FIXTURE),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
                 &ObjectEnvironment::default(),
                 &Cancel::new(),
-            )
+            ))
             .expect("seven runs");
             json_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
@@ -11845,18 +11802,15 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11880,18 +11834,15 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11935,11 +11886,13 @@ mod tests {
         cancelled.cancel(CancelCause::Requested);
         let result = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancelled,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancelled,
+            ),
         );
         let document = json_of(&OutcomeDocument::from_check(&result));
         assert_eq!(document["category"], "incomplete");
@@ -12226,7 +12179,8 @@ mod tests {
                         requested,
                     } => (*limit, *consumed, *requested),
                 };
-                let (code, cause) = crate::execute::output_admission_catalog(original);
+                let (code, cause) =
+                    crate::shared_wire::diagnostic::output_admission_catalog(original);
                 let outcome = OutcomeDocument::from_replay_refusal(&refusal);
                 // Arch's QSL-3899 ruling retains only this legacy three-member
                 // owner form; it is not an AC-19 schema-conformance assertion.
@@ -12398,11 +12352,8 @@ mod tests {
         function: &str,
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
-        run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            text.as_bytes(),
+        run(crate::RunRequest::new(
+            fixture_unit(text),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -12420,7 +12371,7 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )
+        ))
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.

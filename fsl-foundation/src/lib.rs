@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-foundation`: the ADR-011 §6.1 layer **F** foundation crate
 //! (ADR-011 §7.3 X-2).
 //!
@@ -33,6 +34,7 @@ pub mod json_number;
 pub mod native_allocation;
 pub mod node_identity;
 pub mod node_wire;
+pub mod nonempty;
 pub mod qualified_name;
 pub mod reduction;
 pub mod request_index;
@@ -55,6 +57,7 @@ pub mod witness;
 
 pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
+pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
 pub use qualified_name::{InvalidQualifiedName, QualifiedName};
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
