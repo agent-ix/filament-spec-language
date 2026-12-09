@@ -1330,13 +1330,19 @@ fn composition_components_core(
     provision: &mut CompositionProvision<'_>,
 ) -> Result<Vec<Vec<usize>>, CompositionGraphRefusal> {
     use crate::check::scc::Error;
-    crate::check::scc::components(successors, provision).map_err(|error| match error {
-        Error::Meter(refusal) => refusal,
-        Error::InvalidSuccessor { row, index, len } => {
-            CompositionGraphRefusal::IndexOutOfRange { row, index, len }
-        }
-        Error::Allocation(error) => CompositionGraphRefusal::Allocation(error),
-    })
+    let mut components =
+        crate::check::scc::components(successors, provision).map_err(|error| match error {
+            Error::Meter(refusal) => refusal,
+            Error::InvalidSuccessor { row, index, len } => {
+                CompositionGraphRefusal::IndexOutOfRange { row, index, len }
+            }
+            Error::Allocation(error) => CompositionGraphRefusal::Allocation(error),
+        })?;
+    // Composition components kept ascending members in the previous kernel.
+    for component in &mut components {
+        component.sort_unstable();
+    }
+    Ok(components)
 }
 
 impl crate::check::scc::Meter for CompositionProvision<'_> {
