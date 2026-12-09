@@ -677,7 +677,8 @@ fn the_written_package_is_admitted_and_matches_its_sidecar() {
         )
         .expect("models/0.json is the document the evidence holds");
         let package = admitted(&files["checked-package.json"], &held);
-        let selection = CheckedHandoffSelection::read(&files["selection.json"]).expect("sidecar parses");
+        let selection =
+            CheckedHandoffSelection::read(&files["selection.json"]).expect("sidecar parses");
         // FR-048-AC-10: the lock keeps every selection the request makes, as
         // exactly this role list (the protocol profile only where the unit
         // has a protocol clause), the selected library, and the domain
@@ -2259,8 +2260,14 @@ fn the_clause_name_is_checked_against_the_package_name_row() {
 #[test]
 fn a_sidecar_that_does_not_parse_is_refused() {
     use fsl_command::checked_handoff::SelectionReadError as E;
-    assert!(matches!(CheckedHandoffSelection::read(b"not json"), Err(E::Malformed(_))));
-    assert!(matches!(CheckedHandoffSelection::read(b"{}"), Err(E::Malformed(_))));
+    assert!(matches!(
+        CheckedHandoffSelection::read(b"not json"),
+        Err(E::Malformed(_))
+    ));
+    assert!(matches!(
+        CheckedHandoffSelection::read(b"{}"),
+        Err(E::Malformed(_))
+    ));
     let (mut sidecar, _package) = sidecar_fixture();
     sidecar["format"] = "filament.checked-handoff.selection/2".into();
     let error = CheckedHandoffSelection::read(&serde_json::to_vec(&sidecar).unwrap()).unwrap_err();

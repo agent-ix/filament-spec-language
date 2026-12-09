@@ -9627,6 +9627,16 @@ mod tests {
         PackageLimits, ParseRequest, SpineLimits,
     };
 
+    /// One unit of the `fixture` package.
+    fn fixture_unit(bytes: &str) -> crate::CompileUnit<'_> {
+        crate::CompileUnit {
+            source: SourceIdentity::new("agent-ix", "test:outcome"),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: bytes.as_bytes(),
+        }
+    }
+
     const FIXTURE: &str = include_str!("../../tests/fixtures/spine-compile.native");
     const ILL_TYPED: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -9659,11 +9669,13 @@ mod tests {
         .into_value();
         let checked = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         );
         let emitted = checked
             .as_ref()
@@ -9831,18 +9843,15 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -11794,18 +11803,15 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run(
-                SourceIdentity::new("agent-ix", "test:outcome"),
-                "fixture".to_owned(),
-                "unit.native",
-                FIXTURE.as_bytes(),
+            let mut outcome = run(crate::RunRequest::new(
+                fixture_unit(FIXTURE),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
                 &ObjectEnvironment::default(),
                 &Cancel::new(),
-            )
+            ))
             .expect("seven runs");
             json_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
@@ -11843,18 +11849,15 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11878,18 +11881,15 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let mut outcome = run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            FIXTURE.as_bytes(),
+        let mut outcome = run(crate::RunRequest::new(
+            fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        )
+        ))
         .expect("seven runs");
         assert_eq!(
             json_of(
@@ -11933,11 +11933,13 @@ mod tests {
         cancelled.cancel(CancelCause::Requested);
         let result = check(
             &parsed,
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancelled,
+            crate::spine::UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancelled,
+            ),
         );
         let document = json_of(&OutcomeDocument::from_check(&result));
         assert_eq!(document["category"], "incomplete");
@@ -12396,11 +12398,8 @@ mod tests {
         function: &str,
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
-        run(
-            SourceIdentity::new("agent-ix", "test:outcome"),
-            "fixture".to_owned(),
-            "unit.native",
-            text.as_bytes(),
+        run(crate::RunRequest::new(
+            fixture_unit(text),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
@@ -12418,7 +12417,7 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        )
+        ))
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.
@@ -12725,26 +12724,7 @@ mod tests {
         );
     }
 
-    /// FR-286-AC-40: only the `missing_import`/`missing-selection` pair carries
-    /// a `selection`; any other diagnostic is left as built.
-    #[trace("TC-3203", "FR-286-AC-40")]
-    #[test]
-    fn a_selection_is_written_only_on_the_missing_selection_pair() {
-        for (cause, code) in [
-            (Some("invalid-value"), "missing_import"),
-            (None, "missing_import"),
-            (Some("missing-selection"), "ill_typed"),
-        ] {
-            let built = OutcomeDiagnostic::new(cause, code, None, "m");
-            let marked = built
-                .clone()
-                .with_selection(Some(hint::MissingSelection::Model));
-            assert_eq!(marked, built, "{code}/{cause:?}");
-            assert_eq!(marked.selection, None);
-        }
-        let pair = OutcomeDiagnostic::new(Some("missing-selection"), "missing_import", None, "m");
-        assert_eq!(pair.clone().with_selection(None), pair);
-    }
+    include!("outcome_selection_pair_test.rs");
 }
 
 /// FR-286's physical native allocation payload, using the original expression

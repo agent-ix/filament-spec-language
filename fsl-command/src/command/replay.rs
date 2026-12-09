@@ -151,12 +151,12 @@ pub(super) fn run_bytes(
             output_bytes: caller.emit_output_bytes(),
         },
     );
-    let result = fsl_replay::replay(
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
         &mut output_owner,
-    );
+    ));
     match result {
         Ok(mut result) => {
             let row = result

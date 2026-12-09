@@ -122,7 +122,7 @@ fn a_correction_derives_truth_from_its_own_evidence_and_leaves_the_corrected_res
     );
     assert_eq!(
         r2.settlement,
-        Some(fsl_eval::temporal::evidence::Settlement::ClosedScope)
+        Some(fsl_eval::temporal::evidence::TemporalEvidenceSettlement::ClosedScope)
     );
     // The corrected result is as it was: running its request again gives
     // the same result, and the new ledger still holds `r2` as the latest of

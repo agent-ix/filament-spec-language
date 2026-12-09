@@ -416,8 +416,11 @@ impl World {
 
     /// The FR-517 handoff this world's package is written to.
     pub(crate) fn handoff(&self) -> WorldHandoff {
-        let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits");
+        let emission = fsl_package::emit(
+            &self.package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the package emits");
         let bytes = emission.package().bytes().to_vec();
         let admitted = fsl_package::admit_checked_package(
             &bytes,

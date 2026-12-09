@@ -51,11 +51,13 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
         .into_value();
     let checked = crate::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        crate::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .expect("the actual source declaration checks")
     .into_value();

@@ -45,11 +45,14 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 pub use certificate::{
-    box_advance, box_hull, box_tube, box_within, check_certificate, probe_flowpipe_claim,
+    check_certificate,
     read_certificate, Acceptance, CertificateOutcome, CertificateRefusal, Decisive, Expect, Fired,
     HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
     HybridCertificateStep, InitialHull, ModelReader, ProbeOutcome, ProofCoverage, ReadStop,
     RefusalCode, Rejection, Rule as HybridCertificateRule,
+};
+pub(crate) use certificate::{
+    box_advance, box_hull, box_tube, box_within, probe_flowpipe_claim,
 };
 pub use class::polynomial_class_gap;
 pub use expand::{ExpansionGap, TermLocus};

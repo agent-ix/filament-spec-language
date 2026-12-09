@@ -170,11 +170,13 @@ fn compile(
         .into_value();
     let checked = check(
         &parsed,
-        request.package_name.as_str().to_owned(),
-        &admitted,
-        &DependencyInput::default(),
-        request.limits,
-        cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            request.package_name.as_str().to_owned(),
+            &admitted,
+            &DependencyInput::default(),
+            request.limits,
+            cancel,
+        ),
     )
     .map_err(front_end)?
     .into_value();

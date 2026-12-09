@@ -376,8 +376,8 @@ claim the run drove, in two top-level members:
 
 A command run over a selected checked package (FR-1039) writes both members
 from the admitted package and its clause-name row, equal to the source
-route's. A library run over an admitted package (`run_package_sampled`,
-`run_package_sampled_authenticated` and `run_package_snapshots`) writes
+route's. A library run over an admitted package (`run_package_sampled`
+and `run_package_snapshots`) writes
 `package_id` from that package, and writes `claim` when the clause the caller
 supplies is the one its clause-name row for the selected name names; for a
 supplied clause of another node it writes no `claim`. A library run over a
@@ -851,7 +851,7 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-39 | A `Function` selection and a `Clause` selection naming an undeclared clause write `package_id` and no `claim`; a unit that refuses at compile writes neither. | Test |
 | FR-267-AC-40 | The strict reader refuses, naming the member: `package_id` or `claim` of `null`; a `package_id` lacking `lock` or carrying an unknown member; a `claim` lacking `occurrence`, carrying an unknown member, with a malformed node identity or with an occurrence role other than `claim`; a `claim` without `package_id`; and either member beside a `compile` stage. | Test |
 | FR-267-AC-41 | A value-invariant item document of a compiled request writes `package_id` and no `claim`, and reads back; the population-not-held item document writes neither. | Test |
-| FR-267-AC-42 | A clause run and a cross-evaluation clause report over a selected checked package (FR-1039) write `package_id` and `claim` equal to the source route's for the same request. `run_package_sampled`, `run_package_sampled_authenticated` and `run_package_snapshots` over an admitted package bind their report to that package's `name` and lock, with `claim` for the clause they drive and no `claim` for a name the package does not declare. | Test |
+| FR-267-AC-42 | A clause run and a cross-evaluation clause report over a selected checked package (FR-1039) write `package_id` and `claim` equal to the source route's for the same request. `run_package_sampled` and `run_package_snapshots` over an admitted package bind their report to that package's `name` and lock, with `claim` for the clause they drive and no `claim` for a name the package does not declare. | Test |
 | FR-267-AC-43 | A temporal clause run and a state clause run under accounting `work_units` 0 each write `outcome` `{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}` and read back equal; a record holding `max_candidates` 1 writes `value` `"1"` and `setting` `expansion.max_candidates`. The reader refuses the first record, naming the member, with `value` removed, with `setting` removed, with `setting` `accounting.integer_bits`, with `value` the JSON number 0 or `"00"`, and refuses both members on a `window-limit-reached` record's outcome (FSpec FR-352-AC-30). | Test |
 
 ## Dependencies

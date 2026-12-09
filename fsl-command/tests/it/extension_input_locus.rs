@@ -50,7 +50,7 @@ fn refusal(error: &command::RunError) -> Value {
 fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_locus() {
     let directory = tempfile::tempdir().unwrap();
     let request_path = write_request(directory.path(), true);
-    let error = command::compile_outcome(&request_path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&request_path))
         .err()
         .expect("missing typed_node_schema refuses");
     let result = refusal(&error);
@@ -83,9 +83,10 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
         json!({"typed_node_schema": {"nodes": []}}).to_string(),
     )
     .unwrap();
-    let missing_grammar = command::compile_outcome(&request_path)
-        .err()
-        .expect("missing grammar_schema refuses");
+    let missing_grammar =
+        command::compile(&fsl_command::command::CompileRequest::new(&request_path))
+            .err()
+            .expect("missing grammar_schema refuses");
     let missing_grammar = refusal(&missing_grammar);
     assert_eq!(
         missing_grammar["cause"], "missing-member",
@@ -105,9 +106,10 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
         .to_string(),
     )
     .unwrap();
-    let missing_keyword = command::compile_outcome(&request_path)
-        .err()
-        .expect("missing production keyword refuses");
+    let missing_keyword =
+        command::compile(&fsl_command::command::CompileRequest::new(&request_path))
+            .err()
+            .expect("missing production keyword refuses");
     let missing_keyword = refusal(&missing_keyword);
     assert_eq!(
         missing_keyword["cause"], "missing-member",
@@ -119,7 +121,7 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
     );
 
     let control_path = write_request(directory.path(), false);
-    let error = command::compile_outcome(&control_path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&control_path))
         .err()
         .expect("unselected extension refuses");
     let control = refusal(&error);
@@ -145,7 +147,7 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
         serde_json::to_vec(&malformed_request).unwrap(),
     )
     .unwrap();
-    let error = command::compile_outcome(&malformed_path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&malformed_path))
         .err()
         .expect("malformed extensions request refuses");
     let malformed = refusal(&error);
@@ -161,7 +163,7 @@ fn assert_extension_pointer(directory: &std::path::Path, document: Value, expect
         serde_json::to_vec(&document).unwrap(),
     )
     .unwrap();
-    let error = command::compile_outcome(&request_path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&request_path))
         .err()
         .expect("malformed extension definition refuses");
     let result = refusal(&error);

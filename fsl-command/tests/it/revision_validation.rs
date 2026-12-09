@@ -36,9 +36,12 @@ fn write_request(directory: &Path, revision: u64) -> std::path::PathBuf {
 fn zero_formal_revision_names_the_request_member_and_revision_one_is_admitted() {
     let directory = tempfile::tempdir().unwrap();
     let path = write_request(directory.path(), 0);
-    let error = command::prepare_run(&path, RunLimits::default())
-        .err()
-        .expect("revision zero is refused");
+    let error = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .err()
+    .expect("revision zero is refused");
     let message = error.to_string();
     assert_eq!(message, "program.source.formal_revision must be positive");
     assert!(!message.contains("Diagnostic {"));
@@ -61,7 +64,11 @@ fn zero_formal_revision_names_the_request_member_and_revision_one_is_admitted() 
 
     let positive = write_request(directory.path(), 1);
     assert!(matches!(
-        command::prepare_run(&positive, RunLimits::default()).unwrap(),
+        command::prepare_run(&fsl_command::command::RunRequest {
+            limits: RunLimits::default(),
+            ..fsl_command::command::RunRequest::new(&positive, &crate::negotiation::Fr290)
+        })
+        .unwrap(),
         PreparedRun::Function(_)
     ));
 }

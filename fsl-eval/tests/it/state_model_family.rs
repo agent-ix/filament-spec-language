@@ -665,7 +665,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         .expect("one admitted precondition evaluates");
     assert_eq!(single.outcome, ClauseSetOutcome::Undecided);
     assert_eq!(single.results.len(), 1);
-    assert_eq!(single.results[0].name.to_string(), "F");
+    assert_eq!(single.results[0].name.render_double_colon(), "F");
     assert!(matches!(
         &single.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))
@@ -700,7 +700,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         )
         .expect("admitted precondition and postcondition evaluate");
     assert_eq!(post_skipped.results.len(), 1);
-    assert_eq!(post_skipped.results[0].name.to_string(), "F");
+    assert_eq!(post_skipped.results[0].name.render_double_colon(), "F");
     assert_eq!(post_skipped.outcome, ClauseSetOutcome::Undecided);
 
     let false_stops = package
@@ -711,7 +711,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         .expect("the false precondition is admitted");
     assert_eq!(false_stops.outcome, ClauseSetOutcome::False);
     assert_eq!(false_stops.results.len(), 1);
-    assert_eq!(false_stops.results[0].name.to_string(), "E");
+    assert_eq!(false_stops.results[0].name.render_double_colon(), "E");
     assert!(matches!(
         &false_stops.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
@@ -728,7 +728,7 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
         .expect("the exhausted precondition is admitted");
     assert_eq!(incomplete_stops.outcome, ClauseSetOutcome::Incomplete);
     assert_eq!(incomplete_stops.results.len(), 1);
-    assert_eq!(incomplete_stops.results[0].name.to_string(), "F");
+    assert_eq!(incomplete_stops.results[0].name.render_double_colon(), "F");
     assert!(matches!(
         &incomplete_stops.results[0].evaluation.evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Incomplete(_))

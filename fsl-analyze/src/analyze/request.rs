@@ -1084,7 +1084,8 @@ fn add_dependencies(
         let Some((_, Some(identity))) = open.pop() else {
             continue;
         };
-        let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+        let emission =
+            fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?.ok()?;
         closure.push(fsl_replay::HybridProcessDependency {
             identity: identity.to_string(),
             package: emission.package().bytes().to_vec(),
@@ -2224,11 +2225,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "probability-default".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "probability-default".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link claim checks")
         .into_value();
@@ -2356,11 +2359,13 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "operation-contract-extent".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            spine,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "operation-contract-extent".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
         )
         .expect("the Link package checks")
         .into_value();
@@ -2624,7 +2629,9 @@ mod dependency_walk_tests {
                 continue;
             }
             add_dependencies_recursive(root, dependency, emit, seen, closure)?;
-            let emission = fsl_package::emit_linked_dependency(root, identity, emit)?.ok()?;
+            let emission =
+                fsl_package::emit(root, &fsl_package::EmitRequest::new(emit).linked(identity))?
+                    .ok()?;
             closure.push(fsl_replay::HybridProcessDependency {
                 identity: identity.to_string(),
                 package: emission.package().bytes().to_vec(),

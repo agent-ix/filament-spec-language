@@ -21,12 +21,12 @@ use fsl_eval::simulation::protocol::ProtocolTransition;
 
 use fsl_replay::Taken;
 
-pub use fsl_replay::{CandidateFairState, CandidateFairStep, CandidateLivenessError};
+pub(super) use fsl_replay::{CandidateFairState, CandidateFairStep, CandidateLivenessError};
 
 /// Resolve a candidate row's destination ordinal from its occurrence among
 /// ordered relation rows with the same post-state. Duplicate keys retain
 /// destination order even when distinct source keys converge to them.
-pub fn candidate_edge_target_ordinal(
+pub(super) fn candidate_edge_target_ordinal(
     source: &[CandidateFairState],
     target: &[CandidateFairState],
     pre_candidate: usize,
@@ -54,7 +54,7 @@ pub fn candidate_edge_target_ordinal(
 /// Resolve the destination block of a stutter row. Stuttering preserves a
 /// candidate's key, so its occurrence is counted among prior source rows
 /// with that same key that also survive at the target.
-pub fn candidate_stutter_target_ordinal(
+pub(super) fn candidate_stutter_target_ordinal(
     source: &[CandidateFairState],
     target: &[CandidateFairState],
     pre_candidate: usize,
@@ -89,7 +89,7 @@ pub fn candidate_stutter_target_ordinal(
 /// compatible with the concrete edge at that position. The resulting graph
 /// preserves candidate continuity; it never unions taken/enabled facts across
 /// incompatible candidates.
-pub fn candidate_lasso_has_fair_run(
+pub(crate) fn candidate_lasso_has_fair_run(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],
     constraints: &[Constraint],
@@ -100,7 +100,7 @@ pub fn candidate_lasso_has_fair_run(
 
 /// Check a fair candidate run that also traverses at least one marked edge
 /// infinitely often.
-pub fn candidate_lasso_has_fair_run_with_recurring_edge(
+pub(crate) fn candidate_lasso_has_fair_run_with_recurring_edge(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],
     recurring: &[Vec<bool>],
@@ -229,16 +229,16 @@ fn candidate_lasso_has_fair_run_inner(
 
 /// Producer-owned fairness reading over the original native class data.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AbstractClass(pub fsl_replay::refinement_data::AbstractClassData);
+pub(crate) struct AbstractClass(pub fsl_replay::refinement_data::AbstractClassData);
 
 impl AbstractClass {
     /// The index of the class's constraint in `F_A`.
-    pub fn constraint(&self) -> usize {
+    pub(crate) fn constraint(&self) -> usize {
         self.0.constraint
     }
 
     /// Whether `transition` is of the class.
-    pub fn covers(&self, transition: &ModelTransition) -> bool {
+    pub(crate) fn covers(&self, transition: &ModelTransition) -> bool {
         transition.operation() == self.0.operation
             && self
                 .0
@@ -249,13 +249,13 @@ impl AbstractClass {
 
     /// Whether the abstract subject enables the class at a mapped state whose
     /// enabled transition identities are `enabled`.
-    pub fn is_enabled_in(&self, enabled: &[ModelTransition]) -> bool {
+    pub(crate) fn is_enabled_in(&self, enabled: &[ModelTransition]) -> bool {
         enabled.iter().any(|transition| self.covers(transition))
     }
 
     /// Whether a step that took `taken` takes the class. A `stutter` step
     /// takes none.
-    pub fn is_taken_by(&self, taken: &Taken) -> bool {
+    pub(crate) fn is_taken_by(&self, taken: &Taken) -> bool {
         match taken {
             Taken::Stutter | Taken::Failing => false,
             Taken::Abstract(transitions) => {
@@ -288,7 +288,7 @@ impl AbstractClass {
 
     /// Whether a protocol path takes the class: whether one of its steps
     /// applies a transition of it.
-    pub fn is_taken_along(&self, path: &[ProtocolTransition]) -> bool {
+    pub(crate) fn is_taken_along(&self, path: &[ProtocolTransition]) -> bool {
         path.iter()
             .filter_map(ProtocolTransition::applied_application)
             .any(|transition| self.covers(transition))
@@ -304,7 +304,7 @@ impl AbstractClass {
 /// [`InternalFault`] when a constraint names an operation the abstract
 /// subject does not declare, which the checked refinement rules out.
 #[implements("FR-143-AC-3")]
-pub fn abstract_classes(
+pub(crate) fn abstract_classes(
     system: &ModelSystem<'_>,
     fairness: &[FairnessConstraint],
     identities: &[ModelTransition],

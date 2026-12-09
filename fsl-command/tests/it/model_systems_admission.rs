@@ -47,18 +47,20 @@ fn systems_interface_public_native_run() {
         "type-029-positive-request.json",
         "type-029-refusal-request.json",
     ] {
-        let (exit, document) =
-            match command::run(&directory.path().join(request), &crate::negotiation::Fr290) {
-                Ok(result) => (
-                    result.exit_code,
-                    serde_json::to_value(&result.value).expect("native result"),
-                ),
-                Err(error) => {
-                    let document = serde_json::to_value(error.outcome_document(Operation::Execute))
-                        .expect("typed refusal outcome");
-                    (error.category().exit_code(), document)
-                }
-            };
+        let (exit, document) = match command::run(&fsl_command::command::RunRequest::new(
+            &directory.path().join(request),
+            &crate::negotiation::Fr290,
+        )) {
+            Ok(result) => (
+                result.exit_code,
+                serde_json::to_value(&result.value).expect("native result"),
+            ),
+            Err(error) => {
+                let document = serde_json::to_value(error.outcome_document(Operation::Execute))
+                    .expect("typed refusal outcome");
+                (error.category().exit_code(), document)
+            }
+        };
         println!(
             "{request}: exit={exit} {}",
             serde_json::to_string(&document).expect("outcome JSON")

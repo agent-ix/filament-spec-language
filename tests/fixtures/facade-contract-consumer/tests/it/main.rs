@@ -96,7 +96,7 @@ mod code_generation {
         .expect("unit parses");
         let formatted = fsl_cst::format::format(&parsed).expect("unit formats");
         let emit = |text: &str| {
-            fsl_replay::compile_package(
+            fsl_replay::compile_package(fsl_replay::CompileRequest::new(
                 fsl_replay::CompileUnit {
                     source: source.clone(),
                     package_name: "consumer".into(),
@@ -107,7 +107,7 @@ mod code_generation {
                 &fsl_replay::DependencyInput::default(),
                 fsl_replay::StageLimits::default(),
                 fsl_replay::ReplayLimits::default(),
-            )
+            ))
             .expect("unit compiles")
             .bytes()
             .to_vec()
@@ -465,7 +465,7 @@ mod ir {
             "filament.checked-package/v2"
         );
         let source = fsl_replay::SourceIdentity::new("consumer", "strict-reader");
-        let emitted = fsl_replay::compile_package(
+        let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source,
                 package_name: "consumer".into(),
@@ -476,7 +476,7 @@ mod ir {
             &fsl_replay::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
-        )
+        ))
         .expect("unit compiles");
         let evidence = evidence_for(emitted.bytes(), None);
         let result = filament_contract_model::read_checked_package(
@@ -499,7 +499,7 @@ dimension Time;\n\
 unit ms : Time = rational(1, 1);\n\
 taskset Ctl { task a periodic 4 ms deadline 4 ms wcet 1 ms priority 1 lo; }\n\
 schedulable CtlFp on Ctl under fixed_priority;\n";
-        let emitted = fsl_replay::compile_package(
+        let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: fsl_replay::SourceIdentity::new("consumer", "schedulability-root"),
                 package_name: "consumer".into(),
@@ -510,7 +510,7 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
             &fsl_replay::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
-        )
+        ))
         .expect("schedulability unit compiles");
         let evidence = evidence_for(emitted.bytes(), None);
         let package = match filament_contract_model::read_checked_package(
@@ -538,7 +538,7 @@ dimension Time;\n\
 unit ms : Time = rational(1, 1);\n\
 taskset Ctl { task a periodic 4 ms deadline 4 ms wcet 1 ms priority 1 lo; }\n\
 schedulable CtlFp on Ctl under fixed_priority;\n";
-        let emitted = fsl_replay::compile_package(
+        let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: fsl_replay::SourceIdentity::new("consumer", "schedulability-root"),
                 package_name: "consumer".into(),
@@ -549,7 +549,7 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
             &fsl_replay::DependencyInput::default(),
             fsl_replay::StageLimits::default(),
             fsl_replay::ReplayLimits::default(),
-        )
+        ))
         .expect("schedulability unit compiles");
         let evidence = evidence_for(emitted.bytes(), None);
         let package = match filament_contract_model::read_checked_package(
@@ -620,8 +620,11 @@ function increment using v(x: Integer): Integer pure { x + 1 }\n";
                 )
                 .expect("library checks"),
         );
-        let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::new(1 << 20))
-            .expect("library emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 20)),
+        )
+        .expect("library emits");
         let identity = fsl_replay::LibraryName::new("test/math").expect("library name");
         let view = fsl_package::read_import_view(
             &package,

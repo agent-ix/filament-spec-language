@@ -97,11 +97,11 @@ fn execute_inner(
         accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
-    let outcome = match command::compile_outcome_with_limits_and_overrides(
-        &directory.path().join(&file.path),
-        RunLimits::default(),
-        &overrides,
-    ) {
+    let outcome = match command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&directory.path().join(&file.path))
+    }) {
         Ok(outcome) => outcome,
         Err(error) => {
             let RunCause::Spine(failure) = &error.cause else {

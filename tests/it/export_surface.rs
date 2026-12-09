@@ -30,7 +30,11 @@ fn a_refused_record_fails_the_floor_before_a_mapper_failure() {
     let mut member = counter_member(None);
     member["obligations"] = json!(["Nope", "Bounded"]);
     let path = counter_request(directory.path(), member);
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("refused");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("refused");
     assert_eq!(result.exit_code, 21);
     assert!(!directory.path().join("counter.tla").exists());
 }
@@ -45,8 +49,11 @@ fn the_closure_of_an_obligation_is_charged_node_by_node() {
         let mut member = counter_member(Some("any"));
         member["limits"] = json!({ setting: bound });
         let path = counter_request(directory.path(), member);
-        let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-            .expect("an incomplete export is a result");
+        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &path,
+            &crate::negotiation::Fr290,
+        ))
+        .expect("an incomplete export is a result");
         assert_eq!(result.exit_code, 22, "{setting}");
         let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
         assert_eq!(
@@ -70,8 +77,11 @@ fn the_initial_member_must_name_a_snapshot() {
         json!({"format": "not-a-snapshot"}).to_string(),
     )
     .unwrap();
-    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .expect_err("a non-snapshot refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("a non-snapshot refuses");
     assert_eq!(error.category().exit_code(), 20);
     let value = error.value().unwrap();
     names(&value, "/request/export/initial");
@@ -93,7 +103,11 @@ fn observer_member(file: Option<&str>) -> Value {
 fn an_unsupported_observer_names_its_output_with_no_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let path = braking_request(directory.path(), observer_member(Some("m.tla")));
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("a result");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("a result");
     assert_eq!(result.exit_code, 21);
     let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
     assert_eq!(
@@ -111,8 +125,11 @@ fn output_admission_refusals_precede_the_observer_refusal() {
     let directory = tempfile::tempdir().unwrap();
     let path = braking_request(directory.path(), observer_member(Some("m.tla")));
     std::fs::write(directory.path().join("m.tla"), b"old").unwrap();
-    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .expect_err("an existing path refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("an existing path refuses");
     assert_eq!(error.category().exit_code(), 20);
     names(&error.value().unwrap(), "invalid-request");
     assert_eq!(
@@ -129,9 +146,11 @@ fn output_admission_refusals_precede_the_observer_refusal() {
         output: Some(&other),
         ..Default::default()
     };
-    let error =
-        fsl_command::command::run_with_overrides(&path, &overrides, &crate::negotiation::Fr290)
-            .expect_err("a doubled output refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("a doubled output refuses");
     assert_eq!(error.category().exit_code(), 20);
     names(&error.value().unwrap(), "invalid-request");
     assert!(!other.exists());
@@ -147,8 +166,11 @@ fn a_file_that_cannot_be_written_is_an_output_failure_after_s4() {
     let mut member = braking_member();
     member["output"] = json!({"file": "missing-directory/m.tla"});
     let path = braking_request(directory.path(), member);
-    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .expect_err("an unwritable path fails");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("an unwritable path fails");
     assert_eq!(error.category().exit_code(), 30);
     let value = error.value().unwrap();
     assert_eq!(value["code"], "output-failure", "{value}");

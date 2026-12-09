@@ -147,9 +147,10 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         names::ON_WATERMARK,
         names::ON_GAP,
     ];
-    let base = fsl_package::emit_checked_for_fixture(
+    let base = fsl_package::emit(
         root.checked_unit().package(),
-        SpineLimits::default().package.emit(),
+        &fsl_package::EmitRequest::new(SpineLimits::default().package.emit())
+            .through_original_operation(),
     )
     .expect("the same combined checked unit emits its base package");
     let base_json: serde_json::Value = serde_json::from_slice(base.package().bytes()).unwrap();
@@ -861,11 +862,13 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
             .into_value();
     let acquisition = fsl_replay::spine::check(
         &parsed,
-        "fixture".to_owned(),
-        &selected,
-        &fsl_replay::spine::DependencyInput::default(),
-        SpineLimits::default(),
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &selected,
+            &fsl_replay::spine::DependencyInput::default(),
+            SpineLimits::default(),
+            &cancel,
+        ),
     )
     .map_err(|_| "checks")
     .expect("the stage succeeds")
@@ -1558,16 +1561,21 @@ fn reach_model_type(reached: ReachedModelType) {
         .into_value();
     let checked = check(
         &parsed,
-        name.as_str().to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            name.as_str().to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();
-    let base =
-        fsl_package::emit_checked_for_fixture(checked.package(), limits.package.emit()).unwrap();
+    let base = fsl_package::emit(
+        checked.package(),
+        &fsl_package::EmitRequest::new(limits.package.emit()).through_original_operation(),
+    )
+    .unwrap();
     let mut evidence = base.evidence().clone();
     for (identity, document) in packages.iter() {
         evidence

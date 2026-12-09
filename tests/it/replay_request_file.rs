@@ -427,7 +427,11 @@ fn a_replay_request_file_replays_a_library_clock_from_the_package() {
 fn a_replay_outcome_carries_and_renders_its_results() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290).expect("replays");
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("replays");
     let rows = result.value.as_value()["results"].clone();
     let outcome = result.outcome.expect("an outcome document");
     let document: Value = serde_json::from_slice(&outcome.to_bytes().expect("serializes")).unwrap();
@@ -449,8 +453,11 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         .expect("the compiled package is an object")
         .remove("name");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .expect_err("a request package without its name refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("a request package without its name refuses");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
     let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
     let locus = &document["diagnostics"][0]["locus"];
@@ -461,8 +468,11 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
     assert!(locus["object"].is_null(), "{document}");
 
     let absent = fixture.directory.path().join("absent-replay.json");
-    let error = fsl_command::command::run(&absent, &crate::negotiation::Fr290)
-        .expect_err("an absent request refuses");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &absent,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("an absent request refuses");
     let outcome = error.outcome_document(fsl_replay::Operation::Replay);
     let document: Value = serde_json::from_slice(&outcome.to_bytes().unwrap()).unwrap();
     assert!(document["diagnostics"][0]["locus"].is_null(), "{document}");
@@ -651,7 +661,7 @@ fn replay_with_limits_applies_the_callers_settings() {
 #[test]
 #[trace("FR-255-AC-33")]
 fn a_replay_run_applies_or_refuses_each_override() {
-    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::AccountingSetting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
@@ -673,8 +683,11 @@ fn a_replay_run_applies_or_refuses_each_override() {
             "output override",
         ),
     ] {
-        let error = run_with_overrides(&path, &overrides, &crate::negotiation::Fr290)
-            .expect_err("the override cannot be applied");
+        let error = run(&fsl_command::command::RunRequest {
+            overrides,
+            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        })
+        .expect_err("the override cannot be applied");
         let envelope = error.value().unwrap();
         assert_eq!(envelope["code"], "invalid-request", "{envelope}");
         assert!(
@@ -685,14 +698,13 @@ fn a_replay_run_applies_or_refuses_each_override() {
     assert!(!output.exists());
 
     let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let error = run_with_overrides(
-        &path,
-        &RequestOverrides {
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides {
             accounting: Some(&accounting),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .expect_err("zero work refuses before source-observation admission");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
@@ -712,7 +724,7 @@ fn a_replay_run_applies_or_refuses_each_override() {
 #[test]
 #[ix_trace_rs::trace("FR-255-AC-34")]
 fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
-    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
@@ -720,20 +732,22 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     request["request"]["stage_limits"] = json!({"s1.tokens": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let error = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
-        .expect_err("the request's one token cannot recompile the program");
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("the request's one token cannot recompile the program");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
 
     let limits = BTreeMap::from([(Setting::S1Tokens, 100_000)]);
-    let replayed = run_with_overrides(
-        &path,
-        &RequestOverrides {
+    let replayed = run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .expect("the caller's value replaces the request's");
     assert_eq!(replayed.exit_code, 0, "{}", replayed.value);
 }
@@ -744,23 +758,25 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
 #[test]
 #[trace("FR-255-AC-52")]
 fn a_replay_run_refuses_analysis_retained_bytes() {
-    use fsl_command::command::{run_with_overrides, RequestOverrides};
+    use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(&fixture.package);
-    let control = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
-        .expect("the control replays");
+    let control = run(&fsl_command::command::RunRequest {
+        overrides: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect("the control replays");
     assert_eq!(control.exit_code, 0, "{}", control.value);
 
     let limits = BTreeMap::from([(Setting::AnalysisRetainedBytes, 1)]);
-    let error = run_with_overrides(
-        &path,
-        &RequestOverrides {
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        &crate::negotiation::Fr290,
-    )
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
     .expect_err("the override cannot be applied");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "invalid-request", "{envelope}");
@@ -772,8 +788,11 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["stage_limits"] = json!({"analysis.retained_bytes": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = run_with_overrides(&path, &Default::default(), &crate::negotiation::Fr290)
-        .expect_err("the request entry cannot be applied");
+    let error = run(&fsl_command::command::RunRequest {
+        overrides: Default::default(),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    })
+    .expect_err("the request entry cannot be applied");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "invalid-request", "{envelope}");
     assert!(

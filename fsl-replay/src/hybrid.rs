@@ -1772,7 +1772,7 @@ mod tests {
             "{}\ntemporal Two using p over (h: Braking) clock \"model-time\" on origin {{ always [0, 10] holds(h.v < 29) }}",
             NO_INITIAL_STATE_SOURCE.replace("temporal SlowEnough", "temporal One"),
         );
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-claim-identity"),
                 package_name: "fixture".into(),
@@ -1783,7 +1783,7 @@ mod tests {
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .unwrap();
         let raw: serde_json::Value = serde_json::from_slice(package.bytes()).unwrap();
         let resolved =
@@ -1864,8 +1864,11 @@ mod tests {
     fn process_request_composes_and_reads_v2_package_bytes_with_hybrid_limits() {
         let (graph, _) = no_initial_state_fixture();
         let package = fsl_package::CheckedPackage::link(graph);
-        let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-            .expect("the package emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the package emits");
         let package_bytes = emission.package().bytes();
         let budget = SolverBudget::from_request(Some(&ratio(3, 2)), Some(1000))
             .expect("the budget is admitted");
@@ -2023,8 +2026,11 @@ mod tests {
         assert!(in_process.get("counterexamples").is_none());
 
         let package = fsl_package::CheckedPackage::link(graph);
-        let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
-            .expect("the v2 provider package emits");
+        let emission = fsl_package::emit(
+            &package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the v2 provider package emits");
         let package_bytes = emission.package().bytes();
         let unset = SolverBudget::from_request(None, None).expect("unset budget is valid");
         let item = process_item(package_bytes, unset);

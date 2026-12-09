@@ -34,21 +34,21 @@ fn compile_request_byte_limit_is_caller_configurable() {
     bytes.resize(1_048_577, b' ');
     std::fs::write(&path, &bytes).unwrap();
 
-    let error = command::compile_outcome(&path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("default limit refuses");
     let failure = refusal(&error);
     assert_eq!(failure["details"]["limit"], "request_bytes", "{failure}");
     assert_eq!(failure["details"]["maximum"], 1_048_576, "{failure}");
 
-    let outcome = command::compile_outcome_with_limits_and_overrides(
-        &path,
-        RunLimits {
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits {
             request_bytes: bytes.len(),
             ..RunLimits::default()
-        },
-        &RequestOverrides::default(),
-    )
+        }),
+        overrides: RequestOverrides::default(),
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
     .unwrap();
     assert!(!outcome.package_bytes().is_empty());
 }
@@ -65,7 +65,7 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
         ")".repeat(6_000)
     );
     let path = write_request(directory.path(), nested.as_bytes());
-    let error = command::compile_outcome(&path)
+    let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .err()
         .expect("default limit refuses");
     let failure = refusal(&error);
@@ -84,9 +84,12 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let outcome =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
-            .unwrap();
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .unwrap();
     limits.insert(
         fsl_foundation::Setting::EmitOutputBytes,
         outcome.package_bytes().len() as u64 - 1,
@@ -95,10 +98,13 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let error =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
-            .err()
-            .expect("output limit refuses");
+    let error = command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(RunLimits::default()),
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .err()
+    .expect("output limit refuses");
     let failure = refusal(&error);
     assert!(
         failure["message"]
@@ -114,7 +120,7 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
 fn compile_outcome_retains_its_admitted_source_for_rendering() {
     let directory = tempfile::tempdir().unwrap();
     let path = write_request(directory.path(), PROGRAM);
-    let outcome = command::compile_outcome(&path).unwrap();
+    let outcome = command::compile(&fsl_command::command::CompileRequest::new(&path)).unwrap();
 
     assert_eq!(outcome.sources().len(), 1);
     let source = outcome.sources().as_slice().first().expect("one source");

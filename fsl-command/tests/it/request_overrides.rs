@@ -81,24 +81,44 @@ fn compile_entries_take_the_override_as_the_member() {
         UNIT.as_bytes(),
         &compile_request(None),
     );
-    let expected = command::compile(&member).unwrap();
+    let expected = command::compile(&fsl_command::command::CompileRequest::new(&member))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap();
     let supplied = raw(&clocks());
     let overrides = RequestOverrides {
         clocks: Some(&supplied),
         ..Default::default()
     };
 
-    let bytes = command::compile_with_overrides(&bare, &overrides).unwrap();
+    let bytes = command::compile(&fsl_command::command::CompileRequest {
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&bare)
+    })
+    .map(|outcome| outcome.package_bytes().to_vec())
+    .unwrap();
     assert_eq!(bytes, expected);
-    let outcome = command::compile_outcome_with_overrides(&bare, &overrides).unwrap();
+    let outcome = command::compile(&fsl_command::command::CompileRequest {
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&bare)
+    })
+    .unwrap();
     assert_eq!(outcome.package_bytes(), expected);
     let package: Value = serde_json::from_slice(&bytes).unwrap();
     assert!(package.to_string().contains("event_position"), "{package}");
 
     // The path-only entry is the same call with no override.
-    assert!(command::compile(&bare).is_err());
+    assert!(
+        command::compile(&fsl_command::command::CompileRequest::new(&bare))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .is_err()
+    );
     assert_eq!(
-        command::compile_with_overrides(&member, &RequestOverrides::default()).unwrap(),
+        command::compile(&fsl_command::command::CompileRequest {
+            overrides: RequestOverrides::default(),
+            ..fsl_command::command::CompileRequest::new(&member)
+        })
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap(),
         expected
     );
 }
@@ -121,40 +141,57 @@ fn run_entries_take_the_override_as_the_member() {
         ..Default::default()
     };
 
-    let expected = refusal_of(&command::run(&member, &crate::negotiation::Fr290).unwrap_err());
+    let expected = refusal_of(
+        &command::run(&fsl_command::command::RunRequest::new(
+            &member,
+            &crate::negotiation::Fr290,
+        ))
+        .unwrap_err(),
+    );
     assert_eq!(expected["cause"], "unused-clock-selection", "{expected}");
     for error in [
-        command::run_with_overrides(&bare, &overrides, &crate::negotiation::Fr290).unwrap_err(),
-        command::run_with_limits_and_overrides(
-            &bare,
-            RunLimits::default(),
-            &overrides,
-            &crate::negotiation::Fr290,
-        )
+        command::run(&fsl_command::command::RunRequest {
+            overrides,
+            ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+        })
+        .unwrap_err(),
+        command::run(&fsl_command::command::RunRequest {
+            limits: RunLimits::default(),
+            overrides,
+            ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+        })
         .unwrap_err(),
     ] {
         assert_eq!(refusal_of(&error), expected);
     }
     // Preparation reads the override without executing: a well-formed one is
     // admitted, a malformed one refuses at stage `request`.
-    assert!(command::prepare_run_with_overrides(&bare, RunLimits::default(), &overrides).is_ok());
+    assert!(command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        overrides,
+        ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+    })
+    .is_ok());
     let malformed = raw(&json!({"spare": {"kind": "wall_clock"}}));
-    let refused = command::prepare_run_with_overrides(
-        &bare,
-        RunLimits::default(),
-        &RequestOverrides {
+    let refused = command::prepare_run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        overrides: RequestOverrides {
             clocks: Some(&malformed),
             ..Default::default()
         },
-    )
+        ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+    })
     .err()
     .unwrap();
     assert_eq!(refusal_of(&refused)["stage"], "request");
     // Without the override the bare request runs.
     assert_eq!(
-        command::run(&bare, &crate::negotiation::Fr290)
-            .unwrap()
-            .exit_code,
+        command::run(&fsl_command::command::RunRequest::new(
+            &bare,
+            &crate::negotiation::Fr290
+        ))
+        .unwrap()
+        .exit_code,
         0
     );
 }
@@ -183,14 +220,30 @@ fn a_member_and_an_override_together_refuse() {
         ..Default::default()
     };
     let errors = [
-        command::compile_with_overrides(&compile, &overrides).unwrap_err(),
-        command::compile_outcome_with_overrides(&compile, &overrides)
-            .err()
-            .unwrap(),
-        command::run_with_overrides(&run, &overrides, &crate::negotiation::Fr290).unwrap_err(),
-        command::prepare_run_with_overrides(&run, RunLimits::default(), &overrides)
-            .err()
-            .unwrap(),
+        command::compile(&fsl_command::command::CompileRequest {
+            overrides,
+            ..fsl_command::command::CompileRequest::new(&compile)
+        })
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap_err(),
+        command::compile(&fsl_command::command::CompileRequest {
+            overrides,
+            ..fsl_command::command::CompileRequest::new(&compile)
+        })
+        .err()
+        .unwrap(),
+        command::run(&fsl_command::command::RunRequest {
+            overrides,
+            ..fsl_command::command::RunRequest::new(&run, &crate::negotiation::Fr290)
+        })
+        .unwrap_err(),
+        command::prepare_run(&fsl_command::command::RunRequest {
+            limits: RunLimits::default(),
+            overrides,
+            ..fsl_command::command::RunRequest::new(&run, &crate::negotiation::Fr290)
+        })
+        .err()
+        .unwrap(),
     ];
     for error in errors {
         let envelope = refusal_of(&error);
@@ -228,7 +281,12 @@ fn a_malformed_override_refuses_as_a_malformed_member_does() {
             clocks: Some(&supplied),
             ..Default::default()
         };
-        let error = command::compile_with_overrides(&bare, &overrides).unwrap_err();
+        let error = command::compile(&fsl_command::command::CompileRequest {
+            overrides,
+            ..fsl_command::command::CompileRequest::new(&bare)
+        })
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .unwrap_err();
         let envelope = refusal_of(&error);
         assert_eq!(envelope["stage"], "request", "{envelope}");
         assert_eq!(envelope["code"], "invalid-request", "{envelope}");
@@ -261,10 +319,18 @@ fn a_call_and_a_clause_run_refuse_an_output_override() {
     };
     for (path, route) in [(&call, "call"), (&clause, "clause")] {
         for error in [
-            command::run_with_overrides(path, &overrides, &crate::negotiation::Fr290).unwrap_err(),
-            command::prepare_run_with_overrides(path, RunLimits::default(), &overrides)
-                .err()
-                .unwrap(),
+            command::run(&fsl_command::command::RunRequest {
+                overrides,
+                ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+            })
+            .unwrap_err(),
+            command::prepare_run(&fsl_command::command::RunRequest {
+                limits: RunLimits::default(),
+                overrides,
+                ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+            })
+            .err()
+            .unwrap(),
         ] {
             let envelope = refusal_of(&error);
             assert_eq!(envelope["code"], "invalid-request", "{envelope}");
@@ -290,8 +356,11 @@ fn a_run_refuses_a_setting_it_does_not_hold() {
         limits: Some(&limits),
         ..Default::default()
     };
-    let error =
-        command::run_with_overrides(&call, &overrides, &crate::negotiation::Fr290).unwrap_err();
+    let error = command::run(&fsl_command::command::RunRequest {
+        overrides,
+        ..fsl_command::command::RunRequest::new(&call, &crate::negotiation::Fr290)
+    })
+    .unwrap_err();
     let envelope = refusal_of(&error);
     assert_eq!(envelope["code"], "invalid-request", "{envelope}");
     assert!(

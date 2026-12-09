@@ -727,9 +727,11 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     use fsl_package::{BarePackage, BareSupply};
 
     let simulation = package_world.subject().simulation;
-    let emission =
-        fsl_package::emit_checked(&package_world.package, fsl_package::EmitLimits::fixture())
-            .expect("the checked package emits");
+    let emission = fsl_package::emit(
+        &package_world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked package emits");
     let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

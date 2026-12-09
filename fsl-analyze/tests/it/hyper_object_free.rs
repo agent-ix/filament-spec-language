@@ -20,8 +20,11 @@ const WHOLE: &str = "hyper Whole using inf over behaviours () \
 /// The emitted bytes and their resolved wire, in which a node id names graph
 /// positions.
 fn emitted(package: &fsl_package::CheckedPackage) -> (Vec<u8>, Value) {
-    let emission = fsl_package::emit_checked(package, fsl_package::EmitLimits::fixture())
-        .unwrap_or_else(|refusal| panic!("S4 emits the hyper clause: {refusal:?}"));
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap_or_else(|refusal| panic!("S4 emits the hyper clause: {refusal:?}"));
     let bytes = emission.package().bytes().to_vec();
     let mut wire = serde_json::from_slice(&bytes).expect("wire JSON");
     fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)

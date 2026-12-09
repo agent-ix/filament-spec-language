@@ -59,11 +59,13 @@ fn assert_s3_boundary(parsed: &spine::ParsedUnitSource, models: &spine::Admitted
     let check = |nodes| {
         spine::check(
             parsed,
-            "qsl-3570".to_owned(),
-            models,
-            &DependencyInput::default(),
-            checking_limits(nodes),
-            &Cancel::new(),
+            fsl_replay::spine::UnitCheckOptions::new(
+                "qsl-3570".to_owned(),
+                models,
+                &DependencyInput::default(),
+                checking_limits(nodes),
+                &Cancel::new(),
+            ),
         )
     };
     let mut low = 0_u64;

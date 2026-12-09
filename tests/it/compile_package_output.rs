@@ -22,7 +22,9 @@ fn request(directory: &Path, program: &str, output: Value) -> PathBuf {
 }
 
 fn refusal(path: &Path) -> (u8, Value) {
-    let error = fsl_command::command::compile(path).expect_err("the request refuses");
+    let error = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect_err("the request refuses");
     (error.category().exit_code(), error.value().unwrap())
 }
 
@@ -37,7 +39,7 @@ fn a_compile_output_member_writes_the_package_file() {
         json!({"package": "spine.package.json"}),
     );
     // One compile: a second run over the same request refuses (AC-2).
-    let outcome = fsl_command::command::compile_outcome(&path)
+    let outcome = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(
         std::fs::read(directory.path().join("spine.package.json")).unwrap(),
@@ -140,8 +142,10 @@ fn the_override_entry_writes_the_same_package_file() {
         "tests/fixtures/spine-compile.native",
         json!({"package": "spine.package.json"}),
     );
-    let package = fsl_command::command::compile(&member)
-        .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
+    let package =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&member))
+            .map(|outcome| outcome.package_bytes().to_vec())
+            .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
 
     let bare = tempfile::tempdir().unwrap();
     let path = request(
@@ -160,8 +164,11 @@ fn the_override_entry_writes_the_same_package_file() {
         output: Some(cli.as_path()),
         ..Default::default()
     };
-    let outcome = fsl_command::command::compile_outcome_with_overrides(&path, &overrides)
-        .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
+    let outcome = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(std::fs::read(&cli).unwrap(), package);
     assert_eq!(outcome.package_bytes(), package);
 
@@ -176,9 +183,12 @@ fn the_override_entry_writes_the_same_package_file() {
         output: Some(cli.as_path()),
         ..Default::default()
     };
-    let error = fsl_command::command::compile_outcome_with_overrides(&path, &overrides)
-        .err()
-        .expect("both destinations refuse");
+    let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        overrides,
+        ..fsl_command::command::CompileRequest::new(&path)
+    })
+    .err()
+    .expect("both destinations refuse");
     let value = error.value().unwrap();
     assert_eq!(error.category().exit_code(), 20, "{value}");
     assert_eq!(value["code"], "invalid-request", "{value}");
@@ -206,7 +216,8 @@ fn output_and_handoff_are_independent_writes() {
     };
     let directory = tempfile::tempdir().unwrap();
     let path = both(directory.path(), json!({"package": "spine.package.json"}));
-    fsl_command::command::compile(&path)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(
         std::fs::read(directory.path().join("spine.package.json")).unwrap(),
@@ -300,9 +311,10 @@ fn a_compile_request_selects_kernel_checking() {
         let path = directory.path().join("compile.json");
         let request = json!({"format": "native-compile/1", "request": members});
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let result = fsl_command::command::compile_outcome(&path)
-            .map(|_| check_modes(&directory.path().join("modes.package.json")))
-            .map_err(|error| (error.category().exit_code(), error.value().unwrap()));
+        let result =
+            fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+                .map(|_| check_modes(&directory.path().join("modes.package.json")))
+                .map_err(|error| (error.category().exit_code(), error.value().unwrap()));
         (directory, result)
     };
     let (_kept, kernel) = compile(true, Some(json!("kernel")));

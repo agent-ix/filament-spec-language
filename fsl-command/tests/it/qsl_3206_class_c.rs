@@ -52,15 +52,14 @@ fn driver_provider_run_emits_the_complete_coll_cart_example_unit() {
     let request_path = copy_example_fixture(directory.path());
     let engines = vec![fsl_analyze::analyze::Engine::hybrid_reference()
         .expect("the driver reference-hybrid provider registers")];
-    let result = command::run_with_providers_and_limits_and_overrides(
-        &request_path,
-        RunLimits::default(),
-        &RequestOverrides::default(),
-        &crate::negotiation::Fr290,
-        engines,
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let result = command::run(&fsl_command::command::RunRequest {
+        limits: RunLimits::default(),
+        overrides: RequestOverrides::default(),
+        providers: engines,
+        options: fsl_analyze::provider::ProviderOptions::default(),
+        cancel: Some(&filament_exact::Cancel::new()),
+        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+    })
     .expect("the real coll-cart native-run request completes through the provider-backed run path");
 
     assert_eq!(result.exit_code, 0, "{}", result.value);

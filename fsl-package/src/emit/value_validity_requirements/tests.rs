@@ -11,14 +11,18 @@ use filament_contract_model::{
 use fsl_semantics::check::wire_id::WireGraph;
 use ix_trace_rs::trace;
 
-use crate::emit::{emit_checked, Emission};
+use crate::emit::{emit, Emission};
 use crate::CheckedPackage;
 
 const GUARDED: &str = "function Guarded using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x * 2 }";
 
 fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPackageV2) {
     let (_, package) = crate::emit::tests::package_from_text(declarations);
-    let emission = emit_checked(&package, crate::EmitLimits::fixture()).expect("scalar unit emits");
+    let emission = emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("scalar unit emits");
     let admitted = match CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -256,7 +260,11 @@ fn a_branch_without_a_scalar_operation_holds_no_frame() {
     let (_, package) = crate::emit::tests::package_from_text(
         "function f using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x }",
     );
-    let emission = emit_checked(&package, crate::EmitLimits::fixture()).expect("emits");
+    let emission = emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("emits");
     assert_eq!(
         wire_frames(&emission),
         (vec![(None, true)], vec![Some(0)]),
@@ -275,7 +283,11 @@ fn nested_guards_share_every_prefix_in_one_table() {
         "function g using v(p: Int[0, 10]): Boolean pure { true }\n\
          function f using v(n: Integer): Boolean pure { if n >= 0 and n < 10 then g(n + 1) else true }",
     );
-    let emission = emit_checked(&package, crate::EmitLimits::fixture()).expect("emits");
+    let emission = emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("emits");
     let (frames, terminals) = wire_frames(&emission);
     assert_eq!(
         frames,
@@ -1005,7 +1017,11 @@ fn body_locations_follow_final_ordinals_for_bodies_and_effective_preconditions()
     );
 
     let package = crate::emit::tests::source_objects::fixture_s_package();
-    let emission = emit_checked(&package, crate::EmitLimits::fixture()).expect("fixture emits");
+    let emission = emit(
+        &package,
+        &crate::EmitRequest::new(crate::EmitLimits::fixture()),
+    )
+    .expect("fixture emits");
     let admitted = match CheckedPackageV2::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),

@@ -344,10 +344,10 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     // of the unit the package was checked from.
     let source = package.graph().source().clone();
     let length = u64::try_from(spine_model::unit().len()).unwrap_or(u64::MAX);
-    let emission = fsl_package::emit_package(
+    let emission = fsl_package::emit(
         package,
-        |_| SourceRegion::new(source.clone(), 0, length).ok(),
-        fsl_package::EmitLimits::new(PACKAGE_OUTPUT_BYTES),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(PACKAGE_OUTPUT_BYTES))
+            .regions(&|_| SourceRegion::new(source.clone(), 0, length).ok()),
     )
     .map_err(|refusal| Error::Emit(format!("{refusal:?}")))?;
     if !emission.omitted().is_empty() {

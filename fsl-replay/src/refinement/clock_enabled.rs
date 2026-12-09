@@ -24,7 +24,7 @@ use crate::refinement::failure::Taken;
 
 /// The transitions enabled at one segment of a delay: each with the key of
 /// the candidate state that enables it.
-pub type SegmentEnabled = Vec<(usize, Vec<u8>, ModelTransition)>;
+pub(super) type SegmentEnabled = Vec<(usize, Vec<u8>, ModelTransition)>;
 
 /// One segment of a loop step's delay: what the alive candidates enable and
 /// which candidates are alive. A candidate is alive at an instant while its

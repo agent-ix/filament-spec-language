@@ -4,7 +4,7 @@
 use tempfile::TempDir;
 
 /// Create a temporary directory whose path is already canonical.
-pub fn tempdir() -> TempDir {
+pub(crate) fn tempdir() -> TempDir {
     let base = std::env::temp_dir()
         .canonicalize()
         .expect("canonical temp dir");
@@ -12,7 +12,7 @@ pub fn tempdir() -> TempDir {
 }
 
 /// Materialize published files into scratch for qualification unit tests.
-pub fn published_files_dir(prefix: &str) -> TempDir {
+pub(crate) fn published_files_dir(prefix: &str) -> TempDir {
     let directory = tempfile::tempdir().expect("a temporary FSpec view is available");
     for (path, bytes) in filament_specification::published_files(prefix) {
         let target = directory.path().join(path);

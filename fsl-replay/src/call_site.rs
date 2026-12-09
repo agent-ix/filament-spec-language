@@ -773,19 +773,22 @@ pub fn call_site<S: CallSiteSelection>(
     // caller selects; with none, the unit and its libraries need no
     // selection, and a clause that does need one refuses as emission does.
     let check_selections = clocks.check_selections(&parsed);
-    let checked = spine::check_with_execution_points_and_source_inputs(
-        &parsed,
-        package_name.clone(),
-        &Default::default(),
-        spine::SourceInputs {
+    let checked = spine::check(
+        crate::spine::CheckSubject {
+            parsed: &parsed,
+            execution_points: Some(&Default::default()),
+        },
+        crate::spine::UnitCheckOptions {
             temporal_selections: &check_selections,
             clocks: (!clocks.is_empty()).then_some(clocks),
-            ..Default::default()
+            ..crate::spine::UnitCheckOptions::new(
+                package_name.clone(),
+                &models,
+                dependencies,
+                limits,
+                &cancel,
+            )
         },
-        &models,
-        dependencies,
-        limits,
-        &cancel,
     )
     .map_err(refusal)?
     .into_value();
@@ -887,6 +890,7 @@ impl From<CompileRefusal> for CallSiteRefusal {
             | CompileRefusal::CheckerRefusalCustody { .. }
             | CompileRefusal::Link(_)
             | CompileRefusal::Emit(..)
+            | CompileRefusal::CanonicalIdentity(_)
             | CompileRefusal::Limit(_)
             | CompileRefusal::Omitted(_)) => Self::Compile {
                 code,
@@ -1323,7 +1327,7 @@ mod tests {
             identity: "call-site-observation".to_owned(),
         };
         let documents = crate::test_support::function_source_documents(&invocation, &observation);
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
                 package_name: "fixture".to_owned(),
@@ -1334,7 +1338,7 @@ mod tests {
             &DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("actual source package");
         ReplayRequestWire {
             certificate: None,

@@ -134,11 +134,13 @@ fn a_null_expression_is_refused_at_check_with_its_locus() {
         .into_value();
         let result = check(
             &parsed,
-            "null-check".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "null-check".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         );
         assert!(result.is_err(), "null is never a value");
         let document = OutcomeDocument::from_check(&result);

@@ -38,14 +38,18 @@ fn check_operation_takes_the_supplied_law() {
         None,
     )
     .unwrap();
-    let checked = spine::check_with_integer_division(
+    let checked = spine::check(
         &parsed,
-        "division-check".to_owned(),
-        &models,
-        &dependencies,
-        &law,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            integer_division: Some(law),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "division-check".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
+        },
     )
     .unwrap()
     .into_value();
@@ -71,11 +75,13 @@ fn check_operation_takes_the_supplied_law() {
     assert_eq!(laws, vec!["filament.value.integer-division.floor/v1"; 2]);
     let error = spine::check(
         &parsed,
-        "division-check".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "division-check".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .unwrap_err();
     let refusal = spine::refusal_or_fault(error).unwrap();
@@ -133,14 +139,18 @@ fn multi_unit_checker_takes_one_caller_selection() {
         None,
     )
     .unwrap();
-    let checked = spine::check_units_with_integer_division(
+    let checked = spine::check_units(
         &admitted,
-        "division-check".to_owned(),
-        &models,
-        &dependencies,
-        &law,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions {
+            integer_division: Some(law),
+            ..fsl_replay::spine::UnitCheckOptions::new(
+                "division-check".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                &cancel,
+            )
+        },
     )
     .unwrap()
     .into_value();
@@ -167,11 +177,13 @@ fn multi_unit_checker_takes_one_caller_selection() {
     assert_eq!(laws, vec!["filament.value.integer-division.floor/v1"; 4]);
     let refusal = spine::check_units(
         &admitted,
-        "division-check".to_owned(),
-        &models,
-        &dependencies,
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "division-check".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            &cancel,
+        ),
     )
     .unwrap_err();
     let refusal = spine::refusal_or_fault(refusal).unwrap();

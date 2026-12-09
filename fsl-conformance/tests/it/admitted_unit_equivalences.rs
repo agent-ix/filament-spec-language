@@ -20,7 +20,7 @@ unit s : Time = rational(1, 1);\n\
 unit sec : Period = rational(1, 1);\n";
 
 fn compile(source: &str) -> fsl_replay::AdmittedCompilation {
-    compile_admitted(
+    compile_admitted(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
             package_name: "qsl-2094-fr398".to_owned(),
@@ -31,7 +31,7 @@ fn compile(source: &str) -> fsl_replay::AdmittedCompilation {
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
-    )
+    ))
     .expect("the dimension-equivalence unit is admitted")
 }
 

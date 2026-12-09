@@ -1632,7 +1632,7 @@ mod settlement {
         use crate::hybrid::hybrid_locus_wire;
         let unit = braking_unit(FLOW, "v = 0");
         let text = format!("{HEADER}{FUNCTIONS}{}{CLAIMS}", braking(FLOW, "v = 0"));
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-locus"),
                 package_name: "fixture".into(),
@@ -1643,7 +1643,7 @@ mod settlement {
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("the unit compiles");
         let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(package.bytes())
             .expect("the emitted graph");
@@ -1714,7 +1714,7 @@ mod settlement {
         use crate::proof_result::read_plugin_hybrid_counterexample_over;
         let unit = braking_unit(FLOW, "v = 0");
         let text = format!("{HEADER}{FUNCTIONS}{}{CLAIMS}", braking(FLOW, "v = 0"));
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-locus-read"),
                 package_name: "fixture".into(),
@@ -1725,7 +1725,7 @@ mod settlement {
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("the unit compiles");
         let wire = WireGraph::of_package_bytes(package.bytes()).expect("the emitted graph");
         let claim_index = unit
@@ -1841,7 +1841,7 @@ mod settlement {
         );
         let unit = check(&declarations);
         let source = format!("{HEADER}{FUNCTIONS}{declarations}");
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-undefined-causes"),
                 package_name: "fixture".into(),
@@ -1852,7 +1852,7 @@ mod settlement {
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("all four undefined expressions compile");
         let wire = WireGraph::of_package_bytes(package.bytes()).expect("the emitted graph");
         let cases = [
@@ -1983,7 +1983,7 @@ mod settlement {
 
     /// The graph of the package emitted for `text`, which spells a `Locus`.
     fn emitted_wire(text: &str) -> fsl_semantics::check::wire_id::WireGraph {
-        let package = crate::compile_package(
+        let package = crate::compile_package(crate::CompileRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("test", "hybrid-locus"),
                 package_name: "fixture".into(),
@@ -1994,7 +1994,7 @@ mod settlement {
             &crate::spine::DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        )
+        ))
         .expect("the unit compiles");
         fsl_semantics::check::wire_id::WireGraph::of_package_bytes(package.bytes())
             .expect("the emitted graph")

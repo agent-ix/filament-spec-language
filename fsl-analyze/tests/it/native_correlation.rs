@@ -178,8 +178,11 @@ impl Fixture {
         carrier: bool,
         inspect: impl FnOnce(&ProtocolSubject<'_>, &ProtocolSubject<'_>),
     ) {
-        let emission =
-            fsl_package::emit_checked(&self.checked, EmitLimits::fixture()).expect("emission");
+        let emission = fsl_package::emit(
+            &self.checked,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        )
+        .expect("emission");
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document(PACKAGE, self.model.as_slice())
@@ -958,8 +961,11 @@ fn missing_authored_carrier_is_typed_unavailable_but_empty_legacy_group_executes
         .expect("empty legacy group");
         assert!(has_step(&fill::reachable(&system), StepKind::Receive));
     });
-    let emission =
-        fsl_package::emit_checked(&correlated.checked, EmitLimits::fixture()).expect("emission");
+    let emission = fsl_package::emit(
+        &correlated.checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emission");
     let mut evidence = emission.evidence().clone();
     evidence
         .insert_domain_package_document(PACKAGE, correlated.model.as_slice())
@@ -1126,8 +1132,11 @@ fn replay_both(
         None,
         ReplayLimits::default(),
     ));
-    let emission =
-        fsl_package::emit_checked(&fixture.checked, EmitLimits::fixture()).expect("emission");
+    let emission = fsl_package::emit(
+        &fixture.checked,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emission");
     let admitted = crate::protocol_projection::admitted(&fixture.checked, PACKAGE, &fixture.model);
     let identities = emission
         .identity_rows(&admitted, &mut V2ReadLimits::fixture().native_join_budget())

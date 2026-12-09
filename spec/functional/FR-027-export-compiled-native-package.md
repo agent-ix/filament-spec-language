@@ -43,7 +43,7 @@ states is FR-285's exit code of the outcome's ADR-013 O-16 category.
 The request-file owner is the non-core `fsl_command::command` module
 ([ADR-011](../decisions/ADR-011-stage-dag-and-dependency-architecture.md)
 §6.1). Its existing `compile(&std::path::Path)` returns the package bytes.
-For the driver, `compile_outcome(&std::path::Path)` returns
+For the driver, `compile(&CompileRequest)` returns
 `Result<CompileOutcome, Box<RunError>>`, where `CompileOutcome` exposes
 `package_bytes() -> &[u8]` and `document() -> &fsl_replay::OutcomeDocument`.
 The command SHALL construct that document with

@@ -171,7 +171,7 @@ fn is_test_file(path: &Path) -> bool {
     stem.is_some_and(|stem| stem == "tests" || stem.ends_with("_tests"))
 }
 
-fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn workspace_members(workspace_root: &Path) -> Result<Vec<PathBuf>, String> {
     let manifest_path = workspace_root.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path)
         .map_err(|source| format!("io: {source} ({})", manifest_path.display()))?;
