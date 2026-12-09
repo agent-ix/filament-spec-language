@@ -603,7 +603,7 @@ fn tc790_all_instances_missing_target_type_refuses_during_assembly() {
         vec![],
     )
     .expect_err("the unresolved allInstances target refuses at assembly");
-    let [error] = refusal.errors.as_slice() else {
+    let [error] = refusal.errors() else {
         panic!("one assembly error: {refusal:?}");
     };
     assert!(matches!(
