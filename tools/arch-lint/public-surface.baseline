@@ -45672,12 +45672,12 @@ origin	fsl-replay	method	spine::lifecycle::CheckedUnit::type_report
 baseline	fsl-replay	method	spine::lifecycle::CheckedUnit::type_report
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::build_provenance
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::build_provenance
-baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::context
+baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::context	replaces	fsl-replay	method	admitted::AdmittedCompilation::context
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::emission
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::emission
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::evidence
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::evidence
-baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::into_parts
+baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::into_parts	replaces	fsl-replay	method	admitted::AdmittedCompilation::into_parts
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::package
 baseline	fsl-replay	method	spine::lifecycle::EmittedUnit::package
 origin	fsl-replay	method	spine::lifecycle::EmittedUnit::sources
