@@ -5700,11 +5700,11 @@ fn checked_dispatch_tables(
         let mut candidates = Vec::with_capacity(decision.table.entries().len());
         for (selection_key, candidate) in decision.table.entries() {
             let operation_body = graph
-                .function_identity_at(candidate.body)
+                .function_identity_at(candidate.body())
                 .and_then(|identity| emitted_node_ids.get(&identity).cloned())
                 .ok_or_else(refusal)?;
             let effective_precondition = candidate
-                .precondition
+                .precondition()
                 .map(|index| {
                     graph
                         .function_identity_at(index)
