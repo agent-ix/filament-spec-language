@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! The first-party reference hybrid provider `fsl-hybrid-reference` (FR-1019,
 //! ADR-011 layer H). It implements [`fsl_replay::HybridProvider`], which
 //! `fsl-replay` defines so this crate sits below `fsl-analyze` with no

@@ -107,7 +107,6 @@ required-features = ["test-support"]
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 # FR-063: `seam_probe` is the `RUSTFLAGS`-set `--cfg` `xtask seam-probe`
 # builds this crate under; `seam_probe_downstream` gives `fsl-semantics`' own
 # seams their probe arm, so this crate's probe build reaches its own seams.

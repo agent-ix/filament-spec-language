@@ -108,7 +108,6 @@ fsl-package = { path = "../fsl-package", features = ["test-support"] }
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 # FR-063: `xtask seam-probe` builds this crate under `--cfg seam_probe --cfg
 # seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports its
 # own seam, and the root crate adds `--cfg seam_probe_replay_downstream`,

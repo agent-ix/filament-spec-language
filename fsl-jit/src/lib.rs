@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! Cranelift JIT backend adapted to the current execution seam. Its published
 //! FR-560 coverage includes Boolean and integer operations; Rational, Decimal,
 //! and Text values and operations; record, tuple, collection, and reference

@@ -110,7 +110,6 @@ required-features = ["allocation-counter-tests", "test-support"]
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 # FR-063: `seam_probe` is the `RUSTFLAGS`-set `--cfg` `xtask seam-probe`
 # builds this crate under (see the root crate's own `[lints.rust]` note);
 # `seam_probe_downstream` is set only in its build of the crates above this

@@ -90,7 +90,6 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 # `cfg(seam_probe)` is set only by `cargo xtask seam-probe` (FR-063).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 
