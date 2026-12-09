@@ -11,7 +11,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use fsl_foundation::walk::drop_children;
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use super::{Sexpr, Term};

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-foundation`: the ADR-011 §6.1 layer **F** foundation crate
 //! (ADR-011 §7.3 X-2).
 //!

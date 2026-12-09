@@ -40,12 +40,33 @@ pub struct MeasureProductKey<'a, 'budget> {
     pub max_bytes: u64,
 }
 
+/// A measure product key whose members do not fit each other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{}", self.message())]
+pub enum MeasureKeyDefect {
+    /// Measure control and accumulator differ.
+    ControlAccumulator,
+    /// Measure reward descriptor differs.
+    RewardDescriptor,
+}
+
+impl MeasureKeyDefect {
+    /// The defect as a fixed text.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::ControlAccumulator => "measure control and accumulator differ",
+            Self::RewardDescriptor => "measure reward descriptor differs",
+        }
+    }
+}
+
 impl MeasureProductKey<'_, '_> {
     /// Validate structural control and reward members before budgeted encoding.
     ///
     /// # Errors
     /// A non-measure control, mismatched accumulator or missing/extraneous reward.
-    pub fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), MeasureKeyDefect> {
         if !matches!(
             (self.control, self.accumulator),
             (
@@ -56,14 +77,14 @@ impl MeasureProductKey<'_, '_> {
                 Accumulator::CountFraction { .. } | Accumulator::WeightedFraction { .. }
             )
         ) {
-            return Err("measure control and accumulator differ");
+            return Err(MeasureKeyDefect::ControlAccumulator);
         }
         if matches!(
             self.accumulator,
             Accumulator::Reward { .. } | Accumulator::WeightedFraction { .. }
         ) != self.reward.is_some()
         {
-            return Err("measure reward descriptor differs");
+            return Err(MeasureKeyDefect::RewardDescriptor);
         }
         Ok(())
     }
@@ -131,7 +152,7 @@ impl MeasureProductKey<'_, '_> {
 impl Encode for MeasureProductKey<'_, '_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.validate()
-            .map_err(|cause| Error::Serialize(cause.into()))?;
+            .map_err(|cause| Error::Serialize(cause.to_string()))?;
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {

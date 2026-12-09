@@ -11,7 +11,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 
 /// The domain package `package` declaring the object type `label`, under
 /// the effective identity `object`.
-pub(crate) fn object_model(package: &str, label: &str, object: EffectiveId) -> AdmittedModel {
+pub fn object_model(package: &str, label: &str, object: EffectiveId) -> AdmittedModel {
     let declaration = DeclarationKey::fixture(label);
     let domain_package = DomainPackage::new(
         DomainPackageRef::fixture(package),

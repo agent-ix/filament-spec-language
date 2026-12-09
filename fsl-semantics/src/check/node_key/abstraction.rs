@@ -20,7 +20,7 @@ pub struct AbstractionTerm {
     frames: Vec<FrameEntry>,
 }
 
-fsl_foundation::debug_with_struct!(AbstractionTerm, "AbstractionTerm" { objects: with, populations: with, frames: with });
+filament_semantic_value::debug_with_struct!(AbstractionTerm, "AbstractionTerm" { objects: with, populations: with, frames: with });
 
 /// One object binding: `{type, rust_type, fields}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -30,7 +30,7 @@ pub struct ObjectEntry {
     fields: Vec<FieldEntry>,
 }
 
-fsl_foundation::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: with, rust_type: plain, fields: plain });
+filament_semantic_value::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: with, rust_type: plain, fields: plain });
 
 /// One field binding: `{name, rust_field}`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -46,7 +46,7 @@ pub struct PopulationEntry {
     collection: Vec<String>,
 }
 
-fsl_foundation::debug_with_struct!(PopulationEntry, "PopulationEntry" { population: with, collection: plain });
+filament_semantic_value::debug_with_struct!(PopulationEntry, "PopulationEntry" { population: with, collection: plain });
 
 /// One operation binding: `{context, operation, function, receiver,
 /// parameters}`.
@@ -59,7 +59,7 @@ pub struct FrameEntry {
     parameters: Vec<ParameterEntry>,
 }
 
-fsl_foundation::debug_with_struct!(FrameEntry, "FrameEntry" { context: with, operation: plain, function: plain, receiver: plain, parameters: plain });
+filament_semantic_value::debug_with_struct!(FrameEntry, "FrameEntry" { context: with, operation: plain, function: plain, receiver: plain, parameters: plain });
 
 /// One parameter binding: `{name, rust_parameter}`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

@@ -102,7 +102,6 @@ required-features = ["test-support"]
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 
 [lints.clippy]
 all = "deny"

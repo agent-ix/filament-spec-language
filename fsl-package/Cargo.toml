@@ -53,6 +53,8 @@ filament-checked = { workspace = true }
 # ADR-011 §6.1 layer SV: the expression `Location` and the `CheckingLimits`
 # the emitter reads, and the `UnitTable` the emitter's tests build.
 filament-semantic-value = { workspace = true }
+# ADR-011 §6.1 layer W: iterative drop of deep owned values.
+filament-walk = { workspace = true }
 serde = { version = "1.0.228", features = ["derive"] }
 # The hybrid reader reads an application operation through its public
 # `Serialize` form (the typed carrier keeps its raw record internal).
@@ -90,7 +92,6 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unreachable_pub = "deny"
 # `cfg(seam_probe)` is set only by `cargo xtask seam-probe` (FR-063).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 

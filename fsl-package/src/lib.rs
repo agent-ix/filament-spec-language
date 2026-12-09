@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 #![cfg_attr(not(feature = "std"), no_std)]
 //! ADR-011 §6.1 layer 4, `package` (ADR-011 §7.3 X-7): the S4
 //! in-process [`CheckedPackage`]/[`EmittedPackage`] typestate (ADR-013 T-1,
@@ -222,8 +223,8 @@ pub use checked_v2::{
     PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
     ReadTerminalDeclaration, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect,
     SourceRead, SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
-    TimedLiteralTypes, TimedNodeMetadata, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
-    WitnessSupplyFailure,
+    TimedLiteralTypes, TimedModelError, TimedNodeMetadata, UnsupportedWire, V2ReadLimits,
+    V2ReadRefusal, WitnessSupplyFailure,
 };
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;

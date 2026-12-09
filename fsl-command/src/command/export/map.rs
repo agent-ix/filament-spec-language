@@ -15,6 +15,7 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, LiteralKind,
 };
 use filament_exact::NodeKey;
+use fsl_foundation::setting::Setting;
 use fsl_semantics::check::wire_id::WireGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -344,14 +345,14 @@ struct Meter<'a> {
 
 impl Meter<'_> {
     /// Charge one node; the denied setting and its bound when a limit is hit.
-    fn charge(&mut self) -> std::result::Result<(), (&'static str, u64)> {
+    fn charge(&mut self) -> std::result::Result<(), (Setting, u64)> {
         self.nodes = self.nodes.saturating_add(1);
         self.work = self.work.saturating_add(1);
         if self.nodes > self.limits.nodes {
-            return Err(("export.nodes", self.limits.nodes));
+            return Err((Setting::ExportNodes, self.limits.nodes));
         }
         if self.work > self.limits.work_units {
-            return Err(("export.work_units", self.limits.work_units));
+            return Err((Setting::ExportWorkUnits, self.limits.work_units));
         }
         Ok(())
     }
@@ -566,6 +567,7 @@ pub(super) fn run(
         for &position in &closure {
             if charged.insert(position) {
                 if let Err((setting, bound)) = meter.charge() {
+                    let setting = setting.name();
                     return Ok(Mapped::Incomplete { setting, bound });
                 }
             }

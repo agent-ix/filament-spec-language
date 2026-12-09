@@ -263,6 +263,16 @@ pub enum Error {
 }
 
 impl Error {
+    /// The emitted package's wire graph does not read, so nothing in it has
+    /// a name.
+    fn unreadable_graph(error: fsl_semantics::check::wire_id::WireGraphError) -> Self {
+        Self::Unnameable {
+            what: error.to_string(),
+        }
+    }
+}
+
+impl Error {
     /// The stable code of this error.
     pub fn code(&self) -> ErrorCode {
         match self {

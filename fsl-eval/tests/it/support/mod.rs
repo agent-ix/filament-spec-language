@@ -2,10 +2,10 @@
 //! Shared helpers for `fsl-eval`'s `tests/it/*`, reached as
 //! `crate::support::<name>`.
 
-pub(crate) mod automata;
-pub(crate) mod ids;
-pub(crate) mod model;
-pub(crate) mod type_form;
+pub mod automata;
+pub mod ids;
+pub mod model;
+pub mod type_form;
 
 #[path = "../../../../tests/support/cargo_artifacts.rs"]
 pub(crate) mod cargo_artifacts;

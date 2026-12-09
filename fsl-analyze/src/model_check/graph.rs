@@ -237,7 +237,7 @@ where
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
         self.restore_reconstruction(reconstruction)
-            .map_err(StateRebuildError::Restore)
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
     }
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reconstruction_with_identity(

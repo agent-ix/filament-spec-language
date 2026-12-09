@@ -303,8 +303,38 @@ impl From<TlLoweringRecord> for Wire {
     }
 }
 
+/// A lowering record whose members do not fit its disposition.
+#[derive(Debug, thiserror::Error)]
+pub enum TlRecordShapeError {
+    /// A supported lowering carries no `dimensions` or `classified`.
+    #[error("a supported lowering carries no `dimensions` or `classified`")]
+    SupportedCarries,
+    /// A supported lowering carries exactly one of `classification` and `classification_fault`.
+    #[error(
+        "a supported lowering carries exactly one of `classification` and `classification_fault`"
+    )]
+    SupportedClassification,
+    /// A supported lowering needs its `correspondence`.
+    #[error("a supported lowering needs its `correspondence`")]
+    Correspondence,
+    /// A supported lowering needs its `formula`.
+    #[error("a supported lowering needs its `formula`")]
+    Formula,
+    /// A supported lowering needs its `atoms`.
+    #[error("a supported lowering needs its `atoms`")]
+    Atoms,
+    /// An unsupported lowering carries no formula, atoms, classification or cross-evaluation.
+    #[error(
+        "an unsupported lowering carries no formula, atoms, classification or cross-evaluation"
+    )]
+    UnsupportedCarries,
+    /// An unsupported lowering needs its `dimensions`.
+    #[error("an unsupported lowering needs its `dimensions`")]
+    Dimensions,
+}
+
 impl TryFrom<Wire> for TlLoweringRecord {
-    type Error = String;
+    type Error = TlRecordShapeError;
 
     fn try_from(wire: Wire) -> Result<Self, Self::Error> {
         let Wire {
@@ -322,22 +352,16 @@ impl TryFrom<Wire> for TlLoweringRecord {
         match disposition {
             Disposition::Supported => {
                 if dimensions.is_some() || classified.is_some() {
-                    return Err(
-                        "a supported lowering carries no `dimensions` or `classified`".into(),
-                    );
+                    return Err(TlRecordShapeError::SupportedCarries);
                 }
                 if classification.is_some() == classification_fault.is_some() {
-                    return Err(
-                        "a supported lowering carries exactly one of `classification` and `classification_fault`"
-                            .into(),
-                    );
+                    return Err(TlRecordShapeError::SupportedClassification);
                 }
                 Ok(Self::Supported(Box::new(SupportedLowering {
                     clause,
-                    correspondence: correspondence
-                        .ok_or("a supported lowering needs its `correspondence`")?,
-                    formula: formula.ok_or("a supported lowering needs its `formula`")?,
-                    atoms: atoms.ok_or("a supported lowering needs its `atoms`")?,
+                    correspondence: correspondence.ok_or(TlRecordShapeError::Correspondence)?,
+                    formula: formula.ok_or(TlRecordShapeError::Formula)?,
+                    atoms: atoms.ok_or(TlRecordShapeError::Atoms)?,
                     classification,
                     classification_fault,
                     cross_evaluation,
@@ -350,14 +374,13 @@ impl TryFrom<Wire> for TlLoweringRecord {
                     || classification_fault.is_some()
                     || cross_evaluation.is_some()
                 {
-                    return Err("an unsupported lowering carries no formula, atoms, classification or cross-evaluation".into());
+                    return Err(TlRecordShapeError::UnsupportedCarries);
                 }
                 Ok(Self::Unsupported(UnsupportedLowering {
                     clause,
                     correspondence,
                     classified,
-                    dimensions: dimensions
-                        .ok_or("an unsupported lowering needs its `dimensions`")?,
+                    dimensions: dimensions.ok_or(TlRecordShapeError::Dimensions)?,
                 }))
             }
         }

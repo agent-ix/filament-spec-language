@@ -289,7 +289,7 @@ pub enum HybridTerm {
 impl Drop for HybridTerm {
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, Self::take_children);
+        filament_walk::drop_children(self, Self::take_children);
     }
 }
 
@@ -451,7 +451,7 @@ pub enum HybridFormula {
 impl Drop for HybridFormula {
     #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
-        fsl_foundation::walk::drop_children(self, Self::take_children);
+        filament_walk::drop_children(self, Self::take_children);
     }
 }
 

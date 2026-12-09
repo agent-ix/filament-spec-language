@@ -24,9 +24,7 @@ use crate::{
     WitnessEnvelope, WitnessFailure, WitnessSettlement,
 };
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
-use filament_semantic_value::catalog::Category;
-use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
 use fsl_eval::value::ClauseEvaluation;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

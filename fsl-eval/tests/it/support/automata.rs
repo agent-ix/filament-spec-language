@@ -4,12 +4,12 @@
 use fsl_eval::automaton::{Atom, Gba, GbaBuilder, Guard, Letter, StateId};
 
 /// The atom at `index`.
-pub(crate) fn atom(index: usize) -> Atom {
+pub fn atom(index: usize) -> Atom {
     Atom::new(index).expect("the index is below the letter width")
 }
 
 /// The letter in which exactly the atoms at `atoms` hold.
-pub(crate) fn letter(atoms: &[usize]) -> Letter {
+pub fn letter(atoms: &[usize]) -> Letter {
     atoms
         .iter()
         .fold(Letter::default(), |letter, index| letter.with(atom(*index)))
@@ -20,7 +20,7 @@ pub(crate) fn letter(atoms: &[usize]) -> Letter {
 /// `not P`. Position 0's states are the successors of [`Gba::INITIAL`]:
 /// `q0` always, and the accepting `q1` when `not P` holds. Returns the
 /// automaton, `q0` and `q1`.
-pub(crate) fn negated_liveness() -> (Gba, StateId, StateId) {
+pub fn negated_liveness() -> (Gba, StateId, StateId) {
     let not_p = Guard::always().requiring(atom(0));
     let mut builder = GbaBuilder::new();
     let q0 = builder.add_state();

@@ -99,15 +99,12 @@ pub fn resolve_profile_closure(
     if profile_identity_kind(selected.identity()) == ProfileIdentityKind::ObservationBinding {
         let protocol = DefinitionRef::new(AUTHORITY, PROTOCOL_PROFILE)
             .expect("the registered protocol profile identity is valid");
-        let selected_definition = catalog
-            .resolve(selected)
-            .expect("the selected definition was resolved above");
         let protocol_definition = definitions
             .contains(&protocol)
             .then(|| graph.definitions().get(&protocol))
             .flatten();
         if role != DefinitionRole::Observation
-            || !selected_definition.dependencies().contains(&protocol)
+            || !definition.dependencies().contains(&protocol)
             || protocol_definition
                 .is_none_or(|definition| definition.role() != DefinitionRole::Protocol)
         {

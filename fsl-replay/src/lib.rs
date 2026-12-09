@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-replay`: the ADR-011 §6.1 layer **6** crate (ADR-011 §7.3
 //! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
 //! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.
@@ -167,6 +168,7 @@ mod request;
 mod result;
 mod scalar;
 pub mod shared_wire;
+pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{
     DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
     DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
@@ -359,9 +361,9 @@ pub use exact_probabilistic::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    output_admission_catalog, parity_obligation, replay, replay_composite_parity, replay_frame,
-    replay_operator_parity, replay_value_parity, settle_verified_shadow, value_parity_obligation,
-    BoundEntries, DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
+    parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
+    replay_value_parity, settle_verified_shadow, value_parity_obligation, BoundEntries,
+    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
     IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
     ScalarIdentityMismatch, ValueParityArgument, ValueParityPreimage, ValueParityReport,
@@ -506,8 +508,8 @@ pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
     settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    CertificateChecker, Execution, ModelCheckRecord, ModelCheckTerminalRetentionError,
-    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
+    CertificateChecker, Execution, ModelCheckRecord, ModelCheckTerminalRetentionError, ResultLabel,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -679,6 +681,7 @@ pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
+pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_assignment_counterexample, read_backend_provider_envelope,
     read_backend_provider_envelope_with_diagnostics, read_first_party_solver_basis,

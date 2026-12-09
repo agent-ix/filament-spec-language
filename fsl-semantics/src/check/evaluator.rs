@@ -403,6 +403,7 @@ pub fn probabilistic_model(
                 declared,
                 workload.name().to_owned(),
                 workload.model().to_owned(),
+                workload.package().to_owned(),
                 workload.model_key().cloned(),
                 workload
                     .weights()
@@ -462,7 +463,10 @@ pub fn probabilistic_claim(
     let predicate = |predicate: &crate::check::CheckedPredicate| {
         construct::checked_probabilistic_predicate(
             predicate.evaluator_body().cloned(),
-            predicate.package_node().cloned(),
+            predicate
+                .package_claim()
+                .cloned()
+                .zip(predicate.package_node().cloned()),
             predicate.slots(),
         )
     };
@@ -664,7 +668,10 @@ pub fn probabilistic_claim(
         .evaluator_view();
     construct::checked_probabilistic_claim(
         claim.name.clone(),
-        claim.subject.alias.clone(),
+        evaluator::ModelSubjectRef {
+            alias: claim.subject.alias.clone(),
+            package: claim.subject.package.clone(),
+        },
         profile,
         scheduler,
         claim.fairness.clone(),
@@ -673,6 +680,19 @@ pub fn probabilistic_claim(
         confidence,
         over,
     )
+}
+
+impl super::CheckedExpression {
+    /// Source-free expression projection used by evaluator consumers.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::expression::CheckedExpression {
+        filament_checked::construct::checked_expression(
+            self.parameters.clone(),
+            self.root.evaluator_view().clone(),
+            self.slots,
+            self.formed_units.evaluator_view(),
+        )
+    }
 }
 
 #[cfg(test)]

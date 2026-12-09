@@ -558,20 +558,21 @@ fn a_repeat_inside_a_member_subtree_keeps_the_missing_list() {
 fn a_repeat_in_a_plain_json_run_member_is_refused_as_a_repeat() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
-    std::fs::write(
-        &path,
-        r#"{"format":"native-run/1","request":{"items":{"a":1,"a":2}}}"#,
-    )
-    .unwrap();
-    for entry in [Entry::Run, Entry::Export(ExportSelection::Ordinary)] {
-        let (value, exit) = call(entry, &path).expect("refused");
-        assert_eq!(exit, 20, "{value}");
-        assert_eq!(value["code"], "invalid-request", "{value}");
-        assert_eq!(
-            value["message"],
-            "invalid clause request member request: duplicate object key a at byte 51",
-            "{value}"
-        );
+    // The repeated name is decoded, however its second spelling escapes it.
+    for repeated in [r#""a""#, r#""\u0061""#] {
+        let text =
+            format!(r#"{{"format":"native-run/1","request":{{"items":{{"a":1,{repeated}:2}}}}}}"#);
+        std::fs::write(&path, text).unwrap();
+        for entry in [Entry::Run, Entry::Export(ExportSelection::Ordinary)] {
+            let (value, exit) = call(entry, &path).expect("refused");
+            assert_eq!(exit, 20, "{value}");
+            assert_eq!(value["code"], "invalid-request", "{value}");
+            assert_eq!(
+                value["message"],
+                "invalid clause request member request: duplicate object key a at byte 51",
+                "{value}"
+            );
+        }
     }
 }
 

@@ -3,7 +3,8 @@
 
 use core::fmt;
 
-use fsl_foundation::walk::{debug_tree, drop_children, DebugField, DebugNode};
+use filament_walk::drop_children;
+use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
 use ix_trace_rs::implements;
 
 use super::ClauseDisposition;

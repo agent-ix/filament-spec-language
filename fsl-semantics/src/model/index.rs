@@ -58,8 +58,8 @@ use crate::model::domain_package::{
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, ValueType};
+use filament_walk::drop_owned;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::walk::drop_owned;
 
 /// One interned declaration key. Index order is [`DeclarationKey`] order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

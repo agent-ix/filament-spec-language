@@ -19,7 +19,7 @@ use fsl_forms::TypeForm;
 /// A placeholder span: `TypeForm`'s own span carries no identity
 /// (ADR-011 §2.2 row E2, "identity: none: forms carry position only"), so
 /// every fixture built through this module uses the same one.
-pub(crate) const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
+pub const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
 fn rounding_mode_text(mode: filament_exact::RoundingMode) -> &'static str {
     match mode {
@@ -58,7 +58,7 @@ fn collection_type_form(collection: &CollectionType) -> TypeForm {
 /// shape that carries no name to recover (everything but
 /// `Composite`/`Enum`/`Reference` -- see this module's own doc; those
 /// panic).
-pub(crate) fn type_form(value_type: &ValueType) -> TypeForm {
+pub fn type_form(value_type: &ValueType) -> TypeForm {
     match value_type {
         ValueType::Boolean => TypeForm::builtin(fsl_forms::BuiltinType::Boolean, SPAN),
         ValueType::Integer => TypeForm::builtin(fsl_forms::BuiltinType::Integer, SPAN),
@@ -137,6 +137,6 @@ pub(crate) fn type_form(value_type: &ValueType) -> TypeForm {
 
 /// [`TypeForm::name`] at [`SPAN`], for a declared record, tuple, enum or
 /// model object type's own name (see this module's own doc).
-pub(crate) fn named_type_form(name: impl Into<String>) -> TypeForm {
+pub fn named_type_form(name: impl Into<String>) -> TypeForm {
     TypeForm::name(name, SPAN)
 }

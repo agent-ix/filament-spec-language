@@ -69,8 +69,8 @@ use super::{scale_constants, Bound, Dbm, DbmError};
 use crate::model_check::instance_end::End;
 use crate::model_check::{admit, closure_under_limit, instance_groups, ClosureRefusal};
 use fsl_eval::automaton::{
-    position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowClaim, WindowFault,
-    WindowRefusal,
+    position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowAtomStop,
+    WindowClaim, WindowFault, WindowRefusal,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
@@ -2446,11 +2446,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             let instance = claim
                 .instances
                 .get(instance)
-                .ok_or_else(|| "window-instance".to_owned())?;
+                .ok_or(WindowAtomStop::Instance)?;
             claim
                 .letters
                 .atom(atom, instance, state, &mut Meter::new(limits))
-                .map_err(|stop| format!("{stop:?}"))
+                .map_err(|stop| WindowAtomStop::Letter(Box::new(stop)))
         };
         let read = match from {
             None => window.initial(&mut atoms),
@@ -2467,7 +2467,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 Err(ZoneCheckRefusal::Fault("window-state").into())
             }
             Read::Fault(_) => Err(ZoneCheckRefusal::Fault("window-stamp").into()),
-            Read::Atom(stop) => Err(ZoneCheckRefusal::Atom(stop).into()),
+            Read::Atom(stop) => Err(ZoneCheckRefusal::Atom(stop.to_string()).into()),
             Read::AutomatonStates => Err(self.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxAutomatonStates(self.limits.max_automaton_states),
             ))),

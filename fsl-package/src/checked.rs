@@ -45,7 +45,7 @@ use alloc::vec::Vec;
 #[cfg(feature = "std")]
 use std::sync::{PoisonError, RwLock};
 
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
+use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
 use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
@@ -502,7 +502,7 @@ impl Drop for CheckedPackage {
     fn drop(&mut self) {
         let mut pending = Vec::new();
         self.release_into(&mut pending);
-        fsl_foundation::walk::drop_owned(pending, |package, pending| {
+        filament_walk::drop_owned(pending, |package, pending| {
             if let Ok(mut owned) = Arc::try_unwrap(package) {
                 owned.release_into(pending);
             }

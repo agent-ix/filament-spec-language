@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(test), deny(unreachable_pub))]
 //! ADR-011 §6.1 layer 3: FSL's semantic core (ADR-011 §7.3 X-6).
 //!
 //! In §6.1's order, `semantic_value < model < library < check core`:
@@ -50,11 +51,13 @@ pub(crate) fn test_package_input<'a>(
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "fixture has no package.identity".to_owned())?
             .to_owned();
-        input.insert(
-            identity,
-            model::intake::ModelPackageDocument::from_value(value),
-            bytes.len() as u64,
-        )?;
+        input
+            .insert(
+                identity,
+                model::intake::ModelPackageDocument::from_value(value),
+                bytes.len() as u64,
+            )
+            .map_err(|duplicate| duplicate.to_string())?;
     }
     Ok(input)
 }

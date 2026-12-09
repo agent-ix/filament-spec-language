@@ -4838,7 +4838,7 @@ pub struct AdmittedImport {
     pub graph: Arc<FslCheckedGraph>,
 }
 
-fsl_foundation::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
+filament_semantic_value::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });
 
 impl PackageDeclarations {
     /// Assemble an admitted set of source units as one declaration namespace.
@@ -5653,14 +5653,11 @@ impl PackageDeclarations {
             aliases.entry(alias).or_default().push((span, source_unit));
         }
         for (alias, entries) in &aliases {
-            let model_aliases_only = entries.iter().all(|(_, source_unit)| source_unit.is_some());
-            let duplicate = if model_aliases_only {
+            let units: Option<Vec<_>> = entries.iter().map(|(s, u)| Some((*s, (*u)?))).collect();
+            let duplicate = if let Some(units) = units {
                 let mut spans_by_unit = BTreeMap::<usize, Vec<Span>>::new();
-                for (span, source_unit) in entries {
-                    spans_by_unit
-                        .entry(source_unit.expect("model aliases have a source unit"))
-                        .or_default()
-                        .push(*span);
+                for (span, source_unit) in units {
+                    spans_by_unit.entry(source_unit).or_default().push(span);
                 }
                 spans_by_unit
                     .into_values()

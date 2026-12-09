@@ -23,7 +23,7 @@
 //! its bound to the time dimension's root unit, and the claim is never
 //! observable because the set is refused.
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::BTreeMap;
 
 use filament_exact::{Integer, NodeKey, Origin, PathSegment, Rational, Role};
@@ -226,7 +226,7 @@ pub struct TaskSet {
     pub span: Span,
 }
 
-fsl_foundation::debug_with_struct!(TaskSet, "TaskSet" { name: plain, unit: with, tasks: plain, span: plain });
+filament_semantic_value::debug_with_struct!(TaskSet, "TaskSet" { name: plain, unit: with, tasks: plain, span: plain });
 
 /// A scheduling policy (FSL FR-246).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -319,7 +319,7 @@ pub struct CheckedTaskSets {
     mode_switches: Vec<ModeSwitch>,
 }
 
-fsl_foundation::debug_with_struct!(CheckedTaskSets, "CheckedTaskSets" { task_sets: with, claims: plain, releases: plain, mode_switches: plain });
+filament_semantic_value::debug_with_struct!(CheckedTaskSets, "CheckedTaskSets" { task_sets: with, claims: plain, releases: plain, mode_switches: plain });
 
 impl CheckedTaskSets {
     /// Every checked task set, in source order.
