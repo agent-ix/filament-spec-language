@@ -525,7 +525,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         [7, 2, 7].map(CheckedOperandEntry::Node)
     );
     let (_, emission) = emit_from_text("function f using v(): Integer pure { 1 }\n");
-    let graph = WireGraph::of_package_bytes(emission.package.bytes()).unwrap();
+    let graph = WireGraph::read_package_bytes(emission.package.bytes()).unwrap();
     let mut nodes = typed_nodes(&emission);
     let foreign = CheckedTerm::DependencyReference {
         package: "dependency".into(),

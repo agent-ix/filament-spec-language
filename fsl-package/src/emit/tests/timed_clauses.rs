@@ -2333,7 +2333,7 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     )
     .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
     assert!(read.emission().omitted().is_empty());
-    let wire_graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+    let wire_graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
         read.emission().package().bytes(),
     )
     .expect("the actual emitted identity graph");

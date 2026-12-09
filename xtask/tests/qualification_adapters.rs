@@ -1686,7 +1686,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         source,
         json!({"disposition":"value","value":null}),
     );
-    let graph = fsl_replay::WireGraph::of_package_bytes(native_request.package.bytes()).unwrap();
+    let graph = fsl_replay::WireGraph::read_package_bytes(native_request.package.bytes()).unwrap();
     let node = |key| graph.wire_value(key).unwrap();
     let declaration = native_request
         .replay_target

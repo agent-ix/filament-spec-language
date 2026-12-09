@@ -598,7 +598,7 @@ fn read_back(document: &[u8]) -> Result<Vec<CheckedTimedModel>, String> {
         &evidence,
     )
     .map_err(|failure| format!("{failure:?}"))?;
-    CheckedTimedModel::from_admitted(&read.into_value().admitted).map_err(str::to_owned)
+    CheckedTimedModel::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
 }
 
 /// FSpec FR-322 "Timed-model nodes" read-back: the template place of `x:
@@ -1108,7 +1108,7 @@ fn read_back_with(document: &[u8], body: &str) -> Result<Vec<CheckedTimedModel>,
         &evidence,
     )
     .map_err(|failure| format!("{failure:?}"))?;
-    CheckedTimedModel::from_admitted(&read.into_value().admitted).map_err(str::to_owned)
+    CheckedTimedModel::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
 }
 
 /// FR-230-AC-53 (TC-685 step 36), FSpec FR-322 "Timed-model nodes": a

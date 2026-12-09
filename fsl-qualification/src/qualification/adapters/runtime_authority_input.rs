@@ -14,6 +14,26 @@ use fsl_semantics::{library::LibraryName, model::intake::ModelPackageInput};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 
+/// Why a plan-authority fixture is not admitted.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PlanInputError {
+    /// The bytes are not unique-member JSON.
+    #[error(transparent)]
+    Json(#[from] fsl_command::unique_json::UniqueJsonError),
+    /// The document does not have the fixture's closed shape.
+    #[error(transparent)]
+    Shape(#[from] serde_json::Error),
+    /// The fixture or its locus is another one.
+    #[error("expected the plan-authority fixture and its original authority-selection locus")]
+    Fixture,
+    /// `events` is neither a path nor null.
+    #[error("events must be a path or explicit null")]
+    Events,
+    /// The checked claim's package name is empty.
+    #[error(transparent)]
+    Library(#[from] fsl_semantics::library::InvalidLibraryName),
+}
+
 /// A closed fixture transport. Nested semantic values use their existing owners'
 /// codecs; these constructor arguments confer no authority until native admission.
 #[derive(Deserialize)]
@@ -48,36 +68,34 @@ pub(super) struct PlanInput {
 
 impl PlanInput {
     #[implements("FR-1062-AC-1")]
-    pub(super) fn read(bytes: &[u8]) -> Result<Self, String> {
+    pub(super) fn read(bytes: &[u8]) -> Result<Self, PlanInputError> {
         let _ = fsl_command::unique_json::read(bytes)?;
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
-        let input: Self = fsl_foundation::serde_object::from_object(&mut decoder)
-            .map_err(|error| error.to_string())?;
+        let input: Self = fsl_foundation::serde_object::from_object(&mut decoder)?;
         if input.fixture != "plan-authority" || input.locus.1 != "fsl_authority_selection" {
-            return Err(
-                "expected the plan-authority fixture and its original authority-selection locus"
-                    .to_owned(),
-            );
+            return Err(PlanInputError::Fixture);
         }
         Ok(input)
     }
 
     /// Every selected byte provision, including optional external event records.
     #[implements("FR-1062-AC-1")]
-    pub(super) fn references(&self) -> Result<Vec<String>, String> {
+    pub(super) fn references(&self) -> Result<Vec<String>, PlanInputError> {
         let mut references = vec![self.program.clone(), self.progress.clone()];
         references.extend(self.models.iter().cloned());
         match &self.events {
             serde_json::Value::Null => {}
             serde_json::Value::String(path) => references.push(path.clone()),
-            _ => return Err("events must be a path or explicit null".to_owned()),
+            _ => return Err(PlanInputError::Events),
         }
         Ok(references)
     }
 
     /// Construct the independent claim without consulting the emitted root.
     #[implements("FR-1062-AC-2")]
-    pub(super) fn checked_selection(&self) -> Result<(SourceIdentity, MonitorSubject), String> {
+    pub(super) fn checked_selection(
+        &self,
+    ) -> Result<(SourceIdentity, MonitorSubject), PlanInputError> {
         let (package, node, occurrence, clause) = &self.checked_claim;
         let role = match occurrence.role {
             CheckedOccurrenceRole::Declaration => "declaration",
@@ -87,7 +105,7 @@ impl PlanInput {
             CheckedOccurrenceRole::Claim => "claim",
             CheckedOccurrenceRole::Generated => "generated",
         };
-        let package = LibraryName::new(package.as_str()).map_err(|error| error.to_string())?;
+        let package = LibraryName::new(package.as_str())?;
         let origin = Origin::new(Role::new(role), occurrence.ordinal);
         Ok((
             SourceIdentity::new(&self.checked_source.0, &self.checked_source.1),
