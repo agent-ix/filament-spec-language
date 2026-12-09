@@ -101,6 +101,7 @@ pub(crate) fn decide_general_delay_long_run_mdp(
                 limits,
                 cancel,
                 meter,
+                None,
             )?;
             for state in child {
                 charge_refinement_work(meter, cancel)?;

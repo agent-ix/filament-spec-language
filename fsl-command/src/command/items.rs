@@ -44,6 +44,22 @@ struct PreparedValueInvariants {
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }
 
+/// FR-255: the `items` object carries only the four named members.
+fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> {
+    match items.keys().find(|key| {
+        ![
+            "selections",
+            "observations",
+            "accounting",
+            "observation_limits",
+        ]
+        .contains(&key.as_str())
+    }) {
+        Some(unknown) => Err(refused(unknown, "unknown items member")),
+        None => Ok(()),
+    }
+}
+
 #[implements("FR-1039-AC-16", "FR-1039-AC-21")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
@@ -72,17 +88,7 @@ pub(super) fn run_bytes(
     let Some(items) = items.as_object() else {
         return Err(refused("items", "expected an object"));
     };
-    if let Some(unknown) = items.keys().find(|key| {
-        ![
-            "selections",
-            "observations",
-            "accounting",
-            "observation_limits",
-        ]
-        .contains(&key.as_str())
-    }) {
-        return Err(refused(unknown, "unknown items member"));
-    }
+    refuse_unknown_members(items)?;
     let Some(selections) = items.get("selections").and_then(Value::as_array) else {
         return Err(refused("selections", "expected a non-empty array"));
     };

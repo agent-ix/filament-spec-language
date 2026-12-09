@@ -77446,3 +77446,7 @@ baseline	fsl-semantics	field	library::bundle::ResolvedPackageLimits::single_arti
 baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_artifact_bytes	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_artifact_bytes
 baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_dependency_edges	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_dependency_edges
 baseline	fsl-semantics	method	library::bundle::ResolvedPackageLimits::with_single_artifact_bytes	replaces	fsl-semantics	method	library::bundle::PackageLimits::with_single_artifact_bytes
+origin	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCheck
+baseline	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCheck
+origin	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCrossModelState
+baseline	fsl-replay	wire	proof_result::UnavailabilityCause::ContractCrossModelState
