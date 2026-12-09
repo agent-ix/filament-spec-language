@@ -9482,6 +9482,8 @@ pub(crate) fn emitted_document_nodes(
 }
 
 #[implements("FR-530-AC-11")]
+/// FSpec FR-490, FR-491: each guarantee and composition declaration is a
+/// `correspondence` node beside the graph's own.
 fn declared_forms_for_emission(graph: &CheckedGraph) -> Vec<(SemanticNode, Location)> {
     graph
         .implementation_guarantees()

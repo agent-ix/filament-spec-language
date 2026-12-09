@@ -1,3 +1,5 @@
+/// A component's `step` as a trace's step, with the state key of its post-state;
+/// `None` for a component that stays.
 fn component_step(step: &ComponentStep, post: fsl_eval::simulation::StateKey) -> Option<HyperStep> {
     match step {
         ComponentStep::Model(taken) => Some(HyperStep::Model(ModelStep {

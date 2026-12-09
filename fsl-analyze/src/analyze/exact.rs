@@ -8541,6 +8541,8 @@ mod model_state_match_tests {
     "FR-203-AC-22",
     "FR-203-AC-32"
 )]
+/// A finite-horizon policy only needs entries for represented choices. The
+/// unbounded producer retains its continuation policy contract.
 fn retain_represented_scheduler_choices(
     initial_key: &ProbabilityProductKey,
     paths: &[ProbabilityWitnessPath],

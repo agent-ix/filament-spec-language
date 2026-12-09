@@ -91,7 +91,7 @@ pub(super) fn append_time_source_nodes(
             nodes,
             source_map,
             existing_node_ids,
-            &text_type,
+            text_type,
             "text",
             &generated,
         );
@@ -103,7 +103,7 @@ pub(super) fn append_time_source_nodes(
                 nodes,
                 source_map,
                 existing_node_ids,
-                &rational_type,
+                rational_type,
                 "rational",
                 &generated,
             );

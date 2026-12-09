@@ -3104,8 +3104,6 @@ fn hyper_step(
     Ok(component_step(step, post.clone()))
 }
 
-/// A component's `step` as a trace's step, with the state key of its post-state;
-/// `None` for a component that stays.
 include!("hyper_component_step.rs");
 
 /// The body's atoms on a lasso of retained states: component `c` at joint

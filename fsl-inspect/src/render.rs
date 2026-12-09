@@ -3068,6 +3068,5 @@ mod tests {
         );
     }
 
-    /// Provenance: QSL-2871.
     include!("render_tests.rs");
 }
