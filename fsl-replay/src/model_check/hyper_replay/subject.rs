@@ -172,7 +172,7 @@ fn read_instance<T>(
         .iter()
         .map(|parameter| {
             Ok((
-                &parameter.name(),
+                parameter.name(),
                 parameter.object(),
                 &owned[slot(parameter.alias())?],
             ))
@@ -284,7 +284,17 @@ pub(crate) fn relation_descriptor(
                 .iter()
                 .find(|relation| relation.occurrence() == Some(&request.claim))
                 .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
-            ModelRelationDescriptor::of_source(package, selected).map_err(ReplayRefusal::Fault)?
+            {
+                let facts = package
+                    .graph()
+                    .step_relations()
+                    .iter()
+                    .position(|relation| std::ptr::eq(relation, selected))
+                    .and_then(|index| package.graph().step_relation_facts().get(index))
+                    .ok_or_else(|| shape_error("claim does not select a checked relation"))?;
+                ModelRelationDescriptor::of_source(package, selected, facts)
+                    .map_err(ReplayRefusal::Fault)?
+            }
         }
         SubjectPackage::Package(owner) => {
             let package = owner.package();

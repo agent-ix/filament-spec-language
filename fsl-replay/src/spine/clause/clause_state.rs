@@ -1872,7 +1872,7 @@ impl<'a> ClauseState<'a> {
             };
             if reach
                 .as_ref()
-                .is_none_or(|farthest| &window.upper() > farthest)
+                .is_none_or(|farthest| window.upper() > farthest)
             {
                 reach = Some(window.upper().clone());
             }
