@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Fixtures of the zone_search tests that other binaries use. A binary that does not hold those tests loads this file as `crate::zone_search`.
+
+use crate::timed_world::document;
+use crate::timed_world::world;
+use crate::timed_world::World;
+use crate::timed_world::DENSE;
+use crate::timed_world::PACKAGE;
+use filament_exact::Cancel;
+use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_analyze::zone_check::check_timed_model;
+use fsl_analyze::zone_check::ZoneCheckItem;
+use fsl_analyze::zone_check::ZoneCheckLimits;
+use fsl_analyze::zone_check::ZoneCheckOutcome;
+use fsl_analyze::zone_check::ZoneCheckRefusal;
+use fsl_analyze::zone_check::ZoneCheckRequest;
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::TimedSystem;
+use fsl_replay::check_zone_certificate;
+use fsl_replay::CertificateCheckLimits;
+use fsl_replay::CertifiedItem;
+use fsl_replay::TemporalCounterexample;
+use fsl_replay::ZoneCertificate;
+use fsl_replay::ZoneCertificateRefusal;
+use fsl_replay::ZoneCertificateRequest;
+use fsl_replay::ZoneCertificateVerdict;
+use fsl_route::deadlock::ItemObligation;
+use fsl_route::deadlock::ObligationKind;
+use fsl_route::reductions::Reductions;
+
+pub(crate) const INFINITE: &str = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
+
+pub(crate) const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";
+
+pub(crate) fn rpc_document() -> Vec<u8> {
+    rpc_document_with(&[])
+}
+
+/// [`rpc_document`] with the operations `extra` after `Rpc`'s own.
+pub(crate) fn rpc_document_with(extra: &[(&str, &[&str])]) -> Vec<u8> {
+    let mut operations: Vec<(&str, &[&str])> = vec![
+        ("send", &["phase", "inflight", "late", "x"]),
+        ("reply", &["phase", "inflight", "late"]),
+        ("timeout", &["phase"]),
+        ("reset", &["phase"]),
+    ];
+    operations.extend_from_slice(extra);
+    document(&["x"], &operations)
+}
+
+/// ADR-026 §11's `Rpc` with client deadline `t` ms and the claim
+/// `NoLateReply` under infinite-trace.
+pub(crate) fn rpc(t: u32) -> World {
+    rpc_claim(
+        t,
+        INFINITE,
+        "temporal NoLateReply using inf over (c: M::Call) clock \"model-steps\" on origin \
+         { always holds(not c.late) }\n",
+    )
+}
+
+/// ADR-026 §11's `Rpc` with client deadline `t` ms, under the profile
+/// lines `profiles`, with `claim` as its one temporal clause.
+pub(crate) fn rpc_claim(t: u32, profiles: &str, claim: &str) -> World {
+    rpc_variant(t, ">= 1", ">=", profiles, claim)
+}
+
+/// [`rpc_claim`] with a declared `pp` alias absent from selected profiles,
+/// for FR-368's no-protocol-profile route case.
+pub(crate) fn rpc_claim_without_protocol_profile(
+    t: u32,
+    temporal_profiles: &str,
+    claim: &str,
+) -> World {
+    let profiles =
+        format!("{temporal_profiles}profile pp = \"filament.protocol.finite-global/v1\";\n");
+    let document = rpc_document();
+    let body = format!(
+        "{DENSE}\
+         pre SendIdle using v on M::Call::send {{ self.phase = 0 }}\n\
+         post Send using v on M::Call::send {{ \
+             self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }}\n\
+         pre Reply using v on M::Call::reply {{ self.inflight and self.x >= 1 ms }}\n\
+         post Replied using v on M::Call::reply {{ not self.inflight and \
+             self.late = (pre(self.phase) = 3) and \
+             (pre(self.phase) = 1 implies self.phase = 2) and \
+             (pre(self.phase) != 1 implies self.phase = pre(self.phase)) }}\n\
+         pre Timeout using v on M::Call::timeout {{ self.phase = 1 and self.x >= {t} ms }}\n\
+         post TimedOut using v on M::Call::timeout {{ self.phase = 3 }}\n\
+         pre Reset using v on M::Call::reset {{ \
+             not self.inflight and (self.phase = 2 or self.phase = 3) }}\n\
+         post ResetIdle using v on M::Call::reset {{ self.phase = 0 }}\n\
+         time invariant ServerDeadline when {{ self.inflight }} {{ self.x <= 3 ms }}\n\
+         time invariant ClientDeadline when {{ self.phase = 1 }} {{ self.x <= {t} ms }}\n\
+         {claim}"
+    );
+    crate::timed_world::world_built_in_without_protocol_profile(
+        PACKAGE,
+        &document,
+        &profiles,
+        &body,
+        &["c"],
+        &[],
+        &serde_json::json!({}),
+    )
+}
+
+/// [`rpc_claim`] with `reply` guarded by `self.x {reply} ms` and `timeout`
+/// by `self.x {timeout} {t} ms`: ADR-026 §11's strict-guard variant is
+/// `("> 3", ">")`.
+pub(crate) fn rpc_variant(
+    t: u32,
+    reply: &str,
+    timeout: &str,
+    profiles: &str,
+    claim: &str,
+) -> World {
+    rpc_model(&rpc_document(), t, reply, timeout, profiles, claim)
+}
+
+pub(crate) fn rpc_model(
+    document: &[u8],
+    t: u32,
+    reply: &str,
+    timeout: &str,
+    profiles: &str,
+    claim: &str,
+) -> World {
+    world(
+        document,
+        profiles,
+        &format!(
+            "{DENSE}\
+             pre SendIdle using v on M::Call::send {{ self.phase = 0 }}\n\
+             post Send using v on M::Call::send {{ \
+                 self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }}\n\
+             pre Reply using v on M::Call::reply {{ self.inflight and self.x {reply} ms }}\n\
+             post Replied using v on M::Call::reply {{ not self.inflight and \
+                 self.late = (pre(self.phase) = 3) and \
+                 (pre(self.phase) = 1 implies self.phase = 2) and \
+                 (pre(self.phase) != 1 implies self.phase = pre(self.phase)) }}\n\
+             pre Timeout using v on M::Call::timeout {{ self.phase = 1 and self.x {timeout} {t} ms }}\n\
+             post TimedOut using v on M::Call::timeout {{ self.phase = 3 }}\n\
+             pre Reset using v on M::Call::reset {{ \
+                 not self.inflight and (self.phase = 2 or self.phase = 3) }}\n\
+             post ResetIdle using v on M::Call::reset {{ self.phase = 0 }}\n\
+             time invariant ServerDeadline when {{ self.inflight }} {{ self.x <= 3 ms }}\n\
+             time invariant ClientDeadline when {{ self.phase = 1 }} {{ self.x <= {t} ms }}\n\
+             {claim}"
+        ),
+    )
+}
+
+/// The subject every item here is over.
+pub(crate) const SUBJECT: &str = "c";
+
+/// An outcome over [`SUBJECT`].
+pub(crate) type Outcome = ZoneCheckOutcome<&'static str>;
+
+/// The `claim` occurrence of `world`'s first clause.
+pub(crate) fn claim_occurrence(world: &World) -> OccurrenceKey {
+    fsl_replay::node_occurrence(&world.package.graph().temporal_clauses()[0])
+}
+
+/// The first clause of `world`, decided by EN-6 under `limits`.
+pub(crate) fn claim(world: &World, limits: ZoneCheckLimits, cancel: &Cancel) -> Outcome {
+    claim_with(world, limits, cancel, &Reductions::default())
+}
+
+/// [`claim`] selecting `reductions`.
+pub(crate) fn claim_with(
+    world: &World,
+    limits: ZoneCheckLimits,
+    cancel: &Cancel,
+    reductions: &Reductions,
+) -> Outcome {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("letters");
+    check_timed_model(
+        ZoneCheckRequest {
+            subject: &timed,
+            item: ZoneCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            obligation: ItemObligation {
+                subject: SUBJECT,
+                kind: ObligationKind::Authored(claim_occurrence(world)),
+                reductions: fsl_route::reductions::ObligationReductions::default(),
+            },
+            limits,
+            reductions,
+        },
+        cancel,
+    )
+    .expect("EN-6 takes the claim")
+}
+
+pub(crate) fn deadlock(world: &World) -> Outcome {
+    deadlock_with(world, &Reductions::default())
+}
+
+/// [`deadlock`] selecting `reductions`.
+pub(crate) fn deadlock_with(world: &World, reductions: &Reductions) -> Outcome {
+    deadlock_result(world, reductions).expect("EN-6 takes the item")
+}
+
+/// [`deadlock_with`], or EN-6's refusal.
+pub(crate) fn deadlock_result(
+    world: &World,
+    reductions: &Reductions,
+) -> Result<Outcome, ZoneCheckRefusal> {
+    let system: ModelSystem<'_> = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    check_timed_model(
+        ZoneCheckRequest {
+            subject: &timed,
+            item: ZoneCheckItem::DeadlockFreedom,
+            obligation: ItemObligation {
+                subject: SUBJECT,
+                kind: ObligationKind::DeadlockFreedom,
+                reductions: fsl_route::reductions::ObligationReductions::default(),
+            },
+            limits: ZoneCheckLimits::default(),
+            reductions,
+        },
+        &Cancel::new(),
+    )
+}
+
+pub(crate) fn violated(outcome: Outcome) -> TemporalCounterexample {
+    match outcome {
+        ZoneCheckOutcome::Violated { counterexample, .. } => *counterexample,
+        other => panic!("expected a violation, got {other:?}"),
+    }
+}
+
+pub(crate) fn operations(counterexample: &TemporalCounterexample) -> Vec<String> {
+    counterexample
+        .prefix
+        .iter()
+        .map(|step| {
+            let operation = step.transition.operation();
+            [
+                "send",
+                "reply",
+                "timeout",
+                "reset",
+                "heartbeat",
+                "tick",
+                "retry",
+                "step",
+                "go",
+                "ping",
+                "idle",
+                "serve",
+                "echo",
+                "work",
+                "spin",
+                "grow",
+                "arm",
+                "disarm",
+                "block",
+            ]
+            .into_iter()
+            .find(|name| operation.contains(&format!("Call/{name}\"")))
+            .unwrap_or("?")
+            .to_owned()
+        })
+        .collect()
+}
+
+/// The `Ticker` model: `step` while `n < 2` (here `phase`) needs `x >= 1`,
+/// resets `x` and increments `n`; the time invariant `x <= 1` applies while
+/// `n < 2`, or always when `locked`.
+pub(crate) fn ticker(locked: bool) -> World {
+    ticker_with(locked, "always holds(6 mod (2 - c.phase) >= 0)")
+}
+
+/// [`ticker`] with `body` as its clause on origin, under the timed profile.
+pub(crate) fn ticker_with(locked: bool, body: &str) -> World {
+    let when = if locked { "true" } else { "self.phase < 2" };
+    let body = body.replace("6 mod (2 - c.phase) >= 0", "mod_defined(c.phase)");
+    crate::timed_world::world_with_mode(
+        &document(&["x"], &[("step", &["phase", "x"])]),
+        TIMED,
+        &format!(
+            "{DENSE}\
+             function mod_defined using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n\
+             pre Step using v on M::Call::step {{ self.phase < 2 and self.x >= 1 ms }}\n\
+             post Stepped using v on M::Call::step {{ \
+                 (pre(self.phase) = 0 implies self.phase = 1) and \
+                 (pre(self.phase) = 1 implies self.phase = 2) and self.x = 0 ms }}\n\
+             time invariant Tick when {{ {when} }} {{ self.x <= 1 ms }}\n\
+             temporal Defined using tt over (c: M::Call) clock \"model-time\" on origin \
+             {{ {body} }}\n"
+        ),
+        CheckMode::Kernel,
+    )
+}
+
+/// The certificate of a `Holds` outcome.
+pub(crate) fn proved(outcome: Outcome) -> Certificate {
+    match outcome {
+        ZoneCheckOutcome::Holds { certificate, .. } => *certificate,
+        other => panic!("expected a proof, got {other:?}"),
+    }
+}
+
+/// The operation an edge's transition names.
+pub(crate) fn operation(certificate: &Certificate, edge: usize) -> &'static str {
+    let Some(transition) = &certificate.edges[edge].transition else {
+        return "stutter";
+    };
+    let operation = transition.operation();
+    [
+        "send", "reply", "timeout", "reset", "go", "ping", "tock", "back", "tick", "work", "alpha",
+    ]
+    .into_iter()
+    .find(|name| operation.contains(&format!("Call/{name}\"")))
+    .unwrap_or("?")
+}
+
+/// FR-244's certificate of a proof of an item over [`SUBJECT`].
+pub(crate) type Certificate = ZoneCertificate<ItemObligation<&'static str>>;
+
+/// FR-245's check of `certificate` against `world`'s subject, for the item
+/// its obligation names: the first clause, or a derived item.
+pub(crate) fn check(
+    world: &World,
+    certificate: &Certificate,
+    limits: CertificateCheckLimits,
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+    check_over(world, world.request(), certificate, limits)
+}
+
+/// [`check`] of `world`'s item over the subject `simulation` admits.
+pub(crate) fn check_over(
+    world: &World,
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+    certificate: &Certificate,
+    limits: CertificateCheckLimits,
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+    let node = &world.package.graph().temporal_clauses()[0];
+    let item = match certificate.obligation.kind {
+        ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,
+        ObligationKind::TimeLockFreedom => CertifiedItem::TimeLockFreedom,
+        _ => CertifiedItem::Clause {
+            claim: fsl_replay::node_occurrence(node),
+        },
+    };
+    check_zone_certificate(
+        ZoneCertificateRequest {
+            subject: fsl_replay::checked_subject(&simulation, Vec::new())
+                .expect("the zone subject names its package"),
+            model: "M",
+            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            item,
+        },
+        &certificate.obligation,
+        certificate,
+        limits,
+        &Cancel::new(),
+    )
+}
+
+/// FR-244 "Reachability part", checked by the core (FR-245): every edge's
+/// successor is covered by its target, and the certificate is accepted.
+pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
+    assert!(matches!(
+        check(world, certificate, CertificateCheckLimits::default()),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
+}
+
+/// The first clause of `world` put to EN-6, refused or decided.
+pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let letters = system.clause_letters(node).expect("letters");
+    check_timed_model(
+        ZoneCheckRequest {
+            subject: &timed,
+            item: ZoneCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            obligation: ItemObligation {
+                subject: SUBJECT,
+                kind: ObligationKind::Authored(claim_occurrence(world)),
+                reductions: fsl_route::reductions::ObligationReductions::default(),
+            },
+            limits: ZoneCheckLimits::default(),
+            reductions: &Reductions::default(),
+        },
+        &Cancel::new(),
+    )
+}

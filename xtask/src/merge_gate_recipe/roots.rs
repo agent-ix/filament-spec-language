@@ -20,15 +20,26 @@ pub(super) const SEMANTICS_IT_ROOTS: &[(&str, &str)] = &[
 ];
 pub(super) const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
     ("it", "fsl-analyze/tests/it/main.rs"),
+    ("it_package", "fsl-analyze/tests/it/package_binary.rs"),
+    ("it_oracle", "fsl-analyze/tests/it/oracle_binary.rs"),
     (
         "it_monitor_protocol",
         "fsl-analyze/tests/it/monitor_protocol.rs",
     ),
     ("it_probabilistic", "fsl-analyze/tests/it/probabilistic.rs"),
+    ("it_statistical", "fsl-analyze/tests/it/statistical_binary.rs"),
+    ("it_hyper", "fsl-analyze/tests/it/hyper_binary.rs"),
     (
         "it_model_check",
         "fsl-analyze/tests/it/model_check_binary.rs",
     ),
+    (
+        "it_state_graph",
+        "fsl-analyze/tests/it/state_graph_binary.rs",
+    ),
+    ("it_timed", "fsl-analyze/tests/it/timed_binary.rs"),
+    ("it_zone", "fsl-analyze/tests/it/zone_binary.rs"),
+    ("it_protocol", "fsl-analyze/tests/it/protocol_binary.rs"),
     ("it_refinement", "fsl-analyze/tests/it/refinement.rs"),
     (
         "it_refinement_cx1",

@@ -385,7 +385,7 @@ fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> boo
         "request_index": 0,
         "result": outcome,
     });
-    entry[member] = payload.clone();
+    let _previous = entry.insert(member.to_owned(), payload.clone());
     read_result_entry(&entry, 0, EntryOrigin::FirstParty).is_ok()
 }
 
@@ -767,26 +767,38 @@ fn valid_node_key(value: &Value) -> bool {
 
 #[implements("FR-530-AC-18")]
 fn valid_utf8_hex_identity(identity: &str) -> bool {
-    if identity.is_empty() || identity.len() % 2 != 0 {
+    let mut pairs = identity.as_bytes().chunks_exact(2);
+    if identity.is_empty() || !pairs.remainder().is_empty() {
         return false;
     }
     let mut decoded = Vec::new();
-    if decoded.try_reserve_exact(identity.len() / 2).is_err() {
+    if decoded.try_reserve_exact(pairs.len()).is_err() {
         return false;
     }
-    for pair in identity.as_bytes().chunks_exact(2) {
-        let (Some(high), Some(low)) = (hex_nibble(pair[0]), hex_nibble(pair[1])) else {
+    for pair in &mut pairs {
+        let &[high_byte, low_byte] = pair else {
             return false;
         };
-        decoded.push((high << 4) | low);
+        let (Some(high), Some(low)) = (hex_nibble(high_byte), hex_nibble(low_byte)) else {
+            return false;
+        };
+        let Some(value) = high
+            .checked_mul(16)
+            .and_then(|value| value.checked_add(low))
+        else {
+            return false;
+        };
+        decoded.push(value);
     }
     std::str::from_utf8(&decoded).is_ok()
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'0'..=b'9' => byte.checked_sub(b'0'),
+        b'a'..=b'f' => byte
+            .checked_sub(b'a')
+            .and_then(|offset| offset.checked_add(10)),
         _ => None,
     }
 }
@@ -905,11 +917,12 @@ fn valid_symmetry_class(value: &Value) -> bool {
                     && keys
                         .iter()
                         .all(|key| key.as_str().is_some_and(|key| !key.is_empty()))
-                    && keys.windows(2).all(|pair| {
-                        pair[0]
+                    && keys.windows(2).all(|pair| match pair {
+                        [left, right] => left
                             .as_str()
-                            .zip(pair[1].as_str())
-                            .is_some_and(|(left, right)| left < right)
+                            .zip(right.as_str())
+                            .is_some_and(|(left, right)| left < right),
+                        _ => false,
                     })
             })
 }
