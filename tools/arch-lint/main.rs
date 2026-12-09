@@ -44,6 +44,7 @@ fn usage() -> Error {
         "arch-lint direction --fsl <path> --ir <path> --rt <path> --cg <path>\n\
          arch-lint api-surface --fsl <path> [--cg <path> | --fsl-only]\n\
          arch-lint layering --fsl <path>\n\
+         arch-lint default-feature-lib --fsl <path>\n\
          arch-lint fault-helpers --fsl <path> --base <revision>\n\
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
@@ -463,6 +464,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
+        "default-feature-lib" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::default_feature_lib::run(&root)
+        }
         "layering" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -654,6 +663,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["layering", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["default-feature-lib", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),

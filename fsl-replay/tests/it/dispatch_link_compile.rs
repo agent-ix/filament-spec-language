@@ -924,8 +924,8 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
         .unwrap_or_else(|refusal| panic!("the linked unit emits, got {refusal:?}"))
     };
     let (first, second) = (emit(), emit());
-    assert!(!first.bytes().is_empty());
-    assert_eq!(first.bytes(), second.bytes());
+    assert!(!first.package().bytes().is_empty());
+    assert_eq!(first.package().bytes(), second.package().bytes());
 }
 
 /// `document` with the object type `name` declared abstract.

@@ -144,6 +144,7 @@ use crate::result::{
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use crate::shared_wire::diagnostic::output_admission_catalog;
+use crate::shared_wire::LocatedReason;
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
@@ -406,7 +407,7 @@ impl ReplayRefusal {
             Self::ObservedTemporalMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
-            Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
+            Self::ObservedTemporalInput(_) => Code::InvalidRuntimeInput,
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
                 Code::ResourceExhausted
             }
@@ -582,7 +583,7 @@ impl ReplayRefusal {
             Self::ObservedTemporalMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphEvidence { .. } => Some("invalid-value"),
-            Self::ObservedTemporalInput { .. } => Some("invalid-value"),
+            Self::ObservedTemporalInput(_) => Some("invalid-value"),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
                 Some("allocation-failed")
             }
@@ -741,7 +742,7 @@ impl ReplayRefusal {
             Self::ModelGraphEvidence { pointer } => Some(Cow::Owned(format!(
                 "/replay/source/model_graph/evidence{pointer}"
             ))),
-            Self::ObservedTemporalInput { pointer, .. } => Some(Cow::Borrowed(pointer)),
+            Self::ObservedTemporalInput(located) => Some(Cow::Owned(located.at.clone())),
             Self::PackageSources(_) => Some(Cow::Borrowed("/package/lock/sources")),
             Self::CatalogPackage(refusal) => refusal
                 .pointer
@@ -1103,10 +1104,10 @@ fn replay_observed_temporal(
         .trace_position()
         .and_then(|position| TemporalPosition::decode(position.as_str()).ok());
     if packet_position != Some(payload.trace_position) {
-        return Err(ReplayRefusal::ObservedTemporalInput {
-            pointer: "/replay/observed_counterexample/trace_position",
-            reason: "the envelope and observed payload trace positions differ",
-        });
+        return Err(ReplayRefusal::ObservedTemporalInput(LocatedReason::new(
+            "/replay/observed_counterexample/trace_position",
+            "the envelope and observed payload trace positions differ",
+        )));
     }
     if matches!(
         payload.kind,
@@ -1133,16 +1134,16 @@ fn replay_observed_temporal(
         .collect();
     let len = u64::try_from(documents.len()).unwrap_or(u64::MAX);
     if documents.is_empty() {
-        return Err(ReplayRefusal::ObservedTemporalInput {
-            pointer: "/replay/observed_counterexample/prefix",
-            reason: "an observed counterexample must contain at least one document",
-        });
+        return Err(ReplayRefusal::ObservedTemporalInput(LocatedReason::new(
+            "/replay/observed_counterexample/prefix",
+            "an observed counterexample must contain at least one document",
+        )));
     }
     if payload.trace_position.index() >= len {
-        return Err(ReplayRefusal::ObservedTemporalInput {
-            pointer: "/replay/observed_counterexample/trace_position",
-            reason: "trace_position lies outside the represented observed trace",
-        });
+        return Err(ReplayRefusal::ObservedTemporalInput(LocatedReason::new(
+            "/replay/observed_counterexample/trace_position",
+            "trace_position lies outside the represented observed trace",
+        )));
     }
     let trace = match payload.loop_start {
         Some(prefix) if prefix < len => TemporalTrace::Lasso {
@@ -1150,10 +1151,10 @@ fn replay_observed_temporal(
             loop_len: len - prefix,
         },
         Some(_) => {
-            return Err(ReplayRefusal::ObservedTemporalInput {
-                pointer: "/replay/observed_counterexample/loop",
-                reason: "an observed lasso must have a non-empty loop",
-            });
+            return Err(ReplayRefusal::ObservedTemporalInput(LocatedReason::new(
+                "/replay/observed_counterexample/loop",
+                "an observed lasso must have a non-empty loop",
+            )));
         }
         None => TemporalTrace::Finite { len },
     };

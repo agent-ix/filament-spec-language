@@ -71,7 +71,7 @@ fn spine_run(
     Ok(emitted.package().bytes().to_vec())
 }
 
-fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackage, ReplayRefusal> {
+fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::EmittedUnit, ReplayRefusal> {
     compile_package(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
@@ -100,11 +100,11 @@ fn recursive_records_compile_to_the_spine_bytes() {
         .expect("the spine compiles the record");
         let compiled = compile(&text, limits(1 << 20)).expect("the facade compiles the record");
         assert!(!bytes.is_empty());
-        assert_eq!(compiled.bytes(), bytes.as_slice());
+        assert_eq!(compiled.package().bytes(), bytes.as_slice());
     }
     let list = compile(&format!("{HEADER}{LIST}"), limits(1 << 20)).unwrap();
     let tree = compile(&format!("{HEADER}{TREE}"), limits(1 << 20)).unwrap();
-    assert_ne!(list.bytes(), tree.bytes());
+    assert_ne!(list.package().bytes(), tree.package().bytes());
 }
 
 /// A malformed source refuses with the spine refusal's code and stage.
@@ -227,7 +227,7 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
         ReplayLimits::default(),
     ))
     .expect("the facade compiles the unit");
-    assert_eq!(compiled.bytes(), bytes.as_slice());
+    assert_eq!(compiled.package().bytes(), bytes.as_slice());
 
     let expected = spine_run(
         &text,

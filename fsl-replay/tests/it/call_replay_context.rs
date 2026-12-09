@@ -270,7 +270,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         ReplayLimits::default(),
     ))
     .expect("compiles");
-    assert_eq!(result.package_id(), compiled.package_id());
+    assert_eq!(result.package_id().identity(), compiled.package().name());
 }
 
 /// The node of `function`'s first parameter in `source`, read through a

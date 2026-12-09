@@ -100,9 +100,16 @@ pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Co
         ReplayLimits::default(),
     ))
     .map_err(|refusal| refusal.code().as_str().to_owned())?;
-    let package_id = compiled.package_id();
-    let document: serde_json::Value = serde_json::from_slice(compiled.bytes())
+    let document: serde_json::Value = serde_json::from_slice(compiled.package().bytes())
         .map_err(|error| format!("emitted package is not JSON: {error}"))?;
+    let identity = document["name"]
+        .as_str()
+        .ok_or_else(|| "emitted package has no identity".to_owned())?
+        .to_owned();
+    let version = document["contract_version"]
+        .as_str()
+        .ok_or_else(|| "emitted package has no contract version".to_owned())?
+        .to_owned();
     let mut sources: Vec<SourceRef> = document["lock"]["sources"]
         .as_array()
         .ok_or_else(|| "emitted package has no lock.sources".to_owned())?
@@ -115,8 +122,8 @@ pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Co
     sources.sort_by(|a, b| (&a.authority, &a.identity).cmp(&(&b.authority, &b.identity)));
     Ok(Compiled {
         package_id: PackageId {
-            identity: package_id.identity().to_owned(),
-            version: package_id.version().to_owned(),
+            identity,
+            version,
             sources,
         },
     })

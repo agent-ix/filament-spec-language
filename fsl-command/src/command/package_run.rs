@@ -857,7 +857,7 @@ fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm)
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
-        PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
+        PackageSelectionNotRead::Selection(located) => invalid(&located.at, located.reason),
         PackageSelectionNotRead::UnsupportedOperation { operation, reason } => {
             RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::UnknownRequiredFeature,

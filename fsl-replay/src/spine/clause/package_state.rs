@@ -65,10 +65,7 @@ pub struct PackageStateClauseRequest<'a, 'p> {
 }
 
 fn not_read(reason: impl Into<String>) -> PackageSelectionNotRead {
-    PackageSelectionNotRead::Selection {
-        member: "clause.selection",
-        reason: reason.into(),
-    }
+    PackageSelectionNotRead::selection("clause.selection", reason)
 }
 
 /// FR-109 over a state clause the package carries: admit the selection by

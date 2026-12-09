@@ -19,7 +19,7 @@ dimension Period;\n\
 unit s : Time = rational(1, 1);\n\
 unit sec : Period = rational(1, 1);\n";
 
-fn compile(source: &str) -> fsl_replay::AdmittedCompilation {
+fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext> {
     compile_admitted(fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
@@ -144,7 +144,9 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
 }
 
 /// The one `dimension_equivalence` node of the emitted package.
-fn emitted_equivalence(compilation: &fsl_replay::AdmittedCompilation) -> Value {
+fn emitted_equivalence(
+    compilation: &fsl_replay::EmittedUnit<fsl_replay::AdmittedContext>,
+) -> Value {
     let package: Value =
         serde_json::from_slice(compilation.package().bytes()).expect("the emitted package is JSON");
     let nodes = package["semantic_graph"]["nodes"]
