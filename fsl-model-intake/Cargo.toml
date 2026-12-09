@@ -13,6 +13,7 @@ agent-ix-semantic-ir = { workspace = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-forms = { path = "../fsl-forms" }
+fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
 filament-exact = { workspace = true }
 filament-canonical = { workspace = true }
@@ -22,7 +23,6 @@ thiserror = "2.0.20"
 
 [dev-dependencies]
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
-fsl-cst = { path = "../fsl-cst" }
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
 

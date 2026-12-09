@@ -462,11 +462,11 @@ impl fsl_analyze::analyze::document::Negotiate for RejectItems<'_> {
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.0.set(self.0.get() + 1);
-        (fsl_route::routing::Disposition::InvalidRequest, None)
+        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
     }
 }
 

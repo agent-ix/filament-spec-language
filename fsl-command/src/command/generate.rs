@@ -2610,11 +2610,11 @@ impl GenerateSelection {
     /// substituting a backend in FSL.
     #[implements("FR-280-AC-12")]
     pub fn from_disposition(
-        disposition: fsl_route::routing::Disposition,
+        disposition: fsl_route::routing::RouteDisposition,
         diagnostic: Option<GenerateDispositionDiagnostic>,
     ) -> Result<Self, GenerateDispositionError> {
         match disposition {
-            fsl_route::routing::Disposition::Supported(candidate) => {
+            fsl_route::routing::RouteDisposition::Supported(candidate) => {
                 if diagnostic.is_some() {
                     return Err(GenerateDispositionError::UnexpectedDiagnostic);
                 }
@@ -2622,19 +2622,19 @@ impl GenerateSelection {
                     backend: candidate.id().as_str().to_owned(),
                 })
             }
-            fsl_route::routing::Disposition::RequiresBound => Ok(Self::Settled(
+            fsl_route::routing::RouteDisposition::RequiresBound => Ok(Self::Settled(
                 GenerateSettlement::from_disposition_diagnostic(
                     GenerateTerminal::Unsupported,
                     diagnostic.ok_or(GenerateDispositionError::MissingDiagnostic)?,
                 ),
             )),
-            fsl_route::routing::Disposition::Unsupported => Ok(Self::Settled(
+            fsl_route::routing::RouteDisposition::Unsupported => Ok(Self::Settled(
                 GenerateSettlement::from_disposition_diagnostic(
                     GenerateTerminal::Unsupported,
                     diagnostic.ok_or(GenerateDispositionError::MissingDiagnostic)?,
                 ),
             )),
-            fsl_route::routing::Disposition::InvalidRequest => Ok(Self::Settled(
+            fsl_route::routing::RouteDisposition::InvalidRequest => Ok(Self::Settled(
                 GenerateSettlement::from_disposition_diagnostic(
                     GenerateTerminal::InvalidRequest,
                     diagnostic.ok_or(GenerateDispositionError::MissingDiagnostic)?,
@@ -2697,7 +2697,7 @@ enum GenerateRecord {
     Backend {
         backend: String,
     },
-    Disposition {
+    RouteDisposition {
         diagnostic: Box<fsl_replay::outcome::OutcomeDiagnostic>,
     },
     Diagnostics {
@@ -2714,7 +2714,7 @@ impl GenerateSettlement {
         let diagnostic = diagnostic.diagnostic;
         Self {
             result,
-            record: GenerateRecord::Disposition {
+            record: GenerateRecord::RouteDisposition {
                 diagnostic: Box::new(diagnostic.clone()),
             },
             diagnostics: vec![diagnostic],
@@ -2731,7 +2731,7 @@ impl GenerateSettlement {
     ) -> Self {
         Self {
             result: item_result(terminal),
-            record: GenerateRecord::Disposition {
+            record: GenerateRecord::RouteDisposition {
                 diagnostic: Box::new(diagnostic.clone()),
             },
             diagnostics: vec![diagnostic],
@@ -3531,7 +3531,7 @@ fn outcome_item(
         GenerateRecord::Backend { backend } => GenerateItemRecord::Backend {
             backend: backend.clone(),
         },
-        GenerateRecord::Disposition { diagnostic } => GenerateItemRecord::Disposition {
+        GenerateRecord::RouteDisposition { diagnostic } => GenerateItemRecord::Disposition {
             diagnostic: diagnostic.as_ref().clone(),
         },
         GenerateRecord::Diagnostics { first } => GenerateItemRecord::Disposition {
@@ -3604,7 +3604,7 @@ fn output_failure_settlement() -> GenerateSettlement {
     );
     GenerateSettlement {
         result: GenerateItemResult::InternalFailure,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3621,7 +3621,7 @@ fn internal_invariant_settlement(message: &str) -> GenerateSettlement {
     );
     GenerateSettlement {
         result: GenerateItemResult::InternalFailure,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3689,7 +3689,7 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
     .with_details(Some(details));
     GenerateSettlement {
         result: GenerateItemResult::Incomplete,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
@@ -3721,7 +3721,7 @@ fn stopped_settlement(
     )])));
     GenerateSettlement {
         result: typed_result,
-        record: GenerateRecord::Disposition {
+        record: GenerateRecord::RouteDisposition {
             diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],

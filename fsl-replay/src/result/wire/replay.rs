@@ -477,7 +477,7 @@ impl From<&InputRefusal> for InputWire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputArmResult, Verdict, WitnessCheck};
+    use crate::{InputArmResult, ReplayResultVerdict, WitnessCheck};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::supplied_stop::{
         SuppliedContext, SuppliedEvent, SuppliedLimit, SuppliedLimitKind, SuppliedPhase,
@@ -544,8 +544,8 @@ mod tests {
                 cause,
             };
             let result = ReplayResult::Input(InputArmResult::settle(
-                Verdict::from_category(Category::Success),
-                Verdict::from_category(Category::Inconclusive),
+                ReplayResultVerdict::from_category(Category::Success),
+                ReplayResultVerdict::from_category(Category::Inconclusive),
                 Category::Inconclusive,
                 None,
                 WitnessCheck::Agrees(None),

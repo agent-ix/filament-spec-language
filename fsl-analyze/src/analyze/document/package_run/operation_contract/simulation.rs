@@ -421,7 +421,7 @@ mod lift_tests {
     use filament_exact::{CollectionKind, CollectionType, EffectiveId, MapType, ValueType};
     use ix_trace_rs::trace;
 
-    use super::lift;
+    use super::{lift, OperationContractFact};
 
     /// The recursive rebuild [`lift`] replaced, kept as its oracle.
     fn recursive(

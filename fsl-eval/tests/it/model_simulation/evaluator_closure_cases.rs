@@ -5,8 +5,9 @@ use super::*;
 use filament_eval::FamilyOutcome;
 use filament_exact::{ChargePoint, Meter, Outcome as ValueOutcome};
 use fsl_eval::value::{
-    evaluate_state_predicate, evaluate_terminal_predicate, CheckedPackageEvaluation, QualifiedName,
+    evaluate_state_predicate, evaluate_terminal_predicate, CheckedPackageEvaluation,
 };
+use fsl_foundation::QualifiedName;
 use fsl_semantics::check::TerminalDeclaration;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
 

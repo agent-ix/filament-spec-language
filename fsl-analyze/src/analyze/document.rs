@@ -30,7 +30,7 @@ use fsl_replay::{
     TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
@@ -40,8 +40,8 @@ use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
-    AnalyzeLimits, ClaimItem, Diagnostic, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload,
-    SourceProvision, SubjectBinding, TemporalItem,
+    AnalyzeLimits, ClaimItem, DispositionDiagnostic, Engines, ItemForm, ItemOptions,
+    NegotiatedItem, Payload, SourceProvision, SubjectBinding, TemporalItem,
 };
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 use fsl_eval::simulation::model::PopulationUniverse;
@@ -1843,7 +1843,7 @@ pub trait Negotiate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>);
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>);
 }
 
 fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
@@ -1910,7 +1910,7 @@ fn inapplicable_kind(
     kind: Capability,
     family: Option<fsl_semantics::check::DeclarationFamily>,
 ) -> ResolvedItem {
-    let diagnostic = Diagnostic {
+    let diagnostic = DispositionDiagnostic {
         code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
         payload: Payload::Inapplicable {
             request_index: index,
@@ -4744,7 +4744,9 @@ impl ClaimItem {
                         std::iter::empty(),
                         finite_bound_available,
                         |node| {
-                            serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone()))
+                            serde_json::to_value(fsl_foundation::node_wire::WireNodeId(
+                                node.clone(),
+                            ))
                         },
                     )?
                 }
@@ -6482,7 +6484,7 @@ fn native_requirement_extent(
         ClaimExtent::Unbounded(domains) => crate::provider::unbounded_extent_wire(
             domains.iter(),
             domains.all_boundable(),
-            |node| serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone())),
+            |node| serde_json::to_value(fsl_foundation::node_wire::WireNodeId(node.clone())),
         ),
     }
 }
@@ -6651,7 +6653,10 @@ fn negotiate_items(
         let inapplicable = family.is_none_or(|family| !item.kind.applies_to_declaration(family));
         if unrouted
             && !inapplicable
-            && !matches!(disposition, fsl_route::routing::Disposition::InvalidRequest)
+            && !matches!(
+                disposition,
+                fsl_route::routing::RouteDisposition::InvalidRequest
+            )
         {
             let mut detail = Map::new();
             detail.insert("kind".to_owned(), json!(item.kind.to_wire()));

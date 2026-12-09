@@ -48,6 +48,8 @@ mod hyper_clauses;
 mod ieee_profiles;
 mod import_view_names;
 mod imported_call;
+#[cfg(feature = "test-support")]
+mod induction_declarations;
 mod integer_division;
 mod interval_soundness;
 mod library_resolution;
@@ -152,8 +154,6 @@ mod tc235_k2;
 mod temporal_clock_names;
 #[cfg(feature = "test-support")]
 mod temporal_fairness;
-#[cfg(feature = "test-support")]
-mod induction_declarations;
 mod terminal_declarations;
 mod text_to_number;
 #[cfg(feature = "test-support")]

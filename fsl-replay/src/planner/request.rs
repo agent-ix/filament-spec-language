@@ -2386,7 +2386,7 @@ mod original_context_tests {
 
     #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn source_and_admitted_settlement_retain_full_original_context_and_held_keys() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
@@ -2498,7 +2498,7 @@ mod original_context_tests {
 
     #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn bound_premises_refuse_changed_settings_references_and_component_metadata() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
@@ -2665,7 +2665,7 @@ mod original_context_tests {
 
     #[trace("FSpec-FR-492-AC-19")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn original_native_unpaid_state_and_identity_ceiling_are_preserved() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let graphs = dependency_graphs(&fixture.source, fsl_package::EmitLimits::fixture())
@@ -2945,7 +2945,7 @@ mod held_slot_tests {
     /// slots.
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn a_held_component_slot_identity_round_trips() {
         let (declaration, graphs) = (declaration(), graphs());
         let request = held_request(&declaration, &graphs);
@@ -2960,7 +2960,7 @@ mod held_slot_tests {
     /// requires the supplied proof to carry the same assumption context.
     #[trace("FR-530-AC-8", "FR-530-AC-10")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn a_held_assumed_slot_requires_its_derived_vector_and_proof_context() {
         let (mut declaration, graphs) = (declaration(), graphs());
         let SlotKey::Item(key) = &mut declaration.slots[1].key else {
@@ -3018,7 +3018,7 @@ mod held_slot_tests {
     /// slot.
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn a_held_slot_identity_index_out_of_range_refuses_at_the_slot() {
         let (declaration, graphs) = (declaration(), graphs());
         let mut request = held_request(&declaration, &graphs);
@@ -3032,7 +3032,7 @@ mod held_slot_tests {
     /// NI-28: an identity of another package refuses at the slot.
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn a_held_slot_identity_of_a_foreign_package_refuses_at_the_slot() {
         let (declaration, graphs) = (declaration(), graphs());
         let mut request = held_request(&declaration, &graphs);
@@ -3049,7 +3049,7 @@ mod held_slot_tests {
     /// slot's wrong value kind.
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn a_foreign_identity_does_not_mask_a_later_wrong_value_kind() {
         let (declaration, graphs) = (declaration(), graphs());
         let mut request = held_request(&declaration, &graphs);
@@ -3071,7 +3071,7 @@ mod held_slot_tests {
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
     #[trace("FSpec-FR-492-AC-2")]
     #[test]
-#[ignore = "QSL-4350"]
+    #[ignore = "QSL-4350"]
     fn the_first_differing_slot_is_named() {
         let (declaration, graphs) = (declaration(), graphs());
         let mut request = held_request(&declaration, &graphs);

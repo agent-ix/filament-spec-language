@@ -79,9 +79,8 @@ pub use step_view::{
 };
 pub use subject::{
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
-    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
-    AbstractInitial, AbstractProtocolBinding,
-    ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
+    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, AbstractInitial,
+    AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
 };
 
 pub(crate) use step::stop_verdict;

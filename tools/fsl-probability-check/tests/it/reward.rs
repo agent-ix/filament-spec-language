@@ -118,7 +118,7 @@ fn partial_reward_lower_certificate_uses_infinite_upper_bound() {
     assert_eq!(doc["kind"], "lower");
     let (code, output) = run(&request);
     assert_eq!(code, 0, "{output}");
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("partial reward proof settles: {settlement:?}");
     };
     assert!(matches!(
@@ -306,7 +306,7 @@ fn low_budget_expected_reward_bounds_are_accepted_by_the_separate_checker() {
     let [lower, upper] = requests.as_slice() else {
         panic!("the reward interval has two documents: {settlement:?}");
     };
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the reward interval settles terminal: {settlement:?}");
     };
     assert!(matches!(
@@ -556,7 +556,7 @@ fn two_step_named_reward_checks_minimum_maximum_and_both_workload_bounds() {
         );
         assert!(
             matches!(&settlement,
-            fsl_analyze::analyze::Settlement::Terminal(terminal)
+            fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal)
                 if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted)),
             "a failing expected-reward claim is refuted by a replayed certificate (FR-202): {settlement:?}"
         );

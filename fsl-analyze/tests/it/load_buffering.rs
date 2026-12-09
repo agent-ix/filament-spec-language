@@ -1492,7 +1492,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
         // pre-H outcome remain. No new native Box/point/cause was projected.
         drop(diagnostics);
         drop(owner);
-        let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = record.settlement else {
             panic!("the actual native run settles one terminal");
         };
         let mut original_stream = None;
@@ -1721,7 +1721,7 @@ fn assert_scoped_native_incomplete<'scope>(
             .expect("the protocol retains its canonical stream"),
         recorded,
     ));
-    let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = record.settlement else {
         panic!("the actual scoped checker settled a terminal");
     };
     let expected = serde_json::to_value(
@@ -1979,7 +1979,7 @@ fn assert_scoped_native_storage_token<'scope>(
     // A terminal marker is a checked source link, not an absent stream.
     // Reuse this same retained record to make its link deliberately invalid.
     record.settlement =
-        fsl_analyze::analyze::Settlement::Disposed(fsl_analyze::analyze::Disposed {
+        fsl_analyze::analyze::AnalysisSettlement::Disposed(fsl_analyze::analyze::Disposed {
             kind: fsl_analyze::analyze::DispositionKind::InvalidRequest,
             backend: None,
             diagnostic: None,

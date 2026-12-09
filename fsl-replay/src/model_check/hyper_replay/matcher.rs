@@ -12,7 +12,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
-use fsl_eval::simulation::model::{verdict, ClauseOutcome, Verdict};
+use fsl_eval::simulation::model::{verdict, ClauseEvaluationVerdict, ClauseOutcome};
 use ix_trace_rs::implements;
 
 /// Whether `clause` has a `match` conjunct that reads universal variables
@@ -179,9 +179,9 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                 None => evaluation.location.as_ref(),
             };
             match verdict(evaluation.outcome, location) {
-                Verdict::True => {}
-                Verdict::False => return Ok(MatchReading::Fails),
-                Verdict::Undecided(outcome) => {
+                ClauseEvaluationVerdict::True => {}
+                ClauseEvaluationVerdict::False => return Ok(MatchReading::Fails),
+                ClauseEvaluationVerdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         return Ok(MatchReading::Undefined { conjunct, cause });
                     }

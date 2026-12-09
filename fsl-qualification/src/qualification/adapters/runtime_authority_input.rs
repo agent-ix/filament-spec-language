@@ -5,7 +5,7 @@ use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
 use filament_exact::{Integer, Origin, Rational, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
-use fsl_foundation::{node_wire::NodeId, SourceIdentity};
+use fsl_foundation::{node_wire::WireNodeId, SourceIdentity};
 use fsl_package::number::ExactRational;
 use fsl_replay::{
     spine::SpineLimits, Cancel, MonitorSubject, MonitorTarget, TimingObligationSettings,
@@ -53,7 +53,7 @@ pub(super) struct PlanInput {
     pub checked_source: (String, String),
     pub package: String,
     pub clause: String,
-    pub checked_claim: (String, NodeId, CheckedOccurrence, String),
+    pub checked_claim: (String, WireNodeId, CheckedOccurrence, String),
     pub target: (
         String,
         String,

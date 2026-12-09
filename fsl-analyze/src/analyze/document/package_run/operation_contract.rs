@@ -301,15 +301,11 @@ fn relation_operation_contract_extent(
         let selected_type = model
             .type_identity(&operation_key.declaring)
             .ok_or(OperationContractFact::RelationOperationDeclaringType)?;
-        let OperationLookup::Declared {
-            operation,
-            ..
-        } = model_input.operations.resolve(
+        let OperationLookup::Declared { operation, .. } = model_input.operations.resolve(
             model_input.types,
             selected_type,
             operation_key.operation.as_str(),
-        )
-        else {
+        ) else {
             return Err(OperationContractFact::RelationOperationSignature);
         };
         roots.extend(

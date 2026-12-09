@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct definedness continuations over original checked source cursors.
 
-use ix_trace_rs::implements;
 use filament_exact::{Rational, ValueType};
 use fsl_replay::{HybridTri, TermLocus, UndefinedCause};
 use fsl_semantics::check::{ArithmeticOp, LogicOp};
+use ix_trace_rs::implements;
 
 use super::expression::{self, Reads};
 use super::interval;

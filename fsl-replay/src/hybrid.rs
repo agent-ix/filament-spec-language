@@ -383,14 +383,7 @@ impl SolverResult {
         let Some(trace) = self.outcome.trace() else {
             let mut settled = HybridSettlement::without_counterexample(value);
             if let Some(certificate) = certificate {
-                self.certify_proof(
-                    graph,
-                    claim,
-                    certificate,
-                    &mut settled,
-                    output_owner,
-                    meter,
-                )?;
+                self.certify_proof(graph, claim, certificate, &mut settled, output_owner, meter)?;
             }
             return Ok(settled);
         };
@@ -524,13 +517,12 @@ impl SolverResult {
                         Ok(at) => at,
                         Err((locus, failure)) => {
                             let CertificateLocus::CertificatePointer(at) = locus else {
-                                unreachable!("the rejected locus was built as a certificate pointer")
+                                unreachable!(
+                                    "the rejected locus was built as a certificate pointer"
+                                )
                             };
                             return Err(HybridReplayRefusal::CertificateRetention {
-                                rejection: crate::hybrid_replay::Rejection {
-                                    rule,
-                                    at,
-                                },
+                                rejection: crate::hybrid_replay::Rejection { rule, at },
                                 failure,
                             });
                         }
@@ -544,11 +536,8 @@ impl SolverResult {
                     )
                 };
                 settled.value = value;
-                settled.certificate = Some(CertificateRecord::rejected(
-                    certificate,
-                    rule,
-                    record_at,
-                ));
+                settled.certificate =
+                    Some(CertificateRecord::rejected(certificate, rule, record_at));
             }
         }
         Ok(())
@@ -824,9 +813,9 @@ impl HybridSettlement {
                                     certificate,
                                     rule,
                                     at,
-                                    output_owner
-                                        .as_deref_mut()
-                                        .expect("a certificate record retains through its request owner"),
+                                    output_owner.as_deref_mut().expect(
+                                        "a certificate record retains through its request owner",
+                                    ),
                                 )
                             })
                             .transpose()?;
@@ -840,9 +829,9 @@ impl HybridSettlement {
                                     certificate,
                                     HybridCertificateRule::WorkLimit,
                                     at,
-                                    output_owner
-                                        .as_deref_mut()
-                                        .expect("a certificate record retains through its request owner"),
+                                    output_owner.as_deref_mut().expect(
+                                        "a certificate record retains through its request owner",
+                                    ),
                                 )
                             })
                             .transpose()?;

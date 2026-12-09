@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 
 /// One step of a flowpipe or witness certificate.
 #[derive(Clone, Debug)]
-pub struct Step {
+pub struct HybridReferenceWireStep {
     /// The mode's position.
     pub mode: usize,
     /// The step's `time`.
@@ -47,7 +47,7 @@ pub fn box_value(model: &CheckedHybridModel, bx: &HybridBox) -> Value {
     Value::Object(members)
 }
 
-fn step_value(model: &CheckedHybridModel, step: &Step) -> Value {
+fn step_value(model: &CheckedHybridModel, step: &HybridReferenceWireStep) -> Value {
     let mut members = Map::new();
     members.insert("mode".into(), model.modes[step.mode].name.as_str().into());
     members.insert(
@@ -67,13 +67,13 @@ fn step_value(model: &CheckedHybridModel, step: &Step) -> Value {
 }
 
 /// A `flowpipe` certificate.
-pub fn flowpipe(model: &CheckedHybridModel, steps: &[Step]) -> Value {
+pub fn flowpipe(model: &CheckedHybridModel, steps: &[HybridReferenceWireStep]) -> Value {
     json!({"type": "flowpipe",
         "steps": steps.iter().map(|step| step_value(model, step)).collect::<Vec<_>>()})
 }
 
 /// A `validated-witness` certificate: one list of steps per trace state.
-pub fn witness(model: &CheckedHybridModel, dwells: &[Vec<Step>]) -> Value {
+pub fn witness(model: &CheckedHybridModel, dwells: &[Vec<HybridReferenceWireStep>]) -> Value {
     json!({"type": "validated-witness",
         "dwells": dwells.iter()
             .map(|steps| steps.iter().map(|step| step_value(model, step)).collect::<Vec<_>>())

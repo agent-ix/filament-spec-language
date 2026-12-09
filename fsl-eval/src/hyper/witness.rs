@@ -27,7 +27,7 @@
 //! A letter with an atom that has no value at a member's joint position makes
 //! the state it is read into [`Property::Undefined`], carrying the member's
 //! partner; no step follows it. The expansion records why it stops in
-//! [`Halt`], as [`HyperProduct`](crate::hyper::HyperProduct) does, a witness
+//! [`HyperProductHalt`], as [`HyperProduct`](crate::hyper::HyperProduct) does, a witness
 //! set that would pass `max_witness_set` (FR-184) included.
 
 use std::cell::{Ref, RefCell};
@@ -42,7 +42,7 @@ use crate::automaton::{
 };
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::product::{
-    ComponentStep, Halt, HyperFinding, HyperKey, HyperState, HyperTransition, Property,
+    ComponentStep, HyperFinding, HyperKey, HyperProductHalt, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
 use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
@@ -333,9 +333,10 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             .iter()
             .enumerate()
             .map(|(component, system)| {
-                system
-                    .try_initial()
-                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+                system.try_initial().map_err(|stop| {
+                    self.joint
+                        .record(HyperProductHalt::Expansion { component, stop })
+                })
             })
             .collect::<Result<_, _>>()?;
         let mut numbered: Vec<Vec<(u32, ModelSimState)>> = Vec::with_capacity(existential.len());
@@ -344,7 +345,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             for (index, state) in system
                 .try_initial()
                 .map_err(|stop| {
-                    self.joint.record(Halt::Expansion {
+                    self.joint.record(HyperProductHalt::Expansion {
                         component: self.universal + component,
                         stop,
                     })
@@ -353,10 +354,11 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 .enumerate()
             {
                 let index = u32::try_from(index).map_err(|_| {
-                    self.joint.record(Halt::Fault(InternalFault::new(
-                        "witness-product",
-                        "an-initial-state-index-fits-u32",
-                    )))
+                    self.joint
+                        .record(HyperProductHalt::Fault(InternalFault::new(
+                            "witness-product",
+                            "an-initial-state-index-fits-u32",
+                        )))
                 })?;
                 states.push((index, state));
             }
@@ -416,7 +418,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     }
 
     /// Why the exploration stopped, once; `None` when it did not stop here.
-    pub fn take_halt(&self) -> Option<Halt> {
+    pub fn take_halt(&self) -> Option<HyperProductHalt> {
         self.joint.take_halt()
     }
 
@@ -445,10 +447,10 @@ impl<'r, 's> WitnessProduct<'r, 's> {
 
     fn automaton_stop(&self, error: AutomatonError) -> ExpansionStop {
         self.joint.record(match error {
-            AutomatonError::StateLimit { limit } => Halt::Automaton(limit),
-            AutomatonError::Cancelled(cause) => Halt::Cancelled(cause),
-            AutomatonError::Work { limit_kind, .. } => Halt::Meter(limit_kind),
-            _ => Halt::Fault(InternalFault::new(
+            AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
+            AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
+            AutomatonError::Work { limit_kind, .. } => HyperProductHalt::Meter(limit_kind),
+            _ => HyperProductHalt::Fault(InternalFault::new(
                 "witness-product",
                 "a-reached-automaton-state-expands",
             )),
@@ -465,13 +467,14 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             .ok()
             .and_then(|held| held.checked_add(1))
             .ok_or_else(|| {
-                self.joint.record(Halt::Fault(InternalFault::new(
-                    "witness-product",
-                    "a-witness-set-counts",
-                )))
+                self.joint
+                    .record(HyperProductHalt::Fault(InternalFault::new(
+                        "witness-product",
+                        "a-witness-set-counts",
+                    )))
             })?;
         if count > self.max_witness_set {
-            return Err(self.joint.record(Halt::WitnessSet(count)));
+            return Err(self.joint.record(HyperProductHalt::WitnessSet(count)));
         }
         collected.insert(member);
         Ok(())
@@ -521,10 +524,12 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         let mut undefined = None;
         for (index, member) in members.members().iter().enumerate() {
             let Some(slot) = expansions.get_mut(index) else {
-                return Err(self.joint.record(Halt::Fault(InternalFault::new(
-                    "witness-product",
-                    "a-member-has-an-expansion-slot",
-                ))));
+                return Err(self
+                    .joint
+                    .record(HyperProductHalt::Fault(InternalFault::new(
+                        "witness-product",
+                        "a-member-has-an-expansion-slot",
+                    ))));
             };
             if slot.is_none() {
                 let expanded = self.expand(member, findings)?;
@@ -604,7 +609,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
     fn key(&self, state: &HyperState) -> HyperKey {
         let key = HyperKey::of(&self.joint.systems, state, None);
         if let Some(error) = key.automaton_error() {
-            self.joint.record(Halt::AutomatonKey(error));
+            self.joint.record(HyperProductHalt::AutomatonKey(error));
         }
         key
     }
@@ -627,10 +632,12 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
             | Property::Dead
             | Property::Rejected
             | Property::MatchUndefined { .. } => {
-                return Err(self.joint.record(Halt::Fault(InternalFault::new(
-                    "witness-product",
-                    "a-witness-state-has-a-witness-set",
-                ))))
+                return Err(self
+                    .joint
+                    .record(HyperProductHalt::Fault(InternalFault::new(
+                        "witness-product",
+                        "a-witness-state-has-a-witness-set",
+                    ))))
             }
         };
         let mut findings = Vec::new();

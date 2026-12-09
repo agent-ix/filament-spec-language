@@ -9,16 +9,16 @@ pub use filament_exact::node_wire::*;
 
 /// FSpec FR-322's `NodeId` object of a node, as a document member.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NodeId(pub filament_exact::NodeKey);
+pub struct WireNodeId(pub filament_exact::NodeKey);
 
-impl serde::Serialize for NodeId {
+impl serde::Serialize for WireNodeId {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let node = node_key_to_json(&self.0).map_err(serde::ser::Error::custom)?;
         serde::Serialize::serialize(&node, serializer)
     }
 }
 
-impl<'de> serde::Deserialize<'de> for NodeId {
+impl<'de> serde::Deserialize<'de> for WireNodeId {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
         node_key_from_json(&value)

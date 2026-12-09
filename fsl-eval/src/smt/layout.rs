@@ -362,7 +362,7 @@ impl StateLayout {
 
 #[cfg(test)]
 mod carried_quantity_tests {
-    use super::sort_of;
+    use super::{sort_of, NoSort};
     use ix_trace_rs::trace;
 
     fn carried() -> filament_exact::ValueType {

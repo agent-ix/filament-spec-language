@@ -21,7 +21,7 @@ use super::super::application::{Applications, OperationRef};
 use super::super::walk::{rows_of, CandidateCount};
 use super::super::{explore_model, ModelSystem, StepEffect};
 use crate::simulation::expansion::ExpansionLimit;
-use crate::simulation::explore::{Limits, Outcome};
+use crate::simulation::explore::{ExplorationLimits, Outcome};
 use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
 use crate::simulation::TransitionSystem;
 
@@ -234,7 +234,13 @@ fn narrowing_keeps_the_exploration() {
     let narrowed = World::new(&rover(80, &posts, false, fields(0, 60, true)));
     let enumerated = World::new(&rover(80, &posts, true, fields(0, 60, true)));
     let explore = |world: &World| {
-        explore_model(&world.system(), 10_000, Limits::default(), || false).expect("bounded")
+        explore_model(
+            &world.system(),
+            10_000,
+            ExplorationLimits::default(),
+            || false,
+        )
+        .expect("bounded")
     };
     let solved = explore(&narrowed);
     let full = explore(&enumerated);
@@ -526,8 +532,13 @@ fn guarded_assignment_and_reference_preserve_full_canonical_exploration() {
 
 fn assert_increment_exploration(solved: World, general: World) {
     let explore = |world: &World| {
-        explore_model(&world.system(), 10_000, Limits::default(), || false)
-            .expect("the finite Cell family admits")
+        explore_model(
+            &world.system(),
+            10_000,
+            ExplorationLimits::default(),
+            || false,
+        )
+        .expect("the finite Cell family admits")
     };
     let fast = explore(&solved);
     let full = explore(&general);

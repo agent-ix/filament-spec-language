@@ -316,11 +316,9 @@ impl DiagnosticStreamReservation {
     /// Reserve the ordinary shared stream plus one additional Arc handle for
     /// the original recording observation, from the same diagnostic owner.
     #[implements("FR-226-AC-13", "FR-621-AC-36", "FR-621-AC-42")]
-    pub fn new_for_recording_observation(
-        owner: &DiagnosticBudget,
-    ) -> Result<Self, BudgetStop> {
-        let observation_handle = u64::try_from(std::mem::size_of::<Arc<NativeStream>>())
-            .unwrap_or(u64::MAX);
+    pub fn new_for_recording_observation(owner: &DiagnosticBudget) -> Result<Self, BudgetStop> {
+        let observation_handle =
+            u64::try_from(std::mem::size_of::<Arc<NativeStream>>()).unwrap_or(u64::MAX);
         owner.retain(Self::retained_bytes().saturating_add(observation_handle))?;
         Ok(Self {
             _private: (),

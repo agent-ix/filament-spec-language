@@ -1136,7 +1136,7 @@ fn quorum_two_cancels_or_continues_the_outstanding_third_branch() {
 #[test]
 #[trace("TC-3215", "FR-1048-AC-7")]
 fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_rule() {
-    use fsl_eval::simulation::protocol::{Disposition, ThreadPath};
+    use fsl_eval::simulation::protocol::{ProtocolThreadDisposition, ThreadPath};
     for outstanding in ["cancel", "continue"] {
         let run = format!(
             "parallel Main {{ branch a {} branch b {} branch c {} }}
@@ -1154,7 +1154,7 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
                     .iter()
                     .filter(|thread| {
                         thread.path != ThreadPath::root(0)
-                            && thread.disposition == Disposition::Completed
+                            && thread.disposition == ProtocolThreadDisposition::Completed
                     })
                     .count();
                 if completed < 2 {
@@ -1180,7 +1180,7 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
                         .iter()
                         .filter(|thread| {
                             thread.path != ThreadPath::root(0)
-                                && thread.disposition == Disposition::Running
+                                && thread.disposition == ProtocolThreadDisposition::Running
                         })
                         .count();
                     let can_attempt = states[*next]

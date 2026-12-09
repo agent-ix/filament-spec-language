@@ -61,7 +61,7 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() {
         accounting,
         false,
     );
-    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial reward lower settles terminal: {settlement:?}");
     };
     assert!(
@@ -173,7 +173,7 @@ fn a_partial_mdp_lower_checks_every_enabled_action() {
     limits.model.limits.max_states = 2;
     let (requests, settlement) =
         super::bounded::requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
-    let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial MDP proof settles terminal: {settlement:?}");
     };
     assert!(

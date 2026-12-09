@@ -248,18 +248,19 @@ use crate::value::composite::{self, construct_record, construct_tuple, present_s
 /// A shared collection operation's halt as the evaluator's. The cases the
 /// evaluator handles where they arise (a `sum` seed, an `only` population)
 /// are invariant breaks if they reach here.
-fn lift(halt: collections::Halt) -> Halt {
+fn lift(halt: collections::ValueCollectionHalt) -> Halt {
     match halt {
-        collections::Halt::Stop(stop) => Halt::from(stop),
-        collections::Halt::Fault(identifier) => invariant(identifier),
-        collections::Halt::SumSeedOutOfDomain | collections::Halt::OnlyNotOne { .. } => {
+        collections::ValueCollectionHalt::Stop(stop) => Halt::from(stop),
+        collections::ValueCollectionHalt::Fault(identifier) => invariant(identifier),
+        collections::ValueCollectionHalt::SumSeedOutOfDomain
+        | collections::ValueCollectionHalt::OnlyNotOne { .. } => {
             invariant("collection-halt-unhandled")
         }
     }
 }
 
-impl From<collections::Halt> for Halt {
-    fn from(halt: collections::Halt) -> Self {
+impl From<collections::ValueCollectionHalt> for Halt {
+    fn from(halt: collections::ValueCollectionHalt) -> Self {
         lift(halt)
     }
 }
@@ -3412,7 +3413,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             let stepped = collections::sum_exact(value_type, total, summand, self.meter)
                 .ok_or_else(|| invariant("sum-family-invalid"))?;
             let (value, loss) = stepped.map_err(|halt| match halt {
-                collections::Halt::SumSeedOutOfDomain => self.sum_seed_stop(body),
+                collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
                 other => lift(other),
             })?;
             if let Some(loss) = loss {
@@ -7257,7 +7258,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let spec = Self::iteration_spec(node)?;
         let state = match IterationState::start(&spec, source, identity, reduce, self.meter) {
             Ok(state) => state,
-            Err(collections::Halt::OnlyNotOne { .. }) => {
+            Err(collections::ValueCollectionHalt::OnlyNotOne { .. }) => {
                 self.iterations = self.iterations.saturating_sub(1);
                 let NodeKind::Query {
                     source: operand, ..

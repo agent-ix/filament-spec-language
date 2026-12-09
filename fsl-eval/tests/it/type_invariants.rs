@@ -19,10 +19,9 @@ use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
 };
-use fsl_eval::value::{
-    CheckedPackageEvaluation, QualifiedName, ValueInvariantEvaluation, ValueInvariantOutcome,
-};
+use fsl_eval::value::{CheckedPackageEvaluation, ValueInvariantEvaluation, ValueInvariantOutcome};
 use fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;

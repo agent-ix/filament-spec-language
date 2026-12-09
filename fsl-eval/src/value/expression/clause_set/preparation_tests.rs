@@ -25,7 +25,8 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::trace;
 
 use super::{run_group, verdict, ClauseHost, ClauseSetEntry, ClauseSetOutcome, ClauseSetPolicy};
-use crate::value::{CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
+use crate::value::{CheckedPackageEvaluation, ClauseEvaluation};
+use fsl_foundation::QualifiedName;
 
 fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservations)])) {
     let models = fsl_model_intake::package_input([include_bytes!(

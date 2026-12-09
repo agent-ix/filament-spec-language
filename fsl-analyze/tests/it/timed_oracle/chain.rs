@@ -746,7 +746,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
     .expect("the explicit analysis request admits its output")
     .remove(0);
     match record.settlement {
-        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) => terminal.into_value(),
         other => panic!("a terminal record: {other:?}"),
     }
 }

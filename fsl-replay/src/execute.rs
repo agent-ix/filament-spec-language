@@ -133,14 +133,15 @@ use crate::hybrid_replay::{
     exact_replay, static_replay, ExactGap, ExactRecord, ExactReplay, HybridCounterexample,
     HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, ReplayRecord,
 };
-use crate::identity::{DefinitionSourceRef, QualifiedName};
+use crate::identity::DefinitionSourceRef;
+
 use crate::limits::CallerLimits;
 use crate::outcome::hint::MissingSelection;
 use crate::request::StageLimits;
 use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire};
 use crate::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
-    ObservedTemporalResult, ReplayResult, Verdict, WitnessArmResult, WitnessCheck,
+    ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
@@ -152,6 +153,8 @@ use crate::witness::{
 use argument::Stopped;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::QualifiedName;
+
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::model::observation::{
@@ -265,11 +268,9 @@ fn producer_handoff_join_refusal(
         fsl_package::DependencyJoinRefusal::Name { .. } => {
             ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
         }
-        fsl_package::DependencyJoinRefusal::Native(failure) => producer_native_join_refusal(
-            failure,
-            budget,
-            "handoff-supply-joins",
-        ),
+        fsl_package::DependencyJoinRefusal::Native(failure) => {
+            producer_native_join_refusal(failure, budget, "handoff-supply-joins")
+        }
     }
 }
 
@@ -1084,7 +1085,7 @@ fn replay_observed_temporal(
     let Some(clause_node) = graph
         .temporal_clauses()
         .iter()
-        .find(|candidate| candidate.clause().name() == name.to_string())
+        .find(|candidate| candidate.clause().name() == name.render_dotted())
     else {
         return Err(ReplayRefusal::UnknownClause {
             clause: name.clone(),
@@ -1517,7 +1518,7 @@ pub fn replay_checked_package(
     )?;
     let root_identities =
         fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-        .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget))?;
+            .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget))?;
     let root_equality = supply
         .equality
         .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
@@ -1587,7 +1588,7 @@ pub fn replay_checked_package(
         })?;
 
     let projection = bare
-        .project_function(&function_name.to_string())
+        .project_function(&function_name.render_dotted())
         .map_err(|failure| strict_projection_refusal(failure, &budget, bare.package().name()))?
         .ok_or_else(|| ReplayRefusal::UnknownFunction {
             selection: function_name.clone(),
@@ -1607,7 +1608,7 @@ pub fn replay_checked_package(
             package: LibraryName::of_package(&admitted),
         });
     }
-    let call_name = fsl_eval::value::QualifiedName::unqualified(reader_function.name)
+    let call_name = fsl_foundation::QualifiedName::unqualified(reader_function.name)
         .map_err(|_| ReplayRefusal::Fault(InternalFault::new("strict-replay", "function-name")))?;
     let call = Selected {
         name: call_name,
@@ -1740,7 +1741,7 @@ fn strict_function_claim(
         function: function.clone(),
     };
     let requirement = package
-        .call_requirements(&function.to_string())
+        .call_requirements(&function.render_dotted())
         .into_iter()
         .find(|requirement| requirement.occurrence() == key)
         .ok_or_else(refused)?;
@@ -1778,10 +1779,7 @@ fn strict_projection_refusal(
 ) -> ReplayRefusal {
     match failure {
         fsl_package::BareSelectionFailure::NativeJoin(failure) => {
-            producer_handoff_join_refusal(
-                fsl_package::DependencyJoinRefusal::from(failure),
-                budget,
-            )
+            producer_handoff_join_refusal(fsl_package::DependencyJoinRefusal::from(failure), budget)
         }
         fsl_package::BareSelectionFailure::Identity(_)
         | fsl_package::BareSelectionFailure::Equality(_)
@@ -2594,7 +2592,7 @@ fn settle(
     charges: ScalarLimits,
     claim_free_plain_call: bool,
 ) -> ReplayResult {
-    let proved = Verdict::from_category(if claim_free_plain_call {
+    let proved = ReplayResultVerdict::from_category(if claim_free_plain_call {
         replayed
     } else {
         Category::Violation
@@ -2604,7 +2602,7 @@ fn settle(
     match request.source() {
         ReplaySource::Witness(_) => ReplayResult::Witness(WitnessArmResult::settle(
             proved,
-            Verdict::from_category(replayed),
+            ReplayResultVerdict::from_category(replayed),
             replayed,
             value,
             WitnessCheck::Agrees(None),
@@ -2614,7 +2612,7 @@ fn settle(
         ReplaySource::Input(_) | ReplaySource::ClaimFree => {
             ReplayResult::Input(InputArmResult::settle(
                 proved,
-                Verdict::from_category(replayed),
+                ReplayResultVerdict::from_category(replayed),
                 replayed,
                 value,
                 WitnessCheck::Agrees(None),
@@ -3657,7 +3655,7 @@ pub(crate) fn declaration_occurrence(function: NodeKey) -> OccurrenceKey {
 /// The selected function: its S6a name, and its parameter nodes and
 /// declared types in declared order.
 struct Selected {
-    name: fsl_eval::value::QualifiedName,
+    name: fsl_foundation::QualifiedName,
     /// The function's node.
     identity: NodeKey,
     parameters: Vec<NodeKey>,
@@ -3857,7 +3855,7 @@ fn select(
         .map(|(name, _)| name.clone())
         .collect();
     let parameters = callable_parameter_keys(package, &callable).map_err(ReplayRefusal::Fault)?;
-    let name = fsl_eval::value::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
+    let name = fsl_foundation::QualifiedName::unqualified(segment.as_str()).map_err(|_| {
         ReplayRefusal::UnknownFunction {
             selection: name.clone(),
             package: declaring.library.clone(),

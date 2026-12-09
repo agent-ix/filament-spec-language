@@ -153,7 +153,9 @@ use fsl_semantics::model::state::{StateField, StateModel};
 
 use crate::model_subject::ModelInstance;
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
-use crate::simulation::explore::{explore_request, Exploration, Limits, TransitionSystem};
+use crate::simulation::explore::{
+    explore_request, Exploration, ExplorationLimits, TransitionSystem,
+};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
 use crate::simulation::order::{expand, sorted_initial, Expanded};
@@ -165,8 +167,10 @@ use crate::simulation::sample::{
     sample_request, sample_request_observed_using, sample_request_until, ObservedSample,
     ObserverDecision, SampleObservation, SampleRequest,
 };
-use crate::simulation::trace::{ReplayError, SampleProvenance, Step, StopReason, Trace};
-use crate::value::QualifiedName;
+use crate::simulation::trace::{
+    ReplayError, SampleProvenance, SimulationTraceStep, StopReason, Trace,
+};
+use fsl_foundation::QualifiedName;
 
 struct UnmeteredModelKeyBudget;
 
@@ -269,7 +273,7 @@ pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
     OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
-pub use contracts::{verdict, Verdict};
+pub use contracts::{verdict, ClauseEvaluationVerdict};
 use encode::declaration_text;
 pub use encode::{
     admit_json_payload_ownership, canonical_json, declaration_identity_text, encode_reference,
@@ -6615,7 +6619,7 @@ pub(super) fn clock_reference_domains(
 pub fn explore_model(
     system: &ModelSystem<'_>,
     position_limit: u64,
-    limits: Limits,
+    limits: ExplorationLimits,
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<ModelFinding>, NotSimulated> {
     check_model_bounds(system, position_limit)?;
@@ -6901,7 +6905,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 continue;
             };
             let mut steps = replayed.trace.steps.clone();
-            steps[index] = Step {
+            steps[index] = SimulationTraceStep {
                 transition,
                 ordinal: 0,
                 key: current.key.clone(),
@@ -6937,7 +6941,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
 fn rebuild_model_trace(
     system: &ModelSystem<'_>,
     initial_key: &crate::simulation::StateKey,
-    requested: &[Step<ModelTransition>],
+    requested: &[SimulationTraceStep<ModelTransition>],
     provenance: Option<&SampleProvenance>,
     omitted_clause: Option<&NodeKey>,
     context: &TraceInitial,
@@ -7035,7 +7039,7 @@ fn rebuild_model_trace(
         else {
             return Ok(None);
         };
-        steps.push(Step {
+        steps.push(SimulationTraceStep {
             transition: wanted.transition.clone(),
             ordinal: wanted.ordinal,
             key: chosen.key,

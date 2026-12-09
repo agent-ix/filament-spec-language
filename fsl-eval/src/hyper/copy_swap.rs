@@ -31,7 +31,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::automaton::AutomatonError;
-use crate::hyper::product::{Halt, HyperKey, HyperProduct, HyperState, Property};
+use crate::hyper::product::{HyperKey, HyperProduct, HyperProductHalt, HyperState, Property};
 use crate::simulation::{
     EncodingRefusal, ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
 };
@@ -306,23 +306,32 @@ impl HyperProduct<'_, '_> {
         )
         .map_err(|error| {
             self.joint
-                .record(Halt::Encoding(EncodingRefusal::of(&error, identity)))
+                .record(HyperProductHalt::Encoding(EncodingRefusal::of(
+                    &error, identity,
+                )))
         })
     }
 
     fn automaton_stop(&self, error: &AutomatonError) -> ExpansionStop {
         match error {
-            AutomatonError::StateLimit { limit } => self.joint.record(Halt::Automaton(*limit)),
-            AutomatonError::Cancelled(cause) => self.joint.record(Halt::Cancelled(*cause)),
-            AutomatonError::Work { limit_kind, .. } => self.joint.record(Halt::Meter(*limit_kind)),
+            AutomatonError::StateLimit { limit } => {
+                self.joint.record(HyperProductHalt::Automaton(*limit))
+            }
+            AutomatonError::Cancelled(cause) => {
+                self.joint.record(HyperProductHalt::Cancelled(*cause))
+            }
+            AutomatonError::Work { limit_kind, .. } => {
+                self.joint.record(HyperProductHalt::Meter(*limit_kind))
+            }
             _ => self.fault("a-reached-automaton-state-exchanges"),
         }
     }
 
     fn fault(&self, invariant: &'static str) -> ExpansionStop {
-        self.joint.record(Halt::Fault(InternalFault::new(
-            "hyper-copy-swap",
-            invariant,
-        )))
+        self.joint
+            .record(HyperProductHalt::Fault(InternalFault::new(
+                "hyper-copy-swap",
+                invariant,
+            )))
     }
 }

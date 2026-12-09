@@ -49,9 +49,9 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay::{
-    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceVerdict, Lasso, NonZeno,
-    ReductionCause, Step, SymmetryBrokenCause, SymmetryRefusal, TemporalCounterexample, TimedPoint,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
+    InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryBrokenCause, SymmetryRefusal,
+    TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     CheckedTemporalClause, ClockOp, FormulaNodeId, TemporalProfile, TimedPropertyForm,
@@ -1026,7 +1026,7 @@ pub fn check_timed_model<S: Clone>(
                 }
             }
         };
-        if fold.push(verdict) == Step::Stop {
+        if fold.push(verdict) == InstanceRecordStep::Stop {
             break;
         }
     }

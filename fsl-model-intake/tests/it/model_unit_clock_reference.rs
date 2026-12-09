@@ -19,7 +19,7 @@ fn a_model_unit_emits_a_clock_reference_definition() {
         fsl_foundation::SourceIdentity::new("test", "clock-reference"),
         "model.fsl",
         source.as_bytes(),
-        fsl_forms::cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("source parses");
     let compiled =

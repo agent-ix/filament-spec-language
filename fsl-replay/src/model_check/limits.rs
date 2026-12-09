@@ -4,7 +4,7 @@
 
 use filament_exact::{LimitKind, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::Limits;
+use fsl_eval::simulation::ExplorationLimits;
 use ix_trace_rs::implements;
 
 use crate::limits::statistical_limits::StatisticalLimit;
@@ -60,7 +60,7 @@ pub struct ModelCheckLimits {
     /// Canonical representation bytes per identity, independent of search bounds.
     pub identity: IdentityLimits,
     /// FR-101's `max_states` and `max_transitions`.
-    pub limits: Limits,
+    pub limits: ExplorationLimits,
     /// The most distinct automaton states the run materializes.
     pub max_automaton_states: u64,
     /// The phase 0 walks drawn per initial state for a `possible` item
@@ -75,14 +75,14 @@ pub struct ModelCheckLimits {
 }
 
 impl Default for ModelCheckLimits {
-    /// FR-101's `Limits::default()`, `max_automaton_states` 1,048,576,
+    /// FR-101's `ExplorationLimits::default()`, `max_automaton_states` 1,048,576,
     /// `witness_samples` 64, `max_walk_steps` 4,096, `max_witness_set` 65,536
     /// and `max_relation_tuples` 16,777,216.
     #[implements("FR-259-AC-6")]
     fn default() -> Self {
         Self {
             identity: IdentityLimits::default(),
-            limits: Limits::default(),
+            limits: ExplorationLimits::default(),
             max_automaton_states: DEFAULT_MAX_AUTOMATON_STATES,
             witness_samples: DEFAULT_WITNESS_SAMPLES,
             max_walk_steps: DEFAULT_MAX_WALK_STEPS,
@@ -147,7 +147,7 @@ impl ExactProbLimits {
         filament_exact::Meter::new(limits)
     }
 
-    /// The configured value for a limit owned by this EN-5 request. Limits
+    /// The configured value for a limit owned by this EN-5 request. ExplorationLimits
     /// owned by the subject or by operation context have no value here.
     pub fn value_of(&self, limit: ExactProbLimit) -> Option<u64> {
         match limit {

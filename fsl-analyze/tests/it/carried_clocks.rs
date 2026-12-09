@@ -159,16 +159,10 @@ fn bounds_below_a_carried_clock_constant_are_rejected() {
     );
     let mut lower = honest.clone();
     lower.lu_bounds.lower[1] = None;
-    crate::zone_certificate::assert_verdict(
-        &verdict_within(&world, GATE_CLOCKS, &lower),
-        &bounds,
-    );
+    crate::zone_certificate::assert_verdict(&verdict_within(&world, GATE_CLOCKS, &lower), &bounds);
     let mut upper = honest;
     upper.lu_bounds.upper[1] = None;
-    crate::zone_certificate::assert_verdict(
-        &verdict_within(&world, GATE_CLOCKS, &upper),
-        &bounds,
-    );
+    crate::zone_certificate::assert_verdict(&verdict_within(&world, GATE_CLOCKS, &upper), &bounds);
 }
 
 /// A clock carried twice, `vs` into `us` by `shift` and `us` into `ts` by

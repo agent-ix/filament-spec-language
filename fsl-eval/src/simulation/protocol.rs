@@ -76,8 +76,8 @@ use crate::simulation::footprint::Location;
 use crate::simulation::key::{self, EncodingRefusal};
 use crate::simulation::model::encode::{self, map_enc, value_enc, Canonicalizer, Enc};
 use crate::simulation::model::{
-    verdict, BoundedDomain, ClauseOutcome, ModelEvaluator, ModelFinding, ModelSimState,
-    ModelSystem, Observed, TerminalClass, Verdict, BROKEN,
+    verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelFinding,
+    ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
 };
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
 use crate::simulation::reduction::OfferedReductions;
@@ -337,7 +337,7 @@ impl From<ExpansionStop> for ProtocolRefusal {
 
 /// A thread's disposition (ADR-027 PS-3).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum Disposition {
+pub enum ProtocolThreadDisposition {
     /// It can still take steps.
     Running,
     /// Its branch body ended.
@@ -346,7 +346,7 @@ pub enum Disposition {
     Cancelled,
 }
 
-impl Disposition {
+impl ProtocolThreadDisposition {
     fn text(self) -> &'static str {
         match self {
             Self::Running => "running",
@@ -361,7 +361,7 @@ impl Disposition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Thread {
     rest: Rest,
-    disposition: Disposition,
+    disposition: ProtocolThreadDisposition,
     owner: Option<(ParallelKey, String)>,
     pending_access: Option<PendingAccess>,
 }
@@ -416,7 +416,7 @@ struct ParallelKey {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Parallel {
     settled: bool,
-    dispositions: BTreeMap<String, Disposition>,
+    dispositions: BTreeMap<String, ProtocolThreadDisposition>,
 }
 
 /// One bound binder value (ADR-027 PS-5): its value, `None` for an
@@ -974,9 +974,11 @@ impl Instance {
         for (key, parallel) in &self.parallels {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(&key.parent))
-                .saturating_add(tree_map_retained_bytes::<String, Disposition>(
-                    parallel.dispositions.len(),
-                ));
+                .saturating_add(
+                    tree_map_retained_bytes::<String, ProtocolThreadDisposition>(
+                        parallel.dispositions.len(),
+                    ),
+                );
             bytes =
                 bytes.saturating_add(parallel.dispositions.keys().fold(0usize, |bytes, branch| {
                     bytes.saturating_add(branch.capacity())
@@ -1211,7 +1213,7 @@ pub struct ThreadView {
     /// Its rest point.
     pub rest_point: RestPoint,
     /// Its disposition.
-    pub disposition: Disposition,
+    pub disposition: ProtocolThreadDisposition,
 }
 
 /// FSpec FR-425's state key: FR-181's `simulation-state` envelope with the
@@ -1563,7 +1565,7 @@ fn roots(domains: &[(NodeKey, Vec<u32>, ValueType)]) -> Vec<(NodeKey, Vec<u32>, 
 pub fn explore_protocol<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     position_limit: u64,
-    limits: crate::simulation::explore::Limits,
+    limits: crate::simulation::explore::ExplorationLimits,
     poll: impl FnMut() -> bool,
 ) -> Result<crate::simulation::explore::Exploration<ModelFinding>, NotSimulated> {
     if let Some(protocol) = system.protocol {
@@ -3489,7 +3491,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         body: &fsl_semantics::source::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &ModelSimState,
-    ) -> Result<Verdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
         self.evaluate_in(body, frame, &self.model.observation_of(observed)?)
     }
 
@@ -3603,7 +3605,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         body: &fsl_semantics::source::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &Observed<'_>,
-    ) -> Result<Verdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
         self.evaluate_in(body, frame, self.model.observation_at(observed)?)
     }
 
@@ -3614,7 +3616,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         body: &fsl_semantics::source::CheckedBody,
         frame: Vec<Option<Value>>,
         observation: &Observation,
-    ) -> Result<Verdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
         let evaluation = self
             .evaluator
             .evaluate_protocol_slot(
@@ -3703,7 +3705,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         node: fsl_semantics::source::ProtocolNodeId,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
-    ) -> Result<Option<Verdict>, ExpansionStop> {
+    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionStop> {
         let Some(package) = self.package_program.as_ref() else {
             return Ok(None);
         };
@@ -3723,7 +3725,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         slot: &crate::value::ProtocolSlot,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
-    ) -> Result<Verdict, ExpansionStop> {
+    ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
         let package = self.package_program.as_ref().ok_or_else(broken)?;
         let observation = self.package_observation(state)?;
         let binders = self.package_binder_values(frame, &observation, slot)?;
@@ -3742,7 +3744,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
-    ) -> Result<Option<Verdict>, ExpansionStop> {
+    ) -> Result<Option<ClauseEvaluationVerdict>, ExpansionStop> {
         let Some(package) = self.package_program.as_ref() else {
             return Ok(None);
         };
@@ -3996,9 +3998,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     Terminal::None | Terminal::Any => return Err(broken()),
                 };
                 Ok(match verdict {
-                    Verdict::True => TerminalClass::Intended,
-                    Verdict::False => TerminalClass::Deadlocked,
-                    Verdict::Undecided(outcome) => {
+                    ClauseEvaluationVerdict::True => TerminalClass::Intended,
+                    ClauseEvaluationVerdict::False => TerminalClass::Deadlocked,
+                    ClauseEvaluationVerdict::Undecided(outcome) => {
                         if let Some(cause) = outcome.undefined_cause() {
                             TerminalClass::Undefined {
                                 model: super::model::TerminalModel::named(
@@ -4105,9 +4107,9 @@ fn value_outcome(
 
 fn package_slot_verdict(
     result: Option<crate::value::ProtocolSlotEvaluation>,
-) -> Result<Verdict, ExpansionStop> {
+) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
     match result {
-        None => Ok(Verdict::True),
+        None => Ok(ClauseEvaluationVerdict::True),
         Some(crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
             evaluation_verdict(evaluation)
         }
@@ -4115,9 +4117,11 @@ fn package_slot_verdict(
     }
 }
 
-fn evaluation_verdict(evaluation: filament_eval::Evaluation) -> Result<Verdict, ExpansionStop> {
+fn evaluation_verdict(
+    evaluation: filament_eval::Evaluation,
+) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
     let verdict = verdict(evaluation.outcome, evaluation.location.as_ref());
-    if let Verdict::Undecided(outcome) = &verdict {
+    if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
         }
@@ -5415,7 +5419,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for (index, replicated) in self.program.replicated.iter().enumerate() {
                 scope.work(1)?;
                 let mut instances = Vec::new();
-                scope.work((usize::BITS - instance.lifecycle.roles.len().leading_zeros()) as usize + 1)?;
+                scope.work(
+                    (usize::BITS - instance.lifecycle.roles.len().leading_zeros()) as usize + 1,
+                )?;
                 if let Some(objects) = instance.lifecycle.roles.get(&index) {
                     for (object, status) in objects {
                         scope.work(1)?;

@@ -145,7 +145,7 @@ pub(crate) fn settled(record: &AnalyzeRecord) -> (String, &TerminalValue) {
 
 /// Consume the completed request when its native value must leave this scope.
 pub(crate) fn settled_owned(record: AnalyzeRecord) -> (String, TerminalValue) {
-    let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = record.settlement else {
         panic!("a terminal record");
     };
     let backend = terminal.backend().expect("a backend").as_str().to_owned();

@@ -32,7 +32,7 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, Identity};
 use fsl_eval::simulation::model::{ClockValuation, ModelFinding, TimedSystem};
-use fsl_eval::simulation::{Limits, TransitionSystem};
+use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -1027,7 +1027,7 @@ fn timed_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let model = refinement
@@ -1058,7 +1058,7 @@ fn free_delay_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let timed = TimedSystem::free_delay(
@@ -1081,7 +1081,7 @@ fn replay_refinement_trace_with_time_source(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
-    exploration: &Limits,
+    exploration: &ExplorationLimits,
     timed: &TimedSystem<'_, '_>,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {

@@ -5933,7 +5933,8 @@ mod time_window_exact {
         let (record, mut _record_output_owner) = settle(world);
         let Some(_terminal) = record.terminal() else {
             // A typed stop settles no terminal record (FR-203-AC-22).
-            let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+            let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement
+            else {
                 panic!("a terminal record or a disposition: {record:#?}");
             };
             let cause = disposed

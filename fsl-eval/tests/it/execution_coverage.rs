@@ -6,8 +6,8 @@ use fsl_eval::execution::coverage::{entry_within_coverage, first_outside};
 use fsl_eval::execution::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntrySelection,
 };
-use fsl_eval::value::QualifiedName;
 use fsl_forms::build_unit;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;

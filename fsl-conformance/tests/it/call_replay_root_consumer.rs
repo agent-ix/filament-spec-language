@@ -25,10 +25,8 @@ fn public_root_consumer_runs_builds_and_settles() {
         authority: "fixture".to_owned(),
         identity: "selected-observation".to_owned(),
     };
-    let source_documents = crate::replay_source_documents::function_source_documents(
-        &source_invocation,
-        &observation,
-    );
+    let source_documents =
+        crate::replay_source_documents::function_source_documents(&source_invocation, &observation);
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),

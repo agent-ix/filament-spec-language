@@ -18,7 +18,7 @@ use crate::object_environment::{
     EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentRef,
     ObjectEnvironmentRefusal, ObjectReferenceError,
 };
-use crate::result::{DisagreementCause, Verdict};
+use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::{DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType};
 use crate::SnapshotValue;
 use filament_checked::key::DeclarationKey;
@@ -385,7 +385,7 @@ fn assert_completes_true(result: Result<ReplayResult, ReplayRefusal>) {
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(true)));
     assert_eq!(result.category(), Category::Success);
     assert!(
-        matches!(result.disagreement(), Some(DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
+        matches!(result.disagreement(), Some(DisagreementCause::Verdicts { proved, replayed }) if *proved == ReplayResultVerdict::from_category(Category::Violation) && *replayed == ReplayResultVerdict::from_category(Category::Success))
     );
 }
 
