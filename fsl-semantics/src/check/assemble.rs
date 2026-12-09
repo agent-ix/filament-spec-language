@@ -46,7 +46,7 @@ use fsl_forms::{
 };
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{Code, Setting, SettingLimits, Span};
+use fsl_foundation::{Code, NonEmptyVec, Setting, SettingLimits, Span};
 use ix_trace_rs::implements;
 
 use super::check::{
@@ -897,7 +897,25 @@ pub struct AssemblyError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssemblyRefusal {
     /// Every error, never empty.
-    pub errors: Vec<AssemblyError>,
+    errors: NonEmptyVec<AssemblyError>,
+}
+
+impl AssemblyRefusal {
+    /// Builds a refusal from one or more assembly errors.
+    #[implements("FR-091-AC-14")]
+    pub fn new(errors: NonEmptyVec<AssemblyError>) -> Self {
+        Self { errors }
+    }
+
+    /// Returns the refusal errors in assembly order.
+    pub fn errors(&self) -> &[AssemblyError] {
+        self.errors.as_slice()
+    }
+
+    /// Consumes the refusal and returns its errors.
+    pub fn into_errors(self) -> NonEmptyVec<AssemblyError> {
+        self.errors
+    }
 }
 
 /// A declared record's, tuple's or union's members, as written.
@@ -4115,7 +4133,9 @@ fn predicate_names(functions: &[FunctionDeclaration]) -> BTreeSet<&str> {
 }
 
 fn refuse<T>(errors: Vec<AssemblyError>) -> Result<T, AssemblyRefusal> {
-    Err(AssemblyRefusal { errors })
+    let errors = NonEmptyVec::try_from_vec(errors)
+        .expect("refuse is called only after at least one error is recorded");
+    Err(AssemblyRefusal::new(errors))
 }
 
 /// The unit's records and tuples as one admitted declaration set (FR-143),
@@ -4235,7 +4255,11 @@ pub fn model_type_environment(
         &BTreeMap::new(),
         &[],
     )
-    .map_err(|errors| AssemblyRefusal { errors })?;
+    .map_err(|errors| {
+        AssemblyRefusal::new(
+            NonEmptyVec::try_from_vec(errors).expect("assembly refusal contains errors"),
+        )
+    })?;
     let spans = types
         .objects
         .iter()
@@ -4278,8 +4302,11 @@ pub fn model_operation_table<'v>(
             operation_clauses: Vec::new(),
             type_invariants: Vec::new(),
         };
-        model_object_types(&alias, &model, span, &mut table, units, &[])
-            .map_err(|errors| AssemblyRefusal { errors })?;
+        model_object_types(&alias, &model, span, &mut table, units, &[]).map_err(|errors| {
+            AssemblyRefusal::new(
+                NonEmptyVec::try_from_vec(errors).expect("assembly refusal contains errors"),
+            )
+        })?;
     }
     Ok(table)
 }
@@ -4323,15 +4350,22 @@ pub(crate) fn dense_model_data_environment(
         units,
         &[],
     )
-    .map_err(|errors| AssemblyRefusal { errors })?;
+    .map_err(|errors| {
+        AssemblyRefusal::new(
+            NonEmptyVec::try_from_vec(errors).expect("assembly refusal contains errors"),
+        )
+    })?;
     let unread = |node: String| AssemblyRefusal {
-        errors: vec![AssemblyError {
-            span,
-            cause: AssemblyCause::UnsupportedModelMember {
-                alias: alias.clone(),
-                node,
+        errors: NonEmptyVec::new(
+            AssemblyError {
+                span,
+                cause: AssemblyCause::UnsupportedModelMember {
+                    alias: alias.clone(),
+                    node,
+                },
             },
-        }],
+            [],
+        ),
     };
     if let Some(member) = declared.untyped_members.first() {
         return Err(unread(member.locus.clone()));
@@ -4424,15 +4458,22 @@ pub(crate) fn state_object_environment(
         units,
         &[],
     )
-    .map_err(|errors| AssemblyRefusal { errors })?;
+    .map_err(|errors| {
+        AssemblyRefusal::new(
+            NonEmptyVec::try_from_vec(errors).expect("assembly refusal contains errors"),
+        )
+    })?;
     let unread = |node: String| AssemblyRefusal {
-        errors: vec![AssemblyError {
-            span,
-            cause: AssemblyCause::UnsupportedModelMember {
-                alias: alias.clone(),
-                node,
+        errors: NonEmptyVec::new(
+            AssemblyError {
+                span,
+                cause: AssemblyCause::UnsupportedModelMember {
+                    alias: alias.clone(),
+                    node,
+                },
             },
-        }],
+            [],
+        ),
     };
     let identities = view.type_identities();
     let machines: BTreeSet<filament_exact::EffectiveId> = view
@@ -4882,13 +4923,11 @@ impl PackageDeclarations {
         match canonical_result {
             Err(canonical_refusal)
                 if !units_are_canonical
-                    && canonical_refusal.errors.first().is_some_and(|error| {
-                        matches!(
-                            error.cause,
-                            AssemblyCause::QuantityCycle { .. }
-                                | AssemblyCause::UnitGraphTopology { .. }
-                        )
-                    }) =>
+                    && matches!(
+                        canonical_refusal.errors()[0].cause,
+                        AssemblyCause::QuantityCycle { .. }
+                            | AssemblyCause::UnitGraphTopology { .. }
+                    ) =>
             {
                 match Self::assemble_units_in_order(
                     package_name,
@@ -4917,10 +4956,13 @@ impl PackageDeclarations {
     ) -> Result<Self, AssemblyRefusal> {
         let Some((source, _)) = units.first() else {
             return Err(AssemblyRefusal {
-                errors: vec![AssemblyError {
-                    cause: AssemblyCause::EmptyUnitList,
-                    span: Span { start: 0, end: 0 },
-                }],
+                errors: NonEmptyVec::new(
+                    AssemblyError {
+                        cause: AssemblyCause::EmptyUnitList,
+                        span: Span { start: 0, end: 0 },
+                    },
+                    [],
+                ),
             });
         };
         let source = source.clone();
@@ -5974,12 +6016,15 @@ impl PackageDeclarations {
                 .graph
                 .with_dimension_equivalences(&classes.memberships())
                 .map_err(|refusal| AssemblyRefusal {
-                    errors: vec![AssemblyError {
-                        span: equivalences
-                            .first()
-                            .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span),
-                        cause: AssemblyCause::DimensionClassProjection(refusal),
-                    }],
+                    errors: NonEmptyVec::new(
+                        AssemblyError {
+                            span: equivalences
+                                .first()
+                                .map_or(Span { start: 0, end: 0 }, |equivalence| equivalence.span),
+                            cause: AssemblyCause::DimensionClassProjection(refusal),
+                        },
+                        [],
+                    ),
                 })?;
             filament_semantic_value::quantity::UnitTable::declared(&graph)
         } else {
@@ -6712,7 +6757,7 @@ impl PackageDeclarations {
                 .into_iter()
                 .flatten()
                 {
-                    errors.extend(refusal.errors);
+                    errors.extend(refusal.into_errors());
                 }
                 return refuse(errors);
             }
@@ -6849,10 +6894,13 @@ impl PackageDeclarations {
         package.source_object_identity_fields = source_object_identity_fields;
         package.integer_division = super::resolve_integer_division(&selections.profiles, None)
             .map_err(|refusal| AssemblyRefusal {
-                errors: vec![AssemblyError {
-                    span: refusal.identity_span,
-                    cause: AssemblyCause::Profile(refusal),
-                }],
+                errors: NonEmptyVec::new(
+                    AssemblyError {
+                        span: refusal.identity_span,
+                        cause: AssemblyCause::Profile(refusal),
+                    },
+                    [],
+                ),
             })?;
         package.decimal_literal_limits = limits.decimal_literal;
         package.sources = sources;

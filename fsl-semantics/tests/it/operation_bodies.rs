@@ -382,8 +382,8 @@ fn two_bodies_resolving_to_one_key_refuse_as_a_duplicate_declaration() {
         );
         let refusal = assemble(&document, &declarations)
             .expect_err("two bodies for one operation do not assemble");
-        let [error] = refusal.errors.as_slice() else {
-            panic!("exactly one refusal, got {:?}", refusal.errors);
+        let [error] = refusal.errors() else {
+            panic!("exactly one refusal, got {:?}", refusal.errors());
         };
         let AssemblyCause::DuplicateOperationBody { operation, bodies } = &error.cause else {
             panic!("a duplicate body, not {:?}", error.cause);
@@ -440,8 +440,8 @@ fn a_body_with_no_matching_operation_refuses_missing_declaration() {
         "body nothing using v on Config::ConfigVersion::absent() { 1 }\n",
     )
     .expect_err("no operation `absent` exists");
-    let [error] = refusal.errors.as_slice() else {
-        panic!("exactly one refusal, got {:?}", refusal.errors);
+    let [error] = refusal.errors() else {
+        panic!("exactly one refusal, got {:?}", refusal.errors());
     };
     assert!(
         matches!(&error.cause, AssemblyCause::UnresolvedOperation { operation, .. } if operation == "absent"),
@@ -455,9 +455,9 @@ fn a_body_with_no_matching_operation_refuses_missing_declaration() {
 fn refusals(source: &str) -> Vec<AssemblyCause> {
     assemble(&document(&[]), source)
         .expect_err("the unit does not assemble")
-        .errors
+        .errors()
         .into_iter()
-        .map(|error| error.cause)
+        .map(|error| error.cause.clone())
         .collect()
 }
 
@@ -542,10 +542,10 @@ fn an_operation_inherited_from_two_ancestors_refuses_as_ambiguous() {
         .expect_err("two undominated declarations of size");
     assert!(
         matches!(
-            refusal.errors.as_slice(),
+            refusal.errors(),
             [error] if matches!(&error.cause, AssemblyCause::AmbiguousOperation { operation, .. } if operation == "size")
         ),
         "{:?}",
-        refusal.errors
+        refusal.errors()
     );
 }

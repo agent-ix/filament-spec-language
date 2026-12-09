@@ -33,6 +33,7 @@ pub mod json_number;
 pub mod native_allocation;
 pub mod node_identity;
 pub mod node_wire;
+pub mod nonempty;
 pub mod qualified_name;
 pub mod reduction;
 pub mod request_index;
@@ -55,6 +56,7 @@ pub mod witness;
 
 pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
+pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
 pub use qualified_name::{InvalidQualifiedName, QualifiedName};
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[

@@ -948,15 +948,18 @@ impl StateModel {
                         == [source.model_node.clone()]
             });
             let Some(view) = view else {
-                return Err(crate::check::AssemblyRefusal {
-                    errors: vec![crate::check::AssemblyError {
-                        span: source.span,
-                        cause: crate::check::AssemblyCause::ModelType {
-                            alias: source.model.clone(),
-                            node: source.model_node.to_string(),
+                return Err(crate::check::AssemblyRefusal::new(
+                    fsl_foundation::NonEmptyVec::new(
+                        crate::check::AssemblyError {
+                            span: source.span,
+                            cause: crate::check::AssemblyCause::ModelType {
+                                alias: source.model.clone(),
+                                node: source.model_node.to_string(),
+                            },
                         },
-                    }],
-                });
+                        [],
+                    ),
+                ));
             };
             types =
                 crate::check::dense_model_data_environment(&view.view, source.span, &types, units)?;
@@ -1076,8 +1079,8 @@ impl StateModel {
                     && self.types.attributes(effective.clone()).is_none()
                 {
                     return Err(StateObjectTypesFailure::Assembly(
-                        crate::check::AssemblyRefusal {
-                            errors: vec![crate::check::AssemblyError {
+                        crate::check::AssemblyRefusal::new(fsl_foundation::NonEmptyVec::new(
+                            crate::check::AssemblyError {
                                 span,
                                 cause: crate::check::AssemblyCause::UnsupportedModelMember {
                                     alias: view
@@ -1088,8 +1091,9 @@ impl StateModel {
                                         .clone(),
                                     node: key.node.clone(),
                                 },
-                            }],
-                        },
+                            },
+                            [],
+                        )),
                     ));
                 }
             }

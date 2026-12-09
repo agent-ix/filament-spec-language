@@ -16,11 +16,12 @@ fn occurrence(file: &str, line: u32, item: &str, branch_gating: bool) -> Occurre
 }
 
 fn entry(file: &str, item: &str) -> AllowListEntry {
-    AllowListEntry {
-        file: file.to_owned(),
-        item: item.to_owned(),
-        reason: "test: display-only comparison".to_owned(),
-    }
+    AllowListEntry::new(
+        file.to_owned(),
+        item.to_owned(),
+        "test: display-only comparison".to_owned(),
+    )
+    .expect("non-empty test reason")
 }
 
 /// FR-064-AC-1: the marked comparison is silent; the unmarked `match` is

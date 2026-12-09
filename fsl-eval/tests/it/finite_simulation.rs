@@ -25,6 +25,7 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind};
+use fsl_foundation::NonEmptyVec;
 use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::trace;
 use serde::Serialize;
@@ -1937,7 +1938,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
         &vec![fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
-            findings: vec!["f".to_owned()],
+            findings: NonEmptyVec::new("f".to_owned(), []),
         }],
     );
 
@@ -1955,17 +1956,17 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
             fsl_eval::simulation::StateFindings {
                 state: key("1"),
                 depth: 1,
-                findings: vec!["g".to_owned(), "g2".to_owned()],
+                findings: NonEmptyVec::new("g".to_owned(), ["g2".to_owned()]),
             },
             fsl_eval::simulation::StateFindings {
                 state: key("2"),
                 depth: 1,
-                findings: vec!["f".to_owned()],
+                findings: NonEmptyVec::new("f".to_owned(), []),
             },
             fsl_eval::simulation::StateFindings {
                 state: key("3"),
                 depth: 2,
-                findings: vec!["h".to_owned()],
+                findings: NonEmptyVec::new("h".to_owned(), []),
             },
         ],
     );
@@ -2107,13 +2108,13 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         &vec![fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
-            findings: vec!["f".to_owned()],
+            findings: NonEmptyVec::new("f".to_owned(), []),
         }],
     );
     assert_eq!(replay(&system, &trace, IdentityLimits::default()), Ok(()));
 
     let mut edited = trace.clone();
-    edited.findings[0].findings.clear();
+    edited.findings[0].findings = NonEmptyVec::new("different".to_owned(), []);
     assert_eq!(
         replay(&system, &edited, IdentityLimits::default()),
         Err(ReplayError::FindingMismatch { step: 1 })
@@ -2126,7 +2127,7 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         .push(fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 2,
-            findings: vec!["f".to_owned()],
+            findings: NonEmptyVec::new("f".to_owned(), []),
         });
     assert_eq!(
         replay(&system, &past_the_end, IdentityLimits::default()),
@@ -2148,7 +2149,7 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         fsl_eval::simulation::StateFindings {
             state: key("0"),
             depth: 0,
-            findings: vec!["x".to_owned()],
+            findings: NonEmptyVec::new("x".to_owned(), []),
         },
     );
     assert_eq!(

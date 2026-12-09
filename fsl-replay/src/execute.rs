@@ -73,7 +73,7 @@ fn refinement_package_catalog(
         }
         Input::Operations(refusal) => {
             let Some(catalog) = refusal
-                .errors
+                .errors()
                 .first()
                 .map(|error| error.cause.catalog_code())
             else {
