@@ -21,10 +21,9 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     CertificateLocus, CertificateRule, ClosedFormAnalysis, ClosureRule, ClosureStutter,
     CounterexampleKind, DelayBar, DisagreementCause, IncompleteCause, InconclusiveCause, Lasso,
-    ModelCheckLimit, ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
-    ModelTraceValue, ProofBasis, ReplayRefusal, ResultLabel, SettlementBasis, StepSite,
-    StrongFairnessHint, TemporalCounterexample, TerminalValue, UnavailabilityCause,
-    ZoneCertificateVerdict,
+    ModelCheckLimit, ModelStep, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
+    ProofBasis, ReplayRefusal, ResultLabel, SettlementBasis, StepSite, TemporalCounterexample,
+    TerminalValue, UnavailabilityCause, ZoneCertificateVerdict,
 };
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::trace;

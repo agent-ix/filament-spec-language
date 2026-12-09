@@ -15,7 +15,6 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
-use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::bound::DomainKey;
@@ -37,9 +36,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
-use fsl_replay::{
-    settle_existential, ProductClosureRefusal, ProductClosureRequest, ResultLabel, StateGraphMethod,
-};
+use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
 use fsl_replay::{CounterexampleKind, ModelCheckItem, ModelCheckLimits};
 use fsl_replay::{ModelCheckOutcome, UndecidedCause};
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};

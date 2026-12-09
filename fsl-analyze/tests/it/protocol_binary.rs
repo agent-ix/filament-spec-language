@@ -20,6 +20,10 @@ mod graph_world;
 mod letters;
 mod litmus;
 mod loop_proof;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod model_intake_support;
 mod model_settle_support;
 mod native_correlation;
@@ -45,7 +49,15 @@ mod protocol_replay_mode;
 mod protocol_roles;
 mod protocol_step_view;
 mod protocol_system;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod provider_test_support;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod recording_fixture;
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_fixture;
@@ -70,5 +82,9 @@ mod weak_memory_support;
 )]
 #[path = "../support/zone_search_fixtures.rs"]
 mod zone_search;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 #[path = "zone_support.rs"]
 mod zone_support;

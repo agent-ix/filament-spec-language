@@ -3,7 +3,6 @@
 //! clocks, the reductions EN-6 does not apply, and strong fairness read
 //! over time.
 
-use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::model_check::admit;
 use fsl_analyze::zone_check::{
@@ -21,9 +20,7 @@ use fsl_replay::{
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
-use crate::timed_world::{
-    document, ident, symmetric_document, world, world_armed, World, DENSE, PACKAGE,
-};
+use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_liveness::decide;
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{
@@ -37,9 +34,7 @@ use crate::zone_search::{
 )]
 #[path = "../support/zone_dense_fixtures.rs"]
 mod zone_dense_fixtures;
-pub(crate) use zone_dense_fixtures::{
-    calls, latching_timers, swap, timers_declaring, ClaimHeader, STEPS,
-};
+pub(crate) use zone_dense_fixtures::{calls, swap, timers_declaring, ClaimHeader, STEPS};
 
 /// FR-430-AC-3's `Timer`: objects `t1` and `t2` of a `symmetric`
 /// population, each with `armed` (here `inflight`) and clock `x`; `arm`,

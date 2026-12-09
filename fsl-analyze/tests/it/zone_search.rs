@@ -7,8 +7,6 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Rational, Undefined};
-use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
@@ -20,9 +18,8 @@ use fsl_eval::temporal::{
     TemporalPosition, TimedTrace, UndefinedCause,
 };
 use fsl_replay::{
-    check_zone_certificate, CertEdge, CertificateCheckLimits, CertifiedItem, CounterexampleKind,
-    DivergentTarget, TemporalCounterexample, TimedPoint, UndefinedLocus, ZoneCertificate,
-    ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
+    CertEdge, CertificateCheckLimits, CounterexampleKind, DivergentTarget, TemporalCounterexample,
+    TimedPoint, UndefinedLocus, ZoneCertificateRefusal, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
@@ -30,7 +27,7 @@ use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::check::FormulaNode;
 use ix_trace_rs::trace;
 
-use crate::timed_world::{document, world, World, DENSE, PACKAGE};
+use crate::timed_world::{document, world, World, DENSE};
 
 #[allow(
     dead_code,
@@ -39,10 +36,10 @@ use crate::timed_world::{document, world, World, DENSE, PACKAGE};
 #[path = "../support/zone_search_fixtures.rs"]
 mod zone_search_fixtures;
 pub(crate) use zone_search_fixtures::{
-    assert_edges_cover, check, check_over, claim, claim_occurrence, claim_with, deadlock,
-    deadlock_result, deadlock_with, operation, operations, proved, request, rpc, rpc_claim,
-    rpc_claim_without_protocol_profile, rpc_document, rpc_document_with, rpc_model, rpc_variant,
-    ticker, ticker_with, violated, Certificate, Outcome, INFINITE, SUBJECT, TIMED,
+    assert_edges_cover, check, claim, claim_occurrence, claim_with, deadlock, deadlock_result,
+    deadlock_with, operation, operations, proved, request, rpc, rpc_claim, rpc_document,
+    rpc_document_with, rpc_model, rpc_variant, ticker, ticker_with, violated, Certificate, Outcome,
+    INFINITE, SUBJECT, TIMED,
 };
 
 /// `Rpc` over `document`, which declares at least its operations, with

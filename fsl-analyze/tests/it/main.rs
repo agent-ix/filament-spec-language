@@ -41,6 +41,10 @@ mod hyper_support;
 mod hyper_world;
 mod letters;
 mod litmus;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod model_intake_support;
 mod model_settle_support;
 mod model_world;
@@ -55,6 +59,10 @@ mod protocol_por;
 mod protocol_reduction_precheck;
 mod provider_external_contract;
 mod provider_schema_support;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod provider_test_support;
 mod provision_contract;
 #[path = "../../../tests/support/published_fspec.rs"]

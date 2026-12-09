@@ -8,21 +8,18 @@ mod false_claim;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
-    TimedLivenessOutcome, TimedRefinementRequest, TimedRefinementStop, TimedRefinementUndecided,
-    TimedSafetyOutcome, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
-    ZoneCheckRequest, ZoneStop, ZoneUndecided,
+    TimedLivenessOutcome, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
+    ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest, ZoneStop,
+    ZoneUndecided,
 };
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
-use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::refinement::open_systems;
 use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
     RefinementTraceSettlement, TemporalCounterexample,
 };
-use fsl_replay::{CertifiedItem, ZoneCertificateRequest};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
-use fsl_semantics::check::CheckedRefinement;
 use ix_trace_rs::trace;
 
 use fsl_semantics::model::intake::meaning;
@@ -41,7 +38,6 @@ use crate::timed_world::{
 mod timed_refinement_fixtures;
 pub(crate) use timed_refinement_fixtures::{
     certificate_request, free_delay_world, obligation, refinement, safety_request, the_refinement,
-    SUBJECT,
 };
 
 /// FR-430-AC-1's untimed `Req`: the object `c` (here `Call`) with `sent`

@@ -7,9 +7,17 @@ mod shared_world;
 mod analyze_cli_support;
 mod analyze_coverage_cli;
 mod analyze_family_cli;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod analyze_family_support;
 mod analyze_package_selection;
 mod analyze_reach_rulings;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod certificate_rejection_support;
 mod check_mode_record;
 mod clause_route;
@@ -45,6 +53,10 @@ mod model_check_captures;
 mod model_check_input;
 mod model_check_safety;
 mod model_instances;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod model_intake_support;
 mod model_settle;
 mod model_settle_support;
@@ -64,9 +76,17 @@ mod por_world;
 #[path = "../support/protocol_conformance_fixtures.rs"]
 mod protocol_conformance;
 mod provider_schema_support;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod provider_test_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod recording_fixture;
 #[expect(
     dead_code,
@@ -100,5 +120,9 @@ mod weak_memory_support;
 )]
 #[path = "../support/zone_search_fixtures.rs"]
 mod zone_search;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 #[path = "zone_support.rs"]
 mod zone_support;

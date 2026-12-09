@@ -5,7 +5,15 @@
 mod shared_world;
 
 mod analyze_cli_support;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod analyze_family_support;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod certificate_rejection_support;
 #[allow(
     dead_code,
@@ -23,6 +31,10 @@ mod family_constants;
 mod fixture_ids;
 mod letters;
 mod litmus;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod model_intake_support;
 mod model_settle_support;
 mod provider_schema_support;
@@ -56,5 +68,9 @@ mod zone_liveness;
 mod zone_mitl;
 mod zone_replay;
 mod zone_search;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 #[path = "zone_support.rs"]
 mod zone_support;

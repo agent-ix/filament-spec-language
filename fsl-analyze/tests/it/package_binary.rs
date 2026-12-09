@@ -27,6 +27,10 @@ mod hyper_world;
 mod letters;
 mod litmus;
 mod manifest_registry;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod model_intake_support;
 mod model_settle_support;
 mod package_clause_facts;
@@ -47,9 +51,17 @@ mod protocol_conformance;
 mod protocol_read_back;
 mod protocol_recording_fixture_handoffs;
 mod provider_schema_support;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod provider_test_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
 mod recording_fixture;
 mod recording_public_refusals;
 mod recording_root_input;
