@@ -33,6 +33,7 @@ use serde_json::{json, Value};
 
 // The fixtures live in a support file so the other binaries can compile them
 // without these tests.
+#[allow(dead_code, reason = "some fixtures are used only by other binaries")]
 #[path = "../support/model_operations_fixtures.rs"]
 mod fixtures;
 pub(crate) use fixtures::*;

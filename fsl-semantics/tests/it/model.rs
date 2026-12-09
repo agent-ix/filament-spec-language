@@ -18,8 +18,10 @@ pub(crate) mod ring_queue;
 // identities in individual fixtures remain independent of the source package.
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
+#[cfg(feature = "test-support")]
 #[path = "../../../tests/support/admitted_charge.rs"]
 mod admitted_charge;
+#[cfg(feature = "test-support")]
 pub(crate) use admitted_charge::admitted_charge_points;
 #[path = "../support/package_input.rs"]
 mod package_input;
@@ -49,7 +51,6 @@ mod model_identity_links;
 mod model_intake;
 #[cfg(feature = "test-support")]
 mod model_normalization;
-#[allow(dead_code, reason = "some fixtures are used only by other binaries")]
 mod model_operations;
 #[cfg(feature = "test-support")]
 mod model_population;
