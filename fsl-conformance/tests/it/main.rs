@@ -40,6 +40,12 @@ mod timed_world;
 mod tso_certificate;
 mod type_decision_cases;
 mod unsupported_entry_contract;
+#[path = "../../../fsl-replay/tests/it/altered_clause.rs"]
+#[expect(
+    dead_code,
+    reason = "the shared altered-clause helpers are used by the vault fixture and fsl-replay tests"
+)]
+mod altered_clause;
 #[path = "../../../fsl-replay/tests/it/vault_world.rs"]
 #[expect(
     dead_code,
