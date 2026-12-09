@@ -402,11 +402,11 @@ fn call_closure<'b>(
                         .get(*table)
                         .ok_or(MonitorPlanRefusal::MissingDispatchTable { table: *table })?;
                     for (_, candidate) in linked.entries() {
-                        callees.push((graph, candidate.body));
-                        callees.extend(candidate.precondition.map(|index| (graph, index)));
+                        callees.push((graph, candidate.body()));
+                        callees.extend(candidate.precondition().map(|index| (graph, index)));
                         callees.extend(
                             candidate
-                                .precondition_clauses
+                                .precondition_clauses()
                                 .iter()
                                 .map(|index| (graph, *index)),
                         );
