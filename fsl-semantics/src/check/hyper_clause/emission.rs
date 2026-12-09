@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::Span;
 
-use super::{CheckedHyperClause, TemporalCause};
+use super::{HyperClauseDraft, TemporalCause};
 use crate::check::check::Scope;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::AdmittedModel;
@@ -28,7 +28,7 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 
 /// The refusal of `clause` at `span`, or the first reason no package
 /// encodes it.
-fn refusal(clause: &CheckedHyperClause, span: Span) -> SemanticCheckRefusal {
+fn refusal(clause: &HyperClauseDraft, span: Span) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
         cause: Box::new(CheckCause::Temporal(Edge::new(TemporalCause::NotEmitted {
@@ -41,7 +41,7 @@ fn refusal(clause: &CheckedHyperClause, span: Span) -> SemanticCheckRefusal {
 /// The refusal S4 gives `clause` when it has no encoding, or `None` when
 /// the clause is emitted (FR-488 "Clauses S4 does not emit").
 pub(crate) fn unemitted(
-    clause: &CheckedHyperClause,
+    clause: &HyperClauseDraft,
     models: &[AdmittedModel],
     scope: &Scope,
 ) -> Option<SemanticCheckRefusal> {
@@ -74,7 +74,7 @@ pub(crate) fn unemitted(
 /// Every fairness constraint of the clause in quantifier order, with the
 /// span of the constraint it was written as and the quantifier's alias.
 fn constraints(
-    clause: &CheckedHyperClause,
+    clause: &HyperClauseDraft,
 ) -> impl Iterator<
     Item = (
         &filament_semantic_value::fairness::FairnessConstraint,
@@ -85,22 +85,22 @@ fn constraints(
     clause
         .quantifiers()
         .iter()
-        .zip(clause.fairness_spans())
+        .zip(clause.facts.fairness_spans())
         .flat_map(|(quantifier, spans)| {
             quantifier
-                .fairness
+                .fairness()
                 .iter()
                 .zip(spans)
-                .map(|(constraint, span)| (constraint, *span, quantifier.alias.as_str()))
+                .map(|(constraint, span)| (constraint, *span, quantifier.model_alias()))
         })
 }
 
 /// The span of the first model read that no package term encodes: the first
 /// in atom arena order, then source order.
-fn unencodable_read(clause: &CheckedHyperClause) -> Option<Span> {
+fn unencodable_read(clause: &HyperClauseDraft) -> Option<Span> {
     let slots = clause.atom_slots();
-    for atom in clause.atom_conditions().values() {
-        let root = atom.root();
+    for (_, atom, data) in clause.atom_conditions() {
+        let root = atom.body().root();
         let nodes = root.descendants();
         let mut bound: BTreeMap<Slot, CheckedNode<'_>> = BTreeMap::new();
         for node in &nodes {
@@ -129,7 +129,7 @@ fn unencodable_read(clause: &CheckedHyperClause) -> Option<Span> {
                 NodeKind::AllInstances { .. } => Vec::new(),
                 _ => continue,
             };
-            let Some(component) = atom.components.get(node.location()) else {
+            let Some(component) = atom.components().get(node.location()) else {
                 continue;
             };
             let traces = roots(
@@ -140,9 +140,9 @@ fn unencodable_read(clause: &CheckedHyperClause) -> Option<Span> {
             let encodable = !traces.is_empty()
                 && traces
                     .iter()
-                    .all(|slot| slots.get(*slot).map(|slot| slot.trace) == Some(*component));
+                    .all(|slot| slots.get(*slot).map(|slot| slot.trace()) == Some(*component));
             if !encodable {
-                if let Some(span) = atom.read_spans.get(node.location()) {
+                if let Some(span) = data.read_spans.get(node.location()) {
                     refused.push(*span);
                 }
             }

@@ -12,7 +12,7 @@ pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
     guard_constraints, invariant_bounds, part_constraints, ClockFieldFacts, GuardFacts,
     InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, SelectionFacts,
-    TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
+    HyperClauseFacts, MatchConjunctFacts, RelationFacts, StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts, TimedModelFacts, TimedSite, UrgencyFacts,
 };
 pub use crate::check::{
     guard_covered, package_alternative, package_constraint, package_guard, package_invariant,
@@ -26,18 +26,25 @@ pub use crate::check::step_read::identity_declaration as step_identity_declarati
 pub use crate::check::step_read::identity_of_key as step_identity_kind;
 pub use crate::check::step_read::identity_value_type as step_identity_value_type;
 pub use crate::check::AbstractionKey;
+pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
+pub use crate::check::{
+    argument_read_type, has_existential_match, has_universal_match, hyper_universals,
+    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
+};
 pub use crate::check::{operation_clause_member, operation_clause_origin};
 pub use crate::check::{
     AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, Bound,
     CheckedActivation, CheckedCommit,
-    CheckedHyperClause, CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
-    CheckedModelRelation, CheckedOrdering, CheckedOutstanding, CheckedPlan, CheckedPredicateBody,
+    CheckedJoinPolicy, CheckedLifetime, CheckedLoopProof,
+    CheckedOrdering, CheckedOutstanding, CheckedPlan,
     CheckedProbabilisticModel, CheckedProtocol, CheckedProtocolNodeKeys, CheckedRefinement,
-    CheckedRow, CheckedScheduling, CheckedStateGraphClaim, CheckedStatePredicate,
+    CheckedRow, CheckedScheduling,
     CheckedTerminalMember, ClauseStepReads,
     ControlStep, EdgeKind, EnumBinding, ExpressionRecord, ModelTimeSource, Operator,
     PackageStateGraphForm, Port, PredicateRole, ProbForm, ReachTarget,
-    ReadReward, RefinementV2EncodingError, Reward, Scope, StateGraphForm, StatePredicate, StepClass, StepRow, StepTarget, 
+    ReadReward, RefinementV2EncodingError, Reward, Scope, StepClass, StepRow, StepTarget, 
     TerminalKeys, TimeUnitCause, VariantTypeDeclaration, };
 pub use crate::check::{CheckedPredicate, ModelSubjectRef, NodeTag};
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
@@ -51,7 +58,7 @@ use filament_checked::CheckedNode;
 pub use filament_semantic_value::protocol::ProtocolNodeKind;
 pub use filament_semantic_value::temporal::StateClauseKind;
 
-/// Source-owned metadata paired with a provider hyper-clause projection.
+/// Source-owned metadata paired with a provider hyper clause.
 #[derive(Clone, Debug)]
 pub struct HyperClauseMetadata {
     occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
@@ -87,31 +94,42 @@ impl HyperClauseMetadata {
 }
 
 /// Retain source-owned identity, subject mapping and requirements beside the
-/// span-free evaluator hyper-clause.
+/// provider hyper clause.
 pub fn hyper_clause_metadata(
-    clause: &crate::check::CheckedHyperClause,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    facts: &crate::check::source_facts::HyperClauseFacts,
     node: &filament_exact::NodeKey,
 ) -> HyperClauseMetadata {
     HyperClauseMetadata {
-        occurrence: clause.assembled_occurrence().cloned(),
-        subject_models: clause.package_subject_models().cloned(),
-        requirements: crate::check::claim_requirements(clause.claim(), None, node.clone(), &[], &[], &[]),
+        occurrence: clause.occurrence().cloned(),
+        subject_models: facts.package_subject_models().cloned(),
+        requirements: crate::check::claim_requirements(
+            clause.claim(),
+            None,
+            node.clone(),
+            &[],
+            &[],
+            &[],
+        ),
     }
 }
 
-/// Resolve a source-owned relation record by its admitted claim occurrence.
+/// Resolve a step relation by its admitted claim occurrence, with its facts.
 pub fn step_relation<'a>(
     graph: &'a crate::check::FslCheckedGraph,
     occurrence: &filament_semantic_value::provenance::OccurrenceKey,
-) -> Option<&'a CheckedModelRelation> {
+) -> Option<(
+    &'a filament_checked::model::hyper::CheckedModelRelation,
+    &'a crate::check::source_facts::RelationFacts,
+)> {
     graph
         .step_relations()
         .iter()
-        .find(|relation| relation.occurrence() == Some(occurrence))
+        .zip(graph.step_relation_facts())
+        .find(|(relation, _)| relation.occurrence() == Some(occurrence))
 }
 
-/// Resolve one source hyper atom's condition without moving its component
-/// routing map into the source-free evaluator value.
+/// Resolve one source hyper atom's condition.
 pub fn hyper_condition<'a>(
     graph: &'a crate::check::FslCheckedGraph,
     clause_name: &str,
@@ -121,38 +139,9 @@ pub fn hyper_condition<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?;
-    clause.condition(
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-    )
-}
-
-/// The source-owned component selection for a hyper atom, keyed by checked
-/// expression location.
-pub fn hyper_component_reads<'a>(
-    graph: &'a crate::check::FslCheckedGraph,
-    clause_name: &str,
-    formula_index: usize,
-) -> Option<
-    &'a std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>,
-> {
-    let clause = graph
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)?;
-    clause.component_reads(
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-    )
-}
-
-/// The source-owned component routing for one checked hyper atom.
-pub fn hyper_node_component_reads(
-    clause: &crate::check::CheckedHyperClause,
-    formula_index: usize,
-) -> Option<&std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>>
-{
-    clause.component_reads(
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index),
-    )
+    clause
+        .condition(filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula_index))
+        .map(|condition| (condition.body().root(), condition.slots()))
 }
 
 /// Source-bearing formula nodes for a hyper clause, used only to retain its
@@ -165,26 +154,7 @@ pub fn hyper_formula_nodes<'a>(
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
-        .map(|clause| clause.body().nodes())
-}
-
-/// Source-owned hyper parameter aliases, aligned to the provider's parameter
-/// order.
-pub fn hyper_parameter_aliases(
-    graph: &crate::check::FslCheckedGraph,
-    clause_name: &str,
-) -> Option<Vec<String>> {
-    graph
-        .hyper_clauses()
-        .iter()
-        .find(|clause| clause.name() == clause_name)
-        .map(|clause| {
-            clause
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.alias.as_str().to_owned())
-                .collect()
-        })
+        .map(|clause| clause.formula().nodes())
 }
 
 /// Whether the source-checked hyper formula belongs to the safety fragment.
@@ -193,7 +163,7 @@ pub fn hyper_is_safety(graph: &crate::check::FslCheckedGraph, clause_name: &str)
         .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
-        .map(|clause| clause.body().is_safety())
+        .map(|clause| clause.formula().is_safety())
 }
 
 /// The source location label for a checked universal match conjunct.
@@ -208,7 +178,7 @@ pub fn hyper_match_site(
         .find(|clause| clause.name() == clause_name)?
         .mu_universal()
         .get(conjunct)?;
-    Some(match &predicate.condition().0.location().origin {
+    Some(match &predicate.condition().0.root().location().origin {
         filament_semantic_value::location::ExpressionOwner::TypeDeclaration { name } => {
             name.clone()
         }

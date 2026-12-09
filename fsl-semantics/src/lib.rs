@@ -32,7 +32,6 @@ pub mod library;
 pub mod model;
 pub mod source;
 pub mod value;
-pub use check::StatePredicate;
 
 #[cfg(test)]
 pub(crate) fn test_package_input<'a>(

@@ -31,8 +31,9 @@ use super::{Binder, Binders, Lowering};
 use crate::check::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use crate::check::family::OccurrenceRole;
 use crate::check::hyper_clause::lowering::{hyper_location, Site};
+use filament_checked::model::hyper::{ObjectParameter, QuantifierKind, StepRead};
 use crate::check::hyper_clause::{
-    CheckedFiniteHyperClause, CheckedHyperClause, CheckedModelRelation, MatchPart,
+    step_slot_type, CheckedFiniteHyperClause, HyperClauseDraft, MatchPart, RelationDraft,
 };
 use crate::check::node_key::{
     AggregateTerm, Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm,
@@ -48,7 +49,7 @@ pub(crate) struct HyperClauseInput<'a> {
     /// The clause's index among the unit's hyper clauses over `behaviours`.
     pub(crate) index: usize,
     /// The checked clause.
-    pub(crate) clause: &'a CheckedHyperClause,
+    pub(crate) clause: &'a HyperClauseDraft,
     /// The `operation_anchor` node of each `align skip` operation, in the
     /// order written.
     pub(crate) align_skip: &'a [NodeKey],
@@ -68,7 +69,7 @@ pub(crate) struct FiniteHyperClauseInput<'a> {
 /// One checked FR-180 step relation and the already keyed nodes it joins.
 pub(crate) struct StepRelationInput<'a> {
     pub(crate) index: usize,
-    pub(crate) relation: &'a CheckedModelRelation,
+    pub(crate) relation: &'a RelationDraft,
     pub(crate) anchors: &'a [super::AnchorInput<'a>],
     pub(crate) subjects: &'a [(String, NodeKey)],
     pub(crate) state_forms: &'a [crate::check::state_clause::StateClauseDeclaration],
@@ -220,7 +221,7 @@ impl Lowering<'_> {
         input: &StepRelationInput<'_>,
     ) -> Result<LoweredStepRelation, SemanticCheckRefusal> {
         let relation = input.relation;
-        if input.anchors.len() != relation.executions().len() {
+        if input.anchors.len() != relation.executions.len() {
             return Err(stage_fault(
                 &hyper_location(input.index, Site::Relation(input.index)),
                 "execution-anchor-count-matches",
@@ -238,14 +239,15 @@ impl Lowering<'_> {
 
         let mut all_parameters = Vec::new();
         let mut code_roots = Vec::new();
-        let mut execution_terms = Vec::with_capacity(relation.executions().len());
+        let mut execution_terms = Vec::with_capacity(relation.executions.len());
         let mut next_level = 0usize;
-        for (((variable, operation), alias), anchor) in relation
-            .executions()
+        for ((execution, alias), anchor) in relation
+            .executions
             .iter()
             .zip(relation.execution_aliases())
             .zip(input.anchors)
         {
+            let (variable, operation) = (execution.alias(), execution.operation());
             // FR-180's relation span is the source owner for generated
             // anchor and binder nodes. It is a non-empty source region and
             // remains stable when expression-local body locations differ.
@@ -385,12 +387,12 @@ impl Lowering<'_> {
             });
         }
         let body_slot_names: Vec<String> = relation
-            .body_parameters()
+            .parameters
             .iter()
             .map(|(name, _)| name.clone())
             .collect();
         let mut binders = Binders::new(&body_slot_names, &binders_scope);
-        let body = self.expression(relation.typed_body().root(), &mut binders)?;
+        let body = self.expression(relation.typed_body.root(), &mut binders)?;
         // FR-351 requires an expression root even when the Boolean body
         // lowers directly to a literal or parameter. A reference carrier
         // preserves the value and contributes no evaluator charge.
@@ -401,7 +403,7 @@ impl Lowering<'_> {
                     .and_then(|key| self.graph.nodes.get(key))
                     .is_some_and(|node| node.content.node_tag != NodeTag::Expression) =>
             {
-                let location = relation.typed_body().root().location();
+                let location = relation.typed_body.root().location();
                 let expression = self.insert(
                     location,
                     NodeTag::Expression,
@@ -420,7 +422,7 @@ impl Lowering<'_> {
             _ => body,
         };
         let subject_declaration_order = relation
-            .aliases()
+            .aliases
             .iter()
             .map(|alias| {
                 let (_, model) = input
@@ -434,7 +436,7 @@ impl Lowering<'_> {
                 )))
             })
             .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?;
-        let declaration = Identifier::new(relation.name().to_owned())
+        let declaration = Identifier::new(relation.name.clone())
             .map_err(|_| stage_fault(&claim, "step-relation-name-is-identifier"))?;
         let body = BodyTerm::aggregate(vec![
             MemberTerm::binding("subjects", BindingValue::Group(GroupTerm::new(subjects))),
@@ -490,20 +492,26 @@ impl Lowering<'_> {
                 .ok_or_else(|| stage_fault(&site, "slot-is-an-atom-slot"))?;
             let parameter = clause
                 .parameters()
-                .get(slot.parameter)
+                .get(slot.parameter())
                 .ok_or_else(|| stage_fault(&site, "slot-has-a-parameter"))?;
             let trace = clause
                 .quantifiers()
-                .get(slot.trace)
+                .get(slot.trace())
                 .ok_or_else(|| stage_fault(&site, "slot-has-a-trace"))?;
-            let name = format!("slot_s{}_s{}", esc(&parameter.name), esc(&trace.variable));
-            named.push((name, slot_index, slot.parameter, site));
+            let name = format!(
+                "slot_s{}_s{}",
+                esc(parameter.name()),
+                esc(trace.variable())
+            );
+            named.push((name, slot_index, slot.parameter(), site));
         }
         named.sort_by(|left, right| left.0.cmp(&right.0));
         let mut scope: Vec<Binder> = Vec::with_capacity(named.len());
         for (level, (name, slot_index, parameter_index, site)) in named.into_iter().enumerate() {
             let object = clause
-                .parameter_object_type(parameter_index)
+                .parameters()
+                .get(parameter_index)
+                .map(ObjectParameter::object)
                 .ok_or_else(|| stage_fault(&site, "slot-parameter-has-an-object"))?;
             let semantic_type =
                 self.binder_type(&ValueType::Reference(object.clone()), None, &site)?;
@@ -524,13 +532,12 @@ impl Lowering<'_> {
         // The body wrapper over the clause's formula.
         let conditions: BTreeMap<usize, FormulaCondition<'_>> = clause
             .atom_conditions()
-            .iter()
-            .map(|(index, condition)| {
+            .map(|(index, condition, data)| {
                 (
-                    *index,
+                    index,
                     FormulaCondition {
-                        root: condition.root(),
-                        slot_names: &condition.slot_names,
+                        root: condition.body().root(),
+                        slot_names: &data.slot_names,
                     },
                 )
             })
@@ -588,9 +595,9 @@ impl Lowering<'_> {
         let subjects = self.subjects(clause, input.subject_roots, &claim)?;
         let mut parameters = Vec::with_capacity(clause.parameters().len());
         for parameter in clause.parameters() {
-            let node = self.object_node(parameter.object.clone(), &claim)?;
+            let node = self.object_node(parameter.object().clone(), &claim)?;
             parameters.push(GroupMember::Binding(Binding::new(
-                parameter.name.clone(),
+                parameter.name().to_owned(),
                 LeafTerm::reference(node),
             )));
         }
@@ -627,7 +634,7 @@ impl Lowering<'_> {
     /// selects (FSpec FR-402).
     fn subjects(
         &mut self,
-        clause: &CheckedHyperClause,
+        clause: &HyperClauseDraft,
         roots: &[NodeKey],
         claim: &Location,
     ) -> Result<GroupTerm, SemanticCheckRefusal> {
@@ -657,20 +664,20 @@ impl Lowering<'_> {
         let clause = input.clause;
         let mut members = Vec::new();
         for (position, quantifier) in clause.quantifiers().iter().enumerate() {
-            let variable = self.text_literal(&quantifier.variable, claim)?;
-            let spelling = if quantifier.is_universal() {
+            let variable = self.text_literal(quantifier.variable(), claim)?;
+            let spelling = if quantifier.kind() == QuantifierKind::Forall {
                 "forall"
             } else {
                 "exists"
             };
             let spelling = self.text_literal(spelling, claim)?;
-            let alias = self.text_literal(quantifier.alias.as_str(), claim)?;
+            let alias = self.text_literal(quantifier.model_alias(), claim)?;
             let mut group = vec![
                 GroupMember::Binding(Binding::new("variable", variable)),
                 GroupMember::Binding(Binding::new("quantifier", spelling)),
                 GroupMember::Binding(Binding::new("alias", alias)),
             ];
-            for (index, constraint) in quantifier.fairness.iter().enumerate() {
+            for (index, constraint) in quantifier.fairness().iter().enumerate() {
                 let location = hyper_location(input.index, Site::Fairness(position, index));
                 let operation = constraint.operation();
                 let declaration = self.object_node(operation.declaring_type(), &location)?;
@@ -700,7 +707,7 @@ impl Lowering<'_> {
         let clause = input.clause;
         let mut members = Vec::new();
         let mut captured = Vec::new();
-        for (part, index) in clause.conjuncts() {
+        for (part, index) in clause.facts.conjuncts() {
             let (conjunct, site, slot_site): (_, Site, &dyn Fn(usize) -> Site) = match part {
                 MatchPart::Universal => (
                     clause.mu_universal().get(index),
@@ -715,20 +722,22 @@ impl Lowering<'_> {
             };
             let site = hyper_location(input.index, site);
             let conjunct = conjunct.ok_or_else(|| stage_fault(&site, "conjunct-in-range"))?;
-            let lowered = conjunct.lowered();
+            let data = clause
+                .conjunct_data(part, index)
+                .ok_or_else(|| stage_fault(&site, "conjunct-in-range"))?;
             let reads: Vec<_> = conjunct
                 .slots()
                 .iter()
-                .filter(|read| read.slot_name().is_some())
+                .zip(&data.written)
+                .filter(|(read, _)| !matches!(read, StepRead::Stutter))
                 .collect();
             let mut scope: Vec<Binder> = Vec::with_capacity(reads.len());
-            for (level, read) in reads.into_iter().enumerate() {
+            for (level, (read, written)) in reads.into_iter().enumerate() {
                 let slot_at = hyper_location(input.index, slot_site(level));
-                let name =
-                    read_slot_name(read).ok_or_else(|| stage_fault(&slot_at, "slot-has-a-name"))?;
-                let slot_type = read
-                    .slot_type()
-                    .ok_or_else(|| stage_fault(&slot_at, "slot-has-a-type"))?;
+                let name = read_slot_name(read, written.as_deref())
+                    .ok_or_else(|| stage_fault(&slot_at, "slot-has-a-name"))?;
+                let slot_type =
+                    step_slot_type(read).ok_or_else(|| stage_fault(&slot_at, "slot-has-a-type"))?;
                 let semantic_type = self.binder_type(&slot_type, None, &slot_at)?;
                 let parameter = self.parameter(&name, level, semantic_type.clone(), &slot_at)?;
                 self.record(semantic_type.clone(), OccurrenceRole::Type, slot_at);
@@ -738,8 +747,8 @@ impl Lowering<'_> {
                     semantic_type: semantic_type.into(),
                 });
             }
-            let mut binders = Binders::new(&lowered.slot_names, &scope);
-            let term = self.captured_expression(lowered.body.root(), &mut binders)?;
+            let mut binders = Binders::new(&data.slot_names, &scope);
+            let term = self.captured_expression(conjunct.condition().0.root(), &mut binders)?;
             captured.push((
                 UseSlot::HyperMatch {
                     index: u64::try_from(members.len())
@@ -759,19 +768,19 @@ impl Lowering<'_> {
 #[string_edge]
 pub(crate) fn finish_step_relation(
     mut lowered: LoweredStepRelation,
-    relation: &CheckedModelRelation,
+    relation: &RelationDraft,
     abstraction: Option<&CheckedAbstractionRelation>,
     abstraction_node: Option<NodeKey>,
     package_name: &str,
 ) -> Result<(super::SemanticNode, Vec<NodeKey>), SemanticCheckRefusal> {
     let code_roots = lowered.code_roots.clone();
     lowered.bound_implementations = relation
-        .executions()
+        .executions
         .iter()
-        .map(|(_, operation)| {
+        .map(|execution| {
             abstraction.is_some_and(|relation| {
                 relation
-                    .get(&AbstractionKey::Frame(operation.clone()))
+                    .get(&AbstractionKey::Frame(execution.operation().clone()))
                     .is_some()
             })
         })
@@ -887,19 +896,18 @@ pub(crate) fn esc(text: &str) -> String {
 /// The identifier-safe name of the parameter node of a conjunct's step-label
 /// read (FR-488 "Slot node names"); `None` for `stutter`, which has no slot,
 /// and for an argument read whose operation is not written `T::name`.
-pub(crate) fn read_slot_name(read: &crate::check::hyper_clause::StepRead) -> Option<String> {
-    use crate::check::hyper_clause::StepRead;
+pub(crate) fn read_slot_name(read: &StepRead, written: Option<&str>) -> Option<String> {
     match read {
         StepRead::Operation { trace } => Some(format!("op_s{}", esc(trace))),
         StepRead::Receiver { trace, .. } => Some(format!("rcv_s{}", esc(trace))),
         StepRead::Argument(argument) => {
-            let (object, name) = argument.written.rsplit_once("::")?;
+            let (object, name) = written?.rsplit_once("::")?;
             Some(format!(
                 "arg_s{}_s{}_s{}_s{}",
-                esc(&argument.trace),
+                esc(argument.trace()),
                 esc(object),
                 esc(name),
-                esc(&argument.parameter)
+                esc(argument.parameter())
             ))
         }
         StepRead::Stutter => None,
@@ -908,11 +916,11 @@ pub(crate) fn read_slot_name(read: &crate::check::hyper_clause::StepRead) -> Opt
 
 /// The atom slots the clause's formula reaches, in slot order: every slot a
 /// `holds` atom's condition reads (FSpec FR-402 "Wrapper slot scope").
-fn reached_slots(clause: &CheckedHyperClause) -> Vec<usize> {
+fn reached_slots(clause: &HyperClauseDraft) -> Vec<usize> {
     let count = clause.atom_slots().len();
     let mut reached = vec![false; count];
-    for condition in clause.atom_conditions().values() {
-        for node in condition.root().descendants() {
+    for (_, condition, _) in clause.atom_conditions() {
+        for node in condition.body().root().descendants() {
             if let NodeKind::Local(slot) = node.kind() {
                 if let Some(held) = reached.get_mut(*slot) {
                     *held = true;

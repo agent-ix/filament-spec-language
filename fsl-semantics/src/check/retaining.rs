@@ -3370,9 +3370,9 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
         behaviours_checked: std::cell::Cell::new(0),
         clause_source: std::cell::RefCell::new(None),
     };
-    let mut checked_hyper: Vec<hyper_clause::CheckedHyperClause> = Vec::new();
+    let mut checked_hyper: Vec<hyper_clause::HyperClauseDraft> = Vec::new();
     let mut checked_finite_hyper: Vec<hyper_clause::CheckedFiniteHyperClause> = Vec::new();
-    let mut checked_relations: Vec<hyper_clause::CheckedModelRelation> = Vec::new();
+    let mut checked_relations: Vec<hyper_clause::RelationDraft> = Vec::new();
     for clause in &self_hyper_clauses {
         let mut contract_cx = crate::family::CheckContext::new(
             &hyper_declarations,
@@ -3386,16 +3386,16 @@ pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<Seman
             Ok(staged) => match staged.into_value() {
                 // FR-488: a clause over `behaviours` is emitted unless
                 // it is one of the constructs S4 refuses.
-                hyper_clause::CheckedHyper::Behaviours(checked) => {
+                hyper_clause::HyperChecked::Behaviours(checked) => {
                     match hyper_clause::emission::unemitted(&checked, &models, &scope) {
                         Some(refusal) => refusals.push(refusal),
                         None => checked_hyper.push(*checked),
                     }
                 }
-                hyper_clause::CheckedHyper::Finite(checked) => {
+                hyper_clause::HyperChecked::Finite(checked) => {
                     checked_finite_hyper.push(*checked);
                 }
-                hyper_clause::CheckedHyper::Relation(relation) => {
+                hyper_clause::HyperChecked::Relation(relation) => {
                     checked_relations.push(*relation);
                 }
             },
@@ -4067,12 +4067,13 @@ pub(super) fn stage_lower_clauses_and_attempts(
         .enumerate()
         .map(|(relation_index, relation)| {
             relation
-                .executions()
+                .executions
                 .iter()
                 .zip(relation.execution_aliases())
                 .enumerate()
-                .filter_map(|(execution_index, ((_, operation), alias))| {
-                    let model = scope.declared_model(models, relation.name(), alias.as_str())?;
+                .filter_map(|(execution_index, (execution, alias))| {
+                    let operation = execution.operation();
+                    let model = scope.declared_model(models, relation.name.as_str(), alias.as_str())?;
                     let declaring = model.effective_id(&operation.declaring)?;
                     let declaration = scope
                         .operation_declaration(declaring.clone(), operation.operation.as_str())?
@@ -4466,7 +4467,7 @@ pub(super) fn stage_lower_clauses_and_attempts(
             if !seen_aliases.insert(alias) {
                 continue;
             }
-            let Some(model) = scope.declared_model(models, relation.name(), alias.as_str()) else {
+            let Some(model) = scope.declared_model(models, relation.name.as_str(), alias.as_str()) else {
                 refusals.push(SemanticCheckRefusal {
                     location: hyper_clause::lowering::hyper_location(
                         index,
@@ -5703,7 +5704,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
         for skipped in 0..clause.align_skip().len() {
             type_spans.insert(hyper_site(index, Site::AlignSkip(skipped)), clause.span());
         }
-        for (quantifier, spans) in clause.fairness_spans().iter().enumerate() {
+        for (quantifier, spans) in clause.facts.fairness_spans().iter().enumerate() {
             for (constraint, span) in spans.iter().enumerate() {
                 type_spans.insert(
                     hyper_site(index, Site::Fairness(quantifier, constraint)),
@@ -5711,18 +5712,24 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 );
             }
         }
-        for (part, at) in clause.conjuncts() {
-            let (conjunct, make): (_, fn(usize, usize) -> Site) = match part {
-                hyper_clause::MatchPart::Universal => {
-                    (clause.mu_universal().get(at), Site::UniversalSlot)
-                }
-                hyper_clause::MatchPart::Existential => {
-                    (clause.mu_existential().get(at), Site::ExistentialSlot)
-                }
+        for (part, at) in clause.facts.conjuncts() {
+            let (conjunct, facts, make): (_, _, fn(usize, usize) -> Site) = match part {
+                hyper_clause::MatchPart::Universal => (
+                    clause.mu_universal().get(at),
+                    clause.facts.mu_universal().get(at),
+                    Site::UniversalSlot,
+                ),
+                hyper_clause::MatchPart::Existential => (
+                    clause.mu_existential().get(at),
+                    clause.facts.mu_existential().get(at),
+                    Site::ExistentialSlot,
+                ),
             };
-            let Some(conjunct) = conjunct else { continue };
+            let (Some(conjunct), Some(facts)) = (conjunct, facts) else {
+                continue;
+            };
             for slot in 0..conjunct.slots().len() {
-                type_spans.insert(hyper_site(index, make(at, slot)), conjunct.span());
+                type_spans.insert(hyper_site(index, make(at, slot)), facts.span());
             }
         }
     }
@@ -5755,10 +5762,10 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
             relation.span(),
         );
         site_spans.insert(
-            format!("relation {} body", relation.name()),
-            relation.body_spans().clone(),
+            format!("relation {} body", relation.name.as_str()),
+            relation.facts.body_spans().clone(),
         );
-        for execution in 0..relation.executions().len() {
+        for execution in 0..relation.executions.len() {
             type_spans.insert(
                 hyper_clause::lowering::hyper_site(
                     index,
@@ -5808,9 +5815,13 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                         ))),
                     }]
                 })?;
-            Ok(checked.assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)))
+            Ok(checked.publish(Some(OccurrenceKey::new(
+                claims::wire(lowered.key.clone()),
+                claim,
+            ))))
         })
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
+    let (hyper_nodes, hyper_clause_facts): (Vec<_>, Vec<_>) = hyper_nodes.into_iter().unzip();
     let finite_hyper_nodes = checked_finite_hyper
         .into_iter()
         .zip(&lowered_finite_hyper)
@@ -5862,17 +5873,18 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                 *at == location
             })
             .ok_or_else(unkeyable)?;
-        let (from, target) = checked.node_predicates();
+        let (from, target) = state_graph_claim::node_predicates(checked.form());
         let objects: std::collections::BTreeSet<_> = from
             .into_iter()
             .chain([target])
-            .filter_map(state_graph_claim::CheckedStatePredicate::body)
+            .filter_map(filament_checked::model::state_graph::CheckedStatePredicate::body)
             .flat_map(references::body_objects)
             .collect();
         let record = claims::RequirementRecord::unguarded(
-            checked
-                .claim()
-                .requirements(claims::wire(lowered.key.clone())),
+            state_graph_claim::state_graph_requirements(
+                checked.claim(),
+                claims::wire(lowered.key.clone()),
+            ),
             ValueType::Boolean,
             claims::wire(lowered.boolean.clone()),
             references::ModelReferences::new(objects, [], None),
@@ -5887,9 +5899,11 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
             std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
         }
         state_graph_nodes.push(
-            checked.assembled_at(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)),
+            checked.publish(OccurrenceKey::new(claims::wire(lowered.key.clone()), claim)),
         );
     }
+    let (state_graph_nodes, state_graph_claim_facts): (Vec<_>, Vec<_>) =
+        state_graph_nodes.into_iter().unzip();
     // FR-498 "Outputs": each probabilistic claim carries its node's one
     // `claim` occurrence.
     let mut probabilistic_model = probabilistic_model;
@@ -6078,7 +6092,7 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
         .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;
     let (temporal_clauses, temporal_clause_facts): (Vec<_>, Vec<_>) =
         temporal_clauses.into_iter().unzip();
-    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_nodes,requirements,state_clauses,state_graph_nodes,temporal_clauses,temporal_clause_facts);
+    checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_clause_facts,hyper_nodes,requirements,state_clauses,state_graph_claim_facts,state_graph_nodes,temporal_clauses,temporal_clause_facts);
     Ok(())
 }
 
@@ -6408,7 +6422,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
 pub(super) fn stage_assemble_graph(
     cx: &mut Cx<'_>,
 ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
-    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
+    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_clause_facts,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_claim_facts,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_clause_facts,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
     let state_clause_facts = scope.facts.take_state_clause_facts();
     let operation_clause_facts = scope.facts.take_operation_clause_facts();
     let functions = CheckedFunctions::new(
@@ -6856,10 +6870,13 @@ pub(super) fn stage_assemble_graph(
         temporal_clauses,
         temporal_clause_facts: std::sync::Arc::new(temporal_clause_facts),
         hyper_nodes,
+        hyper_clause_facts: std::sync::Arc::new(hyper_clause_facts),
         finite_hyper_nodes,
-        step_relations: Vec::new(),
+        step_relations: std::sync::Arc::new(Vec::new()),
+        step_relation_facts: std::sync::Arc::new(Vec::new()),
         step_relation_lowerings: Vec::new(),
         state_graph_claims: std::sync::Arc::new(state_graph_nodes),
+        state_graph_claim_facts: std::sync::Arc::new(state_graph_claim_facts),
         synthesis_claims: checked_syntheses
             .iter()
             .zip(&lowered_syntheses)

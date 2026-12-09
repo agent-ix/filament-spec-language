@@ -260,7 +260,8 @@ pub(in crate::check) struct Cx<'a> {
     >,
     pub(in crate::check) finite_hyper_nodes:
         Late<Vec<crate::check::hyper_clause::CheckedFiniteHyperClause>>,
-    pub(in crate::check) hyper_nodes: Late<Vec<crate::check::hyper_clause::CheckedHyperClause>>,
+    pub(in crate::check) hyper_nodes: Late<Vec<filament_checked::model::hyper::CheckedHyperClause>>,
+    pub(in crate::check) hyper_clause_facts: Late<Vec<crate::check::source_facts::HyperClauseFacts>>,
     pub(in crate::check) requirements: Late<
         std::collections::HashMap<
             filament_semantic_value::provenance::OccurrenceKey,
@@ -268,7 +269,8 @@ pub(in crate::check) struct Cx<'a> {
         >,
     >,
     pub(in crate::check) state_clauses: Late<Vec<crate::check::CheckedStateClause>>,
-    pub(in crate::check) state_graph_nodes: Late<Vec<crate::check::CheckedStateGraphClaim>>,
+    pub(in crate::check) state_graph_nodes: Late<Vec<filament_checked::model::state_graph::CheckedStateGraphClaim>>,
+    pub(in crate::check) state_graph_claim_facts: Late<Vec<crate::check::source_facts::StateGraphClaimFacts>>,
     pub(in crate::check) temporal_clauses: Late<Vec<filament_checked::model::temporal::CheckedTemporalClauseNode>>,
     pub(in crate::check) temporal_clause_facts: Late<Vec<crate::check::source_facts::TemporalClauseFacts>>,
     pub(in crate::check) settled_clause_keys: Late<Option<Vec<NodeKey>>>,
@@ -328,9 +330,9 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) checked_hybrid_models: Late<Vec<hybrid::CheckedHybridModel>>,
     pub(in crate::check) checked_hybrid_syntheses:
         Late<Vec<hybrid_synthesis::CheckedHybridSynthesis>>,
-    pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::CheckedHyperClause>>,
-    pub(in crate::check) checked_relations: Late<Vec<hyper_clause::CheckedModelRelation>>,
-    pub(in crate::check) checked_state_graph_claims: Late<Vec<CheckedStateGraphClaim>>,
+    pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::HyperClauseDraft>>,
+    pub(in crate::check) checked_relations: Late<Vec<hyper_clause::RelationDraft>>,
+    pub(in crate::check) checked_state_graph_claims: Late<Vec<crate::check::state_graph_claim::StateGraphClaimDraft>>,
     pub(in crate::check) checked_temporal: Late<
         Vec<(
             usize,

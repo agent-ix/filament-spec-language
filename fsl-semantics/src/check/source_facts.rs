@@ -14,9 +14,13 @@
 //!   iterates it, and no output follows its order.
 //! * `lowered_integer` is computed once per body, when the body is published.
 
+mod hyper;
+mod state_graph;
 mod task_set;
 mod temporal;
 mod timed;
+pub use hyper::{HyperClauseFacts, MatchConjunctFacts, RelationFacts};
+pub use state_graph::StateGraphClaimFacts;
 pub use task_set::TaskSetFacts;
 pub use temporal::TemporalClauseFacts;
 pub use timed::{

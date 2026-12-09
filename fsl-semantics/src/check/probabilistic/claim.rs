@@ -64,7 +64,7 @@ use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::observation::observations_of;
 use super::super::profile::CLAUSE_PROFILE_AUTHORITY;
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
-use super::super::state_graph_claim::StatePredicate;
+use filament_checked::model::state_graph::StatePredicate;
 use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, HorizonFault, IntervalReading,
 };

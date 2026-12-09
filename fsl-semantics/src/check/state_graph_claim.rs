@@ -44,9 +44,12 @@ use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraph
 use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
+use super::source_facts::StateGraphClaimFacts;
 use filament_checked::model::capability::Capability;
-use filament_checked::CheckedBody;
-use filament_checked::CheckedNode;
+use filament_checked::model::state_graph::{
+    CheckedStateGraphClaim, CheckedStatePredicate, OverParameter, StateGraphClaim, StateGraphForm,
+    StateGraphFormView,
+};
 
 /// A state-graph claim as the assembler hands it to the check: its form, its
 /// `using` alias resolved to one of the unit's profile selections and its
@@ -66,368 +69,119 @@ pub struct StateGraphDeclaration {
 }
 
 /// The `StateGraph` family's claim production (ADR-012 §15.2, FR-165).
-pub struct StateGraphFamily;
+pub(crate) struct StateGraphFamily;
 
-/// A checked Boolean state predicate of a claim (FR-165 "Outputs").
-#[derive(Debug)]
-pub enum CheckedStatePredicate {
-    /// The `from` of an `always possible` claim written without one:
-    /// the constant `true` (ADR-022 SG-2).
-    ConstantTrue,
-    /// A written predicate, checked as an invariant body is.
-    Checked(CheckedPredicateBody),
-    /// A written predicate of a claim a checked package carries (FR-940
-    /// "Package form of a state-graph claim"): its node and slot count, and
-    /// no source-checked body (FR-087 R-10).
-    Package(PackagePredicate),
-}
-
-/// A predicate expression projected from an admitted package, its number of
-/// evaluation slots, and the package parameter nodes that bind those slots.
-/// The package route evaluates it through the model-check evaluator port,
-/// never through a source-checked body.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PackagePredicate {
-    node: NodeKey,
-    slots: usize,
-    binders: Vec<NodeKey>,
-    state_clause_owner: Option<(String, usize)>,
-    type_declaration_owner: Option<String>,
-}
-
-impl PackagePredicate {
-    /// An admitted package expression and its evaluation-slot count.
-    pub fn new(node: NodeKey, slots: usize) -> Self {
-        Self {
-            node,
-            slots,
-            binders: Vec::new(),
-            state_clause_owner: None,
-            type_declaration_owner: None,
-        }
-    }
-
-    /// An admitted package expression with its ordered parameter nodes.
-    pub fn with_binders(mut self, binders: Vec<NodeKey>) -> Self {
-        self.binders = binders;
-        self
-    }
-
-    /// Use the admitted state-clause site when projecting this package body.
-    pub fn with_state_clause_owner(mut self, clause: String, index: usize) -> Self {
-        self.state_clause_owner = Some((clause, index));
-        self
-    }
-
-    /// Use a named type-declaration site when projecting this package body.
-    pub fn with_type_declaration_owner(mut self, name: String) -> Self {
-        self.type_declaration_owner = Some(name);
-        self
-    }
-
-    /// The predicate's `expression` node.
-    pub fn node(&self) -> &NodeKey {
-        &self.node
-    }
-
-    /// The number of evaluation slots of the predicate's projection.
-    pub fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// The ordered package parameter nodes used by this expression.
-    pub fn binders(&self) -> &[NodeKey] {
-        &self.binders
-    }
-
-    /// The state-clause projection site, when this is an operation predicate.
-    pub fn state_clause_owner(&self) -> Option<(&str, usize)> {
-        self.state_clause_owner
-            .as_ref()
-            .map(|(clause, index)| (clause.as_str(), *index))
-    }
-
-    /// The type-declaration projection site, when this body belongs to one.
-    pub fn type_declaration_owner(&self) -> Option<&str> {
-        self.type_declaration_owner.as_deref()
-    }
-}
-
-/// A written predicate after the clause checker: its Boolean body over the
-/// slots the `over` parameter binds.
-#[derive(Debug)]
-pub struct CheckedPredicateBody {
-    parameters: Vec<(String, ValueType)>,
-    body: CheckedBody,
-    slots: usize,
+/// What the checker holds of one written predicate beside the provider's
+/// record: the name each slot of its body was bound under and the compound
+/// units its typing formed, which lowering keys once.
+#[derive(Debug, Default)]
+pub(crate) struct PredicateData {
     slot_names: Vec<String>,
     formed_units: filament_semantic_value::quantity::UnitTable,
 }
 
-impl CheckedPredicateBody {
-    /// The checked Boolean body.
-    pub fn body(&self) -> CheckedNode<'_> {
-        self.body.root()
-    }
-
-    /// The slots the body is typed over: the `over` parameter first.
-    pub fn parameters(&self) -> &[(String, ValueType)] {
-        &self.parameters
-    }
-
-    /// The number of evaluation slots of the body.
-    pub fn slots(&self) -> usize {
-        self.slots
-    }
-
-    /// The name each slot of the body was bound under.
-    pub(crate) fn slot_names(&self) -> &[String] {
-        &self.slot_names
-    }
-
-    /// Hand the compound units typing formed to lowering, which keys them.
-    pub(crate) fn take_formed_units(&mut self) -> filament_semantic_value::quantity::UnitTable {
-        std::mem::take(&mut self.formed_units)
-    }
-}
-
-/// A checked Boolean predicate over the slots a claim's `over` parameter
-/// binds, evaluated at one model state through the one clause evaluator
-/// (FR-107): a state-graph claim's ([`CheckedPredicateBody`]) or a
-/// probabilistic claim's ([`CheckedPredicate`](super::CheckedPredicate)).
-pub trait StatePredicate {
-    /// The source-checked Boolean body, absent for a predicate read from a
-    /// checked package.
-    fn body(&self) -> Option<CheckedNode<'_>>;
-
-    /// The owning probabilistic claim for a predicate read from a checked
-    /// package. Such a predicate is evaluated by its admitted package node,
-    /// never by a source-checked body.
-    fn package_claim(&self) -> Option<&OccurrenceKey> {
-        None
-    }
-
-    /// The admitted package node for a package-backed probabilistic predicate.
-    fn package_predicate_node(&self) -> Option<&NodeKey> {
-        None
-    }
-
-    /// The package expression when this predicate is a timed-model predicate
-    /// projected from admitted package nodes.
-    fn package_expression(&self) -> Option<&PackagePredicate> {
-        None
-    }
-
-    /// The number of evaluation slots of the body.
-    fn slots(&self) -> usize;
-}
-
-impl StatePredicate for CheckedPredicateBody {
-    fn body(&self) -> Option<CheckedNode<'_>> {
-        Some(Self::body(self))
-    }
-
-    fn slots(&self) -> usize {
-        Self::slots(self)
-    }
-}
-
-impl CheckedStatePredicate {
-    /// Whether the predicate is the constant `true` an omitted `from` stands
-    /// for.
-    pub fn is_constant_true(&self) -> bool {
-        matches!(self, Self::ConstantTrue)
-    }
-
-    /// Whether the predicate is written: a checked body or a package node,
-    /// and not the constant `true`.
-    pub fn is_written(&self) -> bool {
-        !self.is_constant_true()
-    }
-
-    /// The checked body of a written predicate; `None` for the constant
-    /// `true` and for a package predicate, which holds no checked body.
-    pub fn body(&self) -> Option<CheckedNode<'_>> {
-        match self {
-            Self::ConstantTrue | Self::Package(_) => None,
-            Self::Checked(checked) => Some(checked.body()),
-        }
-    }
-
-    /// The checked predicate body when this predicate was written.
-    pub fn predicate_body(&self) -> Option<&CheckedPredicateBody> {
-        self.written()
-    }
-
-    /// The package node and slot count of a package-route predicate.
-    pub fn package(&self) -> Option<&PackagePredicate> {
-        match self {
-            Self::Package(package) => Some(package),
-            Self::ConstantTrue | Self::Checked(_) => None,
-        }
-    }
-
-    /// The written predicate's checked body with its slot names, or `None`
-    /// for the constant `true` and a package predicate.
-    pub fn written(&self) -> Option<&CheckedPredicateBody> {
-        match self {
-            Self::ConstantTrue | Self::Package(_) => None,
-            Self::Checked(checked) => Some(checked),
-        }
-    }
-
-    fn written_mut(&mut self) -> Option<&mut CheckedPredicateBody> {
-        match self {
-            Self::ConstantTrue | Self::Package(_) => None,
-            Self::Checked(checked) => Some(checked),
-        }
-    }
-}
-
-/// The form a claim checked to (ADR-022 SG-1 to SG-3).
+/// A state-graph claim while checking and lowering: the provider's pieces,
+/// the predicates' slot names lowering binds and the span the facts keep.
+/// Published once as the provider [`CheckedStateGraphClaim`] with its
+/// [`StateGraphClaimFacts`] when the graph is assembled.
 #[derive(Debug)]
-pub enum StateGraphForm {
-    /// SG-1 `possible`.
-    Possible {
-        /// `P`.
-        target: CheckedStatePredicate,
-    },
-    /// SG-2 `always possible`.
-    AlwaysPossible {
-        /// `Q`: the written `from`, or the constant `true`.
-        from: CheckedStatePredicate,
-        /// `P`.
-        target: CheckedStatePredicate,
-    },
-    /// SG-3 `unique path`.
-    UniquePath {
-        /// `X`.
-        from: CheckedStatePredicate,
-        /// `Y`.
-        to: CheckedStatePredicate,
-    },
-}
-
-/// The `over (x: T)` parameter of a checked claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OverParameter {
-    /// The parameter's name.
-    pub name: String,
-    /// The object type it ranges over.
-    pub object: EffectiveId,
-}
-
-/// The `temporal-satisfaction` claim of a state-graph claim (ADR-022 SG-4),
-/// before the checked node it is keyed by exists.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StateGraphClaim {
-    kind: Capability,
-}
-
-impl StateGraphClaim {
-    /// The capability kind the claim requests.
-    pub fn kind(&self) -> Capability {
-        self.kind
-    }
-
-    /// The claim's requirement record (FR-165 "Requirement record"):
-    /// `temporal-satisfaction` over an unbounded extent whose one domain names
-    /// the claim's checked node. A finite prefix of paths never decides
-    /// whether some path exists past it, so the extent is the same unbounded
-    /// kind an infinite-trace formula has.
-    pub fn requirements(&self, claim: NodeKey) -> Requirements {
-        let domains = BTreeMap::from([(
-            DomainKey::Node {
-                node: claim,
-                path: Vec::new(),
-            },
-            DomainKind::InfiniteTrace,
-        )]);
-        Requirements::new(self.kind, ClaimExtent::from_domains(domains)).over_model_subject()
-    }
-}
-
-/// A state-graph claim checked by [`StateGraphFamily::check`] (FR-165
-/// "Outputs").
-#[derive(Debug)]
-pub struct CheckedStateGraphClaim {
+pub(crate) struct StateGraphClaimDraft {
     name: String,
     span: Span,
     over: Option<OverParameter>,
     form: StateGraphForm,
     claim: StateGraphClaim,
-    /// The `claim` occurrence of the claim's node, set when a package is
-    /// assembled (FR-410 "Outputs").
-    occurrence: Option<OccurrenceKey>,
+    from: PredicateData,
+    target: PredicateData,
     /// The package's running expression-node total after this claim.
     pub(crate) nodes_used: u64,
 }
 
-impl CheckedStateGraphClaim {
+impl StateGraphClaimDraft {
     /// The declared claim name.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    /// The span of the claim's declaration.
-    pub fn span(&self) -> Span {
-        self.span
-    }
-
-    /// The `over` binding: `Some` when written, `None` when absent. S3 does
-    /// not instantiate it; FR-125 does.
-    pub fn over(&self) -> Option<&OverParameter> {
+    /// The `over` binding: `Some` when written, `None` when absent.
+    pub(crate) fn over(&self) -> Option<&OverParameter> {
         self.over.as_ref()
     }
 
     /// The form the claim checked to, with its checked predicates.
-    pub fn form(&self) -> &StateGraphForm {
+    pub(crate) fn form(&self) -> &StateGraphForm {
         &self.form
     }
 
     /// The claim's requirement, to key by the claim's checked node.
-    pub fn claim(&self) -> &StateGraphClaim {
+    pub(crate) fn claim(&self) -> &StateGraphClaim {
         &self.claim
     }
 
-    /// The `claim` occurrence `[node, "claim", ordinal]` (ADR-013 O-07) of
-    /// the claim's `claim`/`state_graph` node (FR-410 "Outputs"): `None` for
-    /// a claim checked outside an assembled package.
-    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
-        self.occurrence.as_ref()
+    /// The name each slot of the `from` (or `unique path` `X`) body was
+    /// bound under; empty for a constant `true` or an absent `from`.
+    pub(crate) fn from_slot_names(&self) -> &[String] {
+        &self.from.slot_names
     }
 
-    /// The same claim, assembled into a package at `occurrence`.
-    pub(crate) fn assembled_at(mut self, occurrence: OccurrenceKey) -> Self {
-        self.occurrence = Some(occurrence);
-        self
-    }
-
-    /// The predicates in the order `from`, `target`: the predicates the node
-    /// references, each with the site it is located at.
-    pub fn node_predicates(&self) -> (Option<&CheckedStatePredicate>, &CheckedStatePredicate) {
-        match &self.form {
-            StateGraphForm::Possible { target } => (None, target),
-            StateGraphForm::AlwaysPossible { from, target } => (Some(from), target),
-            StateGraphForm::UniquePath { from, to } => (Some(from), to),
-        }
+    /// The name each slot of the `target` body was bound under.
+    pub(crate) fn target_slot_names(&self) -> &[String] {
+        &self.target.slot_names
     }
 
     /// Hand the compound units typing formed to lowering, which keys them.
     pub(crate) fn take_formed_units(
         &mut self,
     ) -> Vec<filament_semantic_value::quantity::UnitTable> {
-        let predicates: Vec<&mut CheckedStatePredicate> = match &mut self.form {
-            StateGraphForm::Possible { target } => vec![target],
-            StateGraphForm::AlwaysPossible { from, target } => vec![from, target],
-            StateGraphForm::UniquePath { from, to } => vec![from, to],
-        };
-        predicates
-            .into_iter()
-            .filter_map(CheckedStatePredicate::written_mut)
-            .map(CheckedPredicateBody::take_formed_units)
-            .collect()
+        vec![
+            std::mem::take(&mut self.from.formed_units),
+            std::mem::take(&mut self.target.formed_units),
+        ]
     }
+
+    /// The provider claim assembled into a package at `occurrence`, with the
+    /// facts the provider omits.
+    pub(crate) fn publish(self, occurrence: OccurrenceKey) -> (CheckedStateGraphClaim, StateGraphClaimFacts) {
+        let facts = StateGraphClaimFacts { span: self.span };
+        (
+            filament_checked::construct::checked_state_graph_claim(
+                self.name,
+                self.over,
+                self.form,
+                self.claim,
+                Some(occurrence),
+            ),
+            facts,
+        )
+    }
+}
+
+/// The predicates of a checked form in the order `from`, `target`: the
+/// predicates the claim's node references.
+pub fn node_predicates(
+    form: &StateGraphForm,
+) -> (Option<&CheckedStatePredicate>, &CheckedStatePredicate) {
+    match form.view() {
+        StateGraphFormView::Possible { target } => (None, target),
+        StateGraphFormView::AlwaysPossible { from, target } => (Some(from), target),
+        StateGraphFormView::UniquePath { from, to } => (Some(from), to),
+    }
+}
+
+/// The requirement record of a state-graph claim (FR-165 "Requirement
+/// record"): `temporal-satisfaction` over an unbounded extent whose one
+/// domain names the claim's checked node. A finite prefix of paths never
+/// decides whether some path exists past it, so the extent is the same
+/// unbounded kind an infinite-trace formula has.
+pub fn state_graph_requirements(claim: &StateGraphClaim, node: NodeKey) -> Requirements {
+    let domains = BTreeMap::from([(
+        DomainKey::Node {
+            node,
+            path: Vec::new(),
+        },
+        DomainKind::InfiniteTrace,
+    )]);
+    Requirements::new(claim.kind(), ClaimExtent::from_domains(domains)).over_model_subject()
 }
 
 /// The nodes a state-graph claim's lowering locates occurrences at: the
@@ -474,7 +228,7 @@ impl PredicateRole {
 
 impl FamilyContract for StateGraphFamily {
     type Form = StateGraphDeclaration;
-    type Checked = CheckedStateGraphClaim;
+    type Checked = StateGraphClaimDraft;
     type Cause = SemanticCheckRefusal;
     type Declarations<'a> = ClauseDeclarations<'a>;
     type Claim = StateGraphClaim;
@@ -482,12 +236,12 @@ impl FamilyContract for StateGraphFamily {
     fn check<'a>(
         form: &StateGraphDeclaration,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-    ) -> CheckOutcome<CheckedStateGraphClaim, SemanticCheckRefusal> {
+    ) -> CheckOutcome<StateGraphClaimDraft, SemanticCheckRefusal> {
         let declarations = cx.declarations();
         check_claim(form, declarations, cx).map(Staged::new)
     }
 
-    fn requirements(checked: &CheckedStateGraphClaim) -> Vec<StateGraphClaim> {
+    fn requirements(checked: &StateGraphClaimDraft) -> Vec<StateGraphClaim> {
         vec![checked.claim.clone()]
     }
 }
@@ -716,7 +470,7 @@ fn check_predicate<'a>(
     declarations: &ClauseDeclarations<'a>,
     nodes_used: u64,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<(CheckedStatePredicate, u64), StageFailure<SemanticCheckRefusal>> {
+) -> Result<(CheckedStatePredicate, PredicateData, u64), StageFailure<SemanticCheckRefusal>> {
     // The syntactic refusals ran first: what reaches here is one operand.
     let [operand] = predicate.operands.as_slice() else {
         return Err(StageFailure::Fault(
@@ -772,13 +526,17 @@ fn check_predicate<'a>(
             })
         })?;
     Ok((
-        CheckedStatePredicate::Checked(CheckedPredicateBody {
-            parameters: typed.parameters,
-            body: typed.body,
-            slots: typed.slots,
+        filament_checked::construct::checked_state_predicate_checked(
+            filament_checked::construct::checked_predicate_body(
+                typed.parameters,
+                typed.body,
+                typed.slots,
+            ),
+        ),
+        PredicateData {
             slot_names: typed.slot_names,
             formed_units: typed.formed_units,
-        }),
+        },
         typed.nodes_used,
     ))
 }
@@ -790,7 +548,7 @@ fn check_claim<'a>(
     declaration: &StateGraphDeclaration,
     declarations: &ClauseDeclarations<'a>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
-) -> Result<CheckedStateGraphClaim, StageFailure<SemanticCheckRefusal>> {
+) -> Result<StateGraphClaimDraft, StageFailure<SemanticCheckRefusal>> {
     let form = &declaration.form;
     // FR-165-AC-7: the alias precedes every predicate and constraint, so an
     // identity outside the state-bearing header layers is the claim's first
@@ -808,43 +566,59 @@ fn check_claim<'a>(
     }
     let mut nodes_used = declarations.nodes_used;
     let mut check = |role, predicate: &StateGraphPredicateForm| {
-        let (checked, used) =
+        let (checked, data, used) =
             check_predicate(role, predicate, declaration, declarations, nodes_used, cx)?;
         nodes_used = used;
-        Ok::<_, StageFailure<SemanticCheckRefusal>>(checked)
+        Ok::<_, StageFailure<SemanticCheckRefusal>>((checked, data))
     };
-    let checked_form = match &form.kind {
-        StateGraphClaimKind::Possible { target } => StateGraphForm::Possible {
-            target: check(PredicateRole::Target, target)?,
-        },
-        StateGraphClaimKind::AlwaysPossible { from, target } => StateGraphForm::AlwaysPossible {
-            from: match from {
+    let (checked_form, from, target) = match &form.kind {
+        StateGraphClaimKind::Possible { target } => {
+            let (target, data) = check(PredicateRole::Target, target)?;
+            (
+                filament_checked::construct::state_graph_form_possible(target),
+                PredicateData::default(),
+                data,
+            )
+        }
+        StateGraphClaimKind::AlwaysPossible { from, target } => {
+            let (from, from_data) = match from {
                 Some(from) => check(PredicateRole::From, from)?,
-                None => CheckedStatePredicate::ConstantTrue,
-            },
-            target: check(PredicateRole::Target, target)?,
-        },
-        StateGraphClaimKind::UniquePath { from, to } => StateGraphForm::UniquePath {
-            from: check(PredicateRole::From, from)?,
-            to: check(PredicateRole::Target, to)?,
-        },
+                None => (
+                    filament_checked::construct::checked_state_predicate_constant_true(),
+                    PredicateData::default(),
+                ),
+            };
+            let (target, data) = check(PredicateRole::Target, target)?;
+            (
+                filament_checked::construct::state_graph_form_always_possible(from, target),
+                from_data,
+                data,
+            )
+        }
+        StateGraphClaimKind::UniquePath { from, to } => {
+            let (from, from_data) = check(PredicateRole::From, from)?;
+            let (to, data) = check(PredicateRole::Target, to)?;
+            (
+                filament_checked::construct::state_graph_form_unique_path(from, to),
+                from_data,
+                data,
+            )
+        }
     };
-    Ok(CheckedStateGraphClaim {
+    Ok(StateGraphClaimDraft {
         name: form.name.name.clone(),
         span: form.span,
         over: form
             .over
             .as_ref()
             .zip(declaration.context.clone())
-            .map(|(over, object)| OverParameter {
-                name: over.name.name.clone(),
-                object,
+            .map(|(over, object)| {
+                filament_checked::construct::over_parameter(over.name.name.clone(), object)
             }),
         form: checked_form,
-        claim: StateGraphClaim {
-            kind: Capability::TemporalSatisfaction,
-        },
-        occurrence: None,
+        claim: filament_checked::construct::state_graph_claim(Capability::TemporalSatisfaction),
+        from,
+        target,
         nodes_used,
     })
 }
@@ -900,19 +674,25 @@ impl PackageStatePredicate {
                 binders,
                 owner,
                 ..
-            } => CheckedStatePredicate::Package(
-                PackagePredicate::new(node.clone(), *slots)
-                    .with_binders(binders.clone())
-                    .with_type_declaration_owner(owner.clone()),
+            } => filament_checked::construct::checked_state_predicate_package(
+                filament_checked::construct::package_predicate(
+                    node.clone(),
+                    *slots,
+                    binders.clone(),
+                    None,
+                    Some(owner.clone()),
+                ),
             ),
-            Self::ConstantTrue { .. } => CheckedStatePredicate::ConstantTrue,
+            Self::ConstantTrue { .. } => {
+                filament_checked::construct::checked_state_predicate_constant_true()
+            }
         }
     }
 }
 
 /// What a checked package carries of one state-graph claim (FR-940 "Package
-/// form of a state-graph claim"): the facts
-/// [`CheckedStateGraphClaim::of_package_form`] rebuilds the claim from.
+/// form of a state-graph claim"): the facts [`package_state_graph_claim`]
+/// rebuilds the claim from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageStateGraphForm {
     /// The declared name, from the claim's `claim_names` row.
@@ -929,65 +709,55 @@ pub struct PackageStateGraphForm {
     pub predicates: Vec<PackageStatePredicate>,
 }
 
-impl CheckedStateGraphClaim {
-    /// FR-940: the claim a checked package carries, rebuilt from `form` as
-    /// S3 builds it from source: the same name, span, `over`, form,
-    /// capability, requirements and occurrence. A written predicate holds
-    /// its package node and slot count, and no checked body. `types` is the
-    /// package's type environment and `position_limit` S3's domain limit,
-    /// within which the `over` type must classify.
-    ///
-    /// # Errors
-    ///
-    /// [`super::PackageClauseRefusal`] when the predicates do not fit the
-    /// form's roles or the `over` type does not classify.
-    pub fn of_package_form(
-        form: PackageStateGraphForm,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        position_limit: u64,
-    ) -> Result<Self, super::PackageClauseRefusal> {
-        use super::PackageClauseRefusal::{Domains, Shape};
-        if let Some((_, object)) = &form.over {
-            let over = ValueType::Reference(object.clone());
-            crate::family::requirements::classify_domains(&[&over], types, position_limit)
-                .map_err(Domains)?;
-        }
-        let roles: Vec<PredicateRole> = form.predicates.iter().map(|p| p.role()).collect();
-        let mut predicates = form.predicates.iter().map(PackageStatePredicate::checked);
-        let mut next = || predicates.next().ok_or(Shape);
-        let checked_form = match (form.kind, roles.as_slice()) {
-            (PackageStateGraphKind::Possible, [PredicateRole::Target]) => {
-                StateGraphForm::Possible { target: next()? }
-            }
-            (
-                PackageStateGraphKind::AlwaysPossible,
-                [PredicateRole::From, PredicateRole::Target],
-            ) => StateGraphForm::AlwaysPossible {
-                from: next()?,
-                target: next()?,
-            },
-            (PackageStateGraphKind::UniquePath, [PredicateRole::From, PredicateRole::Target]) => {
-                StateGraphForm::UniquePath {
-                    from: next()?,
-                    to: next()?,
-                }
-            }
-            _ => return Err(Shape),
-        };
-        Ok(Self {
-            name: form.name,
-            span: form.span,
-            over: form
-                .over
-                .map(|(name, object)| OverParameter { name, object }),
-            form: checked_form,
-            claim: StateGraphClaim {
-                kind: Capability::TemporalSatisfaction,
-            },
-            occurrence: Some(form.occurrence),
-            nodes_used: 0,
-        })
+/// FR-940: the claim a checked package carries, rebuilt from `form` as
+/// S3 builds it from source: the same name, span, `over`, form,
+/// capability, requirements and occurrence. A written predicate holds
+/// its package node and slot count, and no checked body. `types` is the
+/// package's type environment and `position_limit` S3's domain limit,
+/// within which the `over` type must classify.
+///
+/// # Errors
+///
+/// [`super::PackageClauseRefusal`] when the predicates do not fit the
+/// form's roles or the `over` type does not classify.
+pub fn package_state_graph_claim(
+    form: PackageStateGraphForm,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    position_limit: u64,
+) -> Result<(CheckedStateGraphClaim, StateGraphClaimFacts), super::PackageClauseRefusal> {
+    use super::PackageClauseRefusal::{Domains, Shape};
+    use filament_checked::construct;
+    if let Some((_, object)) = &form.over {
+        let over = ValueType::Reference(object.clone());
+        crate::family::requirements::classify_domains(&[&over], types, position_limit)
+            .map_err(Domains)?;
     }
+    let roles: Vec<PredicateRole> = form.predicates.iter().map(|p| p.role()).collect();
+    let mut predicates = form.predicates.iter().map(PackageStatePredicate::checked);
+    let mut next = || predicates.next().ok_or(Shape);
+    let checked_form = match (form.kind, roles.as_slice()) {
+        (PackageStateGraphKind::Possible, [PredicateRole::Target]) => {
+            construct::state_graph_form_possible(next()?)
+        }
+        (PackageStateGraphKind::AlwaysPossible, [PredicateRole::From, PredicateRole::Target]) => {
+            construct::state_graph_form_always_possible(next()?, next()?)
+        }
+        (PackageStateGraphKind::UniquePath, [PredicateRole::From, PredicateRole::Target]) => {
+            construct::state_graph_form_unique_path(next()?, next()?)
+        }
+        _ => return Err(Shape),
+    };
+    Ok((
+        construct::checked_state_graph_claim(
+            form.name,
+            form.over
+                .map(|(name, object)| construct::over_parameter(name, object)),
+            checked_form,
+            construct::state_graph_claim(Capability::TemporalSatisfaction),
+            Some(form.occurrence),
+        ),
+        StateGraphClaimFacts { span: form.span },
+    ))
 }
 
 /// The `TypeDeclaration` owner name the predicate of `role` of the

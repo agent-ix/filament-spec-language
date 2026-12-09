@@ -383,6 +383,8 @@ use filament_checked::model::operation::{
     CheckedOperationFrame, ClauseOperation, OperationSelection,
 };
 use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::hyper::{CheckedHyperClause, CheckedModelRelation};
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 mod formed_units;
 pub(crate) use check::NamedScope;
 use check::{bind_parameters, reserved_slot_refusal, Typer};
@@ -732,14 +734,15 @@ pub use hybrid::{
 pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::check_hyper_clauses;
+#[cfg(any(test, feature = "test-support"))]
+pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
-    classify_package_hyper_facts, decodable_argument, hyper_unsupported_reason, operation_text,
-    ArgumentRead, AtomSlot, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, CheckedHyper,
-    CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CheckedStepPredicate,
-    CopyGenerator, CopyGroup, HyperCause, HyperDeclaration, HyperDeclarations, HyperIdentity,
-    HyperTraceFamily, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
-    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
-    PackageMatchConjunct, StepRead, STUTTER_TEXT,
+    argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
+    has_universal_match, hyper_unsupported_reason, hyper_universals, operation_text,
+    package_hyper_clause, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
+    HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
+    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
+    STUTTER_TEXT,
 };
 pub use identity::{
     to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
@@ -797,10 +800,9 @@ pub use refusal::{
     UnwrittenTimedMember,
 };
 pub use state_graph_claim::{
-    state_graph_predicate_site, CheckedPredicateBody, CheckedStateGraphClaim,
-    CheckedStatePredicate, OverParameter, PackagePredicate, PackageStateGraphForm,
-    PackageStateGraphKind, PackageStatePredicate, StateGraphClaim, StateGraphDeclaration,
-    StateGraphFamily, StateGraphForm, StatePredicate,
+    node_predicates, package_state_graph_claim, state_graph_predicate_site,
+    state_graph_requirements, PackageStateGraphForm, PackageStateGraphKind,
+    PackageStatePredicate, StateGraphDeclaration,
 };
 pub(crate) use temporal_clause::aggregate_spelling;
 #[cfg(any(test, feature = "test-support"))]
@@ -1372,18 +1374,24 @@ pub struct FslCheckedGraph {
     temporal_clause_facts: std::sync::Arc<Vec<source_facts::TemporalClauseFacts>>,
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
     /// order, each carrying its `claim` occurrence.
-    hyper_nodes: Vec<hyper_clause::CheckedHyperClause>,
+    hyper_nodes: Vec<CheckedHyperClause>,
+    /// What the checker keeps beside each hyper clause, by its position.
+    hyper_clause_facts: std::sync::Arc<Vec<source_facts::HyperClauseFacts>>,
     /// FR-898: every emitted finite trace-set hyper clause, in declaration
     /// order, each carrying its `claim` occurrence.
     finite_hyper_nodes: Vec<hyper_clause::CheckedFiniteHyperClause>,
     /// FR-180: every checked model relation emitted as a step-relation claim.
-    step_relations: Vec<hyper_clause::CheckedModelRelation>,
+    step_relations: std::sync::Arc<Vec<CheckedModelRelation>>,
+    /// What the checker keeps beside each step relation, by its position.
+    step_relation_facts: std::sync::Arc<Vec<source_facts::RelationFacts>>,
     /// Each step relation's lowering before its implementation references
     /// are written, aligned with [`Self::step_relations`], so another
     /// abstraction relation can be bound.
     step_relation_lowerings: Vec<lowering::LoweredStepRelation>,
     /// FR-165: every checked state-graph claim, in declaration order.
     state_graph_claims: std::sync::Arc<Vec<CheckedStateGraphClaim>>,
+    /// What the checker keeps beside each state-graph claim, by its position.
+    state_graph_claim_facts: std::sync::Arc<Vec<source_facts::StateGraphClaimFacts>>,
     /// FR-1036: source names and declaration spans for emitted synthesis claims.
     synthesis_claims: Vec<CheckedSynthesisClaim>,
     /// FR-754: checked synthesis expressions retained for the bounded runner.
@@ -1563,10 +1571,13 @@ impl DebugWith for FslCheckedGraph {
             temporal_clauses,
             temporal_clause_facts: _,
             hyper_nodes,
+            hyper_clause_facts: _,
             finite_hyper_nodes,
             step_relations,
+            step_relation_facts: _,
             step_relation_lowerings: _,
             state_graph_claims,
+            state_graph_claim_facts: _,
             synthesis_claims,
             syntheses,
             hybrid_syntheses,
@@ -1723,7 +1734,7 @@ impl DebugWith for FslCheckedGraph {
             .field("temporal_clauses", &Seq(temporal_clauses, table))
             .field("hyper_nodes", &hyper_nodes)
             .field("finite_hyper_nodes", &finite_hyper_nodes)
-            .field("step_relations", &Seq(step_relations, table))
+            .field("step_relations", &Seq(&step_relations[..], table))
             .field("state_graph_claims", &state_graph_claims)
             .field("synthesis_claims", &synthesis_claims)
             .field("syntheses", &syntheses)
@@ -2661,10 +2672,11 @@ impl FslCheckedGraph {
 
     /// Take out what [`finish_step_relations`] added for each step relation,
     /// and give the relations back to be finished again.
-    fn retract_step_relations(&mut self) -> Vec<hyper_clause::CheckedModelRelation> {
+    fn retract_step_relations(&mut self) -> Vec<hyper_clause::RelationDraft> {
         let relations = std::mem::take(&mut self.step_relations);
+        let facts = std::mem::take(&mut self.step_relation_facts);
         let mut claims = std::collections::HashSet::new();
-        for relation in &relations {
+        for relation in relations.iter() {
             if let Some(key) = relation.identity() {
                 self.semantic_graph.remove_finalized(&key);
                 self.occurrences
@@ -2676,6 +2688,10 @@ impl FslCheckedGraph {
         }
         self.requirements = std::mem::take(&mut self.requirements).without(&claims);
         relations
+            .iter()
+            .zip(facts.iter())
+            .map(|(relation, facts)| hyper_clause::RelationDraft::of_published(relation, facts))
+            .collect()
     }
 }
 
@@ -2685,7 +2701,7 @@ impl FslCheckedGraph {
 #[implements("FR-306-AC-6")]
 fn finish_step_relations(
     graph: &mut FslCheckedGraph,
-    checked: Vec<hyper_clause::CheckedModelRelation>,
+    checked: Vec<hyper_clause::RelationDraft>,
     lowered: Vec<lowering::LoweredStepRelation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     if checked.len() != lowered.len() {
@@ -2706,10 +2722,10 @@ fn finish_step_relations(
             hyper_clause::lowering::Site::Relation(index),
         );
         let abstraction = graph.abstraction.as_ref();
-        let has_bound_frame = relation.executions().iter().any(|(_, operation)| {
+        let has_bound_frame = relation.executions.iter().any(|execution| {
             abstraction.is_some_and(|relation| {
                 relation
-                    .get(&AbstractionKey::Frame(operation.clone()))
+                    .get(&AbstractionKey::Frame(execution.operation().clone()))
                     .is_some()
             })
         });
@@ -2771,7 +2787,7 @@ fn finish_step_relations(
                 .record(key.clone(), family::OccurrenceRole::Claim, location.clone());
         let occurrence = OccurrenceKey::new(claims::wire(key.clone()), claim_origin);
         let requirements = temporal_clause::claim_requirements(
-            relation.model_claim(),
+            &relation.claim,
             None,
             claims::wire(key.clone()),
             &[],
@@ -2789,9 +2805,9 @@ fn finish_step_relations(
         let record =
             claims::RequirementRecord::model_claim(requirements, claims::wire(boolean.clone()));
         added.push((occurrence.clone(), record));
-        if let Some(code_claim) =
-            abstraction.and_then(|abstraction| relation.code_claim(abstraction))
-        {
+        if let Some(code_claim) = abstraction.and_then(|abstraction| {
+            hyper_clause::relation_code_claim(&relation.executions, &relation.facts, abstraction)
+        }) {
             let roots: Vec<_> = code_roots.iter().cloned().map(claims::wire).collect();
             let code_requirements = code_claim.requirements(&roots).map_err(|_| {
                 vec![SemanticCheckRefusal {
@@ -2809,9 +2825,11 @@ fn finish_step_relations(
             );
             added.push((occurrence.clone(), code_record));
         }
-        relations.push(relation.assembled_at(key, occurrence));
+        relations.push(relation.publish(Some(key), Some(occurrence)));
     }
-    graph.step_relations = relations;
+    let (relations, relation_facts): (Vec<_>, Vec<_>) = relations.into_iter().unzip();
+    graph.step_relations = std::sync::Arc::new(relations);
+    graph.step_relation_facts = std::sync::Arc::new(relation_facts);
     graph.requirements = std::mem::take(&mut graph.requirements)
         .extended(added)
         .map_err(|_| {
@@ -4264,6 +4282,12 @@ impl FslCheckedGraph {
         &self.state_graph_claims
     }
 
+    /// What the checker keeps beside each state-graph claim, in the order of
+    /// [`Self::state_graph_claims`].
+    pub fn state_graph_claim_facts(&self) -> &[source_facts::StateGraphClaimFacts] {
+        &self.state_graph_claim_facts
+    }
+
     /// FR-1036: each checked synthesis declaration's authored name, whole
     /// source span and emitted node identity.
     pub fn synthesis_claims(&self) -> &[CheckedSynthesisClaim] {
@@ -4472,8 +4496,14 @@ impl FslCheckedGraph {
 
     /// FR-488: every emitted hyper clause over `behaviours`, in declaration
     /// order, each with its `claim` occurrence.
-    pub fn hyper_clauses(&self) -> &[hyper_clause::CheckedHyperClause] {
+    pub fn hyper_clauses(&self) -> &[CheckedHyperClause] {
         &self.hyper_nodes
+    }
+
+    /// What the checker keeps beside each emitted hyper clause, in the order
+    /// of [`Self::hyper_clauses`].
+    pub fn hyper_clause_facts(&self) -> &[source_facts::HyperClauseFacts] {
+        &self.hyper_clause_facts
     }
 
     /// FR-898: every emitted finite trace-set hyper clause, in declaration
@@ -4503,8 +4533,14 @@ impl FslCheckedGraph {
 
     /// FR-180: every admitted `relation` declaration, in source order, with
     /// its keyed V2 step-relation claim identity.
-    pub fn step_relations(&self) -> &[hyper_clause::CheckedModelRelation] {
+    pub fn step_relations(&self) -> &[CheckedModelRelation] {
         &self.step_relations
+    }
+
+    /// What the checker keeps beside each step relation, in the order of
+    /// [`Self::step_relations`].
+    pub fn step_relation_facts(&self) -> &[source_facts::RelationFacts] {
+        &self.step_relation_facts
     }
 
     /// FR-337: every emitted temporal clause, in declaration order.
