@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
-pub(super) type TimedModelsBySource<'a> =
-    BTreeMap<(String, NodeKey), Vec<TimedModelRef<'a>>>;
+pub(super) type TimedModelsBySource<'a> = BTreeMap<(String, NodeKey), Vec<TimedModelRef<'a>>>;
 
 pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) ids: &'a StructuralIds,
@@ -155,17 +154,8 @@ pub(super) fn append_time_source_nodes(
                     owner: None,
                 };
                 let node = match urgency {
-                    filament_checked::model::timed::CheckedUrgency::When { .. } => CheckedUrgency::When {
-                        metadata,
-                        predicate: timed
-                            .urgency_predicate_node(at)
-                            .map(|key| node_id(ids, key))
-                            .ok_or(EmitRefusal::TimedModelWriterInvariant(
-                                "an emitted `urgent when` has a lowered predicate",
-                            ))?,
-                    },
-                    filament_checked::model::timed::CheckedUrgency::Operation { operation_name, .. } => {
-                        CheckedUrgency::Operation {
+                    filament_checked::model::timed::CheckedUrgency::When { .. } => {
+                        CheckedUrgency::When {
                             metadata,
                             model: model.model.clone(),
                             operation_name: operation_name.clone(),

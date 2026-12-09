@@ -2,13 +2,15 @@
 //! FR-180 / FSpec FR-477 (TC-1143): an HP-1 relation is emitted as a typed
 //! step-relation node and admitted by the complete FSL I2 reader.
 
-use filament_checked::model::operation::OperationKey;
 use super::admission_corpus::config_version_unit;
 use super::*;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckCause, FrameBinding, PopulationBinding, RustPath, RustReceiver};
+use fsl_semantics::check::{
+    AbstractionRefusal, AuthoredBinding, CheckCause, FrameBinding, PopulationBinding, RustPath,
+    RustReceiver,
+};
 use std::collections::BTreeMap;
 
 pub(super) fn document() -> &'static [u8] {

@@ -1001,23 +1001,16 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
     assert!(
         matches!(
-            fsl_semantics::source::package_run_clause(
-                bounded,
-                world.types(),
-                1_000_000
-            ),
+            fsl_semantics::source::package_run_clause(bounded, world.types(), 1_000_000),
             Err(fsl_semantics::check::PackageClauseRefusal::Profile(
                 filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
             ))
         ),
         "read-back does not admit operation fairness under a bounded profile"
     );
-    let (rebuilt, rebuilt_facts) = fsl_semantics::source::package_clause(
-        form,
-        world.types(),
-        1_000_000,
-    )
-    .expect("the checked package clause retains its actual fairness");
+    let (rebuilt, rebuilt_facts) =
+        fsl_semantics::source::package_clause(form, world.types(), 1_000_000)
+            .expect("the checked package clause retains its actual fairness");
     assert_eq!(rebuilt.fairness(), source.clause().fairness());
     assert_eq!(rebuilt.property_form(), source.clause().property_form());
     assert_eq!(

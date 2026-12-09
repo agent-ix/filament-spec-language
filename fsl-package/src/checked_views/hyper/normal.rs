@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940's package normal form, without source expressions or recursive walks.
 
-use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
 use crate::BareClauseRefusal;
 use filament_contract_model::{CheckedNodeId, CheckedTerm};

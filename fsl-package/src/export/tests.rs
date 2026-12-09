@@ -13,7 +13,11 @@ use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
-use fsl_semantics::check::{AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedBinding, FrameBinding, MalformedEntry, ObjectBinding, PackageDeclarations, PopulationBinding, RustField, RustParameter, RustPath, RustReceiver};
+use fsl_semantics::check::{
+    AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedBinding, FrameBinding,
+    MalformedEntry, ObjectBinding, PackageDeclarations, PopulationBinding, RustField,
+    RustParameter, RustPath, RustReceiver,
+};
 use ix_trace_rs::trace;
 
 use super::{export_bindings, BoundItem, ExportRefusal};

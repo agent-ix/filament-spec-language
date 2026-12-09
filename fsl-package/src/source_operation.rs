@@ -5,7 +5,6 @@
 //! read the operations here, and the source and bytes routes share the rule
 //! that names a clause function.
 
-use filament_checked::model::function::FunctionState;
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::CheckedPackage;
 use alloc::{format, string::String};

@@ -26,7 +26,10 @@ use filament_semantic_value::fairness::{
 use ix_trace_rs::implements;
 
 type ClauseProtocolFairness = (
-    Vec<(filament_checked::model::protocol::CheckedProtocolFairness, fsl_foundation::Span)>,
+    Vec<(
+        filament_checked::model::protocol::CheckedProtocolFairness,
+        fsl_foundation::Span,
+    )>,
     Vec<fsl_semantics::check::PackageFairnessMember>,
 );
 
@@ -1468,7 +1471,6 @@ impl BarePackage<'_> {
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
-        use filament_checked::model::observation::Observation;
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -1718,7 +1720,6 @@ impl<'p> BarePackage<'p> {
         mut validate: impl FnMut(&ReaderProtocolProjection, &NodeKey) -> Result<(), SlotFailure>,
     ) -> Result<BareStateClause, SlotFailure> {
         use filament_contract_model::StateClauseKind;
-        use filament_checked::model::observation::Observation;
 
         let package = self.package();
         let mut found = None;
@@ -1865,7 +1866,6 @@ impl<'p> BarePackage<'p> {
         name: &str,
     ) -> Result<BareStateClause, BareSelectionFailure> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
-        use filament_checked::model::observation::Observation;
         let package = self.package();
         let (_supply, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -2658,8 +2658,8 @@ impl<'p> BarePackage<'p> {
             ..
         } = resolution;
         use filament_checked::model::temporal::BinaryTemporal;
-        use fsl_semantics::check::PackageFormulaNode;
         use filament_checked::model::temporal::UnaryTemporal;
+        use fsl_semantics::check::PackageFormulaNode;
         let package = self.package();
         work.text(row.name.as_ref())?;
         let name = row.name.as_ref().to_owned();

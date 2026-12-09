@@ -127,7 +127,9 @@ pub(super) fn compile_with(
         graph
             .temporal_clauses()
             .iter()
-            .find(|temporal| crate::emit::tests::temporal_span(&graph, temporal) == selection.declaration_span)
+            .find(|temporal| {
+                crate::emit::tests::temporal_span(&graph, temporal) == selection.declaration_span
+            })
             .map(|temporal| super::node_id(temporal.identity()))
     });
     let clauses = graph.temporal_clauses().to_vec();
@@ -1096,7 +1098,11 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
 
     fn selection(graph: &fsl_semantics::CheckedGraph, clock: C) -> TemporalClockSelection {
         let temporal = &graph.temporal_clauses()[0];
-        TemporalClockSelection::new(graph.source().clone(), crate::emit::tests::temporal_span(&graph, temporal), clock)
+        TemporalClockSelection::new(
+            graph.source().clone(),
+            crate::emit::tests::temporal_span(&graph, temporal),
+            clock,
+        )
     }
 
     fn refuses_field(package: &CheckedPackage, selected: &TemporalClockSelection, field: &str) {
@@ -1795,7 +1801,10 @@ fn the_i2_lookup_returns_the_clause_triple_and_its_over_node() {
         checked.identity().clone()
     );
     let over = node_with(&compiled.wire, target(&clause["body"]["arguments"][0]));
-    assert_eq!(node_key(&compiled.wire, &over["node_id"]), checked.over().clone());
+    assert_eq!(
+        node_key(&compiled.wire, &over["node_id"]),
+        checked.over().clone()
+    );
 
     let admitted = admit(&compiled);
     let [root] = clause_roots(&admitted)
@@ -1843,7 +1852,9 @@ fn identical_declarations_share_one_node_and_keep_their_own_triples() {
     let triples: Vec<&OccurrenceKey> = roots.iter().map(ClauseRoot::occurrence).collect();
     let declared: Vec<OccurrenceKey> = [first, second]
         .iter()
-        .map(|declaration| OccurrenceKey::new(declaration.identity().clone(), declaration.claim().clone()))
+        .map(|declaration| {
+            OccurrenceKey::new(declaration.identity().clone(), declaration.claim().clone())
+        })
         .collect();
     assert_eq!(triples, declared.iter().collect::<Vec<_>>());
     for (root, declaration) in roots.iter().zip([first, second]) {
