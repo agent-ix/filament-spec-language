@@ -4,7 +4,9 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::CheckedStatePredicate;
 use filament_checked::model::state_graph::StateGraphFormView;
 use filament_checked::model::temporal::TemporalProfile;
@@ -18,9 +20,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
-use fsl_semantics::check::{PredicateRole};
-use filament_checked::model::hyper::CheckedHyperClause;
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
+use fsl_semantics::check::PredicateRole;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
@@ -611,7 +611,10 @@ fn state_graph_subject<'a, 'p>(
         system,
         form: EvidenceForm::StateGraph {
             unique_path: matches!(claim.form().view(), StateGraphFormView::UniquePath { .. }),
-            always_possible: matches!(claim.form().view(), StateGraphFormView::AlwaysPossible { .. }),
+            always_possible: matches!(
+                claim.form().view(),
+                StateGraphFormView::AlwaysPossible { .. }
+            ),
         },
         claim: occurrence,
         parameters: claim
@@ -942,42 +945,42 @@ fn replay_claim_evidence<S>(
                 replayed_stem.final_timed,
                 second,
             )?;
-            let (first_ok, second_ok) = if matches!(claim.form().view(), StateGraphFormView::UniquePath { .. })
-            {
-                (
-                    check_target_endpoint(
-                        system,
-                        target,
-                        &first_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                    check_target_endpoint(
-                        system,
-                        target,
-                        &second_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                )
-            } else {
-                (
-                    check_first_target(
-                        system,
-                        target,
-                        &first_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                    check_first_target(
-                        system,
-                        target,
-                        &second_states,
-                        over.as_ref(),
-                        &mut evaluated,
-                    )?,
-                )
-            };
+            let (first_ok, second_ok) =
+                if matches!(claim.form().view(), StateGraphFormView::UniquePath { .. }) {
+                    (
+                        check_target_endpoint(
+                            system,
+                            target,
+                            &first_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                        check_target_endpoint(
+                            system,
+                            target,
+                            &second_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                    )
+                } else {
+                    (
+                        check_first_target(
+                            system,
+                            target,
+                            &first_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                        check_first_target(
+                            system,
+                            target,
+                            &second_states,
+                            over.as_ref(),
+                            &mut evaluated,
+                        )?,
+                    )
+                };
             let differs = first != second;
             let settlement = if first_ok && second_ok && differs {
                 GraphReplaySettlement::Reproduced

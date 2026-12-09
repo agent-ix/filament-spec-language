@@ -520,7 +520,11 @@ fn step_relation(
     let relation_bindings = package.abstraction();
     let mut bound = true;
     for execution in relation.executions() {
-        bound &= binding(relation_bindings, execution.operation(), elements.iter().cloned())?;
+        bound &= binding(
+            relation_bindings,
+            execution.operation(),
+            elements.iter().cloned(),
+        )?;
     }
     if !bound {
         // FSL writes the code claim only over bound executions.

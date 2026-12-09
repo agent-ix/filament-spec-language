@@ -1030,11 +1030,7 @@ fn with_hyper_replay<T>(
     if !matches!(first.package, crate::SubjectPackage::Source { .. }) {
         return Err(fault());
     }
-    let claim = item
-        .clause
-        .occurrence()
-        .cloned()
-        .ok_or_else(fault)?;
+    let claim = item.clause.occurrence().cloned().ok_or_else(fault)?;
     let replay = HyperReplayRequest {
         meter: first.limits.meter,
         subject: crate::CheckedProductSubject {

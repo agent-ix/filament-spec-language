@@ -14,6 +14,8 @@
 //! the lookup does not find, is `clause-root-unresolved`
 //! ([`ClauseRootRefusal`]).
 
+use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::NodeKey;
@@ -27,8 +29,6 @@ use fsl_package::{
     ClauseRootUnresolved, EmissionGraph, EmissionIdentity, EmissionIdentityKind, EmitRefusal,
     ImportViewRefusal, TemporalClockSelection, UseEmissionBudget, V2ReadLimits,
 };
-use filament_checked::model::hyper::CheckedHyperClause;
-use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -191,11 +191,12 @@ impl ClauseIdentity {
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let facts = crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
-            ClauseRootRefusal::Undeclared {
-                name: clause.name().to_owned(),
-            }
-        })?;
+        let facts =
+            crate::source_facts::temporal_clause_facts(package.graph(), node).ok_or_else(|| {
+                ClauseRootRefusal::Undeclared {
+                    name: clause.name().to_owned(),
+                }
+            })?;
         let triple = node_occurrence(node);
         // FR-1000's pending reference-literal node lowers to a typed literal
         // leaf which the current I2 expression vocabulary cannot admit yet.
@@ -570,17 +571,18 @@ impl HyperIdentity {
             .hyper_clauses()
             .iter()
             .find(|candidate| {
-                candidate.name() == clause.name()
-                    && candidate.occurrence() == clause.occurrence()
+                candidate.name() == clause.name() && candidate.occurrence() == clause.occurrence()
             })
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let occurrence = assembled.occurrence().cloned().ok_or_else(|| {
-            ClauseRootRefusal::Undeclared {
-                name: clause.name().to_owned(),
-            }
-        })?;
+        let occurrence =
+            assembled
+                .occurrence()
+                .cloned()
+                .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                    name: clause.name().to_owned(),
+                })?;
         // As for temporal clauses above, keep a hyper clause's pending
         // reference literal in its checked representation. The checked
         // assembled occurrence is package-owned and does not come from the
@@ -642,20 +644,26 @@ fn temporal_clause_has_reference_literal(
             .get(&atom.index())
             .map(|(body, slots)| (body.root(), *slots))
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
-            || node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()).is_some_and(|conditions| {
-                [conditions.value, conditions.filter, conditions.predicate]
-                    .into_iter()
-                    .flatten()
-                    .chain([conditions.threshold])
-                    .any(|(root, _)| node_has_reference_literal(graph, root))
-            })
+            || node
+                .aggregates()
+                .get(&atom.index())
+                .map(|aggregate| aggregate.read())
+                .is_some_and(|conditions| {
+                    [conditions.value, conditions.filter, conditions.predicate]
+                        .into_iter()
+                        .flatten()
+                        .chain([conditions.threshold])
+                        .any(|(root, _)| node_has_reference_literal(graph, root))
+                })
     });
     atom_has_literal
         || node
             .guard()
             .is_some_and(|(root, _)| node_has_reference_literal(graph, root.root()))
         || (0..clause.captures().len()).any(|index| {
-            node.captures().get(index).map(|(body, slots)| (body.root(), *slots))
+            node.captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
                 .is_some_and(|(root, _)| node_has_reference_literal(graph, root))
         })
 }

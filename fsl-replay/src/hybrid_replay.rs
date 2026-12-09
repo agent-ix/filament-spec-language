@@ -38,7 +38,9 @@ mod trace;
 mod tests;
 
 use filament_exact::LimitKind;
-use fsl_semantics::check::{CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
+use fsl_semantics::check::{
+    CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex,
+};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

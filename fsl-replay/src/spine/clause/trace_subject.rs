@@ -576,8 +576,10 @@ pub(crate) fn subject_report(
         let Some(atom) = atom else {
             return report;
         };
-        let occurrence =
-            OccurrenceKey::new(node.identity().clone(), Origin::new(Role::new("expression"), atom));
+        let occurrence = OccurrenceKey::new(
+            node.identity().clone(),
+            Origin::new(Role::new("expression"), atom),
+        );
         report.decisive = Some(crate::TemporalDecisive::aggregate(
             occurrence,
             position,
@@ -1212,7 +1214,12 @@ impl TraceSubjectLetters<'_> {
             );
             return Ok(reading);
         }
-        if let Some(expressions) = self.node.aggregates().get(&atom.index()).map(|aggregate| aggregate.read()) {
+        if let Some(expressions) = self
+            .node
+            .aggregates()
+            .get(&atom.index())
+            .map(|aggregate| aggregate.read())
+        {
             let checked = self
                 .node
                 .clause()
@@ -1318,7 +1325,8 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some((guard, slots)) = self.node.guard().map(|(body, slots)| (body.root(), slots)) else {
+        let Some((guard, slots)) = self.node.guard().map(|(body, slots)| (body.root(), slots))
+        else {
             return Ok(AtomReading::True);
         };
         if let Some(letter) = self.samples.letter(position.index()) {
@@ -1359,7 +1367,12 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
             bindings.push(bindings[0].clone());
         }
         for index in 0..self.node.clause().captures().len() {
-            let Some((body, slots)) = self.node.captures().get(index).map(|(body, slots)| (body.root(), *slots)) else {
+            let Some((body, slots)) = self
+                .node
+                .captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
+            else {
                 return Err(fault("capture-expression-retained"));
             };
             let value = self.evaluate(body, slots, bindings.clone(), meter)?;
@@ -1372,7 +1385,8 @@ impl TemporalLetters for TraceSubjectLetters<'_> {
                     let capture = self
                         .node
                         .clause()
-                        .captures().get(index)
+                        .captures()
+                        .get(index)
                         .map(|(name, _)| name.to_owned())
                         .ok_or_else(|| fault("capture-name-retained"))?;
                     // FR-860 "Capture faults": the undefined activation is

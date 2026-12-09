@@ -8,7 +8,10 @@ use std::fmt;
 
 use filament_exact::{Cancel, Integer, NodeKey, Rational};
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex, VariableIndex};
+use fsl_semantics::check::{
+    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex,
+    VariableIndex,
+};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::Value;

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! HP-5 settlement with independently checked closure and replayed lassos.
 
+use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::{Cancel, ValueType};
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
 use fsl_foundation::budget::OutputAdmission;
-use filament_checked::model::hyper::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
@@ -221,7 +221,8 @@ fn settle_existential_read(
         return Err(ProductClosureRefusal::Input("HP-5-subject").into());
     };
     let alias = clause
-        .identity().aliases()
+        .identity()
+        .aliases()
         .first()
         .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
     let system = ModelSystem::for_alias(subject.simulation.clone(), alias.as_str())

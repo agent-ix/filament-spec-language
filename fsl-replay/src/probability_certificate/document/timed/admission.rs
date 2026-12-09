@@ -20,7 +20,10 @@ use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RegionCause,
     RouteChoice, RouteConditions,
 };
-use fsl_semantics::check::{BoundedMeasure, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ReachTarget};
+use fsl_semantics::check::{
+    BoundedMeasure, CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm,
+    ReachTarget,
+};
 
 use super::region::CheckerRegion;
 use super::*;

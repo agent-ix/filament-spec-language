@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 
 use super::{admission, driver::Driver};
+use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::NodeKind;
 use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure, CheckedClosure,
@@ -16,7 +17,6 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use filament_checked::model::expression::CheckedExpression;
 use fsl_semantics::CheckedGraph;
 use std::collections::{BTreeMap, BTreeSet};
 

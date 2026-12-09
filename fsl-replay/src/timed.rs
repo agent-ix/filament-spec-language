@@ -7,11 +7,11 @@ pub(crate) mod explore;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::timed::CheckedClockConstraint;
+use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedSystem;
-use filament_checked::model::timed::CheckedClockGuardPart;
 use ix_trace_rs::implements;
 
 /// Every atomic clock constraint the checked timed model compares with: each
@@ -122,7 +122,9 @@ pub(crate) fn follow_carries_with_budget<T: Clone + Ord, E>(
     let mut slotted: Vec<(usize, &str, Vec<Option<&ClockPlaceStep>>)> = Vec::new();
     for (id, field) in model.clock_fields() {
         admit(1, 0)?;
-        if let [ClockPlaceStep::Field(collection), ClockPlaceStep::Slot(_), below @ ..] = field.path() {
+        if let [ClockPlaceStep::Field(collection), ClockPlaceStep::Slot(_), below @ ..] =
+            field.path()
+        {
             admit(
                 0,
                 std::mem::size_of::<(usize, &str, Vec<Option<&ClockPlaceStep>>)>().saturating_add(
@@ -171,12 +173,17 @@ pub(crate) fn follow_carries_with_budget<T: Clone + Ord, E>(
                     )?;
                     pending.extend(occurrences);
                 }
-                CheckedClockWritten::Filter(inner) | CheckedClockWritten::Flatten(inner) | CheckedClockWritten::Convert(inner) => {
+                CheckedClockWritten::Filter(inner)
+                | CheckedClockWritten::Flatten(inner)
+                | CheckedClockWritten::Convert(inner) => {
                     admit(0, std::mem::size_of::<&CheckedClockWritten>())?;
                     pending.push(inner);
                 }
                 CheckedClockWritten::Map { source, body } => {
-                    admit(0, 2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()))?;
+                    admit(
+                        0,
+                        2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
+                    )?;
                     pending.extend([&**source, &**body]);
                 }
             }
