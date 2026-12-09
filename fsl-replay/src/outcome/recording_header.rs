@@ -47,10 +47,14 @@ impl Serialize for RecordingHeaderDetail {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
         for (at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
-            if self.used & (1 << at) == 0 {
+            let bit = u32::try_from(at).unwrap_or(u32::MAX);
+            if self.used.checked_shr(bit).unwrap_or(0) & 1 == 0 {
                 continue;
             }
-            let value = &self.values[at];
+            let value = self
+                .values
+                .get(at)
+                .ok_or_else(|| serde::ser::Error::custom("recording header field has no value"))?;
             match value.scalar {
                 RecordingHeaderScalar::Text => map.serialize_entry(field, &value.text)?,
                 _ => map.serialize_entry(field, &value.scalar)?,

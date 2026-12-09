@@ -1932,10 +1932,13 @@ pub(super) fn key_units(
     right: usize,
     key: &str,
 ) -> u128 {
-    compared_units(
-        &document.observations[left].keys.get(key),
-        &document.observations[right].keys.get(key),
-    )
+    let (Some(left), Some(right)) = (
+        document.observations.get(left),
+        document.observations.get(right),
+    ) else {
+        return u128::MAX;
+    };
+    compared_units(&left.keys.get(key), &right.keys.get(key))
 }
 
 /// The units of comparing the registration of an admitted observation with an
@@ -1946,19 +1949,22 @@ pub(super) fn offered_units(
     label: usize,
     offered: &serde_json::Value,
 ) -> u128 {
-    compared_units(
-        &document.observations[label].keys.get("registration"),
-        &Some(offered),
-    )
+    let Some(label) = document.observations.get(label) else {
+        return u128::MAX;
+    };
+    compared_units(&label.keys.get("registration"), &Some(offered))
 }
 
 /// The units of comparing two admitted observations.
 #[implements("FR-895-AC-56")]
 pub(super) fn pair_units(document: &AdmittedRecording, left: usize, right: usize) -> u128 {
-    observation_units(
-        &document.observations[left],
-        Some(&document.observations[right]),
-    )
+    let (Some(left), Some(right)) = (
+        document.observations.get(left),
+        document.observations.get(right),
+    ) else {
+        return u128::MAX;
+    };
+    observation_units(left, Some(right))
 }
 
 /// The encoded bytes of one retained value, counted without allocating: the
