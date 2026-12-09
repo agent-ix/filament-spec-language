@@ -55,16 +55,16 @@ impl AllowListEntry {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireEntry {
+    file: String,
+    item: String,
+    reason: String,
+}
+
 impl<'de> Deserialize<'de> for AllowListEntry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct WireEntry {
-            file: String,
-            item: String,
-            reason: String,
-        }
-
         let entry = WireEntry::deserialize(deserializer)?;
         Self::new(entry.file, entry.item, entry.reason).map_err(serde::de::Error::custom)
     }
@@ -88,15 +88,7 @@ impl EdgeRules {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct RulesWire {
-            allow_list: Vec<EntryWire>,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct EntryWire {
-            file: String,
-            item: String,
-            reason: String,
+            allow_list: Vec<WireEntry>,
         }
 
         let wire: RulesWire =
