@@ -279,7 +279,7 @@ fn one_and_add() -> Vec<FunctionDeclaration> {
 fn with_expression(
     functions: Vec<FunctionDeclaration>,
     source: &Expression,
-) -> (CheckedPackage, CheckedExpression) {
+) -> (CheckedPackage, fsl_semantics::ExpressionRecord) {
     let graph = declarations(functions)
         .check(
             CheckMode::Linked,
@@ -301,7 +301,7 @@ fn with_expression(
 
 fn run_expression(
     package: &CheckedPackage,
-    expression: &CheckedExpression,
+    expression: &fsl_semantics::ExpressionRecord,
     work_units: u64,
     stepped: bool,
 ) -> (Result<Evaluation, CallFailure>, Vec<ChargePoint>, u64) {
@@ -1076,14 +1076,14 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
         .graph()
         .function_by_identity(f_key.clone())
         .expect("f is declared")
-        .body
+        .body()
         .location()
         .clone();
     let imported_root = dependency
         .graph()
         .function_by_identity(g.clone())
         .expect("g is declared")
-        .body
+        .body()
         .location()
         .clone();
     let objects = ObjectEnvironment::default();
@@ -1146,13 +1146,13 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
         root.graph()
             .function_by_identity(identity(&root, "f"))
             .unwrap()
-            .body
+            .body()
             .location(),
         dependency
             .graph()
             .function_by_identity(identity(&dependency, "g"))
             .unwrap()
-            .body
+            .body()
             .location(),
         "the two roots are distinguished by their declaring graph"
     );

@@ -448,7 +448,7 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         .timed_models()
         .iter()
         .flat_map(|model| model.clocks().iter())
-        .find(|clock| clock.slots().any(|shape| shape.map))
+        .find(|clock| clock.slots().any(|shape| shape.is_map()))
         .expect("actual map declaration");
     assert_eq!(map_clock.field(), &key(CLOCKS, "Call/mo"));
     let declared = DeclaredClockPlaces::with_declaration_table(

@@ -179,7 +179,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         declarations
             .functions
             .iter()
-            .find(|function| function.name() == "Reprice")
+            .find(|function| function.name == "Reprice")
             .expect("the fixture declares the operation body")
             .body
             .clone(),
@@ -331,7 +331,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         function.name(),
         function.parameters().len(),
         graph
-            .node_key(function.body().identity())
+            .node_key(function.body())
             .map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
         function.slots(),
     )
@@ -397,7 +397,7 @@ fn fr400_ac8_fixture_facts(package: &CheckedPackage) -> String {
         fr400_ac8_node_key(&state.identity()),
         state.claim().role().as_str(),
         state.claim().ordinal(),
-        graph.node_key(state.body().root().identity()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
+        graph.node_key(state.body().root()).map_or_else(|| "none".to_owned(), fr400_ac8_node_key),
         state.slots(),
         state.binds_result(),
     )

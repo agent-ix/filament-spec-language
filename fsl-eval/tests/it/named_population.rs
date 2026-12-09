@@ -598,7 +598,7 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
     let [clause] = unit.graph().temporal_clauses() else {
         panic!("one temporal clause");
     };
-    assert_eq!(clause.named_populations(), [ident("counters")]);
+    assert_eq!(named_populations(clause), [ident("counters")]);
     let trace = |snapshot: &DocumentRef| {
         admit_trace_snapshot(
             unit.graph().model_selections(),
@@ -608,7 +608,7 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
             &unit.snapshots,
             snapshot,
             ObservationLimits::default(),
-            &clause.named_populations(),
+            &named_populations(clause),
         )
         .map(|_| ())
     };
@@ -1075,4 +1075,29 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         result.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
+}
+
+/// The declaration identities of the populations the clause's `holds` atoms,
+/// guard and captures name (FR-391), ascending and each once.
+fn named_populations(
+    clause: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> Vec<String> {
+    use fsl_semantics::source::NodeWalk;
+    let mut named: Vec<String> = clause
+        .conditions()
+        .values()
+        .map(|(body, _)| body)
+        .chain(clause.guard().map(|(body, _)| body))
+        .chain(clause.captures().iter().map(|(body, _)| body))
+        .flat_map(|body| body.root().descendants())
+        .filter_map(|node| match node.kind() {
+            filament_checked::NodeKind::NamedPopulation { population, .. } => {
+                Some(population.node.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    named.sort();
+    named.dedup();
+    named
 }

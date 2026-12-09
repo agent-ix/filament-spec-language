@@ -77,7 +77,7 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
         .state_clause("Below")
         .expect("the clause is checked");
     let stop = evaluation
-        .stop(declaration.body().location())
+        .stop(declaration.body().root().location())
         .expect("the first of two elements decides the forall");
     assert_eq!(stop.index, 0);
     let actual_claim = WitnessClaim {

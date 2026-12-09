@@ -64,7 +64,7 @@ fn function<'a>(graph: &'a CheckedGraph, name: &str) -> filament_checked::Checke
     graph
         .function_by_identity(graph.function_identity(name).unwrap())
         .unwrap()
-        .body
+        .body()
 }
 
 #[trace("TC-790", "FR-300-AC-1")]
@@ -108,14 +108,14 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
         "invariant F using v on M::A at current { reaches(self,self,next) }",
         true,
     );
-    let root = reaches.state_clause("F").unwrap().body();
+    let root = reaches.state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     assert!(
         matches!(root.kind(), NodeKind::Reaches { edge, .. } if edge == &FieldRef::new(object_type(&view), "next"))
     );
 
     let (dispatch, view) = graph("pre F using v on M::A::ready { self.ready() }", true);
-    let root = dispatch.state_clause("F").unwrap().body();
+    let root = dispatch.state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     let NodeKind::Dispatch {
         operation, table, ..
@@ -204,7 +204,7 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
         "invariant F using v on M::A at current { reaches(self,self,next) }",
         true,
     );
-    let root = reaches.state_clause("F").unwrap().body();
+    let root = reaches.state_clause("F").unwrap().body().root();
     assert_eq!(root.value_type(), &ValueType::Boolean);
     assert!(matches!(root.kind(), NodeKind::Reaches { edge, .. }
         if edge == &FieldRef::new(object_type(&view), "next")));

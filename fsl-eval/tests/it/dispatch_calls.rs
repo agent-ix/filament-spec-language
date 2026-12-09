@@ -54,9 +54,10 @@ use filament_checked::model::dispatch::DispatchTable;
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
+use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ProcessRecord,
+    ObjectTypeRecord, OperationMemberRecord, OperationResult, ProcessRecord,
     ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
@@ -2580,7 +2581,8 @@ invariant I using v on A at current { true }
                 .graph()
                 .state_clause(clause_name)
                 .expect("the invariant is checked")
-                .identity(),
+                .identity()
+                .clone(),
             current: Some(current.clone()),
             pre: None,
             post: None,

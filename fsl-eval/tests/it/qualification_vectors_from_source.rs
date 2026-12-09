@@ -3552,7 +3552,7 @@ fn structural_function_call_charges(graph: &CheckedGraph, entry_index: usize) ->
             + imported_calls
             + local_calls
                 .into_iter()
-                .map(|callee| called_function_charges(graph, callee, active))
+                .map(|callee| called_function_charges(graph, *callee, active))
                 .sum::<usize>();
         active.pop();
         count
