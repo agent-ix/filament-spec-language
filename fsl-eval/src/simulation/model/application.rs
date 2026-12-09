@@ -1480,7 +1480,7 @@ mod tests {
             binder_slots: slot
                 .sources()
                 .iter()
-                .map(|source| (source.index(), source.binder().clone()))
+                .map(|source| (source.index(), source.binder().to_owned()))
                 .collect(),
         };
         let invocation = (

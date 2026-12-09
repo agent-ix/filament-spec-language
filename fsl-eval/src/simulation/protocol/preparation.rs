@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original native constructor ownership for its independent diagnostic phase.
 
+use filament_checked::model::protocol::{CheckedProtocol};
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
-use fsl_semantics::source::CheckedProtocol;
+
 
 use super::package_program::PackageProtocolProgram;
 use super::program::Program;

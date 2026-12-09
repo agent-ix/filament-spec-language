@@ -930,7 +930,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// As [`Self::new`].
     pub fn for_subject(
         system: &'s ModelSystem<'a>,
-        subject: &fsl_semantics::source::ModelSubjectRef,
+        subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     ) -> Result<Self, TimedSubjectRefusal> {
         Self::in_package(system, &subject.alias, &subject.package.identity)
     }
