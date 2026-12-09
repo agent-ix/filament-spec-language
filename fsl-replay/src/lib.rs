@@ -312,8 +312,7 @@ pub use certificate::closed_form::outcome::{
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
 pub use certificate::closed_form::settle::{settle, settle_retaining};
 pub use certificate::closed_form::task_set::{
-    Arrival, Criticality, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskSet,
-    TaskSetRefusal, TimeMember, Wcet,
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
 pub use certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -488,7 +487,7 @@ pub mod replay {
     };
 }
 pub use model_check::identity::{
-    node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
+    node_occurrence, ClauseIdentity, ClauseRootRefusal, ClauseHyperIdentity, StateGraphIdentity,
 };
 pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,

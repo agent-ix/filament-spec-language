@@ -16,9 +16,9 @@ use filament_exact::{Identifier, Integer, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use fsl_replay::{
-    Arrival, Criticality, QualifiedName, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task,
-    TaskSetRefusal, Wcet,
+    ClosedFormScheduleClaim, ClosedFormTask, QualifiedName, ScheduleSubject, TaskSetRefusal,
 };
 use fsl_route::request::ExtentClassification;
 use ix_trace_rs::implements;
@@ -113,7 +113,7 @@ fn read(
             Some(_) => return Err(Unread::Malformed),
             None => None,
         };
-        tasks.push(Task {
+        tasks.push(ClosedFormTask {
             name: identifier(task.name())?,
             arrival: match task.arrival() {
                 CheckedTaskArrival::Periodic => Arrival::Periodic { period },
@@ -134,13 +134,13 @@ fn read(
     }
     let schedule = match claim.kind() {
         CheckedSchedulabilityKind::Schedulable => {
-            ScheduleClaim::Schedulable(match claim.policy() {
+            ClosedFormScheduleClaim::Schedulable(match claim.policy() {
                 CheckedSchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,
                 CheckedSchedulingPolicy::Edf => SchedulingPolicy::Edf,
                 CheckedSchedulingPolicy::Amc => SchedulingPolicy::Amc,
             })
         }
-        CheckedSchedulabilityKind::Response => ScheduleClaim::Response {
+        CheckedSchedulabilityKind::Response => ClosedFormScheduleClaim::Response {
             task: identifier(claim.response_task().ok_or(Unread::Malformed)?)?,
             bound: rational(&claim.response_bound().ok_or(Unread::Malformed)?)?,
         },

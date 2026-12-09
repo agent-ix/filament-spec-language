@@ -51,7 +51,7 @@ use fsl_replay::UndefinedEvaluation;
 use ix_trace_rs::implements;
 
 pub use claim::{
-    reduce_quantile, require_statistical, Bound, ClaimRefusal, Comparison, MeasureEvent,
+    reduce_quantile, require_statistical, ClaimBound, ClaimRefusal, Comparison, MeasureEvent,
     QuantileComparison, StatisticalClaim,
 };
 /// Test support: FSpec FR-420 "Windows on an idle tail", the direction a
@@ -539,7 +539,7 @@ impl Witnesses {
 /// What a sample on the violating side of `bound` evaluated to (FR-193): an
 /// event false against `>= θ` or true against `<= θ` (the reduced strict
 /// bound of a quantile among them), or a fraction below or above `θ`.
-fn violating(bound: &Bound, sample: &Sample) -> Option<WitnessValue> {
+fn violating(bound: &ClaimBound, sample: &Sample) -> Option<WitnessValue> {
     match sample {
         Sample::Event(held) => {
             let violates = match bound.comparison {

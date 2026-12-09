@@ -25,7 +25,7 @@ use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::statistical::{
-    replay_sampled_witness, Confidence, Decision, MeasureValue, SampledParity,
+    replay_sampled_witness, StatisticalConfidence, Decision, MeasureValue, SampledParity,
     SampledWitnessReplay, StatisticalLimit, StatisticalLimits, StatisticalMethod,
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
@@ -465,7 +465,7 @@ fn sampled_p95() -> StatisticalClaim {
         ratio(1, 2),
         QuantileComparison::AtMost,
         ratio(5, 1),
-        Confidence::new(ratio(1, 10), ratio(1, 10), ratio(1, 10)).expect("confidence"),
+        StatisticalConfidence::new(ratio(1, 10), ratio(1, 10), ratio(1, 10)).expect("confidence"),
     )
     .expect("a valid quantile claim")
 }

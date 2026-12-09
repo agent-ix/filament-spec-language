@@ -506,7 +506,7 @@ mod tests {
     use super::*;
     use crate::outcome::{Operation, OutcomeDocument, OutcomeItem};
     use crate::statistical::{
-        Confidence, Coverage, StatisticalBasis, StatisticalLimit, StatisticalProvenance,
+        StatisticalConfidence, Coverage, StatisticalBasis, StatisticalLimit, StatisticalProvenance,
         StatisticalVerdict, TestResult, UndecidedCause,
     };
 
@@ -546,7 +546,7 @@ mod tests {
         StatisticalBasis {
             method: StatisticalMethod::Okamoto,
             delay_grid_bits: None,
-            confidence: Confidence::new(hundredth.clone(), hundredth.clone(), hundredth.clone())
+            confidence: StatisticalConfidence::new(hundredth.clone(), hundredth.clone(), hundredth.clone())
                 .expect("confidence"),
             samples: 23_026,
             draws: 23_026,

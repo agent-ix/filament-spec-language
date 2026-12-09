@@ -739,7 +739,7 @@ impl World {
 #[test]
 fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     use filament_exact::Cancel;
-    use fsl_replay::{ClauseIdentity, HyperIdentity};
+    use fsl_replay::{ClauseIdentity, ClauseHyperIdentity};
 
     let function = "function reference using v(): Reference<V::Vault> pure { V::Vault#\"v\" }";
     let temporal = "temporal Literal using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(reference() = reference()) }";
@@ -765,7 +765,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the temporal source identity bypasses unsupported I2 function literals");
 
-    let hyper_identity = HyperIdentity::resolve(
+    let hyper_identity = ClauseHyperIdentity::resolve(
         world.package(),
         &world.packages,
         world.clause(),
@@ -773,7 +773,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         &Cancel::new(),
         fsl_package::EmitLimits::fixture(),
     )
-    .expect("HyperIdentity::resolve preserves the checked source occurrence");
+    .expect("ClauseHyperIdentity::resolve preserves the checked source occurrence");
 
     // A held read resolves the same identities without being consulted: it
     // is another unit's, which holds no temporal clause and another hyper
@@ -794,7 +794,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         Ok(temporal_identity)
     );
     assert_eq!(
-        HyperIdentity::resolve_in(world.package(), &read, world.clause()),
+        ClauseHyperIdentity::resolve_in(world.package(), &read, world.clause()),
         Ok(hyper_identity)
     );
 }

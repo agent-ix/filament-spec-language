@@ -186,8 +186,8 @@ pub(super) struct ReadDocument(pub(super) ReadBody);
 
 /// Borrowed leaves: each emits one member value through `Text` admission.
 type Text<'a, 't> = &'a writer::Text<'t>;
-pub(super) struct Node<'a>(&'a filament_exact::NodeKey);
-impl Emit for Node<'_> {
+pub(super) struct WireNode<'a>(&'a filament_exact::NodeKey);
+impl Emit for WireNode<'_> {
     fn emit<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         fsl_foundation::node_wire::encode_node_key(self.0, writer)
     }
@@ -282,7 +282,7 @@ impl Emit for Events<'_, '_> {
         }
         WireDocument {
             identity: WireIdentity {
-                node_id: Node(document.identity.node()),
+                node_id: WireNode(document.identity.node()),
                 model: document.identity.model().map(|model| model.as_str()),
                 ordinal: document.identity.ordinal(),
             },
@@ -295,7 +295,7 @@ impl Emit for Events<'_, '_> {
                     reward: objective
                         .reward
                         .as_ref()
-                        .map(|reward| (Node(&reward.model), reward.name.as_str())),
+                        .map(|reward| (WireNode(&reward.model), reward.name.as_str())),
                     unit: Unit(
                         text,
                         objective
@@ -324,7 +324,7 @@ impl Emit for Events<'_, '_> {
                         TimedProbabilityRoute::Digital => "digital",
                         TimedProbabilityRoute::Region => "region",
                     },
-                    unit: Node(&timed.unit),
+                    unit: WireNode(&timed.unit),
                     scale: timed.scale,
                     form: "time-window-measure",
                 }),

@@ -21,7 +21,10 @@ use crate::certificate::closed_form::outcome::{
     AmcEvidence, ClosedFormAnalysis, ClosedFormEvidence, ClosedFormOutcome, DemandWitness,
     HighModeMiss, MissEvidence, TaskFixpoint,
 };
-use crate::certificate::closed_form::task_set::{Criticality, ScheduleSubject, Task};
+use crate::certificate::closed_form::task_set::{
+    ArrivalInterval, ClosedFormTask, ScheduleSubject, WcetBudgets,
+};
+use filament_checked::model::task::Criticality;
 
 /// Why the checker disagrees with an outcome (FR-248): the first stated
 /// fact that recomputation does not reproduce.
@@ -389,7 +392,7 @@ where
 /// low-mode fixpoint, which high mode charges its `LO` interferers up to.
 fn recurrence<'a>(
     subject: &'a ScheduleSubject,
-    task: &'a Task,
+    task: &'a ClosedFormTask,
     job: u64,
     mode: Mode,
     lows: &[(Identifier, Rational)],
@@ -427,13 +430,13 @@ fn recurrence<'a>(
 }
 
 /// `J_i - q * T_i`, which turns a job's iterate into its response time.
-fn shift(task: &Task, job: u64) -> Rational {
+fn shift(task: &ClosedFormTask, job: u64) -> Rational {
     task.jitter.sub(&int(job).mul(task.arrival.interval()))
 }
 
 /// The time the job after `job` is released, relative to the critical
 /// instant: the busy period stays open while `job` completes after it.
-fn next_release(task: &Task, job: u64) -> Rational {
+fn next_release(task: &ClosedFormTask, job: u64) -> Rational {
     int(job)
         .add(&int(1))
         .mul(task.arrival.interval())
@@ -477,7 +480,7 @@ fn coverage(task: &Identifier) -> Halt {
 
 /// The listed entries name distinct tasks among `expected`, and, when
 /// `exact`, every one of them.
-fn covers(expected: &[&Task], listed: &[TaskFixpoint], exact: bool) -> Checked<()> {
+fn covers(expected: &[&ClosedFormTask], listed: &[TaskFixpoint], exact: bool) -> Checked<()> {
     for (index, entry) in listed.iter().enumerate() {
         let known = expected.iter().any(|task| task.name == entry.task);
         let repeated = listed[..index].iter().any(|seen| seen.task == entry.task);
@@ -498,7 +501,7 @@ fn covers(expected: &[&Task], listed: &[TaskFixpoint], exact: bool) -> Checked<(
 
 fn job_fixpoints(
     subject: &ScheduleSubject,
-    task: &Task,
+    task: &ClosedFormTask,
     entry: &TaskFixpoint,
     mode: Mode,
     lows: &[(Identifier, Rational)],
@@ -555,7 +558,7 @@ fn job_fixpoints(
 
 /// The first iterate is the recurrence's start and each next one is the
 /// recurrence applied to the one before.
-fn chain(task: &Task, job: u64, recurrence: &Recurrence<'_>, iterates: &[Rational]) -> Checked<()> {
+fn chain(task: &ClosedFormTask, job: u64, recurrence: &Recurrence<'_>, iterates: &[Rational]) -> Checked<()> {
     let wrong = |index| ClosedFormDisagreement::Iterate {
         task: task.name.clone(),
         job,
@@ -578,7 +581,7 @@ fn chain(task: &Task, job: u64, recurrence: &Recurrence<'_>, iterates: &[Rationa
 /// A chain that misses: only its last iterate gives a response time above
 /// `bound`.
 fn missing_chain(
-    task: &Task,
+    task: &ClosedFormTask,
     job: u64,
     recurrence: &Recurrence<'_>,
     iterates: &[Rational],
@@ -670,7 +673,7 @@ fn amc(
             Ok(())
         }
         Some(failing) => {
-            let high_tasks: Vec<&Task> = subject
+            let high_tasks: Vec<&ClosedFormTask> = subject
                 .by_priority()
                 .into_iter()
                 .filter(|task| task.criticality == Criticality::Hi)

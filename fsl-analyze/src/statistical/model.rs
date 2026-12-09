@@ -44,7 +44,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
+    ClaimForm, StatisticalConfidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
     SampledWitness, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
     TestProvenance, TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
@@ -64,7 +64,7 @@ use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
-use super::claim::{reduce_quantile, Bound, Comparison, MeasureEvent, QuantileComparison};
+use super::claim::{reduce_quantile, ClaimBound, Comparison, MeasureEvent, QuantileComparison};
 use super::{
     check_sampled_with_meter, require_statistical, violating, BehaviourSampler, Drawn,
     RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject,
@@ -1056,12 +1056,12 @@ enum MeasureJudge {
     Quantile(MeasureEvent),
 }
 
-fn bound_of(bound: &CheckedBound) -> Bound {
+fn bound_of(bound: &CheckedBound) -> ClaimBound {
     let (comparison, threshold) = match bound {
         CheckedBound::AtLeast(value) => (Comparison::AtLeast, value),
         CheckedBound::AtMost(value) => (Comparison::AtMost, value),
     };
-    Bound {
+    ClaimBound {
         comparison,
         threshold: threshold.clone(),
     }
@@ -1121,7 +1121,7 @@ fn reduce(
     let confidence = claim
         .confidence()
         .ok_or(StatisticalRefusal::MissingConfidence)?;
-    let confidence = Confidence::new(
+    let confidence = StatisticalConfidence::new(
         confidence.alpha().clone(),
         confidence.beta().clone(),
         confidence.indifference().clone(),
@@ -2450,7 +2450,7 @@ impl RegenerationWalk for ModelWalk<'_, '_, '_> {
 /// statistical run, kept to read the claim again on a recomputed sample.
 pub struct ModelWitnessReader<'s, 'a, 'c> {
     shared: Rc<RefCell<Shared<'s, 'a, 'c>>>,
-    bound: Bound,
+    bound: ClaimBound,
 }
 
 /// The reader of `claim` over the admitted `system` of `package`, drawing

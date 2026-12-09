@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 
 use crate::execute::{self, ReplayRefusal};
 use crate::{
-    ClosedFormCheck, ClosedFormOutcome, ReplayRequest, ScheduleClaim, ScheduleSubject, Task,
+    ClosedFormCheck, ClosedFormOutcome, ReplayRequest, ClosedFormScheduleClaim, ScheduleSubject, ClosedFormTask,
     TaskSet, TaskSetRefusal,
 };
 
@@ -107,20 +107,10 @@ pub fn check_closed_form(
     .map_err(CertificateRefusal::TaskSet)?;
     let claim = match checked_claim.claim() {
         filament_checked::model::task::ScheduleClaim::Schedulable(policy) => {
-            ScheduleClaim::Schedulable(match policy {
-                filament_checked::model::task::SchedulingPolicy::FixedPriority => {
-                    crate::SchedulingPolicy::FixedPriority
-                }
-                filament_checked::model::task::SchedulingPolicy::Edf => {
-                    crate::SchedulingPolicy::Edf
-                }
-                filament_checked::model::task::SchedulingPolicy::Amc => {
-                    crate::SchedulingPolicy::Amc
-                }
-            })
+            ClosedFormScheduleClaim::Schedulable(*policy)
         }
         filament_checked::model::task::ScheduleClaim::Response { task, bound } => {
-            ScheduleClaim::Response {
+            ClosedFormScheduleClaim::Response {
                 task: Identifier::new(task)
                     .map_err(|_| CertificateRefusal::InvalidIdentifier(task.clone()))?,
                 bound: bound.clone(),
@@ -131,38 +121,16 @@ pub fn check_closed_form(
     Ok(crate::recompute(&subject, &result.outcome, cancel))
 }
 
-fn convert_task(task: &filament_checked::model::task::Task) -> Result<Task, CertificateRefusal> {
+fn convert_task(task: &filament_checked::model::task::Task) -> Result<ClosedFormTask, CertificateRefusal> {
     let name = Identifier::new(task.name())
         .map_err(|_| CertificateRefusal::InvalidIdentifier(task.name().to_owned()))?;
-    Ok(Task {
+    Ok(ClosedFormTask {
         name,
-        arrival: match task.arrival() {
-            filament_checked::model::task::Arrival::Periodic { period } => {
-                crate::Arrival::Periodic {
-                    period: period.clone(),
-                }
-            }
-            filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
-                crate::Arrival::Sporadic {
-                    min_interarrival: min_interarrival.clone(),
-                }
-            }
-        },
+        arrival: task.arrival().clone(),
         deadline: task.deadline().clone(),
-        wcet: match task.wcet() {
-            filament_checked::model::task::Wcet::Single(budget) => {
-                crate::Wcet::Single(budget.clone())
-            }
-            filament_checked::model::task::Wcet::Dual { lo, hi } => crate::Wcet::Dual {
-                lo: lo.clone(),
-                hi: hi.clone(),
-            },
-        },
+        wcet: task.wcet().clone(),
         priority: task.priority(),
-        criticality: match task.criticality() {
-            filament_checked::model::task::Criticality::Lo => crate::Criticality::Lo,
-            filament_checked::model::task::Criticality::Hi => crate::Criticality::Hi,
-        },
+        criticality: task.criticality(),
         jitter: task.jitter().clone(),
         blocking: task.blocking().clone(),
     })
