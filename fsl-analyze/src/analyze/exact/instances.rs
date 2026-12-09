@@ -815,10 +815,16 @@ fn instance_failure(
         Document::Graph(Graph::NoInstance) => {
             EngineReport::Exact(Box::new(ExactReport::NoInstance))
         }
-        Document::Graph(
-            Graph::UnsupportedBinding | Graph::ExpansionRefused | Graph::ConflictingIdentity,
-        )
-        | Document::Unsupported => super::not_yet(NOT_YET),
+        Document::Graph(Graph::UnsupportedBinding) | Document::Unsupported => {
+            super::not_yet(NOT_YET)
+        }
+        Document::Graph(Graph::ExpansionRefused) => broken(),
+        Document::Graph(Graph::ConflictingIdentity) => EngineReport::Refused(
+            Refusal::InvalidRequest(filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                "conflicting-identity",
+            )),
+        ),
         Document::Graph(_) => broken(),
         error => document_failure(error, subject),
     }
@@ -942,6 +948,27 @@ mod tests {
         assert!(matches!(
             failure(fsl_replay::ProbabilityDocumentError::Unsupported, &limits, subject),
             EngineReport::Refused(Refusal::Unsupported(code)) if code == NOT_YET
+        ));
+    }
+
+    #[trace("FR-281-AC-11")]
+    #[test]
+    fn graph_identity_conflict_keeps_its_invalid_request_reason() {
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        let report = instance_failure(
+            fsl_replay::ProbabilityDocumentError::Graph(
+                fsl_replay::ExactProbabilityGraphError::ConflictingIdentity,
+            ),
+            subject,
+        );
+        assert!(matches!(
+            report,
+            EngineReport::Refused(Refusal::InvalidRequest(code))
+                if code.to_string() == "invalid_runtime_input/conflicting-identity"
         ));
     }
 }
