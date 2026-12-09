@@ -298,7 +298,8 @@ pub use unbounded::{
 };
 pub(crate) use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
-    decide_general_delay_long_run_mdp, decide_long_run_mdp_with_budget_and_meter,
+    decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
+    decide_long_run_mdp_with_budget_and_meter,
     decide_long_run_mdp_with_meter, decide_proper_terminal, decide_reachability_with_budget,
     decide_until_with_budget, Graph,
 };

@@ -15,7 +15,7 @@ use super::unbounded::{
     charge_refinement_work, decide_expected_reward, decide_reachability,
     decide_reachability_with_budget, decide_until, decide_until_with_budget,
     default_refinement_meter, maximal_end_components, maximal_end_components_from_with_work,
-    optimize_mec_fraction, policy_iteration, Choice, ComponentValue, ExtRational,
+    optimize_mec_fraction_with_budget, policy_iteration, Choice, ComponentValue, ExtRational,
     FractionObjective, GainBias, Graph, LongRunResult, UnboundedError, UnboundedObjective,
 };
 use super::{
@@ -843,7 +843,7 @@ fn decide_fair_long_run_mdp_internal(
             .iter()
             .map(|state| state.index())
             .collect::<Vec<_>>();
-        let (rho, policy, bias, _) = optimize_mec_fraction(
+        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
             &graph,
             &states,
             predicate,
@@ -851,6 +851,7 @@ fn decide_fair_long_run_mdp_internal(
             limits,
             cancel,
             refinement_meter,
+            shared_budget,
         )?;
         for state in &states {
             fixed[*state] = Some(rho.clone());
@@ -896,7 +897,7 @@ fn decide_fair_long_run_mdp_internal(
         }) {
             continue;
         }
-        let (rho, policy, bias, _) = optimize_mec_fraction(
+        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
             &graph,
             component,
             predicate,
@@ -904,6 +905,7 @@ fn decide_fair_long_run_mdp_internal(
             limits,
             cancel,
             refinement_meter,
+            shared_budget,
         )?;
         for state in component {
             fixed[*state] = Some(rho.clone());

@@ -43,6 +43,7 @@ mod undefined;
 
 use std::collections::BTreeSet;
 
+use crate::exact_probabilistic::{decide_reachability, decide_until};
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
@@ -60,7 +61,6 @@ use fsl_replay::{
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_replay::{CertificateLocus, CertificateRule};
-use crate::exact_probabilistic::{decide_reachability, decide_until};
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule,
 };
@@ -119,9 +119,10 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
-    decide_reachability_with_budget, decide_until_with_budget, manifest as en5,
-    settle_product_refusal, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
-    ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    decide_expected_reward_with_budget, decide_reachability_with_budget, decide_until_with_budget,
+    manifest as en5, settle_product_refusal, ExtRational, FhError, FhResult, ProbBuild,
+    ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError,
+    UnboundedObjective,
 };
 use crate::model_check::parameter_instances;
 
@@ -2560,6 +2561,7 @@ fn run_timed_mean(
     let claims = source_probabilistic.claims();
     let limits = request.limits;
     let meter = simulation.meter;
+    let policy_budget = Budget::from_settings(&limits, meter, cancel);
     let subject = SubjectLimits {
         expansion: simulation.expansion,
         meter: &meter,
@@ -2661,13 +2663,14 @@ fn run_timed_mean(
         Bound::AtLeast(_) => (UnboundedObjective::Min, Some(Extremum::Min)),
         Bound::AtMost(_) => (UnboundedObjective::Max, Some(Extremum::Max)),
     };
-    let solved = match decide_expected_reward(
+    let solved = match crate::exact_probabilistic::decide_expected_reward_with_budget(
         solve_product,
         &target,
         crate::exact_probabilistic::ELAPSED_REWARD,
         objective,
         accounting::solver(accounting, &limits),
         cancel,
+        &policy_budget,
     ) {
         Ok(solved) => solved,
         Err(UnboundedError::MaxPolicyIterations) => {
@@ -4290,13 +4293,14 @@ fn solve_unbounded(
             cancel,
             &cx.policy_budget,
         ),
-        ProbForm::ExpectedReward { reward, .. } => decide_expected_reward(
+        ProbForm::ExpectedReward { reward, .. } => decide_expected_reward_with_budget(
             solve_product,
             &target,
             reward.as_str(),
             objective,
             accounting::solver(accounting, &limits),
             cancel,
+            &cx.policy_budget,
         ),
         _ => decide_reachability_with_budget(
             solve_product,
