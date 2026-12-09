@@ -9,7 +9,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalysisSettlement,
+    Engines,
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -152,7 +153,7 @@ pub(super) fn request(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
-) -> (Option<Value>, Settlement) {
+) -> (Option<Value>, AnalysisSettlement) {
     request_with(source, snapshot, exact, DOMAIN)
 }
 
@@ -161,7 +162,7 @@ pub(super) fn request_with(
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
-) -> (Option<Value>, Settlement) {
+) -> (Option<Value>, AnalysisSettlement) {
     request_with_mode(source, snapshot, exact, domain, false)
 }
 
@@ -172,7 +173,7 @@ pub(super) fn request_with_accounting(
     domain: &[u8],
     accounting: filament_exact::ScalarLimits,
     kernel: bool,
-) -> (Option<Value>, Settlement) {
+) -> (Option<Value>, AnalysisSettlement) {
     let (mut requests, settlement) =
         requests_with_accounting(source, snapshot, exact, domain, accounting, kernel);
     let first = (!requests.is_empty()).then(|| requests.remove(0));
@@ -186,7 +187,7 @@ pub(super) fn requests_with_accounting(
     domain: &[u8],
     accounting: filament_exact::ScalarLimits,
     kernel: bool,
-) -> (Vec<Value>, Settlement) {
+) -> (Vec<Value>, AnalysisSettlement) {
     requests_for(
         source,
         snapshot,
@@ -204,7 +205,7 @@ fn request_with_mode(
     exact: ExactProbLimits,
     domain: &[u8],
     kernel: bool,
-) -> (Option<Value>, Settlement) {
+) -> (Option<Value>, AnalysisSettlement) {
     request_with_accounting(
         source,
         snapshot,
@@ -223,7 +224,7 @@ pub(super) fn requests_with_mode(
     exact: ExactProbLimits,
     domain: &[u8],
     kernel: bool,
-) -> (Vec<Value>, Settlement) {
+) -> (Vec<Value>, AnalysisSettlement) {
     requests_for(
         source,
         snapshot,
@@ -242,7 +243,7 @@ pub(super) fn refutation_request(
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
-) -> (Option<Value>, Settlement) {
+) -> (Option<Value>, AnalysisSettlement) {
     let (mut requests, settlement) = requests_for(
         source,
         snapshot,
@@ -269,7 +270,7 @@ pub(super) fn refutation_offering(
     exact: ExactProbLimits,
     domain: &[u8],
     offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
-) -> (Vec<Value>, Settlement) {
+) -> (Vec<Value>, AnalysisSettlement) {
     requests_for(
         source,
         snapshot,
@@ -290,7 +291,7 @@ pub(super) fn requests_offering(
     exact: ExactProbLimits,
     domain: &[u8],
     offered: Tamper<'_>,
-) -> (Vec<Value>, Settlement) {
+) -> (Vec<Value>, AnalysisSettlement) {
     requests_for(
         source,
         snapshot,
@@ -310,7 +311,7 @@ fn requests_for(
     kernel: bool,
     offering: Offering<'_>,
     accounting: filament_exact::ScalarLimits,
-) -> (Vec<Value>, Settlement) {
+) -> (Vec<Value>, AnalysisSettlement) {
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -557,7 +558,7 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
     let [lower, upper] = requests.as_slice() else {
         panic!("mean interval carries two documents: {settlement:?}");
     };
-    let Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("mean interval settles terminal: {settlement:?}");
     };
     let fsl_replay::TerminalValue::Proved {
@@ -613,7 +614,7 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
         !requests.is_empty(),
         "quantile proof carries a document: {settlement:?}"
     );
-    let Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("quantile interval settles terminal: {settlement:?}");
     };
     let fsl_replay::TerminalValue::Proved {
@@ -1434,7 +1435,7 @@ fn bounded_always_endpoints_terminal_keys_ranks_and_controls_are_checked() {
     let (certificate, settlement) = request(&fair, SNAPSHOT, ExactProbLimits::default());
     assert!(certificate.is_none());
     assert!(
-        !matches!(settlement, Settlement::Terminal(record) if matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }))
+        !matches!(settlement, fsl_analyze::analyze::AnalysisSettlement::Terminal(record) if matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }))
     );
 }
 
@@ -1609,7 +1610,7 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
         "a replayed bounded refutation is not a proof certificate document"
     );
     assert!(
-        matches!(&missed, Settlement::Terminal(terminal) if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted)),
+        matches!(&missed, fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted)),
         "{missed:?}"
     );
     let mut original = proof(&cyclic_source(2, "0.75"), SNAPSHOT);
@@ -1632,7 +1633,7 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
             let evidence = document.expect("a decided interval carries its documents");
             assert_eq!(self::document(&evidence)["kind"], "lower");
             assert!(
-                matches!(&terminal, Settlement::Terminal(record) if matches!(record.value(), fsl_replay::TerminalValue::Proved { basis: fsl_replay::ProofBasis::ValueBounds { .. }, .. })),
+                matches!(&terminal, fsl_analyze::analyze::AnalysisSettlement::Terminal(record) if matches!(record.value(), fsl_replay::TerminalValue::Proved { basis: fsl_replay::ProofBasis::ValueBounds { .. }, .. })),
                 "{terminal:?}"
             );
             continue;
@@ -1642,7 +1643,7 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
             "a precision-budget row never becomes evidence"
         );
         assert!(
-            matches!(&terminal, Settlement::Terminal(record) if matches!(record.value(), fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::PrecisionBudget { .. }))),
+            matches!(&terminal, fsl_analyze::analyze::AnalysisSettlement::Terminal(record) if matches!(record.value(), fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::PrecisionBudget { .. }))),
             "{terminal:?}"
         );
     }

@@ -127,10 +127,8 @@ fn function_source_documents(
     invocation: &fsl_replay::InvocationDocumentRef,
     observation: &filament_semantic_value::value_path::ObservationIdentity,
 ) -> Vec<Vec<u8>> {
-    let mut documents = crate::support::replay_source_documents::function_source_documents(
-        invocation,
-        observation,
-    );
+    let mut documents =
+        crate::support::replay_source_documents::function_source_documents(invocation, observation);
     let mut invocation_document: Value = serde_json::from_slice(&documents[0]).unwrap();
     invocation_document["result"] = json!(true);
     documents[0] = serde_json::to_vec(&invocation_document).unwrap();
@@ -228,8 +226,7 @@ impl Fixture {
             authority: "test".to_owned(),
             identity: "ix://test/observations/replay-request-file".to_owned(),
         };
-        let source_documents =
-            function_source_documents(&invocation, &observation);
+        let source_documents = function_source_documents(&invocation, &observation);
         let invocation_path = self.directory.path().join("invocation.json");
         let snapshot_path = self.directory.path().join("snapshot.json");
         std::fs::write(&invocation_path, &source_documents[0]).unwrap();
@@ -594,12 +591,8 @@ fn replay_with_limits_applies_the_callers_settings() {
     accounting
         .set(SettingName::Accounting(AccountingSetting::WorkUnits), 0)
         .unwrap();
-    let error = fsl_command::command::replay_with_limits(
-        &path,
-        RunLimits::default(),
-        &accounting,
-    )
-    .expect_err("zero work refuses before source-observation admission");
+    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
+        .expect_err("zero work refuses before source-observation admission");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
     assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");

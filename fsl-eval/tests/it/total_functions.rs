@@ -25,9 +25,10 @@ use filament_semantic_value::location::{
 };
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::object_closure::ObjectClosure;
-use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
+use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
 use fsl_forms::{Accumulation, BinaryOperator, Expression, FunctionDeclaration, TypeForm};
 use fsl_foundation::selection::AuthoredProfileSelection;
+use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     CheckCause, CheckingLimitKind, CheckingStage, MeasureObligation, Obligation,

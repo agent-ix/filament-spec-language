@@ -216,7 +216,7 @@ fn reachable_with_document(
         .expect("protocol subject built")
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
-            fsl_eval::simulation::Limits::default().max_states,
+            fsl_eval::simulation::ExplorationLimits::default().max_states,
         )
         .expect("finite protocol reachability")
 }

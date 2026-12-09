@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned model reads from original checked declarations.
 
-use ix_trace_rs::implements;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay::{
     HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
 };
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 use std::time::Instant;
 
 use super::definedness::{self, Def};

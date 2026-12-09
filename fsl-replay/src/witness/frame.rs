@@ -22,9 +22,9 @@ use filament_exact::Identifier;
 use filament_exact::NodeKey;
 
 use super::FamilyPayload;
-use crate::identity::QualifiedName;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,
 };

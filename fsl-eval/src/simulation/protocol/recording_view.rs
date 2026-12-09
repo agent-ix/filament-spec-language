@@ -12,9 +12,9 @@ use ix_trace_rs::implements;
 
 use super::program::Template;
 use super::{
-    AttemptFact, Bound, Compensating, Disposition, Instance, MemoryModel, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, ProtocolTransition, Registered, Registration, Status, StepKind,
-    Thread, ThreadPath,
+    AttemptFact, Bound, Compensating, Instance, MemoryModel, ProtocolRefusal, ProtocolState,
+    ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Registered, Registration,
+    Status, StepKind, Thread, ThreadPath,
 };
 
 /// A registration borrowed from one native instance and its admitted template.
@@ -105,7 +105,7 @@ impl<'view> RecordingRegistrationView<'view> {
                     return None;
                 }
                 let thread = instance.threads.get(path)?;
-                (thread.disposition == Disposition::Running).then_some(
+                (thread.disposition == ProtocolThreadDisposition::Running).then_some(
                     RecordingCompensationThreadView {
                         path,
                         compensating,
@@ -178,7 +178,7 @@ impl<'view> RecordingCompensationThreadView<'view> {
     }
 
     /// The native thread's disposition.
-    pub fn disposition(&self) -> Disposition {
+    pub fn disposition(&self) -> ProtocolThreadDisposition {
         self.thread.disposition
     }
 

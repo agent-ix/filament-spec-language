@@ -93,7 +93,8 @@ use super::identity::{PositionAnchor, ProtocolTransition, RegistrationKey, StepK
 use super::memory::{FootprintStep, GatedStep, MemoryModel};
 use super::program::{ActivationGuard, Cursor, Rest};
 use super::{
-    Disposition, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem, Status, Thread,
+    Instance, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolThreadDisposition, Status,
+    Thread,
 };
 use crate::model_subject::ModelInstance;
 use crate::simulation::expansion::ExpansionStop;
@@ -910,7 +911,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let removes = instance.parallels.get(key).is_some_and(|record| {
                     record.settled
                         && record.dispositions.iter().all(|(other, disposition)| {
-                            other == label || *disposition != Disposition::Running
+                            other == label || *disposition != ProtocolThreadDisposition::Running
                         })
                 });
                 built.write(protocol(if removes {

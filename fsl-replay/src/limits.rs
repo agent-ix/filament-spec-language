@@ -11,7 +11,7 @@
 use filament_exact::{LimitKind as Counter, ScalarLimits};
 use fsl_eval::execution::PrepareLimits;
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_eval::simulation::Limits as ExploreLimits;
+use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,

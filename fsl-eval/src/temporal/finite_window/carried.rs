@@ -209,7 +209,9 @@ impl WindowState {
         meter: &mut Meter,
     ) -> Result<super::outcome::WindowEvaluationView, TemporalRefusal> {
         if let Some(terminal) = self.terminal.as_ref() {
-            return Ok(super::outcome::WindowEvaluationView::Shared(std::sync::Arc::clone(terminal)));
+            return Ok(super::outcome::WindowEvaluationView::Shared(
+                std::sync::Arc::clone(terminal),
+            ));
         }
         let mut positions = self.positions.clone();
         let kept = positions.len().saturating_sub(self.fresh);
@@ -380,7 +382,9 @@ impl WindowState {
         if stopped {
             self.terminal = Some(std::sync::Arc::new(evaluation));
             let terminal = self.terminal.as_ref().expect("terminal report was stored");
-            Ok(super::outcome::WindowEvaluationView::Shared(std::sync::Arc::clone(terminal)))
+            Ok(super::outcome::WindowEvaluationView::Shared(
+                std::sync::Arc::clone(terminal),
+            ))
         } else {
             Ok(super::outcome::WindowEvaluationView::Owned(evaluation))
         }

@@ -8,7 +8,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
-use fsl_semantics::model::admitted::{AdmittedPackage, DeclarationKind};
+use fsl_semantics::model::admitted::{AdmittedModelPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, RelationshipDirection,
     RelationshipEnd, RelationshipRecord,
@@ -139,7 +139,7 @@ fn two_dangling_ends_refuse_once_each() {
 #[trace("TC-231", "FR-085-AC-2")]
 #[test]
 fn a_resolved_end_retains_its_declared_role_and_multiplicity() {
-    let admitted = AdmittedPackage::admit(
+    let admitted = AdmittedModelPackage::admit(
         package(vec![
             object_type("ix://test/orders/Customer"),
             object_type("ix://test/orders/Order"),
@@ -178,7 +178,7 @@ fn a_resolved_end_retains_its_declared_role_and_multiplicity() {
 #[trace("TC-232")]
 #[test]
 fn a_relationship_between_object_types_carries_no_systems_kind() {
-    let admitted = AdmittedPackage::admit(
+    let admitted = AdmittedModelPackage::admit(
         package(vec![
             object_type("ix://test/orders/Customer"),
             object_type("ix://test/orders/Order"),

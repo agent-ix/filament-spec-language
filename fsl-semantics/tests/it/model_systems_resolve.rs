@@ -15,7 +15,7 @@ use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
     NormalizationLimitKind, NormalizationMeter,
 };
-use fsl_semantics::model::admitted::AdmittedPackage;
+use fsl_semantics::model::admitted::AdmittedModelPackage;
 use fsl_semantics::model::domain_package::{
     AllocationRecord, DomainPackage, DomainPackageRecord, OperationEffect, OperationMemberRecord,
     PortDirection, RelationshipDirection, RelationshipRecord,
@@ -112,7 +112,7 @@ fn fixture_with(mutate: impl FnOnce(&mut Vec<DomainPackageRecord>)) -> DomainPac
 }
 
 struct World {
-    admitted: AdmittedPackage,
+    admitted: AdmittedModelPackage,
     view: EffectiveView,
     selection: DomainPackageRef,
     admission_charges: Vec<NormalizationChargePoint>,
@@ -122,7 +122,7 @@ fn world_of(admitted_package: DomainPackage, viewed_package: &DomainPackage) -> 
     let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
     let selection = admitted_package.model_selection.clone();
     let admitted =
-        AdmittedPackage::admit(admitted_package, &mut meter).expect("fixture Y is admitted");
+        AdmittedModelPackage::admit(admitted_package, &mut meter).expect("fixture Y is admitted");
     let NormalizeOutcome::Completed(view) =
         normalize(viewed_package, ModelNormalizationLimits::UNLIMITED)
     else {

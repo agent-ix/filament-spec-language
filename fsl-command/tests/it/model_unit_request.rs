@@ -479,7 +479,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
             model.as_bytes(),
-            cst::Limits::default(),
+            fsl_cst::Limits::default(),
         )
         .unwrap();
         let errors = fsl_model_intake::compile_model_unit_with_causes(
@@ -539,7 +539,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 SourceIdentity::new("agent-ix", "test:plant.fsl"),
                 "plant.fsl",
                 model.as_bytes(),
-                cst::Limits::default(),
+                fsl_cst::Limits::default(),
             )
             .unwrap();
             let errors = fsl_model_intake::compile_model_unit_with_causes(
@@ -1180,7 +1180,7 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
         SHOP.as_bytes(),
-        cst::Limits::default(),
+        fsl_cst::Limits::default(),
     )
     .expect("the model unit parses");
     let expected = compile_model_unit(&parsed, ModelNormalizationLimits::default())

@@ -678,8 +678,8 @@ mod persisted_analyze {
             _item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
         ) -> (
-            fsl_route::routing::Disposition,
-            Option<fsl_analyze::analyze::Diagnostic>,
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
         ) {
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("actual candidate set")
@@ -690,7 +690,7 @@ mod persisted_analyze {
                 .find(|candidate| candidate.id().as_str() == self.0)
                 .expect("selection is actually admitted");
             (
-                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
             )
         }

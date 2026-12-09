@@ -7,7 +7,7 @@ use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -500,7 +500,10 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
     )
     .expect("the explicit analysis request admits its output");
     assert!(
-        !matches!(records[0].settlement, Settlement::Disposed(_)),
+        !matches!(
+            records[0].settlement,
+            fsl_analyze::analyze::AnalysisSettlement::Disposed(_)
+        ),
         "{:?}",
         records[0]
     );
@@ -824,7 +827,8 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output");
-        let Settlement::Disposed(disposed) = &records[0].settlement else {
+        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &records[0].settlement
+        else {
             panic!("{:?}", records[0]);
         };
         assert_eq!(disposed.kind, DispositionKind::Unsupported);

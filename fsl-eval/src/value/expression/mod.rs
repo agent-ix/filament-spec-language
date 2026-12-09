@@ -12,6 +12,7 @@
 //! through its public accessors, never through a private field (US-009).
 
 use filament_checked::node::{NodeKind, Visit};
+use fsl_foundation::QualifiedName;
 mod application_observation;
 pub use application_observation::{
     ApplicationObservation, ApplicationObservationOptions, OperationCharge, OperationLedger,
@@ -118,7 +119,6 @@ pub use consequent::{
 };
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, refusal_record};
-pub use family::{InvalidQualifiedName, QualifiedName};
 pub(crate) use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
@@ -3518,11 +3518,11 @@ fn resolve_clause<'a>(
 ) -> Result<&'a fsl_semantics::source::CheckedStateClause, CallFailure> {
     let name = clause
         .as_unqualified()
-        .ok_or_else(|| InputRefusal::UnknownClause(clause.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
     let declaration = package
         .graph()
         .state_clause(name)
-        .ok_or_else(|| InputRefusal::UnknownClause(clause.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
     if declaration.identity() != observations.clause {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
@@ -3950,12 +3950,12 @@ pub fn call_checked_package_with_session_limits(
 ) -> Result<Evaluation, CallFailure> {
     let name = function
         .as_unqualified()
-        .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
     let callable = package
         .graph()
         .evaluator_functions()
         .callable(name)
-        .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+        .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
     admit_arguments(
         callable.parameters(),
         &arguments,
@@ -4261,12 +4261,12 @@ impl CheckedPackageEvaluation for CheckedPackage {
         let evaluation = (|| {
             let name = function
                 .as_unqualified()
-                .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+                .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
             let callable = self
                 .graph()
                 .evaluator_functions()
                 .callable(name)
-                .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
+                .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
             let state = self
                 .graph()
                 .evaluator_functions()

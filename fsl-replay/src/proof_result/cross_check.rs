@@ -473,7 +473,7 @@ impl TerminalRecord {
 mod shared_value_tests {
     use super::*;
     use crate::proof_result::SharedCertificateLocus;
-    use crate::{CertificateLocus, CertificateRule, QueryPart, Verdict};
+    use crate::{CertificateLocus, CertificateRule, QueryPart, ReplayResultVerdict};
     use filament_semantic_value::catalog::Category;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
@@ -494,8 +494,8 @@ mod shared_value_tests {
         ] {
             let native = TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
                 crate::DisagreementCause::NoValue {
-                    proved: Verdict::from_category(Category::Violation),
-                    replayed: Verdict::from_category(Category::Inconclusive),
+                    proved: ReplayResultVerdict::from_category(Category::Violation),
+                    replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
                 },
             ));
             let (original, value) = native.try_split_for_retention(&mut owner).unwrap();
@@ -536,8 +536,8 @@ mod shared_value_tests {
         owner.admit_work(3).unwrap();
         let retained = crate::RetainedRefinementTraceSettlement::try_retain(
             crate::RefinementTraceSettlement::Inconclusive(crate::DisagreementCause::NoValue {
-                proved: Verdict::from_category(Category::Violation),
-                replayed: Verdict::from_category(Category::Inconclusive),
+                proved: ReplayResultVerdict::from_category(Category::Violation),
+                replayed: ReplayResultVerdict::from_category(Category::Inconclusive),
             }),
             &mut owner,
         )

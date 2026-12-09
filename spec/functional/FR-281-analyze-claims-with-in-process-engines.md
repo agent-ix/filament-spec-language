@@ -430,7 +430,7 @@ pub enum DeadlineSupply {
     request sets none; `probabilistic.limits` are EN-4's (FR-189) or EN-5's
     (FR-203) by `evidence`.
 - `NegotiatedItem`: a `ClaimItem` with the settlement `negotiate_*` gave it:
-  `disposition`, FR-057's `fsl_route::Disposition` (`Supported(candidate)`,
+  `disposition`, FR-057's `fsl_route::RouteDisposition` (`Supported(candidate)`,
   `RequiresBound`, `Unsupported` or `InvalidRequest`), and `diagnostic`, the
   FR-272 code, cause and payload of an `unsupported` or `invalid-request`
   disposition (FSpec FR-331), present exactly for those two.

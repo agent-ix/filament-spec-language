@@ -16,16 +16,16 @@ use filament_exact::{Cancel, NodeKey, Origin, Role};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze, analyze_items, AnalyzeItem, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, BackendTool,
-    ClaimItem, DeadlineSupply, Diagnostic, DispositionKind, Engine, Engines, ItemForm, ItemOptions,
-    NegotiatedItem, Payload, Settlement, SubjectBinding, TemporalItem,
+    analyze, analyze_items, AnalysisSettlement, AnalyzeItem, AnalyzeLimits, AnalyzeRecord,
+    AnalyzeRequest, BackendTool, ClaimItem, DeadlineSupply, DispositionDiagnostic, DispositionKind,
+    Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::claim_family::claim_family;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_route::request::{ExtentClassification, ItemKind};
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
 use fsl_semantics::check::{Capability, DeclarationFamily, NegotiationOutcome};
 use ix_trace_rs::trace;
@@ -144,7 +144,8 @@ fn settle_many(
 fn assert_engine_settled(settled: &Settled, index: usize) {
     assert!(settled.ran, "an applicable item runs its engine");
     assert_eq!(settled.record.request_index, RequestIndex::new(index));
-    let Settlement::Terminal(terminal) = &settled.record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Terminal(terminal) = &settled.record.settlement
+    else {
         panic!(
             "an engine settles the item: {:?}",
             settled.record.settlement
@@ -163,7 +164,8 @@ fn assert_inapplicable(
     family: Option<DeclarationFamily>,
 ) {
     assert!(!settled.ran, "no engine runs an inapplicable item");
-    let Settlement::Disposed(disposed) = &settled.record.settlement else {
+    let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &settled.record.settlement
+    else {
         panic!("settled by disposition: {:?}", settled.record.settlement);
     };
     assert_eq!(disposed.kind, DispositionKind::InvalidRequest);
@@ -707,20 +709,20 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
                 claim: &OccurrenceKey,
                 capability: Capability,
                 item_kind: ItemKind,
-                disposition: Disposition,
+                disposition: RouteDisposition,
                 backend: &Candidate,
-                diagnostic: Option<Diagnostic>| {
+                diagnostic: Option<DispositionDiagnostic>| {
         let mut request = ClaimItem {
             request_index: RequestIndex::new(index),
             claim: claim.clone(),
             kind: capability,
             extent: ExtentClassification::Bounded,
-            backend: if matches!(&disposition, Disposition::InvalidRequest) {
+            backend: if matches!(&disposition, RouteDisposition::InvalidRequest) {
                 None
             } else {
                 Some(backend.id().clone())
             },
-            candidates: if matches!(&disposition, Disposition::InvalidRequest) {
+            candidates: if matches!(&disposition, RouteDisposition::InvalidRequest) {
                 vec![test_a.clone(), test_c.clone()]
             } else {
                 vec![backend.clone()]
@@ -740,14 +742,18 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             diagnostic,
         }
     };
-    let invalid_ambiguous = || Some(Diagnostic::new(NegotiationOutcome::AmbiguousBackend.code()));
+    let invalid_ambiguous = || {
+        Some(DispositionDiagnostic::new(
+            NegotiationOutcome::AmbiguousBackend.code(),
+        ))
+    };
     let items = vec![
         item(
             0,
             &state_claim,
             Capability::FiniteReplay,
             ItemKind::Formula,
-            Disposition::Supported(test_c.clone()),
+            RouteDisposition::Supported(test_c.clone()),
             &test_c,
             None,
         ),
@@ -756,7 +762,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &state_claim,
             Capability::FiniteReplay,
             ItemKind::Formula,
-            Disposition::Supported(test_a.clone()),
+            RouteDisposition::Supported(test_a.clone()),
             &test_a,
             None,
         ),
@@ -765,7 +771,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &state_claim,
             Capability::FiniteReplay,
             ItemKind::Formula,
-            Disposition::InvalidRequest,
+            RouteDisposition::InvalidRequest,
             &test_a,
             invalid_ambiguous(),
         ),
@@ -774,7 +780,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &temporal_claim,
             Capability::TemporalSatisfaction,
             ItemKind::Formula,
-            Disposition::Supported(test_c.clone()),
+            RouteDisposition::Supported(test_c.clone()),
             &test_c,
             None,
         ),
@@ -783,7 +789,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &temporal_claim,
             Capability::TemporalSatisfaction,
             ItemKind::Formula,
-            Disposition::Supported(test_a.clone()),
+            RouteDisposition::Supported(test_a.clone()),
             &test_a,
             None,
         ),
@@ -792,7 +798,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             &temporal_claim,
             Capability::TemporalSatisfaction,
             ItemKind::Formula,
-            Disposition::InvalidRequest,
+            RouteDisposition::InvalidRequest,
             &test_a,
             invalid_ambiguous(),
         ),

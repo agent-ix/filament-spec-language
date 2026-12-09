@@ -19,7 +19,14 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::{CheckedExpression, CheckedGraph};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[implements("FR-049-AC-1", "FR-049-AC-2", "FR-049-AC-3", "FR-049-AC-6", "FR-898-AC-6", "FR-403-AC-13")]
+#[implements(
+    "FR-049-AC-1",
+    "FR-049-AC-2",
+    "FR-049-AC-3",
+    "FR-049-AC-6",
+    "FR-898-AC-6",
+    "FR-403-AC-13"
+)]
 pub(in super::super) fn evaluate(
     package: &CheckedPackage,
     expression: &CheckedExpression,

@@ -152,7 +152,7 @@ entry or empty corpus, all passed to FR-344's report.
 - The negotiation function SHALL take one `WitnessRequest`, the candidate
   (`fsl_route::Candidate`) whose backend it names, the layer's
   `witness_request` kind and extent, and the witness entry's compiled clause,
-  and return that request's `fsl_route::Disposition`.
+  and return that request's `fsl_route::RouteDisposition`.
 - The real corpus is generated, not committed. Each of its units selects a
   model by identity (FR-056). The public function `xtask::refinement::layering_corpus::generate`
   SHALL take the repository root and an output directory, read

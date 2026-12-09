@@ -449,7 +449,7 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
     .err()
     .expect("the caller's request ceiling is used");
     assert!(
-        matches!(error.cause, command::RunCause::Limit(command::LimitKind::RequestBytes { maximum })
+        matches!(error.cause, command::RunCause::Limit(command::IntakeLimitKind::RequestBytes { maximum })
         if maximum == request_bytes - 1)
     );
     let error = command::prepare_run(
@@ -463,7 +463,7 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
     .expect("the caller's dependent ceiling is used");
     assert!(matches!(
         error.cause,
-        command::RunCause::Limit(command::LimitKind::DependentBytes { maximum: 2 })
+        command::RunCause::Limit(command::IntakeLimitKind::DependentBytes { maximum: 2 })
     ));
 }
 

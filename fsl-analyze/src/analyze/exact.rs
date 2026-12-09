@@ -349,10 +349,10 @@ impl ExactReport {
                     index,
                     backend,
                     InconclusiveCause::ReplayParity(fsl_replay::DisagreementCause::NoValue {
-                        proved: fsl_replay::Verdict::from_category(
+                        proved: fsl_replay::ReplayResultVerdict::from_category(
                             filament_semantic_value::catalog::Category::Violation,
                         ),
-                        replayed: fsl_replay::Verdict::from_category(
+                        replayed: fsl_replay::ReplayResultVerdict::from_category(
                             filament_semantic_value::catalog::Category::Inconclusive,
                         ),
                     }),

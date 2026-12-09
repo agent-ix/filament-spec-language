@@ -6,7 +6,7 @@ use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
+    analyze_items, exact_probabilistic_item, AnalysisSettlement, DispositionKind, Engines,
 };
 use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
@@ -81,12 +81,12 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         panic!("the actual input must evaluate as undefined, not refuse or return false");
     };
     let result = subject.check_document(
-            undefined.package.graph().probabilistic_model().claims(),
-            &item,
-            &bytes,
-            limits(),
-            &Cancel::new()
-        );
+        undefined.package.graph().probabilistic_model().claims(),
+        &item,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    );
     let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
         panic!("the exact undefined predicate cause is returned: {result:?}");
     };
@@ -226,7 +226,7 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
         };
         assert!(records[0].terminal().is_none());
         assert!(
-            matches!(&records[0].settlement, Settlement::Disposed(disposal) if disposal.kind == DispositionKind::Unsupported)
+            matches!(&records[0].settlement, fsl_analyze::analyze::AnalysisSettlement::Disposed(disposal) if disposal.kind == DispositionKind::Unsupported)
         );
     }
     for threshold in ["0", "1"] {
@@ -278,7 +278,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     };
     assert!(records[0].terminal().is_none());
     assert!(
-        matches!(&records[0].settlement, Settlement::Disposed(disposal) if disposal.kind == DispositionKind::Unsupported)
+        matches!(&records[0].settlement, fsl_analyze::analyze::AnalysisSettlement::Disposed(disposal) if disposal.kind == DispositionKind::Unsupported)
     );
     let mut model = prob_world::link(&global);
     for operation in &mut model.operations {

@@ -665,7 +665,7 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
     let world = World::new(&prob_world::link(CLAIMS));
     let witness = evidence(&world, "TooMuch");
     let mut limits = ExactProbLimits::default();
-    limits.model.limits = fsl_eval::simulation::Limits::default().with_max_states(0);
+    limits.model.limits = fsl_eval::simulation::ExplorationLimits::default().with_max_states(0);
     assert!(matches!(
         replay(&world, &witness, &limits, &Cancel::new()),
         Err(ProbabilityWitnessError::Graph(

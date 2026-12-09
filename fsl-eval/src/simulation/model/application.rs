@@ -255,7 +255,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         selected: Option<&str>,
-    ) -> Result<Vec<(ObjectReference, contracts::Verdict)>, ExpansionStop> {
+    ) -> Result<Vec<(ObjectReference, contracts::ClauseEvaluationVerdict)>, ExpansionStop> {
         contracts::invariant_values(&walk_of(self, state, None)?, selected)
     }
 

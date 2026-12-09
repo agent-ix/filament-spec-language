@@ -271,12 +271,10 @@ fn an_event_position_window_with_a_nearest_offset_skips_the_newest_positions() {
     let mut rows = Rows::values(&[1; 6]);
     assert_eq!(
         read(&atom, &trace, &mut rows, UNLIMITED, 1).expect("the empty window is readable"),
-        AtomReading::Undefined(UndefinedCause::InsufficientData(
-            InsufficientData {
-                count: 0,
-                min_count: 1
-            }
-        ))
+        AtomReading::Undefined(UndefinedCause::InsufficientData(InsufficientData {
+            count: 0,
+            min_count: 1
+        }))
     );
     assert!(rows.visited.is_empty());
 }
@@ -364,12 +362,10 @@ fn a_sparse_window_is_undefined_with_insufficient_data() {
     assert_eq!(
         read(&atom, &WindowTrace::positions(6), &mut rows, UNLIMITED, 5)
             .expect("the sparse window is readable"),
-        AtomReading::Undefined(UndefinedCause::InsufficientData(
-            InsufficientData {
-                count: 3,
-                min_count: 5
-            }
-        ))
+        AtomReading::Undefined(UndefinedCause::InsufficientData(InsufficientData {
+            count: 3,
+            min_count: 5
+        }))
     );
 }
 
@@ -1259,7 +1255,10 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
         ..ObservedWindowExpressions::default()
     };
     assert_eq!(
-        observed.source(numbers).value(at(3), &mut meter).expect("the integer value is readable"),
+        observed
+            .source(numbers)
+            .value(at(3), &mut meter)
+            .expect("the integer value is readable"),
         WindowRead::Defined(whole(4))
     );
 
@@ -1269,21 +1268,39 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
         predicate: Some(&integer),
         ..ObservedWindowExpressions::default()
     };
-    assert_fault(observed.source(wrong).admits(at(0), &mut meter), "window-condition-boolean");
-    assert_fault(observed.source(wrong).predicate(at(0), &mut meter), "window-condition-boolean");
+    assert_fault(
+        observed.source(wrong).admits(at(0), &mut meter),
+        "window-condition-boolean",
+    );
+    assert_fault(
+        observed.source(wrong).predicate(at(0), &mut meter),
+        "window-condition-boolean",
+    );
 
     // A missing expression: no filter admits every position; no value or
     // predicate is a fault.
     let none = ObservedWindowExpressions::default();
     assert_eq!(
-        observed.source(none).admits(at(0), &mut meter).expect("missing filter admits"),
+        observed
+            .source(none)
+            .admits(at(0), &mut meter)
+            .expect("missing filter admits"),
         WindowRead::Defined(true)
     );
-    assert_fault(observed.source(none).value(at(0), &mut meter), "aggregate-has-a-value-expression");
-    assert_fault(observed.source(none).predicate(at(0), &mut meter), "aggregate-has-a-predicate-expression");
+    assert_fault(
+        observed.source(none).value(at(0), &mut meter),
+        "aggregate-has-a-value-expression",
+    );
+    assert_fault(
+        observed.source(none).predicate(at(0), &mut meter),
+        "aggregate-has-a-predicate-expression",
+    );
 
     // A position the trace has no environment for.
-    assert_fault(observed.source(numbers).value(at(9), &mut meter), "position-has-an-environment");
+    assert_fault(
+        observed.source(numbers).value(at(9), &mut meter),
+        "position-has-an-environment",
+    );
 
     // A call that fails: the object is absent from that position's
     // environment. The run stops and the failure is kept. The value
@@ -1299,11 +1316,16 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     });
     assert!(source.stopped().is_none());
     assert_eq!(
-        source.value(at(0), &mut meter).expect("the first call succeeds"),
+        source
+            .value(at(0), &mut meter)
+            .expect("the first call succeeds"),
         WindowRead::Defined(whole(2))
     );
     assert!(source.stopped().is_none());
-    assert_fault(source.value(at(1), &mut meter), "window-expression-call-failed");
+    assert_fault(
+        source.value(at(1), &mut meter),
+        "window-expression-call-failed",
+    );
     assert!(matches!(source.stopped(), Some(HoldsStop::Failed(_))));
 
     // A result the kernel refuses: 6 / 1 is outside the rational domain
@@ -1321,7 +1343,9 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     };
     let mut source = observed.source(refusing);
     assert_eq!(
-        source.value(at(0), &mut meter).expect("the in-domain quotient succeeds"),
+        source
+            .value(at(0), &mut meter)
+            .expect("the in-domain quotient succeeds"),
         WindowRead::Defined(whole(3))
     );
     assert!(source.stopped().is_none());

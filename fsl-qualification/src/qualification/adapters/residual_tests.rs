@@ -30,12 +30,12 @@ impl Negotiate for Host {
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (
-        fsl_route::routing::Disposition,
-        Option<fsl_analyze::analyze::Diagnostic>,
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         use fsl_semantics::check::Capability;
         if item.kind != Capability::TemporalSatisfaction {
-            return (fsl_route::routing::Disposition::InvalidRequest, None);
+            return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
         }
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("native residual temporal item has a public candidate: {candidates:?}");
@@ -48,7 +48,7 @@ impl Negotiate for Host {
             fsl_analyze::model_check::manifest::BACKEND_ID
         );
         (
-            fsl_route::routing::Disposition::Supported(candidate.clone()),
+            fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
         )
     }

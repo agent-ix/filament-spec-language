@@ -41,7 +41,7 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let expected_certification = outcome.certification();
     let expected_clause = outcome.clause().map(str::to_owned);
     let output_usage = (output_owner.work_units(), output_owner.output_bytes());
-    let record = AnalyzeRecord::of(index, Settlement::Terminal(Box::new(terminal)));
+    let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
     let request = Cancel::new();
     let owner = DiagnosticBudget::new(
         0,
@@ -230,7 +230,7 @@ fn original_disposition_moves_without_running_a_terminal_converter() {
     let _default_terminal: fn(&AnalyzeRecord) -> Option<&TerminalRecord> = AnalyzeRecord::terminal;
     fn original_debug<T: core::fmt::Debug>() {}
     original_debug::<AnalyzeRecord>();
-    original_debug::<Settlement>();
+    original_debug::<AnalysisSettlement>();
     original_debug::<AnalyzeRecord<TerminalRecord<OriginalStream>>>();
     let index = RequestIndex::new(11);
     let disposition = Disposed {
@@ -239,14 +239,14 @@ fn original_disposition_moves_without_running_a_terminal_converter() {
         diagnostic: None,
     };
     let expected = disposition.clone();
-    let record = AnalyzeRecord::of(index, Settlement::Disposed(disposition));
+    let record = AnalyzeRecord::of(index, AnalysisSettlement::Disposed(disposition));
     let moved = record
         .try_map_terminal::<TerminalRecord<OriginalStream>, ()>(|_| {
             panic!("a disposition has no terminal to convert")
         })
         .expect("the original disposition is unchanged");
     assert!(moved.terminal_holder().is_none());
-    let Settlement::Disposed(actual) = moved.settlement else {
+    let AnalysisSettlement::Disposed(actual) = moved.settlement else {
         panic!("preserve the original disposition arm");
     };
     assert_eq!(actual, expected);

@@ -29,8 +29,13 @@ impl RetainedUncertifiedProof {
                 CertificationPolicy::RequireCertified.withholds(certification)
             })
         {
-            let certification = original.certification().expect("checked proof certification");
-            Ok(Self { original, certification })
+            let certification = original
+                .certification()
+                .expect("checked proof certification");
+            Ok(Self {
+                original,
+                certification,
+            })
         } else {
             Err(original)
         }
@@ -66,7 +71,10 @@ impl RetainedUncertifiedProof {
         let source = match original {
             TerminalValue::ProofView(view) => {
                 let (original, certification) = view.into_parts();
-                return Ok(Self { original, certification });
+                return Ok(Self {
+                    original,
+                    certification,
+                });
             }
             TerminalValue::Shared(source) => source,
             original => {

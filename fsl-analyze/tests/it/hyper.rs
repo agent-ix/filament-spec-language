@@ -507,7 +507,7 @@ fn a_letter_with_no_value_ends_the_item_at_its_joint_position() {
     assert_eq!(undefined.state_keys.len(), 2);
 }
 
-/// FR-176 "Limits": `max_states` counts product states, `max_automaton_states`
+/// FR-176 "ExplorationLimits": `max_states` counts product states, `max_automaton_states`
 /// automaton states, and a cancelled run is `Stopped(Cancelled)`.
 #[trace("TC-601")]
 #[test]
@@ -1059,7 +1059,7 @@ fn a_clause_every_instance_of_which_is_vacuous_is_vacuous() {
     assert_eq!(cause, UndecidedCause::VacuousMatch);
 }
 
-/// FR-176 "Limits": `max_transitions` counts the product's edges. The leaky
+/// FR-176 "ExplorationLimits": `max_transitions` counts the product's edges. The leaky
 /// vault has 8 edges and the product 20, so a budget of 10 passes the subject
 /// and stops the product.
 #[trace("TC-601")]
