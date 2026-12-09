@@ -6090,7 +6090,7 @@ fn settle(
             fallible_arm(|| settle_model_record(model, index, backend, output_admission))?
         }
         EngineReport::Value(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = value_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::value(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.value_check = counterexample.map(Box::new);
             settled
@@ -6121,7 +6121,7 @@ fn settle(
             settled
         }),
         EngineReport::Contract(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = contract_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::contract(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
                 found: Box::new(found),
