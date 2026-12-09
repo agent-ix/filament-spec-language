@@ -18,7 +18,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 
-use super::plugin::{read_plugin_cause_kind, PluginResultRefusal, ValueFault};
+use super::plugin::read_plugin_cause_kind;
+use super::plugin_refusal::{PluginResultRefusal, ValueFault};
 use super::{
     AppliedReduction, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
     Proviso,

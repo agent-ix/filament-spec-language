@@ -324,7 +324,6 @@ pub use native_result::{
     ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
     TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
-pub(crate) use native_result::{kernel_diagnostic_fields, kernel_diagnostic_pair};
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
     write_clause_run_result_for_with_admission, write_clause_run_result_for_with_extraction,

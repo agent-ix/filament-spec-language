@@ -168,9 +168,9 @@ mod result;
 mod scalar;
 pub mod shared_wire;
 pub use shared_wire::{
-    DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
-    DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
-    RecordedDiagnosticStream,
+    output_admission_catalog, DiagnosticItemContext, DiagnosticProjectionError,
+    DiagnosticReadContext, DiagnosticReadError, DiagnosticStreamReservation, DiagnosticWhere,
+    RecordedDiagnosticCause, RecordedDiagnosticStream,
 };
 pub mod source_inventory;
 pub mod spine;
@@ -359,9 +359,9 @@ pub use exact_probabilistic::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    output_admission_catalog, parity_obligation, replay, replay_composite_parity, replay_frame,
-    replay_operator_parity, replay_value_parity, settle_verified_shadow, value_parity_obligation,
-    BoundEntries, DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
+    parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
+    replay_value_parity, settle_verified_shadow, value_parity_obligation, BoundEntries,
+    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
     IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
     ScalarIdentityMismatch, ValueParityArgument, ValueParityPreimage, ValueParityReport,
@@ -506,8 +506,8 @@ pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
     settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    CertificateChecker, Execution, ModelCheckRecord, ModelCheckTerminalRetentionError,
-    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
+    CertificateChecker, Execution, ModelCheckRecord, ModelCheckTerminalRetentionError, ResultLabel,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -691,10 +691,10 @@ pub use proof_result::{
     Extremum, FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause,
     InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
     PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
-    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
-    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool,
-    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarning,
+    RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
+    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
+    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
     UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,

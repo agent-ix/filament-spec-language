@@ -143,6 +143,7 @@ use crate::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
+use crate::shared_wire::output_admission_catalog;
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
@@ -811,24 +812,6 @@ fn replay_materialization_catalog(failure: ReplayMaterializationFailure) -> (Cod
         }
         ReplayMaterializationFailure::ReservationSizeOverflow => {
             (Code::ResourceExhausted, "reservation-size-overflow")
-        }
-    }
-}
-
-/// Classify a request output-owner denial with its existing native catalog pair.
-///
-/// Callers retain the original failure separately when the diagnostic needs
-/// its work/output counters or requested amount.
-#[must_use]
-pub fn output_admission_catalog(
-    failure: &fsl_foundation::budget::OutputAdmissionFailure,
-) -> (Code, &'static str) {
-    match failure {
-        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
-            (Code::ResourceExhausted, "insufficient-next-charge")
-        }
-        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
-            (Code::StageLimitExceeded, "output-bytes-exceeded")
         }
     }
 }
