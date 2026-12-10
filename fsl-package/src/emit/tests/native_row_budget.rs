@@ -482,7 +482,7 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
             row.checked_application().package == row.structural_node().package
                 && final_nodes
                     .iter()
-                    .any(|node| node.node_id == row.structural_node())
+                    .any(|node| node.node_id == *row.structural_node())
         );
     }
     assert!(

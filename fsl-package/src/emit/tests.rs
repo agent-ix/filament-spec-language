@@ -1058,7 +1058,7 @@ fn emitted_package_envelope_is_canonical_deterministic_and_self_identifying() {
     // Deterministic bytes and independently admitted structure.
     assert_eq!(emit(&package(vec![f()])).package().bytes(), bytes);
     let other = emit(&package(vec![f(), t()]));
-    assert_ne!(other.package().bytes(), emission.package.bytes());
+    assert_ne!(other.package().bytes(), emission.package().bytes());
     assert!(
         matches!(read_back(&emission), Read::Verified { .. }),
         "the golden envelope must be reader-admitted"
@@ -4070,7 +4070,7 @@ fn the_lock_records_direct_imports_and_derives_the_closure() {
     let entry = |identity: &str| json!({"identity": identity});
     let expected = json!([entry("test/geometry"), entry("test/units")]);
     assert_eq!(written["lock"]["dependency_selections"], expected);
-    assert_ne!(emission.package.bytes(), unlinked.package.bytes());
+    assert_ne!(emission.package().bytes(), unlinked.package().bytes());
 
     // A chain four packages deep: root -> b -> c -> units.
     let c = linked(
@@ -4545,7 +4545,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
         .filter(|key| key.node() == &frame)
         .count();
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),
@@ -4574,7 +4574,7 @@ fn emit_attempt_unit(unit: &str, with_sub: bool) -> AttemptEmission {
     let formatted_emission = emit_checked(&CheckedPackage::link(formatted_graph))
         .expect("the formatted attempt emits through public S4");
     assert_eq!(
-        formatted_emission.omitted,
+        formatted_emission.omitted(),
         [],
         "formatted attempt S4 omissions"
     );
@@ -5053,7 +5053,7 @@ fn generated_texts<'t>(wire: &Value, text: &'t str, node: &Value) -> Vec<&'t str
 /// whose region is `placed`.
 fn members_are_placed_at(declarations: &str, placed: &str) -> Emission {
     let (text, emission) = emit_from_text(declarations);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let members: Vec<&Value> = nodes(&wire)
         .iter()
@@ -5138,7 +5138,7 @@ fn types_no_function_names_are_placed_at_their_declared_names() {
         "record P { x: Int[0, 9]; }\n\
          function t using v(): Boolean pure { true }\n",
     );
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let read = read_back(&emission);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
     let wire = wire(&emission);
@@ -5160,7 +5160,7 @@ fn a_node_two_unnamed_types_share_is_placed_at_the_least_name() {
          record P { x: Int[0, 9]; }\n\
          function t using v(): Boolean pure { true }\n",
     );
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let read = read_back(&emission);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
     let wire = wire(&emission);
@@ -5419,7 +5419,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
                 .expect("each selected model document is fresh evidence");
         }
         let result = read_v2(
-            emission.package.bytes(),
+            emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
             &evidence,

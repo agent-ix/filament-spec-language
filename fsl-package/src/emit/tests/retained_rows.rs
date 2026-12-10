@@ -521,8 +521,11 @@ fn a_row_naming_a_node_no_rename_touches_is_carried_unchanged() {
         rows.equality_fact_witness_rows,
         emission.equality_fact_witness_rows()
     );
-    assert_eq!(rows.temporal_binding_rows, emission.temporal_binding_rows());
-    assert_eq!(rows.temporal_rows, emission.temporal_rows());
+    assert_eq!(
+        &rows.temporal_binding_rows,
+        emission.temporal_binding_rows()
+    );
+    assert_eq!(&rows.temporal_rows, emission.temporal_rows());
     let one = emission.omitted()[0].node.clone();
     let rows = carry_rows(&emission, &[(one.clone(), renamed(&one))]);
     assert_eq!(rows.omitted[0].node, renamed(&one));

@@ -167,7 +167,7 @@ fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
     let wire = wire(&emission);
     let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
     let written: BTreeSet<NodeKey> = graph.keys().iter().cloned().collect();
-    for omission in &emission.omitted() {
+    for omission in emission.omitted() {
         let id = serde_json::to_value(&omission.node).expect("an omitted id encodes");
         let key =
             fsl_foundation::node_wire::node_key_from_json(&id).expect("an omitted structural key");

@@ -1183,7 +1183,7 @@ fn check_fixture(fixture: Fixture, rows: &[Row], outcomes: &[Outcome], failures:
             Ok(_) => {}
             Err(failure) => failures.push(format!("{fixture:?}: not admitted: {failure:?}")),
         }
-        for omission in &outcome.emitted.emission.omitted() {
+        for omission in outcome.emitted.emission.omitted() {
             failures.push(format!("{fixture:?}: unexpected omission {omission:?}"));
         }
     }
