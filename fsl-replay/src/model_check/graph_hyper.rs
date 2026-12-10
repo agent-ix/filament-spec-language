@@ -460,7 +460,7 @@ fn replay_undefined(
     let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
     for (position_index, (state, _)) in positions.iter().enumerate() {
         for (index, node) in clause.formula().nodes().iter().enumerate() {
-            if !matches!(node, FormulaNode::Holds { .. }) {
+            if !matches!(node, FormulaNode::Holds) {
                 continue;
             }
             let atom = clause

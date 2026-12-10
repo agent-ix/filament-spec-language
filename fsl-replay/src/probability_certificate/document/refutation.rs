@@ -37,7 +37,7 @@ fn unbounded_eventually_predicate(
     };
     matches!(
         f.nodes().get(operand.index()),
-        Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+        Some(filament_checked::model::temporal::FormulaNode::Holds)
     )
     .then(|| formula.condition(operand.index()))
     .flatten()

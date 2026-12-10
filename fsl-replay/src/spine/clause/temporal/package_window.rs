@@ -426,7 +426,7 @@ impl<'a, 'p> Context<'a, 'p> {
         let mut selected = None;
         if let Some(location) = &evaluation.location {
             for (index, node) in self.clause.formula().nodes().iter().enumerate() {
-                if !matches!(node, FormulaNode::Holds { .. }) {
+                if !matches!(node, FormulaNode::Holds) {
                     continue;
                 }
                 let term = self.project_holds(index)?;
@@ -715,7 +715,7 @@ pub(super) fn screen(
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
                         clause.formula().nodes().get(atom),
-                        Some(FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. })
+                        Some(FormulaNode::Holds | FormulaNode::Aggregate { .. })
                     )
                 })
         })

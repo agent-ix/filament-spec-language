@@ -333,7 +333,7 @@ pub(super) fn run_model(
             Some(Ok(Some(atom))) => {
                 let holds = matches!(
                     clause.formula().nodes().get(atom.atom.index()),
-                    Some(FormulaNode::Holds { .. })
+                    Some(FormulaNode::Holds)
                 );
                 if let (true, Some(observed)) = (holds, observation) {
                     match decisive_over(

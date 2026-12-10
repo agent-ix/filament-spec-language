@@ -581,7 +581,7 @@ impl TemporalValuation {
             };
             if !matches!(
                 clause.formula().nodes().get(index),
-                Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+                Some(filament_checked::model::temporal::FormulaNode::Holds)
             ) {
                 continue;
             }

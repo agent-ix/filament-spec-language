@@ -2352,7 +2352,7 @@ fn run_temporal_meter(
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
                         clause.formula().nodes().get(atom),
-                        Some(FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. })
+                        Some(FormulaNode::Holds | FormulaNode::Aggregate { .. })
                     )
                 })
         }) {
@@ -3885,7 +3885,7 @@ fn decisive_record(
     if silent_from.is_some_and(|first| position >= first)
         || !matches!(
             node.clause().formula().nodes().get(atom.atom.index()),
-            Some(FormulaNode::Holds { .. })
+            Some(FormulaNode::Holds)
         )
     {
         return Ok(None);
@@ -4172,7 +4172,7 @@ fn atom_classes(
     let nodes = node.clause().formula().nodes();
     (0..nodes.len())
         .map(|index| {
-            if !matches!(nodes.get(index), Some(FormulaNode::Holds { .. })) {
+            if !matches!(nodes.get(index), Some(FormulaNode::Holds)) {
                 return index;
             }
             let key = node.formula_nodes().get(index);
