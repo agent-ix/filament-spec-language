@@ -304,6 +304,11 @@ fn bottom_type_owner_is_global_but_outside_product_tooling_is_xtask_only() {
         1,
         "upper -> filament-checked: forbidden build dependency",
     );
+    write_dependencies(
+        dir.path(),
+        "upper",
+        &[("lower", &lower), ("filament-checked", checked)],
+    );
 
     // Only xtask receives the repository-tool inputs, and only as normal deps.
     write_dependencies(
