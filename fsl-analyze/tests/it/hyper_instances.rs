@@ -1921,7 +1921,7 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
                 .into_source()
                 .expect("rejected holding source is restored")
         }
-        Err((original, _)) => original,
+        Err(failure) => failure.0,
     };
     assert_eq!(original.stats(), original_stats);
     let HyperOutcome::Holds {

@@ -196,12 +196,12 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
                 .as_ref()
                 .expect("the same source moved into the outcome"),
         );
-        Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
+        Ok::<_, Box<(Option<OriginalStream>, core::convert::Infallible)>>(
             None::<fsl_replay::RecordedDiagnosticStream>,
         )
     }) {
         Ok(item) => item,
-        Err((_, never)) => match never {},
+        Err(error) => match error.1 {},
     };
     assert_eq!(item.result(), expected_label);
     assert_eq!(item.category(), expected_category);
