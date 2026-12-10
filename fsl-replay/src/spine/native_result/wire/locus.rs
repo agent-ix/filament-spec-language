@@ -127,8 +127,8 @@ pub(in crate::spine::native_result) fn source_identity_uri<'de, D: serde::Deseri
 #[serde(deny_unknown_fields)]
 /// Decoded snapshot object identity in a document locus.
 pub struct DocumentObject {
-    /// Model population name.
-    pub population: String,
+    /// Model population declaration identity.
+    pub population: fsl_semantics::model::key::PopulationKey,
     /// Object key within the population.
     pub key: String,
 }

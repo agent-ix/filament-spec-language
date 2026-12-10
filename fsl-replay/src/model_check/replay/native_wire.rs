@@ -19,6 +19,7 @@ use crate::ModelCounterexampleWire;
 use filament_exact::{EffectiveId, ObjectReference};
 use fsl_eval::simulation::protocol::ProtocolState;
 use fsl_eval::simulation::StateKey;
+use fsl_semantics::model::key::PopulationKey;
 use serde_json::Value as Json;
 
 /// The checked item a gate replays over: its own checked package, the model
@@ -926,7 +927,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn recording_reference(
         &self,
-        population: &str,
+        population: &PopulationKey,
         key: &str,
         declared: &filament_exact::EffectiveId,
     ) -> Result<Option<filament_exact::ObjectReference>, NativeProtocolPrefixRefusal> {
@@ -934,7 +935,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
         self.scope.remember(
             self.scope
                 .key(self.system.model().recording_reference_with_budget(
-                    &fsl_semantics::model::key::PopulationKey::decode(population.to_owned()),
+                    population,
                     key,
                     declared,
                     self.scope.original.1,

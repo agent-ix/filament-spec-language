@@ -65,7 +65,7 @@ fn with_request<T>(
                 vec![initial],
                 vec![RefinementUniverse::for_population(
                     model,
-                    "counters",
+                    &fsl_foundation::ident::PopulationName::decode("counters".to_owned()),
                     world.object_keys().to_vec(),
                 )],
                 1_000_000,
@@ -121,10 +121,7 @@ fn the_facade_encodes_initial_and_step_queries() {
 fn a_declared_refinement_name_resolves_to_its_node_key() {
     with_closure(&cas_refines_counter(), |handle, world| {
         let node = handle.refinement_node_key(REFINEMENT).expect("resolves");
-        assert_eq!(
-            node,
-            world.refinement().identity().expect("emits").clone()
-        );
+        assert_eq!(node, world.refinement().identity().expect("emits").clone());
         assert_eq!(
             node,
             handle.refinement_node_key(REFINEMENT).expect("stable")
@@ -158,7 +155,11 @@ fn an_unknown_or_non_refinement_name_is_refused() {
 #[trace("TC-1275", "FR-492-AC-7")]
 #[test]
 fn a_population_universe_is_keyed_by_declared_name() {
-    let universe = RefinementUniverse::for_population(CAS, "counters", vec!["a".to_owned()]);
+    let universe = RefinementUniverse::for_population(
+        CAS,
+        &fsl_foundation::ident::PopulationName::decode("counters".to_owned()),
+        vec!["a".to_owned()],
+    );
     assert_eq!(
         universe,
         RefinementUniverse::new(key(CAS, "counters"), vec!["a".to_owned()])
@@ -221,7 +222,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
             vec![initial],
             vec![RefinementUniverse::for_population(
                 model,
-                "counters",
+                &fsl_foundation::ident::PopulationName::decode("counters".to_owned()),
                 world.object_keys().to_vec(),
             )],
             1_000_000,
@@ -610,7 +611,7 @@ fn a_request_key_from_another_refinement_cannot_define_the_selected_rows() {
                 vec![initial],
                 vec![RefinementUniverse::for_population(
                     model,
-                    "counters",
+                    &fsl_foundation::ident::PopulationName::decode("counters".to_owned()),
                     world.object_keys().to_vec(),
                 )],
                 1_000_000,

@@ -1001,7 +1001,9 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             protocol: "Flow".to_owned(),
             over: Some(OverSelection {
                 reference: ReferenceSelection {
-                    population: "ix://test/counter-step/counters".to_owned(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://test/counter-step/counters".to_owned(),
+                    ),
                     key: "c1".to_owned(),
                 },
             }),

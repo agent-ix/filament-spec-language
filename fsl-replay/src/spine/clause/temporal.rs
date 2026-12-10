@@ -691,7 +691,7 @@ fn ordered_timestamped_positions<'a>(
 #[derive(Clone, Debug)]
 pub struct OverObject {
     /// The population identity.
-    pub population: String,
+    pub population: fsl_semantics::model::key::PopulationKey,
     /// The object's declared key.
     pub key: String,
 }
@@ -1049,7 +1049,7 @@ impl OverMiss {
             Self::Missing => refused(
                 "wrong-role-mapping",
                 BTreeMap::from([
-                    ("population", over.population.clone()),
+                    ("population", over.population.to_string()),
                     ("object", over.key.clone()),
                 ]),
             ),
@@ -1123,11 +1123,7 @@ pub(crate) fn complete_population_over_failure_from_resolution(
     match resolved {
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
-        Err(OverMiss::Missing)
-            if environment.population_complete(
-                &fsl_semantics::model::key::PopulationKey::decode(over.population.clone()),
-            ) =>
-        {
+        Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
             let disposition = OverMiss::Missing.disposition(over);
             let ClauseDisposition::Admit(failure) = &disposition else {
                 unreachable!("a missing over object has an admission disposition")

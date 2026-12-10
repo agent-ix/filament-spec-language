@@ -16,6 +16,7 @@ use ix_trace_rs::implements;
 use crate::model_check::refinement_kernel::open_systems;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -29,16 +30,15 @@ use fsl_replay::{
     RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
-use fsl_semantics::check::{AbstractSide};
-use filament_checked::model::refinement::CheckedRefinement;
+use fsl_semantics::check::AbstractSide;
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
 
 use super::items::{model_refusal, model_settlement_refusal};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
-use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
 use crate::model_check::refusal::ModelCheckRefusal;
+use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
 
 /// The checked refinement whose requirement record `claim` keys, when the
 /// package declares one.
@@ -69,8 +69,10 @@ pub(super) fn refinement_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
-    if matches!(refinement.facts().abstract_side(), AbstractSide::Protocol { .. })
-        && form.abstract_protocol_binding.is_none()
+    if matches!(
+        refinement.facts().abstract_side(),
+        AbstractSide::Protocol { .. }
+    ) && form.abstract_protocol_binding.is_none()
     {
         return None;
     }
@@ -434,7 +436,7 @@ impl<'a> PackageRefinementSubject<'a> {
             over: super::protocol_item::over_instance(
                 &self.binding,
                 &(
-                    over.reference.population.clone(),
+                    over.reference.population.to_string(),
                     over.reference.key.clone(),
                 ),
             ),

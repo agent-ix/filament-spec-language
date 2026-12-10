@@ -109,7 +109,7 @@ impl SuppliedObservation {
 #[serde(deny_unknown_fields)]
 pub struct ObjectReferenceWire {
     /// The population identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object's declared key.
     pub key: String,
 }
@@ -607,7 +607,7 @@ pub struct TemporalOverWire {
 #[serde(deny_unknown_fields)]
 pub struct TemporalObjectWire {
     /// The population declaration identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object's key.
     pub key: String,
 }
@@ -701,7 +701,7 @@ impl ClauseRunSelectionWire {
                 name: clause.name.clone(),
                 observation: clause.observation.clone(),
                 self_object: clause.self_object.as_ref().map(|object| SelectedObject {
-                    population: PopulationKey::decode(object.population.clone()),
+                    population: object.population.clone(),
                     key: object.key.clone(),
                 }),
                 anchor,
@@ -1233,7 +1233,7 @@ impl TemporalSelectionWire {
             trace: parts,
             over: self.over.as_ref().map(|over| {
                 (
-                    over.reference.population.clone(),
+                    over.reference.population.to_string(),
                     over.reference.key.clone(),
                 )
             }),
@@ -1646,7 +1646,7 @@ fn selection(
                             _ => return Err(invalid("arguments.value.key", "expected string")),
                         };
                         ClauseArgumentValue::Reference {
-                            population: population.to_owned(),
+                            population: PopulationKey::decode(population.to_owned()),
                             key: key.to_owned(),
                         }
                     } else if matches!(value.node(), Node::Object(_)) {
@@ -1799,7 +1799,10 @@ fn selection(
                 Some((population, key)) => ClauseRunSelection::Temporal {
                     name,
                     trace,
-                    over: OverObject { population, key },
+                    over: OverObject {
+                        population: PopulationKey::decode(population),
+                        key,
+                    },
                     ledger,
                 },
                 None => ClauseRunSelection::SampledTemporal {

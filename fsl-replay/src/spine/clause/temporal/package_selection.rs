@@ -647,7 +647,7 @@ fn run_model(
             refused(
                 "wrong-role-mapping",
                 BTreeMap::from([
-                    ("population", over.population.clone()),
+                    ("population", over.population.to_string()),
                     ("object", over.key.clone()),
                 ]),
             ),

@@ -2289,7 +2289,7 @@ fn protocol_binding(
         protocol: selection.protocol.clone(),
         over: selection.over.as_ref().map(|over| {
             (
-                over.reference.population.clone(),
+                over.reference.population.to_string(),
                 over.reference.key.clone(),
             )
         }),

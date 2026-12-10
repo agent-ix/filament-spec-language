@@ -542,7 +542,7 @@ pub struct RequestTargetWire {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplayOverBinding {
     /// The population declaration identity.
-    pub population: String,
+    pub population: fsl_semantics::model::key::PopulationKey,
     /// The object key in that population.
     pub key: String,
 }
