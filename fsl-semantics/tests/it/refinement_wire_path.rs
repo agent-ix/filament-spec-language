@@ -11,12 +11,13 @@ use ix_trace_rs::trace;
 #[test]
 fn refinement_node_identity_uses_the_relation_refinement_path() {
     let graph = checked_counter(&cas_refines_counter());
-    let emission = only_refinement(&graph)
-        .v2_emission()
+    let refinement = only_refinement(&graph);
+    let identity = refinement
+        .identity()
         .expect("a checked refinement has its S4 node");
 
     assert_eq!(
-        emission.identity.path(),
+        identity.path(),
         [
             PathSegment::Text("relation".to_owned()),
             PathSegment::Text("refinement".to_owned()),

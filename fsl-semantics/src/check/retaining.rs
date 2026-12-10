@@ -6101,8 +6101,8 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 ))),
             }]
         };
-        let emission = checked.v2_emission().map_err(|_| unkeyable())?;
-        let node = claims::wire(emission.identity.clone());
+        let identity = checked.v2_identity().map_err(|_| unkeyable())?;
+        let node = claims::wire(identity.clone());
         let boolean = refinement_booleans
             .get(checked.name())
             .cloned()
@@ -6146,7 +6146,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
             object_node_of(&object_types, &object_nodes, object)
         };
         let inputs = step_simulation::ExtentInputs {
-            node: emission.identity,
+            node: identity,
             boolean,
             contracts: &contract_populations,
             clauses: &clause_populations,

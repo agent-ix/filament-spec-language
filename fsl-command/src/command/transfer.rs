@@ -315,11 +315,7 @@ impl Transfer<'_> {
             "model": self.member.concrete.model,
             "initial": self.member.concrete.initial,
         });
-        let refinement_node = facts
-            .v2_emission()
-            .map_err(|_| RunCause::AnalyzeFault)?
-            .identity
-            .clone();
+        let refinement_node = refinement.identity().ok_or(RunCause::AnalyzeFault)?.clone();
         let budget = fsl_replay::planner::Budget {
             max_work: self
                 .member

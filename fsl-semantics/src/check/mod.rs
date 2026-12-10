@@ -374,11 +374,13 @@ mod termination;
 pub mod wire_id;
 pub use refinement::{
     observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
-    KeyedClassCatalog, KeyedMemoryClass, LabelStep, ListDefect, ListDefectKind,
+    KeyedClassCatalog, KeyedFairnessRow, KeyedHistoryRow, KeyedMemoryClass, KeyedObjectRow,
+    KeyedPopulationRow, KeyedRefinementRows, KeyedStepRow, KeyedStepTarget, LabelStep, ListDefect,
+    ListDefectKind,
     RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
     RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
-    RefinementStepSource, RefinementSupport, RefinementThreadTarget, RefinementV2Emission,
-    RefinementV2EncodingError, RowClass, RowObservation, StepLabel, UnsupportedFeature,
+    RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass, RowObservation,
+    StepLabel, UnsupportedFeature,
 };
 pub(crate) use refinement::{
     FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,

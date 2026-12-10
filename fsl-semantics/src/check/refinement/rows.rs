@@ -5,7 +5,7 @@
 //! S4 builds these once every node the rows name is minted: each row
 //! expression as a lowered term over its own `parameter` nodes (FR-341's
 //! binder encoding, one node per binder at levels `0..n`), each declaration
-//! as its node key. [`super::RefinementDraft::v2_emission`] orders them
+//! as its node key. The package writer orders them
 //! canonically and writes them.
 
 use filament_exact::NodeKey;
@@ -16,9 +16,12 @@ use crate::check::node_key::LeafTerm;
 
 /// One `population A::p from C::q` row's two population nodes.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct KeyedPopulationRow {
-    pub(crate) abstract_population: NodeKey,
-    pub(crate) concrete_population: NodeKey,
+#[non_exhaustive]
+pub struct KeyedPopulationRow {
+    /// The abstract population's node.
+    pub abstract_population: NodeKey,
+    /// The concrete population's node.
+    pub concrete_population: NodeKey,
 }
 
 impl DebugWith for KeyedPopulationRow {
@@ -49,10 +52,14 @@ impl std::fmt::Debug for KeyedPopulationRow {
 /// One `object A::T from C::U` row: both type nodes and each visible
 /// field's name and lowered expression.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct KeyedObjectRow {
-    pub(crate) abstract_type: NodeKey,
-    pub(crate) concrete_type: NodeKey,
-    pub(crate) fields: Vec<(String, LeafTerm)>,
+#[non_exhaustive]
+pub struct KeyedObjectRow {
+    /// The abstract object type's node.
+    pub abstract_type: NodeKey,
+    /// The concrete object type's node.
+    pub concrete_type: NodeKey,
+    /// Each visible field's name and lowered expression.
+    pub fields: Vec<(String, LeafTerm)>,
 }
 
 impl DebugWith for KeyedObjectRow {
@@ -80,11 +87,16 @@ impl std::fmt::Debug for KeyedObjectRow {
 /// position of the source row it was written as among the refinement's
 /// authored step rows.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct KeyedStepRow {
-    pub(crate) source_class: String,
-    pub(crate) source_node: Option<NodeKey>,
-    pub(crate) target: KeyedStepTarget,
-    pub(crate) source: usize,
+#[non_exhaustive]
+pub struct KeyedStepRow {
+    /// The row's class spelling.
+    pub source_class: String,
+    /// The class node, when the class has one.
+    pub source_node: Option<NodeKey>,
+    /// The row's right side.
+    pub target: KeyedStepTarget,
+    /// The row's position among the authored step rows.
+    pub source: usize,
 }
 
 impl DebugWith for KeyedStepRow {
@@ -115,7 +127,7 @@ impl std::fmt::Debug for KeyedStepRow {
 
 /// A step row's right side, keyed. An argument `None` is `_`.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) enum KeyedStepTarget {
+pub enum KeyedStepTarget {
     /// An abstract operation: its `operation_anchor`, declared target type,
     /// receiver and arguments.
     Operation {
@@ -177,10 +189,14 @@ impl std::fmt::Debug for KeyedStepTarget {
 /// One `assume` or `ensure` fairness row: the operation's
 /// `operation_anchor`, the kind and the granularity.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct KeyedFairnessRow {
-    pub(crate) operation: NodeKey,
-    pub(crate) kind: FairnessKind,
-    pub(crate) granularity: FairnessGranularity,
+#[non_exhaustive]
+pub struct KeyedFairnessRow {
+    /// The operation's `operation_anchor`.
+    pub operation: NodeKey,
+    /// Weak or strong.
+    pub kind: FairnessKind,
+    /// Each or whole.
+    pub granularity: FairnessGranularity,
 }
 
 impl DebugWith for KeyedFairnessRow {
@@ -209,12 +225,18 @@ impl std::fmt::Debug for KeyedFairnessRow {
 /// node, the `literal` node of its initial value, and each update's
 /// concrete operation anchor with its expression.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) struct KeyedHistoryRow {
-    pub(crate) concrete_type: NodeKey,
-    pub(crate) name: String,
-    pub(crate) type_node: NodeKey,
-    pub(crate) initial: LeafTerm,
-    pub(crate) updates: Vec<(NodeKey, LeafTerm)>,
+#[non_exhaustive]
+pub struct KeyedHistoryRow {
+    /// The concrete object type's node.
+    pub concrete_type: NodeKey,
+    /// The history field's name.
+    pub name: String,
+    /// The field's declared type node.
+    pub type_node: NodeKey,
+    /// The initial value's literal term.
+    pub initial: LeafTerm,
+    /// Each update's concrete operation anchor and expression.
+    pub updates: Vec<(NodeKey, LeafTerm)>,
 }
 
 impl DebugWith for KeyedHistoryRow {
@@ -244,22 +266,55 @@ impl std::fmt::Debug for KeyedHistoryRow {
 
 /// Every authored row of one refinement, keyed.
 #[derive(Clone, Default, Eq, PartialEq)]
-pub(crate) struct KeyedRefinementRows {
-    pub(crate) populations: Vec<KeyedPopulationRow>,
-    pub(crate) objects: Vec<KeyedObjectRow>,
-    pub(crate) steps: Vec<KeyedStepRow>,
-    pub(crate) histories: Vec<KeyedHistoryRow>,
-    pub(crate) assume: Vec<KeyedFairnessRow>,
-    pub(crate) ensure: Vec<KeyedFairnessRow>,
+#[non_exhaustive]
+pub struct KeyedRefinementRows {
+    /// `population` rows.
+    pub populations: Vec<KeyedPopulationRow>,
+    /// `object` rows.
+    pub objects: Vec<KeyedObjectRow>,
+    /// `step` rows, in declaration order.
+    pub steps: Vec<KeyedStepRow>,
+    /// `history` rows.
+    pub histories: Vec<KeyedHistoryRow>,
+    /// `assume` fairness rows.
+    pub assume: Vec<KeyedFairnessRow>,
+    /// `ensure` fairness rows.
+    pub ensure: Vec<KeyedFairnessRow>,
 }
 
 filament_semantic_value::debug_with_struct!(KeyedRefinementRows, "KeyedRefinementRows" { populations: with, objects: with, steps: with, histories: with, assume: with, ensure: with });
 
 impl KeyedRefinementRows {
+    /// Every row's leaf term: object fields, history initial values and
+    /// updates, then step receivers and arguments.
+    pub(crate) fn leaves(&self) -> impl Iterator<Item = &LeafTerm> {
+        let fields = self
+            .objects
+            .iter()
+            .flat_map(|row| row.fields.iter().map(|(_, expression)| expression));
+        let histories = self.histories.iter().flat_map(|row| {
+            std::iter::once(&row.initial)
+                .chain(row.updates.iter().map(|(_, expression)| expression))
+        });
+        let steps = self.steps.iter().flat_map(|row| {
+            let (receiver, arguments) = match &row.target {
+                KeyedStepTarget::Operation {
+                    receiver,
+                    arguments,
+                    ..
+                } => (Some(receiver), arguments.as_slice()),
+                KeyedStepTarget::ProtocolStep { arguments, .. } => (None, arguments.as_slice()),
+                KeyedStepTarget::Stutter | KeyedStepTarget::Any => (None, &[][..]),
+            };
+            receiver.into_iter().chain(arguments.iter().flatten())
+        });
+        fields.chain(histories).chain(steps)
+    }
+
     /// Every node of this graph the rows name, which FSpec FR-375 makes the
     /// refinement node's dependencies: each declaration key and each
     /// `reference` an expression term holds (a literal's type is not one).
-    pub(crate) fn node_keys(&self) -> Vec<&NodeKey> {
+    pub fn node_keys(&self) -> Vec<&NodeKey> {
         fn term<'a>(keys: &mut Vec<&'a NodeKey>, term: &'a LeafTerm) {
             if let LeafTerm::Reference { target } = term {
                 if let Some(key) = target.admitted() {

@@ -3112,11 +3112,7 @@ fn resolve_one_at_occurrence(
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
     let refinement_operation_contract = kind == Capability::OperationContract
-        && package.graph().refinement_facts().iter().any(|facts| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
-        });
+        && package.graph().refinement_emitting(claim.node()).is_some();
     let hybrid_limits = match selection.hybrid.as_ref().filter(|_| hybrid_claim) {
         Some(member) => match fsl_replay::SolverBudget::read_hybrid(member) {
             Ok(limits) => limits,

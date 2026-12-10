@@ -26,8 +26,7 @@ use fsl_foundation::Span;
 
 use crate::check::refinement::{
     KeyedClassCatalog, KeyedRefinementRows, RefinementClassCatalog, RefinementFairness,
-    RefinementStepSource, RefinementV2Emission, RefinementV2EncodingError, RowRoots,
-    SimulationRoots,
+    RefinementStepSource, RowRoots, SimulationRoots,
 };
 use crate::check::step_simulation::StepSimulationEntry;
 use crate::check::{AbstractSide, AbstractStepClass, RefinementCause, RefinementRefusal};
@@ -107,7 +106,6 @@ pub struct RefinementFacts {
     pub(crate) simulations: Vec<StepSimulationEntry>,
     pub(crate) rows: Vec<RowFacts>,
     pub(crate) steps: Vec<StepFacts>,
-    pub(crate) v2_emission: Result<RefinementV2Emission, RefinementV2EncodingError>,
     pub(crate) v2_emittable: bool,
     pub(crate) proof_eligible: bool,
 }
@@ -236,15 +234,6 @@ impl RefinementFacts {
         self.steps.get(index)
     }
 
-    /// The typed V2 body and key of the refinement (FSpec FR-375), built
-    /// when the checker published it.
-    ///
-    /// # Errors
-    /// The reason the body could not be constructed.
-    pub fn v2_emission(&self) -> Result<&RefinementV2Emission, &RefinementV2EncodingError> {
-        self.v2_emission.as_ref()
-    }
-
     /// Whether the declaration is in the current V2 emission slice.
     pub const fn v2_emittable(&self) -> bool {
         self.v2_emittable
@@ -256,7 +245,9 @@ impl RefinementFacts {
         self.proof_eligible
     }
 
-    pub(crate) fn row_keys(&self) -> Option<&KeyedRefinementRows> {
+    /// The authored rows lowered to node keys, when every node they name is
+    /// in the package graph.
+    pub fn row_keys(&self) -> Option<&KeyedRefinementRows> {
         self.row_keys.as_ref()
     }
 

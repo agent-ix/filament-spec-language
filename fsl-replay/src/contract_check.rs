@@ -553,9 +553,7 @@ fn not_step_simulable(
             !facts.proof_eligible()
                 && usize::try_from(ordinal)
                     .is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-                && facts
-                    .v2_emission()
-                    .is_ok_and(|emission| emission.identity == *claim.node())
+                && refinement.identity() == Some(claim.node())
         });
     if names {
         Ok(())

@@ -74,6 +74,7 @@ use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
+use crate::refinement_body::refinement_body;
 use crate::checked_v2::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
@@ -6367,18 +6368,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = facts.v2_emission().map_err(|error| match error {
-        fsl_semantics::check::RefinementV2EncodingError::MissingSubject
-        | fsl_semantics::check::RefinementV2EncodingError::MissingRows => {
-            EmitRefusal::RefinementSubjectNotEmitted
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Body(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Term(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Identity(_) => {
-            EmitRefusal::RefinementIdentityEncoding
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Literal(_) => EmitRefusal::LiteralEncoding,
-    })?;
+    let emission = refinement_body(refinement, facts)?;
     let concrete_node = node_id(
         ids,
         refinement
