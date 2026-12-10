@@ -104,7 +104,7 @@ impl ClaimFacts {
 
     /// The declaration key of the operation each fairness constraint names,
     /// beside `CheckedProbabilisticClaim::fairness`.
-    pub fn fairness_declaring(&self) -> &[Option<DeclarationKey>] {
+    pub(crate) fn fairness_declaring(&self) -> &[Option<DeclarationKey>] {
         &self.fairness_declaring
     }
 
@@ -114,7 +114,7 @@ impl ClaimFacts {
     }
 
     /// The claim's declaration index, the site of its locations.
-    pub const fn declared(&self) -> usize {
+    pub(crate) const fn declared(&self) -> usize {
         self.declared
     }
 
@@ -149,7 +149,7 @@ impl ClaimFacts {
     }
 
     /// The facts of the predicate at `position` of `form_predicates`.
-    pub fn predicate(&self, position: usize) -> Option<&ClaimPredicateFacts> {
+    pub(crate) fn predicate(&self, position: usize) -> Option<&ClaimPredicateFacts> {
         self.predicates.get(position)
     }
 

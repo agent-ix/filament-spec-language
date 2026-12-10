@@ -104,7 +104,7 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
 const LOCATIONS: [&str; 4] = ["member", "path", "pointer", "at"];
 const REASONS: [&str; 2] = ["reason", "message"];
 
-pub use crate::layering::Member;
+pub use crate::layering::WorkspacePackage;
 
 /// What the check judges: the packages of rule 1, the shared type and the
 /// guarded read errors of rule 2, each with its defining file.
@@ -472,7 +472,12 @@ fn definitions(tree: &walk::SourceTree) -> BTreeSet<(String, String)> {
 /// unparsable source, an unresolved module, a listed type its file does not
 /// define, and a scan that reads no file.
 #[implements("FR-1067-AC-1", "FR-1067-AC-4", "FR-356-AC-10")]
-pub fn scan(root: &Path, policy: &Policy, members: &[Member], rules: &Rules<'_>) -> Result<Scan> {
+pub fn scan(
+    root: &Path,
+    policy: &Policy,
+    members: &[WorkspacePackage],
+    rules: &Rules<'_>,
+) -> Result<Scan> {
     let mut scan = Scan::default();
     let mut defined = BTreeSet::new();
     for member in members {

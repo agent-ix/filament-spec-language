@@ -23,7 +23,7 @@ impl AssemblyRefusal {
 
     /// Builds a refusal containing one assembly error.
     #[implements("FR-091-AC-14")]
-    pub fn single(error: AssemblyError) -> Self {
+    pub(crate) fn single(error: AssemblyError) -> Self {
         Self::new(NonEmptyVec::new(error, []))
     }
 

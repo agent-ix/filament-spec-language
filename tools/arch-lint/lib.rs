@@ -23,6 +23,8 @@ pub mod duplicate_limits;
 pub mod error;
 /// Evaluator checker-dependency source guard.
 pub mod evaluator_imports;
+/// Expiry dates of guard allowances.
+mod expiry;
 /// Workspace source size ratchets.
 pub mod function_size;
 /// Resolved FSL import graph source guard.
@@ -35,6 +37,8 @@ pub mod limit_literals;
 pub mod public_surface;
 /// Read-refusal shape and exhaustive-match source guard.
 pub mod read_errors;
+/// Which module defines the item a path reaches.
+pub mod reexports;
 /// Registry ambient-state source guard.
 pub mod route_lint;
 mod size_baseline;

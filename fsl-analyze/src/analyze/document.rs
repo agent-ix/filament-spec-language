@@ -2502,7 +2502,7 @@ mod package_run;
 pub use package_run::simulation_extents;
 pub use package_run::OperationContractFact;
 mod quire_assignment;
-pub use quire_assignment::QuireAssignmentError;
+pub(crate) use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;
 pub use package_value::{clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim};
 
