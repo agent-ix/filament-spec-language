@@ -255,6 +255,7 @@ impl StateModelAssembly for StateModel {
     /// # Errors
     ///
     /// As [`crate::check::model_operation_table`].
+    #[implements("FR-940-AC-61", "FR-569-AC-5")]
     fn operation_table(
         &self,
         units: &BTreeMap<String, filament_exact::UnitId>,
