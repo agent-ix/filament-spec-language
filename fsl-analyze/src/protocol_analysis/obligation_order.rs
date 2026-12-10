@@ -3,15 +3,15 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::NodeKey;
 use filament_checked::model::protocol::EdgeKind;
 use filament_checked::model::protocol::Port;
+use filament_exact::NodeKey;
 use ix_trace_rs::implements;
 
 use super::recording::RecordingRoleInstance;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Member {
+pub(super) enum NodeMember {
     Label(String),
     Then,
     Timeout,
@@ -20,7 +20,7 @@ pub(super) enum Member {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct NodeSubject {
     pub anchor: NodeKey,
-    pub member: Option<Member>,
+    pub member: Option<NodeMember>,
 }
 
 // Variant order is the subject-class order, not the rendered kind vocabulary.
@@ -199,7 +199,7 @@ mod tests {
             Ordering::Less
         );
         let mut case = node.clone();
-        case.member = Some(Member::Label("yes".to_owned()));
+        case.member = Some(NodeMember::Label("yes".to_owned()));
         let enabled_case = PublicationKey::new(Subject::Enabledness(case), Occurrence::Observed(0));
         let control = PublicationKey::new(Subject::Control(node.clone()), Occurrence::Static);
         assert_eq!(
