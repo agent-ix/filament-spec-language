@@ -287,14 +287,17 @@ impl<'a> PackageHyperSubject<'a> {
                 }
                 Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
                     return Ok(EngineReport::Refused(
-                        super::items::model_settlement_refusal(original)?,
+                        super::items::model_settlement_refusal(*original)?,
                     ));
                 }
                 Err(fsl_replay::HyperSettleRefusal::CertificateRetention {
                     rejection,
                     failure,
                 }) => {
-                    return Err(super::AnalyzeRefusal::CertificateRetention { rejection, failure });
+                    return Err(super::AnalyzeRefusal::CertificateRetention {
+                        rejection: *rejection,
+                        failure,
+                    });
                 }
                 Err(refusal) => match refusal.allocation_requested() {
                     Some(requested) => EngineReport::Refused(super::items::native_construction(

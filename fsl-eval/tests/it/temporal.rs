@@ -50,6 +50,7 @@ mod temporal_rulings;
 mod temporal_stream;
 mod temporal_trace;
 mod tick_monitor;
+mod timed_automaton_checked_formulas;
 mod timed_measures;
 mod timed_recorded_trace;
 mod timed_subject;

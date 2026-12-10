@@ -4,8 +4,8 @@
 use ix_trace_rs::implements;
 
 use super::BareSelectionFailure;
+use crate::wire_id::WireGraphPreparationError;
 use fsl_foundation::budget::DiagnosticStop;
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 
 /// A native prepared slot could not be constructed. This records original
 /// owner data; it supplies no wire representation or diagnostic allowance.

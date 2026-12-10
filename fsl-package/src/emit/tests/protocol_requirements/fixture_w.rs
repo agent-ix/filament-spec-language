@@ -476,7 +476,7 @@ fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
 
     let lowered = lower_with(document(), PROFILES_W, &tc134_source());
     let mut wire = lowered.wire.clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire)
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire)
         .expect("emitted graph has structural keys");
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let template_index = nodes
@@ -1774,7 +1774,7 @@ fn w_closure(
     let mut pending = vec![clause];
     while let Some(node) = pending.pop() {
         let key = graph.key_of_value(&node["node_id"]).expect("an emitted id");
-        let id = fsl_semantics::check::wire_id::structural_id(&key);
+        let id = crate::wire_id::structural_id(&key);
         if !reached.insert(id.clone()) {
             continue;
         }
@@ -1829,7 +1829,7 @@ fn resolved(graph: &WireGraph, value: &Value) -> Value {
             let key = graph
                 .key_of_value(value)
                 .expect("an id of the emitted graph");
-            serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&key))
+            serde_json::to_value(crate::wire_id::structural_id(&key))
                 .expect("a structural id serializes")
         }
         Value::Object(object) => Value::Object(

@@ -5,11 +5,11 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeSet;
 
-use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
-use filament_exact::IntegerDecimalBudget;
-use fsl_semantics::check::wire_id::{
+use crate::wire_id::{
     compare_node_ids_with, visit_node_references_with, WireGraphPreparationError,
 };
+use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
+use filament_exact::IntegerDecimalBudget;
 
 use super::super::{is_equality_identity, BuildError, EqualityWitnessRefusal, WireIndex};
 

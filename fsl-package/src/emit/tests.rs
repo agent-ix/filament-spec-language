@@ -9,6 +9,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::wire_id::WireGraph;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, NodeKey, PathSegment, Presence, Role,
@@ -24,7 +25,6 @@ use fsl_forms::{
     FunctionDeclaration, TypeForm,
 };
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::library::LibraryName;
@@ -103,7 +103,7 @@ pub(crate) fn temporal_span(
 
 /// [`super::node_id`] for a test's one id.
 fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key.borrow())
+    crate::wire_id::structural_id(key.borrow())
 }
 use crate::checked_v2::{read_v2, Read, V2ReadLimits};
 
@@ -425,8 +425,7 @@ fn emit_under(package: &CheckedPackage, source: &RawSourceRef) -> Emission {
 /// positions. [`raw_wire`] is the bytes' own JSON.
 pub(super) fn wire(emission: &Emission) -> Value {
     let mut wire = raw_wire(emission);
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    crate::wire_id::resolve_operand_slots(&mut wire).expect("every operand slot names a row entry");
     wire
 }
 
@@ -568,7 +567,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
     assert_eq!(restored[0].body, foreign);
     let mut authored = json!({"semantic_graph": {"nodes": restored}});
     let original = authored.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut authored);
+    crate::wire_id::write_operand_rows(&mut authored);
     assert_eq!(
         authored["semantic_graph"]["operand_rows"],
         serde_json::to_value(expected_rows).unwrap()
@@ -577,7 +576,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         .as_array()
         .unwrap()
         .contains(&json!(99)));
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut authored).unwrap();
+    crate::wire_id::resolve_operand_slots(&mut authored).unwrap();
     assert_eq!(authored, original);
 }
 
@@ -608,7 +607,7 @@ fn fold_with_both_authored_binders_reads_back() {
 /// are written for it. Any other value serializes as it is.
 pub(crate) fn wire_bytes<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
     let mut value = serde_json::to_value(value)?;
-    fsl_semantics::check::wire_id::write_operand_rows(&mut value);
+    crate::wire_id::write_operand_rows(&mut value);
     serde_json::to_vec(&value)
 }
 
@@ -1588,7 +1587,7 @@ fn every_emitted_node_has_its_recorded_occurrences() {
         .map(|(key, origin, _)| (key.to_string(), origin.role().to_string(), origin.ordinal()))
         .collect();
     let mut literal_expressions = 0;
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
     for node in nodes(&wire) {
         let occurrences = node["occurrences"].as_array().unwrap();
         assert!(!occurrences.is_empty(), "{node}");

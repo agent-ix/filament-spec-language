@@ -21,6 +21,7 @@ pub(crate) use preparation::caller::{
 pub(crate) use preparation::compare_node_ids;
 use preparation::node_map::NodeMap;
 
+use crate::wire_id::WireGraph;
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
@@ -43,7 +44,6 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_semantics::check::wire_id::WireGraph;
 use ix_trace_rs::implements;
 
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
@@ -112,7 +112,7 @@ impl ReaderProtocolProjection {
         self.runtime_positions.resize(self.nodes.len(), None);
         let mut runtime_position = 0_usize;
         pending.push(self.root);
-        let mut keys = fsl_semantics::check::wire_id::StructuralKeys::default();
+        let mut keys = crate::wire_id::StructuralKeys::default();
         let mut path = UsePathState::new(Location::root(Origin::Expression));
         let mut visit = 0_usize;
         while let Some(position) = pending.pop() {
@@ -704,7 +704,7 @@ impl ReaderProtocolProjection {
         &mut self,
         owner: Origin,
         caller: &mut dyn filament_exact::IntegerDecimalBudget,
-    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         preparation::locate_with(self, self.root, owner, caller)
     }
 
@@ -1551,7 +1551,7 @@ impl<'wire> WireIndex<'wire> {
         admitted: &'wire CheckedPackageV2,
         projections: std::borrow::Cow<'wire, ExactProjections>,
         budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-    ) -> Result<Self, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
         let graph = crate::checked_v2::wire_graph_with(admitted, budget)?;
         Self::from_graph(
             equality,
@@ -1571,10 +1571,8 @@ impl<'wire> WireIndex<'wire> {
         projections: std::borrow::Cow<'wire, ExactProjections>,
         graph: WireGraph,
         mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
-    ) -> Result<Self, fsl_semantics::check::wire_id::WireGraphPreparationError> {
-        use fsl_semantics::check::wire_id::{
-            admit_node_key_comparisons_with, WireGraphPreparationError,
-        };
+    ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
+        use crate::wire_id::{admit_node_key_comparisons_with, WireGraphPreparationError};
         let mut nodes = BTreeMap::new();
         let mut ids = std::collections::HashMap::new();
         for node in &admitted.resolved_graph().nodes {
@@ -1689,10 +1687,7 @@ impl<'wire> WireIndex<'wire> {
         &self,
         root: &CheckedNodeId,
         caller: &mut dyn filament_exact::IntegerDecimalBudget,
-    ) -> Result<
-        Option<EqualityWitnessRefusal>,
-        fsl_semantics::check::wire_id::WireGraphPreparationError,
-    > {
+    ) -> Result<Option<EqualityWitnessRefusal>, crate::wire_id::WireGraphPreparationError> {
         preparation::equality::refusal_with(self, root, caller)
     }
 
@@ -2070,7 +2065,7 @@ impl<'wire> BareWalker<'wire> {
         dependencies: &'wire [crate::BarePackage<'wire>],
         budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
     ) -> Result<Self, crate::bare_slot::BareProtocolPreparationError> {
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        use crate::wire_id::WireGraphPreparationError as Error;
         let mut index = WireIndex::new_with(
             std::borrow::Cow::Borrowed(equality),
             std::borrow::Cow::Borrowed(identities),
@@ -3227,7 +3222,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     Some(caller) => caller
                         .key(&owner.graph, node)
                         .map_err(|_| BuildError::Preparation)?,
-                    None => fsl_semantics::check::wire_id::structural_key(node)
+                    None => crate::wire_id::structural_key(node)
                         .map_err(|_| fault("reader-library-function-has-structural-key"))?,
                 };
                 let target = owner
@@ -6847,8 +6842,11 @@ fn step_identity_carrier_type(
     let CheckedTerm::StepIdentityType { kind } = leaf.body else {
         return Ok(None);
     };
-    let identity = fsl_semantics::source::step_identity_value_type(kind, &leaf.node_id.package)
-        .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
+    let identity = fsl_semantics::source::step_identity_value_type(
+        crate::term_scan::step_identity_field(kind),
+        &leaf.node_id.package,
+    )
+    .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
     Ok(Some(wrap_layers(index, identity, layers)?))
 }
 

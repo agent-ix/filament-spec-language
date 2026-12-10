@@ -355,7 +355,7 @@ pub(crate) fn locate_plan_candidate_refusal(
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return;
     };
-    let Ok(graph) = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire) else {
+    let Ok(graph) = crate::wire_id::WireGraph::of_package_value(&wire) else {
         return;
     };
     let Some(locus) = refusal.locus.as_ref().and_then(|id| graph.key(id).ok()) else {
@@ -364,7 +364,7 @@ pub(crate) fn locate_plan_candidate_refusal(
     if graph.keys().get(position) != Some(&locus) {
         return;
     }
-    if fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire).is_err() {
+    if crate::wire_id::resolve_operand_slots(&mut wire).is_err() {
         return;
     }
     let Some(nodes) = wire["semantic_graph"]["nodes"].as_array() else {

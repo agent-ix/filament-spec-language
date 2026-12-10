@@ -172,7 +172,7 @@ fn refusal_with_unique_dependencies(
     edit: impl FnOnce(&mut Value),
 ) -> (filament_contract_model::CheckedPackageRefusal, usize) {
     let mut envelope = compiled.wire.clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&compiled.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&compiled.wire).unwrap();
     let position = envelope["semantic_graph"]["nodes"]
         .as_array()
         .unwrap()

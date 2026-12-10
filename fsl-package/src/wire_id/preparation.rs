@@ -59,7 +59,7 @@ impl<B: IntegerDecimalBudget + ?Sized> CheckedTraversalBudget for TraversalAdmis
 /// The caller's unchanged first admission marker, unrepresentable work/storage
 /// length, or the original native continuation allocation request and failure.
 #[implements("FR-226-AC-13")]
-pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
+pub(crate) fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
     budget: &mut B,
@@ -96,7 +96,7 @@ pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
 /// The unchanged callback/admission error or original native allocation
 /// carrier, including the native owner's declared overflow representation.
 #[implements("FR-226-AC-13")]
-pub fn visit_node_references_with<'term, B: IntegerDecimalBudget + ?Sized>(
+pub(crate) fn visit_node_references_with<'term, B: IntegerDecimalBudget + ?Sized>(
     term: &'term filament_contract_model::CheckedTerm,
     budget: &mut B,
     visitor: &mut impl FnMut(&'term CheckedNodeId, &mut B) -> Result<(), WireGraphPreparationError>,
@@ -773,7 +773,7 @@ impl WireGraph {
 /// # Errors
 /// The original caller denial, vector reservation refusal or size overflow.
 #[implements("FR-226-AC-13")]
-pub fn try_clone_node_id_with(
+pub(crate) fn try_clone_node_id_with(
     id: &CheckedNodeId,
     budget: &mut (impl IntegerDecimalBudget + ?Sized),
 ) -> Result<CheckedNodeId, WireGraphPreparationError> {
@@ -833,7 +833,7 @@ impl WireGraph {
     /// # Errors
     /// The original graph/slot/key refusal or caller/native allocation stop.
     #[implements("FR-226-AC-13")]
-    pub fn try_key_with(
+    pub(crate) fn try_key_with(
         &self,
         id: &CheckedNodeId,
         budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
@@ -869,7 +869,7 @@ impl WireGraph {
 /// # Errors
 /// The caller's original admission refusal or actual traversal reservation.
 #[implements("FR-226-AC-13")]
-pub fn admit_node_key_comparisons_with(
+pub(crate) fn admit_node_key_comparisons_with(
     key: &NodeKey,
     entries: usize,
     budget: &mut (impl IntegerDecimalBudget + ?Sized),

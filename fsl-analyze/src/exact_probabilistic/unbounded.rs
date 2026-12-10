@@ -128,16 +128,18 @@ impl<'a> PolicyBudget<'a> {
         }
     }
 
+    /// As [`Self::new`], charging `shared`, the run's allowance. The bounds
+    /// are this solve's `limits`, which may differ from the run's: the fair
+    /// solve raises `max_rational_bits` to round into FR-1042 bounds.
+    #[implements("FR-1041-AC-8", "FR-1041-AC-9")]
     pub(crate) fn with_shared(
         limits: &ExactProbLimits,
         cancel: &'a Cancel,
         shared: &Budget,
     ) -> Self {
         Self {
-            max_iterations: shared.bound(Setting::ExactProbMaxPolicyIterations),
-            max_rational_bits: shared.bound(Setting::ExactProbMaxRationalBits),
-            dense: Dense::new(limits, cancel),
             shared: Some(shared.clone()),
+            ..Self::new(limits, cancel)
         }
     }
 }
@@ -3147,9 +3149,7 @@ pub(crate) fn optimize_mec_fraction_with_budget(
     shared_budget: Option<&Budget>,
 ) -> Result<MecOptimization, UnboundedError> {
     let FractionObjective { weight, objective } = fraction;
-    let limit = shared_budget.map_or(limits.max_policy_iterations, |budget| {
-        budget.bound(Setting::ExactProbMaxPolicyIterations)
-    });
+    let limit = limits.max_policy_iterations;
     let max_rational_bits = limits.max_rational_bits;
     if limit == 0 && !matches!(weight, FractionWeight::Elapsed) {
         return Err(UnboundedError::MaxPolicyIterations);

@@ -13,6 +13,7 @@ use filament_exact::LimitKind;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{
     hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
@@ -20,7 +21,6 @@ use fsl_replay::{
     IncompleteCause, ModelCheckLimit, TerminalValue, UnsupportedConstruct,
 };
 use fsl_route::Mode;
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::CheckedHybridModel;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::CheckedGraph;

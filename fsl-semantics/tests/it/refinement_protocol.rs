@@ -12,7 +12,6 @@
 
 use crate::refinement_declarations::{refinements, Refinement};
 use filament_checked::model::refinement::CheckedStepTarget;
-use filament_contract_model::CheckedTerm;
 use filament_exact::ValueType;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -772,24 +771,25 @@ fn a_build_without_the_protocol_side_refuses_it_at_the_protocol_name() {
 
 /// FR-147-AC-9 (TC-552 step 9): `abstract_internal` is alias-free, and
 /// renaming the abstract alias with the value's spellings to match changes
-/// neither the node key nor the node body. The empty list keeps the key and
-/// writes no `abstract_internal` member.
+/// neither the node key nor what the node body writes: the keyed rows, class
+/// catalog and internal list. The empty list keeps the key and has no list
+/// to write.
 #[trace("TC-552", "FR-147-AC-9")]
 #[test]
 fn the_internal_list_changes_the_node_body_and_not_its_key() {
     let node_of = |graph: &CheckedGraph| {
         let refinement = the_refinement(graph);
-        let node = keyed_refinement_node(refinement, "CasTwice");
-        let CheckedTerm::Refinement {
-            abstract_internal, ..
-        } = &node.body
-        else {
-            panic!("a refinement body: {:?}", node.body);
-        };
-        let written: Option<Vec<String>> = abstract_internal
-            .as_ref()
-            .map(|entries| entries.iter().map(|entry| entry.to_string()).collect());
-        (written, node.identity.clone(), node.body.clone())
+        let identity = keyed_refinement_node(refinement, "CasTwice");
+        let written: Vec<String> = spellings(refinement)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let body = (
+            refinement.row_keys().clone(),
+            refinement.class_catalog_keys().cloned(),
+            written.clone(),
+        );
+        (written, identity.clone(), body)
     };
 
     let listed = checked(&cas_twice(), internal(&["Spec::Twice::Done"]));
@@ -808,11 +808,11 @@ fn the_internal_list_changes_the_node_body_and_not_its_key() {
     let (listed_written, listed_key, listed_body) = node_of(&listed);
     let (renamed_written, renamed_key, renamed_body) = node_of(&renamed);
     let (empty_written, empty_key, empty_body) = node_of(&empty);
-    assert_eq!(listed_written, Some(vec!["Twice::Done".to_owned()]));
+    assert_eq!(listed_written, ["Twice::Done"]);
     assert_eq!(renamed_written, listed_written);
     assert_eq!(renamed_key, listed_key);
     assert_eq!(renamed_body, listed_body);
-    assert_eq!(empty_written, None);
+    assert!(empty_written.is_empty());
     assert_eq!(empty_key, listed_key);
     assert_ne!(empty_body, listed_body);
 }

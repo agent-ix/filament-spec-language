@@ -352,7 +352,7 @@ unknown or repeated member is a refusal), UTF-8, ending in one newline,
 byte-identical for equal inputs. The writer builds every row from the outcome
 `fsl_inventory` returns for the in-process unit. The emitted package bytes are
 used for one join only: a requirement row holds a structural `CheckedNodeId`
-(`fsl_semantics::check::wire_id::structural_id` of the occurrence's node key),
+(`fsl_package::wire_id::structural_id` of the occurrence's node key),
 and its `node` member is the wire value of that node's `CheckedNodeId` in the package (an object
 with `package`, `path` and `ordinal`, as `selection.json` and `identities.json` spell node ids), which the writer
 reads from `WireGraph::read_package_bytes` over the emitted bytes, as

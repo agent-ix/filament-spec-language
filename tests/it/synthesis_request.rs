@@ -187,7 +187,7 @@ fn a_plan_synthesis_node_names_the_object_type_and_the_lengths() {
     );
     let bytes = package_bytes(&unit, &packages);
     let mut wire: Value = serde_json::from_slice(&bytes).expect("a JSON package");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire).expect("operand slots resolve");
+    fsl_package::wire_id::resolve_operand_slots(&mut wire).expect("operand slots resolve");
     let node = synthesis_nodes(&wire)[0];
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let target = |name: &str| {
@@ -802,7 +802,7 @@ fn a_source_plan_candidate_emits_its_record_types_and_source_regions() {
     // Operand slots belong to their holder's row; resolve them before
     // comparing the claim's reference to the parameter's own node id.
     let mut wire: Value = serde_json::from_slice(bytes).expect("a JSON package");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names its holder's row entry");
     let claim = synthesis_nodes(&wire)[0];
     let nodes = wire["semantic_graph"]["nodes"]
@@ -863,7 +863,7 @@ fn a_grammar_retyped_plan_candidate_refuses_at_its_binding() {
     fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the original generated plan-record candidate admits");
     let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire).unwrap();
+    fsl_package::wire_id::resolve_operand_slots(&mut wire).unwrap();
     let claim = synthesis_nodes(&wire)[0];
     let grammar = binding(claim, "grammar")["value"]["target"].clone();
     let old_candidate = binding(claim, "candidate")["value"]["target"].clone();
@@ -918,7 +918,7 @@ fn a_grammar_retyped_plan_candidate_refuses_at_its_binding() {
         }
     }
     replace(&mut wire, &old_candidate, &candidate);
-    fsl_semantics::check::wire_id::write_operand_rows(&mut wire);
+    fsl_package::wire_id::write_operand_rows(&mut wire);
     let mutated = serde_json::to_vec(&wire).unwrap();
     let evidence = fsl_package::checked_package_evidence(&packages, &Default::default()).unwrap();
     let generic =

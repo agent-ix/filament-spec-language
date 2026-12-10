@@ -27,9 +27,8 @@ fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the original checked fixture emits");
-    let wire =
-        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-            .expect("the emitted original package has wire identities");
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+        .expect("the emitted original package has wire identities");
     let graph = world.package.graph();
     let claim = &graph.hybrid_claims()[0];
     let model = &graph.hybrid_models()[claim.model.get()];

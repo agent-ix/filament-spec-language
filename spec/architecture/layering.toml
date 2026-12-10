@@ -378,7 +378,6 @@ name = "fsl-semantics"
 layer = "3"
 core = true
 normal = [
-    # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -451,7 +450,7 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 90
+upward = 89
 sideways = 5
 
 [[module_rules]]
@@ -478,10 +477,38 @@ exact_normal = [
 no_build = true
 
 [[packages]]
+name = "fsl-eval-kernel"
+layer = "5-kernel"
+core = true
+normal = [
+    "filament-checked",
+    "filament-canonical",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-checked",
+    "filament-canonical",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-eval"
 layer = "5"
 core = true
 normal = [
+    "fsl-eval-kernel",
     "filament-eval",
     "filament-exact",
     "filament-observation",
@@ -699,7 +726,6 @@ name = "fsl-definitional-reference"
 layer = "acceptance-support"
 core = false
 normal = [
-    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-foundation",

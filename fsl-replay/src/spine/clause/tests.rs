@@ -4398,7 +4398,7 @@ fn sorted_json(mut values: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
 fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_json::Value> {
     let mut wire: serde_json::Value =
         serde_json::from_slice(compiled.emitted.bytes()).expect("emitted bytes are JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()

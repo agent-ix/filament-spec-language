@@ -298,7 +298,7 @@ fn a_denied_limb_request_returns_no_rational_and_keeps_the_first_owner_stop() {
         assert!(matches!(
             caller.take_failure(),
             Some(BareProtocolPreparationError::Identity(
-                fsl_semantics::check::wire_id::WireGraphPreparationError::Denied
+                crate::wire_id::WireGraphPreparationError::Denied
             ))
         ));
     });

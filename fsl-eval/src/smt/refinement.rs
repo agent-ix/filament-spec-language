@@ -111,12 +111,12 @@ fn step_spelling(facts: &RefinementFacts, position: u64) -> Result<&str, SmtEnco
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
 ) -> Result<(&'p CheckedRefinement, &'p RefinementFacts), SmtEncodingRefusal> {
-    use fsl_semantics::source::RefinementV2EncodingError;
+    use filament_checked::model::refinement::RefinementEmissionFailure;
     let mut failure = None;
     let graph = request.package.graph();
     for (refinement, facts) in graph.refinements().iter().zip(graph.refinement_facts()) {
-        match facts.v2_emission() {
-            Ok(emission) if emission.identity == request.refinement => {
+        match refinement.emission() {
+            Ok(emission) if *emission.identity() == request.refinement => {
                 return Ok((refinement, facts));
             }
             Ok(_) => {}
@@ -124,10 +124,10 @@ fn refinement_of<'p>(
         }
     }
     Err(match failure {
-        Some(RefinementV2EncodingError::MissingSubject) => {
+        Some(RefinementEmissionFailure::MissingSubject) => {
             SmtEncodingRefusal::fault("the refinement selects its model subjects")
         }
-        Some(RefinementV2EncodingError::MissingRows) => {
+        Some(RefinementEmissionFailure::MissingRows) => {
             SmtEncodingRefusal::fault("the refinement rows are lowered to node keys")
         }
         Some(_) => SmtEncodingRefusal::fault("the refinement emits its V2 body"),

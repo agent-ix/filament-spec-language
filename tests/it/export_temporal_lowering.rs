@@ -49,7 +49,7 @@ fn checked_protocol_identity_and_locus(tail: &str) -> (String, Value) {
         .expect("the checked fixture compiles");
     let mut package: Value = serde_json::from_slice(&bytes).unwrap();
     // FR-322 uses document-held IDs for export outcomes and source maps.
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut package)
+    fsl_package::wire_id::resolve_operand_slots(&mut package)
         .expect("checked operand slots resolve to graph indexes");
     let node = package["semantic_graph"]["nodes"]
         .as_array()
@@ -458,7 +458,7 @@ fn checked_export_node(
     let mut checked: Value =
         serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
     // FR-322 uses document-held IDs for export outcomes and source maps.
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut checked)
+    fsl_package::wire_id::resolve_operand_slots(&mut checked)
         .expect("checked operand slots resolve to graph indexes");
     let nodes = checked["semantic_graph"]["nodes"].as_array().unwrap();
     let node = nodes

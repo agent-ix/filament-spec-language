@@ -7006,8 +7006,8 @@ impl OutcomeDocumentRead {
     #[implements("FR-621-AC-38")]
     pub fn validate_accounting_references(
         &self,
-        own: &fsl_semantics::check::wire_id::WireGraph,
-        dependencies: &BTreeMap<String, fsl_semantics::check::wire_id::WireGraph>,
+        own: &fsl_package::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_package::wire_id::WireGraph>,
     ) -> Result<(), OutcomeReadError> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
@@ -8278,24 +8278,25 @@ impl OutcomeDocument {
                 .native_allocation_requested()
                 .map(|requested| native_allocation_details(requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
-                crate::ProtocolSystemsRefusal::Package(
+                crate::ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
                     fsl_eval::simulation::model::PendingPackageForm::World(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
                     )
                     | fsl_eval::simulation::model::PendingPackageForm::Reward(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
-                    ),
-                ) => failure
-                    .limit()
-                    .and_then(|limit| limit.catalog_fields())
-                    .map(|fields| {
-                        fields
-                            .into_iter()
-                            .map(|(name, value)| {
-                                (name.to_owned(), serde_json::Value::String(value))
-                            })
-                            .collect()
-                    }),
+                    ) => failure
+                        .limit()
+                        .and_then(|limit| limit.catalog_fields())
+                        .map(|fields| {
+                            fields
+                                .into_iter()
+                                .map(|(name, value)| {
+                                    (name.to_owned(), serde_json::Value::String(value))
+                                })
+                                .collect()
+                        }),
+                    _ => None,
+                },
                 _ => None,
             },
             ReplayRefusal::Admission(
@@ -8777,7 +8778,7 @@ mod tests {
     #[trace("FR-621-AC-38")]
     fn accounting_references_resolve_in_the_named_dependency_graph() {
         use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-        use fsl_semantics::check::wire_id::WireGraph;
+        use fsl_package::wire_id::WireGraph;
 
         let constraint = CheckedNodeId {
             package: "dep".into(),

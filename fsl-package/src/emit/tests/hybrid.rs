@@ -583,7 +583,7 @@ fn braking2_restored_nodes_match_fspec_vectors() {
     // FR-322 derived paths are identity labels, not a prescribed derivation
     // from node content. Compare the complete graphs with a bijection of
     // their local references, preserving declarations and node sharing.
-    use fsl_semantics::check::wire_id::WireGraph;
+    use crate::wire_id::WireGraph;
     let base = fixture["nodes"].as_array().expect("FSpec base nodes");
     let vector_nodes: Vec<Value> = base.iter().chain(expected).cloned().collect();
     let vector_rows: Vec<Value> = fixture["operand_rows"]
@@ -600,7 +600,7 @@ fn braking2_restored_nodes_match_fspec_vectors() {
     let mut vector_document = json!({
         "semantic_graph": { "nodes": vector_nodes, "operand_rows": vector_rows }
     });
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut vector_document)
+    crate::wire_id::resolve_operand_slots(&mut vector_document)
         .expect("vector references resolve in their published holders");
     let vector_nodes = vector_document["semantic_graph"]["nodes"]
         .as_array()

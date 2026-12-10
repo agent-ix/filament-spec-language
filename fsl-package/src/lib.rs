@@ -67,6 +67,10 @@ pub use composition_context::{CompositionModelContext, CompositionModelContextRe
 #[cfg(feature = "std")]
 mod composition_view;
 #[cfg(feature = "std")]
+mod operation_rows;
+#[cfg(feature = "std")]
+mod refinement_body;
+#[cfg(feature = "std")]
 mod refinement_view;
 #[cfg(feature = "std")]
 pub use composition_view::{
@@ -177,6 +181,8 @@ pub mod protocol_view;
 mod reader_protocol_projection;
 #[cfg(feature = "std")]
 pub mod verification_plan;
+#[cfg(feature = "std")]
+pub mod wire_id;
 
 #[cfg(feature = "std")]
 pub use bare::{

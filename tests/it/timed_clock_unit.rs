@@ -9,9 +9,10 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+use filament_contract_model::ClockConfiguration;
 use fsl_foundation::bound::TimedIntervalKey;
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{check_clauses, ClockConfiguration, PackageDeclarations};
+use fsl_semantics::check::{check_clauses, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 

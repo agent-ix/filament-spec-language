@@ -110,6 +110,23 @@ impl HeldExtension {
     }
 }
 
+/// The definitions of a unit's selected extensions as IR's reader holds them,
+/// in the order they were given.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SelectedDefinitions(Vec<CheckedExtensionDefinition>);
+
+impl SelectedDefinitions {
+    /// The definitions of `held`, in its order.
+    pub(crate) fn of<'a>(held: impl IntoIterator<Item = &'a HeldExtension>) -> Self {
+        Self(held.into_iter().map(|held| held.checked.clone()).collect())
+    }
+
+    /// The definitions.
+    pub fn checked(&self) -> &[CheckedExtensionDefinition] {
+        &self.0
+    }
+}
+
 /// The validated extension definitions of a unit's selections, by definition.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HeldExtensions {

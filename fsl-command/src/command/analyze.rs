@@ -1009,7 +1009,7 @@ mod package_intake_tests {
         };
         assert_eq!(limit.configured_bound(), 0);
         assert_eq!(limit.actual(), 1);
-        let node = fsl_semantics::check::wire_id::structural_id(
+        let node = fsl_package::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("C".to_owned())],
@@ -1058,7 +1058,7 @@ mod package_intake_tests {
     fn a_denied_composition_charge_names_its_native_join_setting() {
         use filament_contract_model::{NativeJoinChargeKind, NativeJoinDeniedCharge};
         use fsl_replay::planner::PackageCompositionRefusal;
-        let node = fsl_semantics::check::wire_id::structural_id(
+        let node = fsl_package::wire_id::structural_id(
             &filament_exact::NodeKey::new(
                 "test",
                 vec![filament_exact::PathSegment::Text("Sys".to_owned())],

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The ownerless model declaration denoted by authenticated context candidates.
 
+use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys, WireIdError};
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinLocus, SelectedExactDeclarationRow, SelectedExactIdentity,
 };
 use filament_exact::{EffectiveId, NodeKey};
-use fsl_semantics::check::wire_id::{
-    StructuralKeyMaterializationError, StructuralKeys, WireIdError,
-};
 
 use crate::native_row::{self, NativeRowError};
 use crate::{BarePackage, BareSelectionFailure, OwnedNodeRef};

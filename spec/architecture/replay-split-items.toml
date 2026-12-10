@@ -34,6 +34,18 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
+item = "certificate::CertificateLocus"
+class = "invert"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::CertificateRule"
+class = "move-down"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
 item = "certificate::closed_form::outcome::ClosedFormOutcome"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -728,6 +740,12 @@ item = "result::wire::validate_state_element"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle, spine -> settle; function or constant, body not checked"
+
+[[item]]
+item = "scalar::ScalarAgreement"
+class = "invert"
+held_by = []
+note = "envelopes -> engine"
 
 [[item]]
 item = "spine::call::CallIncomplete"

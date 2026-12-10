@@ -16,7 +16,7 @@ use ix_trace_rs::implements;
 
 use super::memory::{MemoryChoice, MemoryStepId};
 use super::race::{AccessRecord, DataRace};
-use crate::simulation::model::encode::{reference_enc, Enc, EncodeAdmission};
+use crate::simulation::model::encode::{reference_enc, Enc, EncOwnership, EncodeAdmission};
 
 // The retained tree and the borrowed writer consume this one field projection.
 // These private events borrow existing identities; they carry no runtime state.

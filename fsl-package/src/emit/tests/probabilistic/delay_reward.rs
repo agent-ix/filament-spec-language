@@ -79,7 +79,7 @@ pub(super) fn delay_round_trips() {
             .collect();
         assert_eq!(kinds, expected, "{family}");
         let unit = package.graph().time_sources()[0].unit_node.clone();
-        let unit = serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&unit))
+        let unit = serde_json::to_value(crate::wire_id::structural_id(&unit))
             .expect("the unit has a wire id");
         for (kind, _, type_id) in &found {
             if kind == "quantity" {
@@ -286,7 +286,7 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
     let [delay] = package.graph().probabilistic_model().delays() else {
         panic!("one checked delay");
     };
-    let declaring = fsl_semantics::check::wire_id::structural_id(
+    let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             delay.operation().declaring_key().unwrap(),
         )
@@ -297,7 +297,7 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
     let source = package.graph().time_sources()[0].unit_node.clone();
     assert_eq!(
         unit,
-        fsl_semantics::check::wire_id::structural_id(&source),
+        crate::wire_id::structural_id(&source),
         "the unit is the source's"
     );
     assert_eq!(
@@ -432,7 +432,7 @@ pub(super) fn reward_round_trips() {
     };
     let (wire, read) = emit_and_read(&package, &document);
     let (admitted, source_map) = admitted_of(read);
-    let declaring = fsl_semantics::check::wire_id::structural_id(
+    let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             checked.operation().declaring_key().unwrap(),
         )
@@ -1535,7 +1535,10 @@ pub(super) fn refusal_summary(read: Read) -> (String, String, String) {
 /// The ConfigVersion unit over a time source with `declarations` appended,
 /// unchecked: the timed claims of FSpec FR-640 rule 7.3, under the model's
 /// `time` declaration `time_clause`.
-pub(super) fn timed_claims_source_in(time_clause: &str, declarations: &[&str]) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn timed_claims_source_in(
+    time_clause: &str,
+    declarations: &[&str],
+) -> (Vec<u8>, Vec<u8>) {
     let document = super::timed_source::package_units_document();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
