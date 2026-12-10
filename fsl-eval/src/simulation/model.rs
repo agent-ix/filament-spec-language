@@ -47,9 +47,10 @@ mod initial_domain;
 mod input;
 mod relation_input;
 pub use input::{
-    BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal, ModelTerminalDeclaration,
-    PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm, ProtocolDefinition,
-    ProtocolNodeReadError, ReferenceBudget, StateClauseEntry, TerminalWhen,
+    BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
+    ModelTerminalDeclaration, PackageModelInput, PackageRewards, PendingClauseForm,
+    PendingPackageForm, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
+    ReferenceBudget, StateClauseEntry, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
@@ -112,9 +113,8 @@ mod terminal;
 mod timed;
 mod walk;
 pub(crate) use walk::{
-    DiagnosticClauseStop, DiagnosticNodeBuild, DiagnosticOutcome, DiagnosticReceiverOrigin,
-    DiagnosticRecommendation, DiagnosticRecommendationVisitor, DiagnosticValueAdmission,
-    DiagnosticValueBuild, DiagnosticValueConstructor,
+    DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission, DiagnosticValueBuild,
+    DiagnosticValueConstructor, StateOriginWritesBuilder, TypeArcBuilder,
 };
 
 use ix_trace_rs::implements;
@@ -268,7 +268,10 @@ impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
     }
 }
 
-pub(crate) use application::{FirstApplication, Observed, ObservedIdentities, OperationRef};
+pub(crate) use application::{
+    DiagnosticOperationInputs, DiagnosticValueInputs, FirstApplication, Observed,
+    ObservedIdentities, OperationRef,
+};
 pub use cells::Cell;
 pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
@@ -289,6 +292,7 @@ pub use frames::judge::{
 };
 pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
+pub use reference_bindings::ReferenceLiteralKey;
 pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
@@ -664,7 +668,7 @@ pub enum ClauseOutcome {
     FamilyRefused(CatalogCode),
     /// The family reported a semantic incomplete cause, distinct from a
     /// kernel meter denial.
-    FamilyIncomplete(SemanticIncomplete),
+    FamilyIncomplete(Box<SemanticIncomplete>),
     /// A charge was unavailable.
     Incomplete(Incomplete),
     /// The clause completed a value that is no Boolean.
@@ -683,7 +687,7 @@ impl ClauseOutcome {
     pub(crate) fn from_incomplete_cause(
         cause: Box<dyn filament_semantic_value::incomplete::IncompleteCoded>,
     ) -> Self {
-        Self::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
+        Self::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause)))
     }
 
     /// Map a semantic family incomplete into a route-specific result.
@@ -694,7 +698,7 @@ impl ClauseOutcome {
     #[implements("FR-090-AC-27")]
     pub fn into_family_incomplete<T>(self, map: impl FnOnce(SemanticIncomplete) -> T) -> Option<T> {
         match self {
-            Self::FamilyIncomplete(cause) => Some(map(cause)),
+            Self::FamilyIncomplete(cause) => Some(map(*cause)),
             Self::KernelUndefined(_)
             | Self::KernelRefused(_)
             | Self::FamilyUndefined(_)
@@ -1114,7 +1118,7 @@ impl SharedClauseOutcome {
     ) -> Self {
         Self { owner, index }
     }
-
+    #[cfg(test)]
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
         Self::from_shared(clause, std::sync::Arc::new(outcome))
     }
@@ -2268,6 +2272,7 @@ impl<'a> ModelSystem<'a> {
     /// The constructor already validated the original package input; this
     /// immutable owner supplies its original world and declaration table.
     #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    #[cfg(test)]
     pub(crate) fn evaluate_precheck_package_frame_diagnostic(
         &self,
         current: (
@@ -5970,6 +5975,7 @@ impl<'a> ModelSystem<'a> {
     /// Produce the original declared reference through the SAME actual
     /// controlled value constructor; the native semantic failure stays separate.
     #[implements("FR-125-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
+    #[cfg(test)]
     pub(crate) fn bound_reference_with_constructor(
         &self,
         over: &EffectiveId,
@@ -7000,7 +7006,8 @@ fn rebuild_model_trace(
                     return Ok(None);
                 }
                 let state_findings = view.findings_at_stop(&current);
-                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
                     let (_, state_key) = system
                         .state_key(
@@ -7252,8 +7259,7 @@ pub fn sample_model_runs(
             break;
         }
     }
-    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits())
-        .map_err(NotSimulated::from)?;
+    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits())?;
     Ok(SampledDraw {
         traces,
         coverage,

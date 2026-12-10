@@ -112,7 +112,7 @@ enum CloneError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("emit_checked_v2 output is not package JSON: {0}")]
+    #[error("package_inputs output is not package JSON: {0}")]
     NotPackageJson(serde_json::Error),
     #[error("package required_features contains a non-string")]
     RequiredFeatureNotString,
@@ -717,7 +717,7 @@ fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, Clon
             "run",
             "--locked",
             "--example",
-            "emit_checked_v2",
+            "package_inputs",
             "--",
             "--package-name",
             "switch",
@@ -726,7 +726,7 @@ fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, Clon
             "examples/switch-transition/switch.native",
         ],
     )?;
-    let stdout = require_success("emit_checked_v2", &output)?;
+    let stdout = require_success("package_inputs", &output)?;
     let package_bytes = stdout.into_bytes();
     read_back_switch_package(
         &package_bytes,

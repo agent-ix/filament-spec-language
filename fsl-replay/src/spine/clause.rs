@@ -590,7 +590,7 @@ pub struct TemporalValuation {
     pub canonical_union_members: BTreeMap<filament_exact::NodeKey, Vec<String>>,
     /// The unit's node facts, read for the aggregate type-argument spelling
     /// the canonical labels print.
-    pub source_facts: fsl_semantics::source::SourceFactsCell,
+    pub(crate) source_facts: fsl_semantics::source::SourceFactsCell,
     /// The valuation over the supplied trace; `None` when the trace is an
     /// empty finite trace, which asks for the clause alone, or a lasso beside a
     /// profile that does not read one.

@@ -27,6 +27,7 @@ mod closure_certificate;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod dense_route_support;
 mod derived_request_support;
@@ -42,6 +43,7 @@ mod hyper_projected_support;
 mod hyper_spill;
 mod hyper_support;
 mod hyper_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 #[allow(
@@ -53,7 +55,6 @@ mod model_settle_support;
 mod model_world;
 mod observation_mapping;
 mod plan;
-mod plan_search;
 mod prob_world;
 mod protocol_bounded_support;
 mod protocol_counted_support;
@@ -86,7 +87,9 @@ mod stack_safe_support;
 mod stack_safe_window;
 mod statistical_witness_replay;
 mod statistical_witness_support;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
+#[path = "../support/units.rs"]
 mod units;
 mod value_validity;
 mod value_validity_support;

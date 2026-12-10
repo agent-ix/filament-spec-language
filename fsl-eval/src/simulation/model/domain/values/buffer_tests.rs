@@ -90,7 +90,7 @@ fn native_buffer_denial_keeps_the_initialized_prefix_before_late_cancel() {
             };
             let mut output = Vec::with_capacity(4);
             let original_buffer = output.as_ptr();
-            let mut inputs = [input.clone(), input.clone()].into_iter();
+            let inputs = [input.clone(), input.clone()].into_iter();
             owner.with_invocation_meter(|meter| {
                 let mut values = Values {
                     meter,
@@ -98,7 +98,7 @@ fn native_buffer_denial_keeps_the_initialized_prefix_before_late_cancel() {
                     record: &|_| panic!("buffer admission invokes no scalar evaluator"),
                     stopped: None,
                 };
-                while let Some(input) = inputs.next() {
+                for input in inputs {
                     if values.room(&mut output, 1).is_none() {
                         break;
                     }

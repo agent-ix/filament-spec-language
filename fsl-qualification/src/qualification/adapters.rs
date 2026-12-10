@@ -7,8 +7,8 @@ use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf};
 
 use filament_semantic_value::catalog::Category;
-use fsl_command::unique_json::{self, Deep};
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
@@ -647,7 +647,7 @@ fn execute(
             if let Some((file, bytes)) =
                 native_run::request(inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
             {
-                let document = fsl_command::unique_json::read(bytes)
+                let document = fsl_foundation::unique_json::read(bytes)
                     .map_err(|message| Failure::decode("/input/files", message))?;
                 if specialized_run::selects(&document) {
                     return specialized_run::execute(inputs, file, bytes, overrides, analysis);

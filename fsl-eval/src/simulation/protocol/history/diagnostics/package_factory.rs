@@ -75,7 +75,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             producers,
             session,
         )
-        .map_err(|original| (original, None, None))?;
+        .map_err(|original| (Box::new(original), None, None))?;
         let points = prepare_package_points(
             (system.model, observed, observation),
             (&prepared.slots, &prepared.clauses),
@@ -85,7 +85,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         )
         .map_err(before)?;
         let mut wire = prepare_wire_points(&points, self.owner, project)
-            .map_err(|original| (original, None, None))?;
+            .map_err(|original| (Box::new(original), None, None))?;
         let mut data = PreparedDataRoots::new(self.owner, producers).map_err(before)?;
         data.program(system.program, producers).map_err(before)?;
         prepare_universe_roots(&mut data, system.universes, producers).map_err(before)?;

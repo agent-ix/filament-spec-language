@@ -56,13 +56,13 @@ pub enum AtomReading {
 #[derive(Debug)]
 pub enum LetterStop {
     /// The original native allocation outcome, including its available checked point.
-    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// A source identity read stopped under the operation allowance.
     Encoding(crate::simulation::EncodingRefusal),
     /// The work budget ran out (ADR-014 TR-5).
     Incomplete(Incomplete),
     /// A family reported a semantic incomplete result, not a meter denial.
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// A window aggregate outgrew `max_window_values` (ADR-018 V-7).
     WindowLimit(WindowLimitReached),
     /// A window cannot be read on the trace.

@@ -11,10 +11,13 @@ mod analyze_cli_support;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod fixture_ids;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
+#[path = "../support/units.rs"]
 mod units;
 
 mod hidden_choice_source;

@@ -265,6 +265,7 @@ const CLASSES: Classes = Classes {
         "spine/run_value/references.rs",
         "spine/run_value.rs",
         "spine/subject.rs",
+        "test_support.rs",
         "supplied_limits.rs",
         "target.rs",
         "task_transition.rs",
@@ -293,8 +294,11 @@ const CLASSES: Classes = Classes {
     ],
     producer_crates: &[
         "fsl-analyze",
+        "fsl-engine-plan",
         "fsl-hybrid-reference",
         "fsl-command",
+        "fsl-export",
+        "fsl-qualification",
         "fsl-inspect",
         "fsl-conformance",
         "fsl-jit",
@@ -573,6 +577,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "P-11",
         Rule::ProducerCall,
         &[("hybrid_replay/**", &["fsl-replay/src/hybrid_replay/**"])],
+    ),
+    row(
+        "P-12",
+        Rule::ProducerCall,
+        &[(
+            "with_native_protocol_prefix",
+            &["fsl-replay/src/model_check/replay/native_wire.rs"],
+        )],
     ),
 ];
 

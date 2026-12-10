@@ -4,7 +4,7 @@
 //! allocator in every binary that uses it, which would change the memory and
 //! time of the size cells `size_route_matrix` runs.
 
-use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, RequestOverrides, RunLimits};
 use fsl_foundation::Setting;
 
 #[path = "analyze_support.rs"]
@@ -30,7 +30,7 @@ fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
         .into_iter()
         .collect::<std::collections::BTreeMap<_, _>>();
     let package_bytes = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits::default()),
+        limits: Some(RunLimits::default()),
         overrides: RequestOverrides {
             limits: Some(&emit),
             ..RequestOverrides::default()

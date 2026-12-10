@@ -127,8 +127,7 @@ pub(in crate::simulation::model) fn admit_reference_components_clone(
         policy,
         originals
             .len()
-            .checked_mul(size_of::<filament_exact::OriginalDeclarationKey>())
-            .unwrap_or(usize::MAX),
+            .saturating_mul(size_of::<filament_exact::OriginalDeclarationKey>()),
     )?;
     for original in originals {
         visit(policy, 1)?;
@@ -164,8 +163,7 @@ fn unit(value: &UnitId, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionS
                 policy,
                 terms
                     .len()
-                    .checked_mul(size_of::<(filament_exact::NodeKey, Integer)>())
-                    .unwrap_or(usize::MAX),
+                    .saturating_mul(size_of::<(filament_exact::NodeKey, Integer)>()),
             )?;
             for (_, exponent) in terms.iter() {
                 visit(policy, 1)?;
@@ -283,8 +281,7 @@ fn effect(
         value
             .changed
             .len()
-            .checked_mul(size_of::<super::super::FieldChange>())
-            .unwrap_or(usize::MAX),
+            .saturating_mul(size_of::<super::super::FieldChange>()),
     )?;
     for field in &value.changed {
         visit(policy, 1)?;
@@ -305,8 +302,7 @@ fn effect(
         value
             .written
             .len()
-            .checked_mul(size_of::<super::super::WrittenSlots>())
-            .unwrap_or(usize::MAX),
+            .saturating_mul(size_of::<super::super::WrittenSlots>()),
     )?;
     for written in &value.written {
         visit(policy, 1)?;
@@ -316,8 +312,7 @@ fn effect(
             written
                 .provenance
                 .len()
-                .checked_mul(size_of::<crate::value::Provenance>())
-                .unwrap_or(usize::MAX),
+                .saturating_mul(size_of::<crate::value::Provenance>()),
         )?;
         for origin in &written.provenance {
             visit(policy, 1)?;
@@ -326,13 +321,10 @@ fn effect(
                 crate::value::Provenance::Fresh(clocks) => {
                     admit(
                         policy,
-                        clocks
-                            .len()
-                            .checked_mul(size_of::<(
-                                filament_checked::model::timed::ClockId,
-                                Rational,
-                            )>())
-                            .unwrap_or(usize::MAX),
+                        clocks.len().saturating_mul(size_of::<(
+                            filament_checked::model::timed::ClockId,
+                            Rational,
+                        )>()),
                     )?;
                     for (_, value) in clocks {
                         visit(policy, 1)?;

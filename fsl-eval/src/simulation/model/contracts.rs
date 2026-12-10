@@ -12,10 +12,7 @@ use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
-use super::{
-    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, SharedClauseOutcome,
-    BROKEN,
-};
+use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 
@@ -61,9 +58,9 @@ pub fn verdict(
                 FamilyResult::Undefined(cause) => {
                     ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
                 }
-                FamilyResult::Incomplete(cause) => {
-                    ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
-                }
+                FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(Box::new(
+                    crate::semantic_incomplete::snapshot(cause),
+                )),
             })
         }
         #[cfg(seam_probe)]
@@ -438,7 +435,7 @@ pub(super) fn operation_conjunction<
         let evaluator_clause = clause;
         let evaluation = crate::value::evaluate_operation_contract(
             package,
-            &evaluator_clause,
+            evaluator_clause,
             observations,
             &mut walk.meter(),
         )

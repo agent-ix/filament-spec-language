@@ -102,7 +102,7 @@ fn refute_symbolic(
         })) => {}
         Err(refusal) => return build_refusal(refusal, request.subject),
     }
-    let identity = match claim_subject::claim_identity(request.claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(request.claim) {
         Ok(identity) => identity,
         Err(error) => {
             return graph_failure_at_claim(
@@ -334,45 +334,45 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
-    {
-        Ok(timed) => timed,
-        Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-    };
+    let timed =
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+            Ok(timed) => timed,
+            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+        };
     if timed.carries_clocks() {
         return not_yet(NOT_YET);
     }
-    let route = crate::exact_probabilistic::timed_route(&system, &timed, claim, &limits, cancel);
+    let route = super::timed_route::timed_route(&system, &timed, claim, &limits, cancel);
     match route {
-        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(
             stop,
         ))) => return EngineReport::Refused(crate::analyze::items::native_construction(stop)),
-        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit {
             limit,
             value,
         })) => return settled(ExactProbBuildIssue::Limit { limit, value }, subject),
-        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
             return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         _ => {}
     }
     let route_unavailable = matches!(
         route,
-        Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(_))
+        Some(super::timed_route::TimedRoute::RegionNotBuilt(_))
     );
     let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
     let region_route = strict
         || route_unavailable
         || matches!(
             route,
-            Some(crate::exact_probabilistic::TimedRoute::Product { region: true })
+            Some(super::timed_route::TimedRoute::Product { region: true })
         );
     let exact_kernel = crate::exact_probabilistic::symbolic_elapsed_claim(&system, claim);
     if region_route && !exact_kernel {
         // A legacy grid walk does not establish either region values or
         // unreachable activation for a source kernel outside this quotient.
         return match route {
-            Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) => {
+            Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) => {
                 settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
             }
             _ => not_yet(NOT_YET),
@@ -393,11 +393,13 @@ pub(super) fn run(
         limits,
     };
     let (built, monitor, region_analysis) = if exact_kernel {
-        let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
-                Ok(timed) => timed,
-                Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-            };
+        let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
+            &system,
+            &claim.subject(),
+        ) {
+            Ok(timed) => timed,
+            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+        };
         match crate::exact_probabilistic::elapsed_region::build(
             &system,
             build_timed,
@@ -459,7 +461,7 @@ pub(super) fn run(
         )
     });
     if !activated {
-        let identity = match claim_subject::claim_identity(claim) {
+        let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(identity) => identity,
             Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
@@ -517,13 +519,13 @@ pub(super) fn run(
             cancel,
         );
     }
-    if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
+    if let Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) = route {
         return settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
     let zero = Rational::from_integer(0_i64.into());
     let mut solved = match crate::exact_probabilistic::elapsed_region::solve(
         &product,
-        q,
+        &q,
         at_least,
         region_analysis.as_ref(),
         accounting::solver(accounting, &limits),
@@ -572,7 +574,7 @@ pub(super) fn run(
                 solved = match crate::exact_probabilistic::elapsed_region::solve_at(
                     &product,
                     *candidate,
-                    q,
+                    &q,
                     at_least,
                     region_analysis.as_ref(),
                     accounting::solver(accounting, &limits),
@@ -595,7 +597,7 @@ pub(super) fn run(
         solved = match crate::exact_probabilistic::elapsed_region::solve_at(
             &product,
             start,
-            q,
+            &q,
             at_least,
             region_analysis.as_ref(),
             accounting::solver(accounting, &limits),
@@ -644,7 +646,7 @@ pub(super) fn run(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match claim_subject::claim_identity(claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };

@@ -433,15 +433,21 @@ impl EffectiveDeclarationPreimage {
     /// this engine's own job over an already-constructed preimage (for
     /// example one read back from a checked-package `model_correspondence`
     /// node), not a wire decode (PR #140 F5). Returns the first
-    /// [`DerivationDefect`] found, in derivation order.
-    #[allow(
-        clippy::result_large_err,
-        reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
-    )]
-    pub fn validate_derivation(&self) -> Result<(), ()> {
-        self.validate_derivation_defect().map_err(|_| ())
+    /// [`ModelRefusalCause::UnsortedDerivation`] or
+    /// [`ModelRefusalCause::DuplicatePath`], in derivation order.
+    ///
+    /// # Errors
+    /// The first derivation cause, boxed to keep the returned error small.
+    #[implements("FR-081-AC-9")]
+    pub fn validate_derivation(&self) -> Result<(), Box<ModelRefusalCause>> {
+        self.validate_derivation_defect()
+            .map_err(|defect| defect.cause)
     }
 
+    /// Return the first derivation defect, including its human-readable detail.
+    ///
+    /// # Errors
+    /// The first [`DerivationDefect`] found in derivation order.
     #[cfg(feature = "test-support")]
     pub fn validate_derivation_detail(&self) -> Result<(), DerivationDefect> {
         self.validate_derivation_defect()
@@ -451,11 +457,12 @@ impl EffectiveDeclarationPreimage {
         for (position, fact) in self.derivation.iter().enumerate() {
             if fact.ordinal != position {
                 return Err(DerivationDefect {
-                    cause: ModelRefusalCause::UnsortedDerivation {
+                    cause: Box::new(ModelRefusalCause::UnsortedDerivation {
                         original: self.original.clone(),
                         position,
                         ordinal: fact.ordinal,
-                    },
+                    }),
+                    #[cfg(feature = "test-support")]
                     detail: format!(
                         "{} derivation fact at position {position} has ordinal {}, not {position}",
                         self.original.node, fact.ordinal
@@ -469,11 +476,12 @@ impl EffectiveDeclarationPreimage {
                     && self.derivation[earlier].inputs == self.derivation[later].inputs
                 {
                     return Err(DerivationDefect {
-                        cause: ModelRefusalCause::DuplicatePath {
+                        cause: Box::new(ModelRefusalCause::DuplicatePath {
                             original: self.original.clone(),
                             earlier,
                             later,
-                        },
+                        }),
+                        #[cfg(feature = "test-support")]
                         detail: format!(
                             "{} derivation retains the same input path at positions {earlier} and {later}",
                             self.original.node
@@ -493,7 +501,7 @@ impl EffectiveDeclarationPreimage {
 #[cfg(feature = "test-support")]
 pub struct DerivationDefect {
     /// The FR-150 cause.
-    pub cause: ModelRefusalCause,
+    pub cause: Box<ModelRefusalCause>,
     /// The offending positions, in words.
     pub detail: String,
 }
@@ -501,8 +509,7 @@ pub struct DerivationDefect {
 #[cfg(not(feature = "test-support"))]
 #[derive(Debug)]
 struct DerivationDefect {
-    cause: ModelRefusalCause,
-    detail: String,
+    cause: Box<ModelRefusalCause>,
 }
 
 /// A lowercase hex encoding of `bytes`.

@@ -18,7 +18,7 @@ Scope: NFR-017-AC-2.
 
 Run `make clean-clone-check` at the head of `main` and read step 5 of its
 report: the case directories `config_version_fixtures` wrote, the files
-`requests.sh` wrote in `healthy-parent`, the exit of `emit_checked_v2` and
+`requests.sh` wrote in `healthy-parent`, the exit of `package_inputs` and
 the I2 read-back of its output, and the walkthrough test's result and
 per-case exit codes.
 
@@ -29,5 +29,5 @@ Tag the tests `#[trace("TC-1398", "NFR-017-AC-2")]`.
 - The directories are `healthy-parent`, `violating-parent`,
   `dangling-parent`, `incomplete-population` and `cycle`.
 - `healthy-parent` holds `run.json` and `compile.json`.
-- `emit_checked_v2` exited 0 and the reader reads the package back.
+- `package_inputs` exited 0 and the reader reads the package back.
 - The walkthrough test passes with exit codes 0, 10, 20, 22 and 10.

@@ -620,7 +620,7 @@ fn n10_unsorted_derivation_is_refused() {
         .validate_derivation_detail()
         .expect_err("a moved fact breaks the ordinals");
     assert!(matches!(
-        cause,
+        cause.as_ref(),
         ModelRefusalCause::UnsortedDerivation { .. }
     ));
 }

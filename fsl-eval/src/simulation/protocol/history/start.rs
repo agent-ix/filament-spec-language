@@ -87,7 +87,7 @@ pub(super) fn program(
             }
         };
         let DiagnosticEvaluation::Completed { value, origins } = original else {
-            return Err(Stop::Evaluation(original));
+            return Err(Stop::evaluation(original));
         };
         let mut parents = reserve(
             prefix.len().checked_add(1).ok_or_else(overflow)?,
@@ -161,13 +161,13 @@ pub(super) fn enabled(
                     ..
                 } => return Ok(false),
                 DiagnosticEvaluation::Completed { .. } => {
-                    return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                    return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                         cause: DiagnosticStop::NonBoolean,
                         location: None,
                         locus: None,
                     }))
                 }
-                original => return Err(Stop::Evaluation(original)),
+                original => return Err(Stop::evaluation(original)),
             }
         }
     }

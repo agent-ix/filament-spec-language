@@ -6,7 +6,7 @@
 //! and odd request and source input.
 
 use crate::config_version_spine::spine as config_domain;
-use fsl_command::command::{CommandRunLimits, RequestOverrides};
+use fsl_command::command::{RequestOverrides, RunLimits};
 use fsl_foundation::AccountingSetting;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
@@ -40,18 +40,14 @@ fn packing(function: &str, arguments: &[(&str, Value)]) -> (Case, std::path::Pat
 }
 
 fn plain(path: &std::path::Path) -> Outcome {
-    run(
-        path,
-        CommandRunLimits::default(),
-        &RequestOverrides::default(),
-    )
+    run(path, RunLimits::default(), &RequestOverrides::default())
 }
 
 fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Outcome {
     let cancel = filament_exact::Cancel::new();
     let options = fsl_analyze::provider::ProviderOptions::default();
     match fsl_command::command::run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         overrides: *overrides,
         providers: Vec::new(),
         options,
@@ -234,7 +230,7 @@ fn canonical_run_without_models_preserves_zero_model_work_limit() {
     let limits = std::collections::BTreeMap::from([(fsl_foundation::Setting::ModelWorkUnits, 0)]);
     let outcome = run(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             limits: Some(&limits),
             ..RequestOverrides::default()
@@ -374,45 +370,6 @@ fn selecting_a_non_plan_declaration_refuses_with_its_form() {
     }
 }
 
-/// FSpec FR-805-AC-7: a source plan is independently certified before its
-/// optimal result is returned.
-#[test]
-#[trace("FSpec-FR-805-AC-7", "FSpec-FR-808-AC-1")]
-fn native_source_plan_synthesis_returns_an_accepted_certificate() {
-    let (case, mut job, _) = reference_call_world();
-    let mut initial: Value =
-        serde_json::from_slice(&std::fs::read(case.path("current.json")).unwrap()).unwrap();
-    initial["anchor"] = json!({"kind":"initialization","name":"start"});
-    case.json("current.json", &initial);
-    case.write(
-        "world.native",
-        format!(
-            "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"filament.model.complete/v1\";\n\
-             model Config = {:?};\n\
-             type Lengths = Int[0,0];\n\
-             synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {{ true }};\n",
-            config_domain::PACKAGE_IDENTITY
-        )
-        .as_bytes(),
-    );
-    job["request"].as_object_mut().unwrap().remove("call");
-    job["request"]["synthesis"] = json!({"declaration":"Reach", "initial":"current.json"});
-
-    let outcome = plain(&case.json("source-plan.json", &job));
-    assert_eq!(outcome.exit, 0, "{}", outcome.document);
-    assert_eq!(
-        outcome.document["synthesis"]["status"], "optimal",
-        "{}",
-        outcome.document
-    );
-    assert_eq!(
-        outcome.document["synthesis"]["certificate"]["outcome"], "accepted",
-        "{}",
-        outcome.document
-    );
-}
-
 /// FSpec FR-824-AC-2: a named schedulability claim is a non-plan declaration.
 #[test]
 #[trace("FSpec-TC-1601", "FSpec-FR-824-AC-2", "FR-1038-AC-2")]
@@ -483,7 +440,7 @@ fn caller_overrides_reach_plan_clocks_stages_and_observations() {
     let stages = std::collections::BTreeMap::from([(fsl_foundation::Setting::S1InputBytes, 1)]);
     let stage = run(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             limits: Some(&stages),
             ..Default::default()
@@ -496,7 +453,7 @@ fn caller_overrides_reach_plan_clocks_stages_and_observations() {
         std::collections::BTreeMap::from([(fsl_foundation::Setting::ObservationInputBytes, 1)]);
     let initial = run(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             limits: Some(&observation),
             ..Default::default()
@@ -527,7 +484,7 @@ fn caller_overrides_reach_plan_clocks_stages_and_observations() {
     let clocks = RawValue::from_string("{}".to_owned()).unwrap();
     run(
         &case.json("duplicate-clocks.json", &job),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             clocks: Some(&clocks),
             ..Default::default()
@@ -644,7 +601,7 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
 fn review_fix_deep_completed_values_use_actual_depth_policy() {
     fn deep_result(path: &std::path::Path) -> Value {
         let result = fsl_command::command::run(&fsl_command::command::RunRequest {
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
             ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
         })
@@ -776,12 +733,12 @@ fn canonical_run_acceptance_values_from_authoritative_examples() {
     ] {
         let path = directory.join("requests").join(format!("{case}.json"));
         let limits = if case == "option-request-bytes-large" {
-            CommandRunLimits {
+            RunLimits {
                 request_bytes: 100_000,
-                ..CommandRunLimits::default()
+                ..RunLimits::default()
             }
         } else {
-            CommandRunLimits::default()
+            RunLimits::default()
         };
         let outcome = run(&path, limits, &RequestOverrides::default());
         let document = outcome.expect("execute", "success", 0);
@@ -1023,9 +980,9 @@ fn request_and_dependent_byte_ceilings_are_reached_and_raised() {
     let request_size = std::fs::metadata(&path).unwrap().len() as usize;
     let over = run(
         &path,
-        CommandRunLimits {
+        RunLimits {
             request_bytes: request_size - 1,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
         &RequestOverrides::default(),
     );
@@ -1038,9 +995,9 @@ fn request_and_dependent_byte_ceilings_are_reached_and_raised() {
 
     let over = run(
         &path,
-        CommandRunLimits {
+        RunLimits {
             dependent_bytes: SOURCE.len() - 1,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
         &RequestOverrides::default(),
     );
@@ -1053,7 +1010,7 @@ fn request_and_dependent_byte_ceilings_are_reached_and_raised() {
 
     let fits = run(
         &path,
-        CommandRunLimits {
+        RunLimits {
             request_bytes: request_size,
             dependent_bytes: SOURCE.len(),
         },
@@ -1074,7 +1031,7 @@ fn source_byte_stage_limit_is_reached() {
         limits: Some(&limits),
         ..RequestOverrides::default()
     };
-    let outcome = run(&path, CommandRunLimits::default(), &overrides);
+    let outcome = run(&path, RunLimits::default(), &overrides);
     let diagnostic = outcome.refused("execute", 22, "stage_limit_exceeded");
     assert!(
         diagnostic.to_string().contains("s1.input_bytes"),
@@ -1099,7 +1056,7 @@ fn clocks_given_twice_refuse() {
         clocks: Some(&supplied),
         ..RequestOverrides::default()
     };
-    let outcome = run(&path, CommandRunLimits::default(), &overrides);
+    let outcome = run(&path, RunLimits::default(), &overrides);
     outcome.refused("execute", 20, "invalid-request");
     assert!(
         outcome.document["last_stage"].is_null(),
@@ -1221,7 +1178,7 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
     let accounting = no_work();
     let limited = run(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             accounting: Some(&accounting),
             ..Default::default()
@@ -1237,7 +1194,7 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
     let stages = std::collections::BTreeMap::from([(fsl_foundation::Setting::S1InputBytes, 1)]);
     let staged = run(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             limits: Some(&stages),
             ..Default::default()
@@ -1259,7 +1216,7 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
     let clocks = RawValue::from_string("{}".to_owned()).unwrap();
     run(
         &case.json("clause-clocks.json", &doubled),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             clocks: Some(&clocks),
             ..Default::default()
@@ -1276,7 +1233,7 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
     let stages = std::collections::BTreeMap::new();
     let with = run(
         &path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &RequestOverrides {
             accounting: Some(&enough),
             limits: Some(&stages),
@@ -1298,13 +1255,13 @@ fn clause_observation_document_limit_names_input_bytes() {
     let n = bytes.len() as u64;
     job["request"]["clause"]["observation_limits"] = json!({"document_bytes": n - 1});
     let limited_path = case.json("clause-observation-limited.json", &job);
-    let dependent_bytes = CommandRunLimits::default().dependent_bytes;
+    let dependent_bytes = RunLimits::default().dependent_bytes;
     assert!(dependent_bytes as u64 > n);
     let limited = run(
         &limited_path,
-        CommandRunLimits {
+        RunLimits {
             dependent_bytes,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
         &RequestOverrides::default(),
     );

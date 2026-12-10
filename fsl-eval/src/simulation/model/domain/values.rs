@@ -872,32 +872,6 @@ impl Values<'_> {
         self.work(work)
     }
 
-    pub(in crate::simulation::model) fn effective_room(
-        &mut self,
-        effective: &filament_exact::EffectiveId,
-    ) -> Option<()> {
-        let Some(bytes) = effective
-            .owner_chain()
-            .len()
-            .checked_mul(std::mem::size_of::<filament_exact::OriginalDeclarationKey>())
-        else {
-            return self.fail(ModelKeyError::SizeOverflow);
-        };
-        self.storage(bytes)?;
-        for original in effective.owner_chain() {
-            let Some(bytes) = original.package().len().checked_add(original.node().len()) else {
-                return self.fail(ModelKeyError::SizeOverflow);
-            };
-            let Ok(work) = u64::try_from(bytes) else {
-                return self.fail(ModelKeyError::SizeOverflow);
-            };
-            self.work(work)?;
-            self.storage(original.package().len())?;
-            self.storage(original.node().len())?;
-        }
-        Some(())
-    }
-
     #[implements("FR-226-AC-13")]
     fn integer_copy_room(&mut self, original: &Integer) -> Option<usize> {
         self.work(1)?;
@@ -1709,11 +1683,10 @@ impl TextAllocation<'_, '_> {
         &mut self,
         result: Result<(), filament_exact::ReservationDenied>,
     ) -> Result<(), filament_exact::ReservationDenied> {
-        result.map_err(|original| {
+        result.inspect_err(|_original| {
             if self.stopped.is_none() {
                 *self.stopped = Some(ModelKeyError::Denied.into());
             }
-            original
         })
     }
 }

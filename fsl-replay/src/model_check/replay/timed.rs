@@ -700,7 +700,7 @@ fn timed_formula(
             },
             Ok(TemporalOutcome::Holds) => disagrees(Category::Success),
             Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
-                ModelTraceSettlement::FamilyIncomplete(cause)
+                ModelTraceSettlement::FamilyIncomplete(*cause)
             }
             Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
                 ModelTraceSettlement::FamilyIncompleteShared(cause)
@@ -767,7 +767,7 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
-            ModelTraceSettlement::FamilyIncomplete(cause),
+            ModelTraceSettlement::FamilyIncomplete(*cause),
         )),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
             ModelTraceSettlement::FamilyIncompleteShared(cause),

@@ -7,12 +7,12 @@ pub use points::PreparedDiagnosticPoints;
 pub(crate) use points::PreparedDiagnosticSelection;
 
 use super::evaluate::{DiagnosticRun, ReferenceOrigins, UnavailableRead};
-use std::boxed::Box;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Cancel, Meter, Outcome};
 use fsl_foundation::budget::{BudgetStop, DiagnosticStop};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use ix_trace_rs::implements;
+use std::boxed::Box;
 
 /// Work, initialized storage and physical permission under the actual
 /// diagnostic owner. Physical requests never debit retained storage again.
@@ -749,7 +749,11 @@ mod tests {
         else {
             panic!("native injection remains accounting");
         };
-        assert_eq!(record.as_ref(), &original, "do not rewrite the native record's limit");
+        assert_eq!(
+            record.as_ref(),
+            &original,
+            "do not rewrite the native record's limit"
+        );
         assert_eq!(configured_limit, limits().work_units);
         assert_eq!(owner.usage().work_units, 0);
         assert_eq!(request.tripped(), None);

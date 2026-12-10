@@ -271,7 +271,11 @@ impl<'r, 's> Joint<'r, 's> {
             Ok(MatchReading::Refused {
                 outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
                 ..
-            }) => return Err(self.record(HyperProductHalt::Atom(AtomStop::Refused(outcome)))),
+            }) => {
+                return Err(
+                    self.record(HyperProductHalt::Atom(AtomStop::Refused(Box::new(outcome))))
+                )
+            }
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }

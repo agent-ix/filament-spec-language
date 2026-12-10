@@ -17,13 +17,7 @@
 //! named type that wraps a string is not judged, and a module path given by
 //! `#[cfg_attr(…, path = …)]` is not followed.
 
-use std::{
-    collections::BTreeMap,
-    fs,
-    ops::ControlFlow,
-    path::Path,
-    rc::Rc,
-};
+use std::{collections::BTreeMap, fs, ops::ControlFlow, path::Path, rc::Rc};
 
 use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
@@ -31,7 +25,7 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::error::{Code, Error, Result};
-pub use crate::layering::Member;
+pub use crate::layering::WorkspacePackage;
 use crate::layering::{source_tree_error, workspace_members, Policy};
 use crate::walk;
 
@@ -490,7 +484,7 @@ impl<'ast> Visit<'ast> for Errors<'_> {
 /// unparsable source, an unresolved module, a type past the alias limit, and
 /// a scan that reads no file.
 #[implements("FR-1066-AC-1", "FR-1066-AC-3")]
-pub fn scan(root: &Path, policy: &Policy, members: &[Member]) -> Result<Scan> {
+pub fn scan(root: &Path, policy: &Policy, members: &[WorkspacePackage]) -> Result<Scan> {
     let mut scan = Scan::default();
     let mut unread = None;
     for member in members {

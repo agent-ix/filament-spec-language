@@ -54,6 +54,8 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 [dev-dependencies]
 # FR-567-AC-5: the qualification report names the root package's version.
 filament-spec-language = { path = ".." }
+# The release fixture reads package_inputs through the command test-support API.
+fsl-command = { path = "../fsl-command", features = ["test-support"] }
 fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 
 [features]

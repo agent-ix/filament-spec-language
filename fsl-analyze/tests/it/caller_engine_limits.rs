@@ -41,7 +41,7 @@ fn negotiated_forms(request: &Path, settings: &[(Setting, u64)]) -> Vec<Option<I
     let recording = Recording::default();
     fsl_command::command::analyze_with_limits(
         request,
-        fsl_command::command::CommandRunLimits::default(),
+        fsl_command::command::RunLimits::default(),
         &caller,
         &recording,
         &filament_exact::Cancel::new(),

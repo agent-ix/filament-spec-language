@@ -278,3 +278,19 @@ mod tests {
         );
     }
 }
+
+#[implements("FR-621-AC-37")]
+pub(crate) fn zone_limits(
+    accounting: &mut ItemAccounting,
+    limits: crate::zone_check::ZoneCheckLimits,
+) -> Result<(), AccountingError> {
+    for (name, value) in [
+        ("max_symbolic_states", limits.max_symbolic_states),
+        ("max_symbolic_transitions", limits.max_symbolic_transitions),
+        ("max_automaton_states", limits.max_automaton_states),
+        ("max_zone_bytes", limits.max_zone_bytes),
+    ] {
+        accounting.set_limit(name, value)?;
+    }
+    Ok(())
+}

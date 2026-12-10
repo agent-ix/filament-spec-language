@@ -58,13 +58,14 @@ use super::{
     cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
     GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
-use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::check::{widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::fingerprint::fingerprint;
 use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use crate::model_check::initial::{admit_initial, Refused};
+use crate::model_check::refusal::fault;
+use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use crate::model_check::FingerprintOptions;
-use crate::model_check::ModelCheckRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 
@@ -682,7 +683,7 @@ impl Exploration<'_, '_, '_> {
                 }
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                     return Ok(Err(Halt {
-                        cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                        cause: IncompleteCause::FamilySemanticIncomplete(cause),
                         limit: None,
                     }));
                 }

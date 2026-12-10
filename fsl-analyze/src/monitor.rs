@@ -492,22 +492,26 @@ impl MonitorRefusal {
                 record.catalog,
                 format!("trace document defect at `{pointer}`"),
             ),
-            Self::Admission { position, failure } => crate::analyze::refusal_document(
-                Operation::Monitor,
-                failure,
-                format!(
-                    "trace position {position}: {failure}{}",
-                    record_fields_text(failure)
-                ),
-            ),
-            Self::ClauseRefused { clause, failure } => crate::analyze::refusal_document(
-                Operation::Monitor,
-                failure,
-                format!(
-                    "clause `{clause}`: {failure}{}",
-                    record_fields_text(failure)
-                ),
-            ),
+            Self::Admission { position, failure } => {
+                crate::engine_kernel::refusal_document::refusal_document(
+                    Operation::Monitor,
+                    failure,
+                    format!(
+                        "trace position {position}: {failure}{}",
+                        record_fields_text(failure)
+                    ),
+                )
+            }
+            Self::ClauseRefused { clause, failure } => {
+                crate::engine_kernel::refusal_document::refusal_document(
+                    Operation::Monitor,
+                    failure,
+                    format!(
+                        "clause `{clause}`: {failure}{}",
+                        record_fields_text(failure)
+                    ),
+                )
+            }
             Self::UnknownClause { name } => refused(
                 CatalogCode::new("missing_declaration", "missing-name"),
                 format!("the package declares no temporal clause `{name}`"),
@@ -524,7 +528,7 @@ impl MonitorRefusal {
                 refusal.record.catalog,
                 "the supplied progress contradicts the retained ledger".to_owned(),
             ),
-            Self::State { failure } => crate::analyze::refusal_document(
+            Self::State { failure } => crate::engine_kernel::refusal_document::refusal_document(
                 Operation::Monitor,
                 failure,
                 "the checkpoint does not fit the package and request".to_owned(),

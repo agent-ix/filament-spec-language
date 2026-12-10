@@ -7,7 +7,7 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
-use crate::emit_checked_v2::{producer_bytes, read_back};
+use crate::package_inputs_helpers::{producer_bytes, read_back};
 
 /// Every `filament.op.text.size` application in `wire`, anywhere in it.
 fn size_nodes<'w>(wire: &'w Value, found: &mut Vec<&'w Value>) {

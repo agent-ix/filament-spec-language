@@ -19,7 +19,7 @@ use serde::Deserialize;
 pub(super) enum PlanInputError {
     /// The bytes are not unique-member JSON.
     #[error(transparent)]
-    Json(#[from] fsl_command::unique_json::UniqueJsonError),
+    Json(#[from] fsl_foundation::unique_json::UniqueJsonError),
     /// The document does not have the fixture's closed shape.
     #[error(transparent)]
     Shape(#[from] serde_json::Error),
@@ -69,7 +69,7 @@ pub(super) struct PlanInput {
 impl PlanInput {
     #[implements("FR-1062-AC-1")]
     pub(super) fn read(bytes: &[u8]) -> Result<Self, PlanInputError> {
-        let _ = fsl_command::unique_json::read(bytes)?;
+        let _ = fsl_foundation::unique_json::read(bytes)?;
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         let input: Self = fsl_foundation::serde_object::from_object(&mut decoder)?;
         if input.fixture != "plan-authority" || input.locus.1 != "fsl_authority_selection" {

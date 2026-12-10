@@ -648,7 +648,7 @@ pub enum HyperProductHalt {
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.
-    ConstraintFamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    ConstraintFamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// An atom gave no reading but an exhausted meter: it was refused, its
     /// state cannot be observed or the evaluator faulted (FR-487).
     Atom(crate::model_subject::AtomStop),

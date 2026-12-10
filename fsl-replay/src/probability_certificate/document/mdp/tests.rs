@@ -1,0 +1,494 @@
+use super::*;
+use ix_trace_rs::trace;
+#[trace("TC-1405", "FR-201-AC-45")]
+#[test]
+fn probability_proof_document_round_trips() {
+    let limits = super::super::tests::limits();
+    let mut document = super::super::tests::document();
+    document.identity = ObligationIdentity::new(
+        document.identity.node().clone(),
+        Some(crate::ModelIdentity::new("model".to_owned())),
+        document.identity.ordinal(),
+    );
+    document.optimization = ProbabilityObjective::Minimum;
+    document.values[0].value = rational(3);
+    document.reward = Some(ProbabilityRewardObjective {
+        model: document.identity.node().clone(),
+        name: filament_exact::Identifier::new("cost").unwrap(),
+        unit: Some(filament_exact::UnitId::compound(vec![(
+            document.identity.node().clone(),
+            2_i64.into(),
+        )])),
+    });
+    let proof = ProbabilityProofDocument {
+        document,
+        cyclic_mdp: true,
+        fair_mdp: false,
+        fairness: Vec::new(),
+        positive_infinity_values: Vec::new(),
+    };
+    let cancel = Cancel::new();
+    let bytes = write_probability_proof_document(&proof, limits, &cancel).unwrap();
+    super::super::tests::assert_backend_provider_schema(&bytes);
+    let read = read_probability_proof_document(&bytes, limits, &cancel).unwrap();
+    assert_eq!(read, proof);
+    assert!(read.is_cyclic_mdp_reward());
+    assert_eq!(
+        write_probability_proof_document(&read, limits, &cancel).unwrap(),
+        bytes
+    );
+    assert!(matches!(
+        read_probability_certificate(&bytes, limits, &cancel),
+        Err(ProbabilityDocumentError::Unsupported)
+    ));
+}
+
+#[trace(
+    "TC-1405",
+    "FR-201-AC-45",
+    "FR-1042-AC-19",
+    "FR-1042-AC-25",
+    "FR-1042-AC-26"
+)]
+#[test]
+fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_document() {
+    let limits = super::super::tests::limits();
+    let mut base = super::super::tests::document();
+    base.identity = crate::ObligationIdentity::new(
+        crate::fixture_node(1),
+        Some(crate::ModelIdentity::new("model".to_owned())),
+        0,
+    );
+    let proof = ProbabilityProofDocument {
+        document: base,
+        cyclic_mdp: false,
+        fair_mdp: false,
+        fairness: Vec::new(),
+        positive_infinity_values: Vec::new(),
+    };
+    let mut expected = proof.clone();
+    expected.document.ranking.clear();
+    let cancel = Cancel::new();
+    let bytes = write_value_bounds_proof_document(
+        &proof,
+        crate::probability_certificate::SubsystemBoundKind::Upper,
+        crate::BoundMembers {
+            ranking: false,
+            policy: true,
+        },
+        limits,
+        &cancel,
+        None,
+    )
+    .unwrap();
+    super::super::tests::assert_backend_provider_schema(&bytes);
+    let decoded = read_value_bounds_probability_proof_document(&bytes, limits, &cancel).unwrap();
+    assert_eq!(
+        decoded,
+        ValueBoundsProbabilityProofDocument {
+            document: expected,
+            side: SubsystemBoundKind::Upper,
+            policy: None,
+        }
+    );
+}
+
+#[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[test]
+fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_wire_locus() {
+    let limits = super::super::tests::limits();
+    let cancel = Cancel::new();
+    let mut base = super::super::tests::document();
+    base.identity = crate::ObligationIdentity::new(
+        crate::fixture_node(1),
+        Some(crate::ModelIdentity::new("model".to_owned())),
+        0,
+    );
+    let proof = ProbabilityProofDocument {
+        document: base,
+        cyclic_mdp: false,
+        fair_mdp: false,
+        fairness: Vec::new(),
+        positive_infinity_values: Vec::new(),
+    };
+    let bytes = write_value_bounds_proof_document(
+        &proof,
+        SubsystemBoundKind::Upper,
+        crate::BoundMembers {
+            ranking: false,
+            policy: true,
+        },
+        limits,
+        &cancel,
+        None,
+    )
+    .unwrap();
+    let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    unknown["unexpected"] = serde_json::json!(true);
+    let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
+    assert!(
+        matches!(read_value_bounds_probability_proof_document(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
+    );
+
+    let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    missing.as_object_mut().unwrap().remove("objective");
+    let missing = super::super::canonical(&missing, limits.bytes).unwrap();
+    assert!(
+        matches!(read_value_bounds_probability_proof_document(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
+    );
+}
+
+fn key(n: u8) -> ProbabilityProductKey {
+    ProbabilityProductKey(vec![n])
+}
+
+/// FSpec-FR-412-AC-45: a zero-cost non-target closed component cannot
+/// support a finite maximum expected-reward proof, even with a positive rank.
+#[trace("FR-203-AC-24", "FSpec-FR-412-AC-45")]
+#[test]
+fn maximum_expected_reward_zero_reward_self_loop_breaks_progress_rank() {
+    let key = key(0);
+    let graph = CheckerGraph {
+        initial: key.clone(),
+        initial_states: vec![key.clone()],
+        states: BTreeMap::from([(
+            key.clone(),
+            CheckerState {
+                terminal: None,
+                choices: vec![vec![ProbabilityEdge {
+                    target: key.clone(),
+                    probability: rational(1),
+                }]],
+            },
+        )]),
+        scheduler_actions: BTreeMap::new(),
+        actions_by_state: None,
+    };
+    let reward = super::super::super::reward::RewardGraph {
+        objective: ProbabilityRewardObjective {
+            model: crate::fixture_node(1),
+            name: filament_exact::Identifier::new("cost").unwrap(),
+            unit: None,
+        },
+        costs: BTreeMap::from([(key.clone(), vec![vec![rational(0)]])]),
+    };
+    let finite_rows = [ExactProbabilityValue {
+        state: key.clone(),
+        value: rational(0),
+    }];
+    let cancel = Cancel::new();
+    let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
+    assert!(matches!(
+        check_expected_reward_exact(
+            ExpectedRewardInput {
+                graph: &graph,
+                objective: ProbabilityObjective::Maximum,
+                bound: &Bound::AtMost(rational(0)),
+                reward: &reward,
+                finite_rows: &finite_rows,
+                infinity_rows: &[],
+                ranking_rows: &[(key.clone(), 1)],
+                bytes: b"finite-zero-reward-proof",
+                cx: &mut cx,
+            },
+        ),
+        Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+            if rejection.rule == ProbabilityCertificateRule::RankBroken
+                && rejection.at == ProbabilityCertificateLocus::ProductState(key)
+    ));
+}
+
+/// Rank completion accounts for the unnamed frontier independently of
+/// admission of the named rows, and stops before retaining another key.
+#[trace("TC-3151", "FR-1042-AC-8", "FSpec-FR-412-AC-5")]
+#[test]
+fn partial_boundary_rank_completion_obeys_work_storage_and_cancellation() {
+    use filament_exact::{CancelCause, LimitKind};
+
+    let named = CheckerGraph {
+        initial_states: vec![key(0)],
+        initial: key(0),
+        states: BTreeMap::from([
+            (
+                key(0),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![ProbabilityEdge {
+                        target: key(1),
+                        probability: rational(1),
+                    }]],
+                },
+            ),
+            (
+                key(1),
+                CheckerState {
+                    terminal: Some(true),
+                    choices: Vec::new(),
+                },
+            ),
+        ]),
+        scheduler_actions: Default::default(),
+        actions_by_state: None,
+    };
+    let ranking = vec![(key(0), 1), (key(1), 0)];
+    let expanded = BTreeSet::from([key(0), key(1)]);
+    let limits = super::super::tests::limits();
+    let cancel = Cancel::new();
+    let mut prefix = Context::new(limits, &cancel, None);
+    prefix.expanded = Some(expanded.clone());
+    assert_eq!(
+        offered_ranks(&named, ranking.clone(), &mut prefix).unwrap(),
+        Some(BTreeMap::from([(key(0), 1), (key(1), 0)]))
+    );
+    let prefix_storage = prefix.storage;
+    let prefix_work = prefix.meter.consumed(LimitKind::WorkUnits);
+
+    let mut frontier = named.clone();
+    frontier.states.get_mut(&key(0)).unwrap().choices[0] = vec![
+        ProbabilityEdge {
+            target: key(1),
+            probability: fraction(1, 2),
+        },
+        ProbabilityEdge {
+            target: key(2),
+            probability: fraction(1, 2),
+        },
+    ];
+    frontier.states.insert(
+        key(2),
+        CheckerState {
+            terminal: Some(false),
+            choices: Vec::new(),
+        },
+    );
+    let mut complete = Context::new(limits, &cancel, None);
+    complete.expanded = Some(expanded.clone());
+    assert_eq!(
+        offered_ranks(&frontier, ranking.clone(), &mut complete).unwrap(),
+        Some(BTreeMap::from([(key(0), 1), (key(1), 0), (key(2), 0)]))
+    );
+    assert!(
+        complete.storage > prefix_storage,
+        "the boundary rank owns additional storage"
+    );
+    assert!(
+        complete.meter.consumed(LimitKind::WorkUnits) > prefix_work,
+        "the boundary visit consumes work"
+    );
+
+    let mut storage_limits = limits;
+    storage_limits.storage_bytes = prefix_storage;
+    let mut bounded = Context::new(storage_limits, &cancel, None);
+    bounded.expanded = Some(expanded.clone());
+    assert!(
+        matches!(offered_ranks(&frontier, ranking.clone(), &mut bounded), Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. }) if bound == prefix_storage)
+    );
+    assert_eq!(
+        bounded.storage, prefix_storage,
+        "denial precedes cloning the boundary key"
+    );
+
+    let mut work_limits = limits;
+    work_limits.accounting.work_units = prefix_work;
+    let mut bounded = Context::new(work_limits, &cancel, None);
+    bounded.expanded = Some(expanded.clone());
+    assert!(
+        matches!(offered_ranks(&frontier, ranking.clone(), &mut bounded), Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == prefix_work && cause.consumed == prefix_work)
+    );
+
+    let cancel = Cancel::new();
+    let requested = cancel.clone();
+    let mut visits = 0;
+    let first_boundary_visit = ranking.len() + named.states.len() + 1;
+    let mut observe = |phase| {
+        if matches!(phase, CyclicMdpProbabilityPhase::Rows) {
+            visits += 1;
+            if visits == first_boundary_visit {
+                requested.cancel(CancelCause::Requested);
+            }
+        }
+    };
+    let mut interrupted = Context::new(limits, &cancel, Some(&mut observe));
+    interrupted.expanded = Some(expanded);
+    assert!(matches!(
+        offered_ranks(&frontier, ranking, &mut interrupted),
+        Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+    ));
+    assert_eq!(
+        visits, first_boundary_visit,
+        "cancellation is requested during the boundary visit"
+    );
+}
+fn fraction(n: i64, d: i64) -> Rational {
+    Rational::new(n.into(), d.into()).unwrap()
+}
+fn fixture(objective: ProbabilityObjective) -> (CheckerGraph, Values) {
+    let edge = |state, n, d| ProbabilityEdge {
+        target: key(state),
+        probability: fraction(n, d),
+    };
+    let states = BTreeMap::from([
+        (
+            key(0),
+            CheckerState {
+                terminal: None,
+                choices: vec![
+                    vec![edge(3, 1, 2), edge(1, 1, 2)],
+                    vec![edge(3, 1, 4), edge(1, 3, 4)],
+                ],
+            },
+        ),
+        (
+            key(1),
+            CheckerState {
+                terminal: None,
+                choices: vec![vec![edge(2, 2, 3), edge(0, 1, 3)]],
+            },
+        ),
+        (
+            key(2),
+            CheckerState {
+                terminal: Some(true),
+                choices: vec![],
+            },
+        ),
+        (
+            key(3),
+            CheckerState {
+                terminal: Some(false),
+                choices: vec![],
+            },
+        ),
+    ]);
+    let (s, t) = match objective {
+        ProbabilityObjective::Minimum => (fraction(2, 5), fraction(4, 5)),
+        ProbabilityObjective::Maximum => (fraction(2, 3), fraction(8, 9)),
+        _ => unreachable!(),
+    };
+    (
+        CheckerGraph {
+            initial_states: vec![key(0)],
+            initial: key(0),
+            states,
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        },
+        BTreeMap::from([
+            (key(0), s),
+            (key(1), t),
+            (key(2), rational(1)),
+            (key(3), rational(0)),
+        ]),
+    )
+}
+#[trace("TC-1404", "FR-201-AC-40", "FR-201-AC-41")]
+#[test]
+fn equal_positive_ranks_progress_through_zero_and_attractor_witnesses_hold() {
+    for objective in [ProbabilityObjective::Minimum, ProbabilityObjective::Maximum] {
+        let (graph, values) = fixture(objective);
+        let cancel = Cancel::new();
+        let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
+        let sums = sums(&graph, &values, None, &mut cx).unwrap();
+        assert_eq!(
+            equality_failure(&graph, &values, &sums, objective, &mut cx).unwrap(),
+            None
+        );
+        let offered = BTreeMap::from([(key(0), 1), (key(1), 1), (key(2), 0), (key(3), 0)]);
+        assert_eq!(
+            progress_failure(&graph, &values, &sums, &offered, objective, &mut cx).unwrap(),
+            None
+        );
+        let derived = derive_ranks(&graph, &values, &sums, objective, &mut cx).unwrap();
+        assert_eq!(
+            progress_failure(&graph, &values, &sums, &derived, objective, &mut cx).unwrap(),
+            None
+        );
+        let broken = BTreeMap::from([(key(0), 0), (key(1), 1), (key(2), 0), (key(3), 0)]);
+        assert!(
+            progress_failure(&graph, &values, &sums, &broken, objective, &mut cx)
+                .unwrap()
+                .is_some()
+        );
+    }
+}
+#[trace("TC-1404", "FR-201-AC-40", "FR-201-AC-41")]
+#[test]
+fn probability_zero_edges_do_not_progress_and_non_target_one_needs_positive_rank() {
+    let cancel = Cancel::new();
+    let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
+    let graph = CheckerGraph {
+        initial_states: vec![key(0)],
+        initial: key(0),
+        actions_by_state: None,
+        states: BTreeMap::from([
+            (
+                key(0),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![
+                        ProbabilityEdge {
+                            target: key(0),
+                            probability: rational(1),
+                        },
+                        ProbabilityEdge {
+                            target: key(1),
+                            probability: rational(0),
+                        },
+                    ]],
+                },
+            ),
+            (
+                key(1),
+                CheckerState {
+                    terminal: Some(true),
+                    choices: vec![],
+                },
+            ),
+        ]),
+        scheduler_actions: Default::default(),
+    };
+    let values = BTreeMap::from([(key(0), rational(1)), (key(1), rational(1))]);
+    let action_sums = sums(&graph, &values, None, &mut cx).unwrap();
+    for objective in [ProbabilityObjective::Minimum, ProbabilityObjective::Maximum] {
+        assert!(progress_failure(
+            &graph,
+            &values,
+            &action_sums,
+            &BTreeMap::from([(key(0), 1), (key(1), 0)]),
+            objective,
+            &mut cx
+        )
+        .unwrap()
+        .is_some());
+    }
+    let mut graph = graph;
+    graph.states.get_mut(&key(0)).unwrap().choices[0] = vec![ProbabilityEdge {
+        target: key(1),
+        probability: rational(1),
+    }];
+    let action_sums = sums(&graph, &values, None, &mut cx).unwrap();
+    for objective in [ProbabilityObjective::Minimum, ProbabilityObjective::Maximum] {
+        assert_eq!(
+            progress_failure(
+                &graph,
+                &values,
+                &action_sums,
+                &BTreeMap::from([(key(0), 1), (key(1), 0)]),
+                objective,
+                &mut cx
+            )
+            .unwrap(),
+            None
+        );
+        assert!(progress_failure(
+            &graph,
+            &values,
+            &action_sums,
+            &BTreeMap::from([(key(0), 0), (key(1), 0)]),
+            objective,
+            &mut cx
+        )
+        .unwrap()
+        .is_some());
+    }
+}

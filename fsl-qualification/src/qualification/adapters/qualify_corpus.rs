@@ -2,7 +2,7 @@
 //! `tool/qualify-corpus` (FR-350-AC-64, FR-350-AC-65): corpus admission over a
 //! mutated copy, and per-scope completion over supplied vector statuses.
 
-use fsl_command::unique_json::Deep;
+use fsl_foundation::unique_json::Deep;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -22,7 +22,7 @@ pub(super) fn request<'a>(inputs: &'a Inputs<'_>) -> Result<(&'a InputFile, &'a 
         if file.kind != InputKind::Input {
             continue;
         }
-        let Ok(document) = fsl_command::unique_json::read(bytes) else {
+        let Ok(document) = fsl_foundation::unique_json::read(bytes) else {
             continue;
         };
         if document.get("format").and_then(Value::as_str) != Some(FORMAT) {
@@ -52,7 +52,7 @@ pub(super) fn execute(
     bytes: &[u8],
     schemas: &Schemas,
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode(&file.path, message))?;
     let corpus_path = document
         .get("corpus")
@@ -64,7 +64,7 @@ pub(super) fn execute(
         .find(|(listed, _)| listed.kind == InputKind::Input && listed.path == corpus_path)
         .map(|(_, bytes)| bytes.as_slice())
         .ok_or_else(|| Failure::decode("/corpus", "corpus is not a listed input file"))?;
-    let deep = fsl_command::unique_json::read(corpus_bytes)
+    let deep = fsl_foundation::unique_json::read(corpus_bytes)
         .map_err(|message| Failure::decode("/corpus", message))?;
     let actual = match document.get("mode").and_then(Value::as_str) {
         Some("admit") => admit(&document, deep, schemas)?,

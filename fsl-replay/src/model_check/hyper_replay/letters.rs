@@ -301,7 +301,7 @@ impl ReplayLetters<'_, '_, '_> {
                 } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                     Err(AtomStop::FamilyIncomplete(cause))
                 } else {
-                    Err(AtomStop::Refused(outcome))
+                    Err(AtomStop::Refused(Box::new(outcome)))
                 }
             }
         }

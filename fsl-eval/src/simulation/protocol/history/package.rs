@@ -50,6 +50,19 @@ pub(super) enum Stop {
     Frame(DiagnosticFrameError),
     Invariant(ProtocolRefusal),
 }
+impl core::fmt::Debug for Stop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Frame(original) => formatter.debug_tuple("Frame").field(original).finish(),
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+        }
+    }
+}
 impl From<ProjectionStop> for Stop {
     fn from(value: ProjectionStop) -> Self {
         Self::Projection(value)

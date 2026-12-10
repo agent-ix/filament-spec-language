@@ -93,7 +93,7 @@ pub(super) fn run_in_scope(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
@@ -245,7 +245,7 @@ pub(super) fn run_in_scope(
     }
     if let Some(weight) = weight {
         let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
-        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
+        if let Err(error) = admit_weights(rewards, &weight, document_limits, &mut candidate) {
             return document_failure(error, subject);
         }
     }
@@ -369,8 +369,8 @@ pub(super) fn run_in_scope(
         return broken();
     };
     let holds = match bound {
-        Bound::AtLeast(threshold) => value >= threshold,
-        Bound::AtMost(threshold) => value <= threshold,
+        Bound::AtLeast(threshold) => *value >= *threshold,
+        Bound::AtMost(threshold) => *value <= *threshold,
     };
     let reference = binding.as_ref().map(|b| &b.reference);
     let mut certificate = match super::candidate::values_for_reference(

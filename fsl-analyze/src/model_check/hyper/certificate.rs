@@ -59,9 +59,7 @@ pub(super) fn product_certificate(
         None
     };
     Ok(ProductClosureCertificate {
-        form: clause
-            .form()
-            .ok_or(ProductClosureRefusal::Input("form"))?,
+        form: clause.form().ok_or(ProductClosureRefusal::Input("form"))?,
         instance: instance
             .iter()
             .map(|binding| (binding.parameter.clone(), binding.instance.key.clone()))

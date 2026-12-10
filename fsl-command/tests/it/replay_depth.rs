@@ -4,7 +4,7 @@
 
 use std::process::{Command, Stdio};
 
-use fsl_command::command::{replay_with_limits, CommandLimits, RunCause, CommandRunLimits};
+use fsl_command::command::{replay_with_limits, CommandLimits, RunCause, RunLimits};
 use ix_trace_rs::trace;
 
 /// A node id the package graph holds.
@@ -167,7 +167,7 @@ fn request(member: &str, value: &str) -> String {
 /// request has its own process, so an overflow fails its case alone and leaves
 /// every other result standing.
 fn observed(test: &str, bytes: &str) -> String {
-    assert!(bytes.len() < CommandRunLimits::default().request_bytes);
+    assert!(bytes.len() < RunLimits::default().request_bytes);
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("request.json");
     std::fs::write(&input, bytes).unwrap();
@@ -206,7 +206,7 @@ fn answered_as_child() -> bool {
         .spawn(move || {
             let error = replay_with_limits(
                 std::path::Path::new(&input),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &CommandLimits::replay(),
             )
             .expect_err("the request refuses");

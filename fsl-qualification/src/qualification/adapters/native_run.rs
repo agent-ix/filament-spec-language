@@ -35,7 +35,7 @@ pub(super) fn request<'a>(
         if file.kind != InputKind::Input {
             continue;
         }
-        let document = fsl_command::unique_json::read(bytes)
+        let document = fsl_foundation::unique_json::read(bytes)
             .map_err(|message| Failure::decode(&file.path, message))?;
         let selected = document.get("format").and_then(Value::as_str);
         if selected != Some(format.as_str()) {
@@ -77,7 +77,7 @@ pub(super) fn execute(
     bytes: &[u8],
     operands: &[String],
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     if !crate::native_run_input::admits_subset(&document) {
         return Err(Failure::decode("/request", "native qualification input must select one call or clause without analysis requirements"));
@@ -141,8 +141,8 @@ pub(super) fn execute(
     let bytes = outcome
         .to_bytes()
         .map_err(|error| Failure::decode("", error.to_string()))?;
-    let actual =
-        fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    let actual = fsl_foundation::unique_json::read(&bytes)
+        .map_err(|message| Failure::decode("", message))?;
     Ok(Execution {
         actual,
         bytes: Some(bytes),

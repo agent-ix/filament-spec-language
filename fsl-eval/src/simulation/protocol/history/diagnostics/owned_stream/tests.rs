@@ -121,15 +121,17 @@ fn public_owned_entry_preserves_actual_owner_denial_without_output_or_completed_
                     "the original setup stop precedes output reservation"
                 );
                 assert_eq!(stream.usage().retained_bytes, 0);
-                let DiagnosticWarningStream::Incomplete {
-                    cause:
-                        SetupStop::Native(native::Stop::Projection(
-                            super::super::super::admission::ProjectionStop::Owned(original),
-                        )),
-                    ..
-                } = &stream.stream
-                else {
+                let DiagnosticWarningStream::Incomplete { cause, .. } = &stream.stream else {
                     panic!("the actual original owner stop remains unprojected by move");
+                };
+                let original = match cause {
+                    SetupStop::Native(native) => match native.as_ref() {
+                        native::Stop::Projection(
+                            super::super::super::admission::ProjectionStop::Owned(original),
+                        ) => original,
+                        _ => panic!("the original projection stop is retained"),
+                    },
+                    _ => panic!("the original native stop is retained"),
                 };
                 if cancelled {
                     assert!(matches!(
@@ -181,14 +183,18 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
             };
             assert!(matches!(
                 &completion.stop,
-                Some(driver::Stop::Native(native::Stop::Evaluation(
-                    DiagnosticEvaluation::Stopped {
+                Some(driver::Stop::Native(native))
+                    if matches!(
+                        native.as_ref(),
+                        native::Stop::Evaluation(evaluation)
+                            if matches!(evaluation.as_ref(),
+                        DiagnosticEvaluation::Stopped {
                         cause: DiagnosticStop::ContextUnavailable(
                             DiagnosticContextUnavailable::RequiredProducerContextUnavailable
                         ),
                         ..
                     }
-                )))
+                            ))
             ));
             // Exercise the existing finisher-error channel using the ORIGINAL
             // completion/point and a real later metadata denial. This is a
@@ -199,8 +205,8 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
                 .expect_err("real later point/output metadata admission fails");
             let stream = OwnedDiagnosticStream::from_production(
                 Err((
-                    SetupStop::Point(DiagnosticProjectionError::Budget(denied)),
-                    Some(completion),
+                    Box::new(SetupStop::Point(DiagnosticProjectionError::Budget(denied))),
+                    Some(Box::new(completion)),
                     point,
                 )),
                 owner.usage(),
@@ -265,13 +271,9 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
                     assert!(matches!(
                         original.stream,
                         DiagnosticWarningStream::Incomplete {
-                            cause: SetupStop::Native(native::Stop::Projection(
-                                super::super::super::admission::ProjectionStop::Owned(
-                                    BudgetStop::Limit(_)
-                                )
-                            )),
+                            cause: SetupStop::Native(native),
                             ..
-                        }
+                        } if matches!(native.as_ref(), native::Stop::Projection(super::super::super::admission::ProjectionStop::Owned(BudgetStop::Limit(_))))
                     ));
                 }
             }

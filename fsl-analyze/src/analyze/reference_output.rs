@@ -5,14 +5,10 @@ use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::Setting;
-use fsl_replay::{ReferenceCodecError, ReferenceFailure, ReferenceOutputError, ReferenceScope};
+use fsl_replay::{ReferenceCodecError, ReferenceFailure};
 use ix_trace_rs::implements;
 
-#[derive(Default)]
-pub(crate) struct StatisticalOutput {
-    pub(crate) verdict: Option<fsl_replay::ReferenceOutput>,
-    pub(crate) transition: Option<fsl_replay::ReferenceOutput>,
-}
+pub(crate) use crate::engine_kernel::reference_system::{with_system, with_system_context};
 
 pub(crate) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
     IdentityLimits {
@@ -25,26 +21,6 @@ pub(crate) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
                     .expect("published identity bound")
             }),
     }
-}
-
-/// Borrow the one shared context while preserving a writer's typed result.
-pub(crate) fn with_system_context<T>(
-    system: &ModelSystem<'_>,
-    cancel: &Cancel,
-    action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
-) -> Result<Option<T>, ReferenceOutputError> {
-    fsl_replay::with_model_output_context(system, cancel, action)
-}
-
-#[implements("FR-940-AC-61", "FR-277-AC-14")]
-pub(crate) fn with_system<T>(
-    system: &ModelSystem<'_>,
-    cancel: &Cancel,
-    action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> Result<T, ReferenceCodecError>,
-) -> Result<Option<T>, ReferenceOutputError> {
-    with_system_context(system, cancel, action)?
-        .transpose()
-        .map_err(ReferenceOutputError::Codec)
 }
 
 #[implements("FR-940-AC-61")]
@@ -184,22 +160,6 @@ pub(super) fn graph(
         Err(cause) => {
             super::EngineReport::Refused(super::Refusal::ReferenceOutput(Box::new(cause)))
         }
-    }
-}
-
-#[implements("FR-940-AC-61", "FR-187-AC-3")]
-pub(crate) fn not_markov(
-    system: &ModelSystem<'_>,
-    cause: Box<fsl_eval::simulation::model::NotMarkov>,
-    cancel: &Cancel,
-) -> crate::exact_probabilistic::ProductRefusal {
-    use crate::exact_probabilistic::ProductRefusal;
-    match with_system(system, cancel, |scope| {
-        scope.retain_transition(&cause.drawn_transition)
-    }) {
-        Ok(Some(output)) => ProductRefusal::NotMarkovOutput(cause, Box::new(output)),
-        Ok(None) => ProductRefusal::NotMarkov(cause),
-        Err(cause) => ProductRefusal::ReferenceOutput(Box::new(cause)),
     }
 }
 

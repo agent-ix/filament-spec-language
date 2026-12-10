@@ -3,45 +3,26 @@
 //! monitor for a bounded event, the accumulator of a bounded measure, and no
 //! control at all for an unbounded form (FR-196 "Behavior").
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Identifier, Meter, Rational, Value};
 use fsl_eval::automaton::{
-    translate_body, Atom, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
+    translate_body, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_foundation::Span;
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
 
 use crate::model_check::false_extension::false_extension_rejects;
 
+use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use super::{
     Accumulator, FormulaState, MonitorState, MonitorVerdict, PredicateRole, UndefinedRead,
 };
-
-/// Why a plan could not advance a state.
-#[derive(Debug)]
-pub(crate) enum PlanFault {
-    /// The monitor's automaton refused.
-    Automaton(AutomatonError),
-    /// FR-204 does not admit this timed bounded measure shape.
-    TimedFormShape { span: Span },
-    /// The shared measure owner rejected the supplied control.
-    Measure(fsl_eval::probabilistic::MeasureError),
-    /// A broken invariant of the product.
-    Broken(&'static str),
-}
-
-impl From<AutomatonError> for PlanFault {
-    fn from(error: AutomatonError) -> Self {
-        Self::Automaton(error)
-    }
-}
 
 /// The state predicates a claim reads at each model state, in the order
 /// their truths are kept.
@@ -89,9 +70,10 @@ impl<'c> Plan<'c> {
                 event: Event::Formula { formula, .. },
                 ..
             } => {
-                let profile =
-                    fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
-                        .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
+                let profile = fsl_semantics::check::temporal_profile_from_identity(
+                    claim.profile().identity(),
+                )
+                .ok_or(PlanFault::Broken("claim-profile-is-temporal"))?;
                 let evaluator_formula = formula.formula();
                 let evaluator_profile = profile;
                 let automaton = translate_body(
@@ -339,44 +321,6 @@ fn threshold(bound: &Bound) -> &Rational {
     match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value,
     }
-}
-
-/// The monitor state after reading one letter: rejecting or settled states
-/// are decided.
-pub(crate) fn read_letter(
-    monitor: &mut Monitor<PropertyAutomaton>,
-    from: StateId,
-    truths: &[bool],
-) -> Result<FormulaState, PlanFault> {
-    let mut letter = Letter::default();
-    for (index, holds) in truths.iter().enumerate() {
-        if *holds {
-            letter = letter.with(Atom::new(index)?);
-        }
-    }
-    let next = monitor.step(from, letter)?;
-    decided(monitor, next)
-}
-
-/// `state` as the monitor's decided verdict, when it has one. A rejecting
-/// state is the empty subset. A subset with a settled member has nothing left
-/// to check on that run, so no letter sequence can reject it.
-pub(super) fn decided(
-    monitor: &Monitor<PropertyAutomaton>,
-    state: StateId,
-) -> Result<FormulaState, PlanFault> {
-    if monitor.is_rejecting(state)? {
-        return Ok(FormulaState::Decided(MonitorVerdict::Reject));
-    }
-    let members = monitor
-        .members(state)
-        .ok_or(AutomatonError::UnknownState { state })?;
-    for member in members {
-        if monitor.automaton().is_settled(*member)? {
-            return Ok(FormulaState::Decided(MonitorVerdict::Accept));
-        }
-    }
-    Ok(FormulaState::Running(state))
 }
 
 /// The span of the claim's `elapsed` measure, or the claim's span.

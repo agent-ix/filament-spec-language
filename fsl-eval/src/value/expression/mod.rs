@@ -39,10 +39,7 @@ pub use causes::{
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
-pub(crate) use clause_set::{
-    evaluate_policy as evaluate_clause_set_policy,
-    evaluate_with_meter_factory as evaluate_clause_set_using, ClauseHost, ClauseSetPolicy,
-};
+pub(crate) use clause_set::{evaluate_policy as evaluate_clause_set_policy, ClauseSetPolicy};
 
 mod closure;
 pub(super) mod collection_write;
@@ -63,13 +60,11 @@ pub use slot_admission::object_environment_refusal;
 use slot_supply::SourceView;
 mod value_invariants;
 
-pub(crate) use bare::evaluate_generated_package_protocol_frame_diagnostic;
 pub(crate) use bare::evaluate_generated_package_protocol_proof;
 pub(crate) use bare::evaluate_generated_package_protocol_slot;
-pub(crate) use bare::evaluate_generated_package_protocol_slot_diagnostic;
+#[cfg(test)]
 pub(crate) use bare::evaluate_owned_package_protocol_frame_diagnostic;
 pub(crate) use bare::evaluate_owned_package_protocol_frame_with_points_diagnostic;
-pub(crate) use bare::evaluate_prepared_package_state_clause_frame_diagnostic;
 pub(crate) use bare::evaluate_prepared_package_state_clause_frame_with_points_diagnostic;
 pub use bare::evaluate_selected_protocol_slot as bare_evaluate_selected_protocol_slot;
 pub(crate) use bare::native_frame_key_work;
@@ -95,6 +90,8 @@ use evaluate::{Machine, ReferenceOrigins};
 use filament_checked::model::hyper::StepRead;
 use filament_eval::{Registry, SessionLimits};
 use filament_exact::{FieldValue, Meter, NodeKey, Outcome, Value, ValueType};
+
+type MeterFactory<'a> = dyn FnMut(&mut dyn FnMut(&mut Meter)) + 'a;
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -121,10 +118,7 @@ pub use consequent::{
 };
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, refusal_record};
-pub(crate) use filament_semantic_value::value_path::{
-    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
-    ValuePathSubject,
-};
+pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
@@ -266,7 +260,7 @@ pub fn evaluate_closed_with_frame(
         meter,
         package.graph().evaluator_dispatch_tables(),
     )
-    .with_formed_units(&evaluator_formed_units)
+    .with_formed_units(evaluator_formed_units)
     .run(evaluator_node, slots, arguments)
 }
 
@@ -501,20 +495,7 @@ pub fn evaluate_history_update(
 ) -> Result<Evaluation, InternalFault> {
     let reads: std::collections::BTreeMap<_, _> = row
         .reads()
-        .map(|(location, observation)| {
-            let observation = match observation {
-                filament_checked::model::observation::Observation::Current => {
-                    filament_checked::model::observation::Observation::Current
-                }
-                filament_checked::model::observation::Observation::Pre => {
-                    filament_checked::model::observation::Observation::Pre
-                }
-                filament_checked::model::observation::Observation::Post => {
-                    filament_checked::model::observation::Observation::Post
-                }
-            };
-            (location.clone(), observation)
-        })
+        .map(|(location, observation)| (location.clone(), observation))
         .collect();
     Machine::with_pre(
         package.graph().evaluator_scope(),
@@ -718,9 +699,9 @@ pub(crate) fn settle_model_relation_evaluation(
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::FamilyIncomplete(
+                crate::simulation::model::ClauseOutcome::FamilyIncomplete(Box::new(
                     crate::semantic_incomplete::snapshot(cause),
-                ),
+                )),
             ))
         }
         #[cfg(seam_probe)]
@@ -881,20 +862,7 @@ pub fn evaluate_operation_contract<
     let reads = (clause.kind() == OperationClauseKind::Ensures).then(|| {
         clause
             .reads()
-            .map(|(location, observation)| {
-                let observation = match observation {
-                    filament_checked::model::observation::Observation::Current => {
-                        filament_checked::model::observation::Observation::Current
-                    }
-                    filament_checked::model::observation::Observation::Pre => {
-                        filament_checked::model::observation::Observation::Pre
-                    }
-                    filament_checked::model::observation::Observation::Post => {
-                        filament_checked::model::observation::Observation::Post
-                    }
-                };
-                (location.clone(), observation)
-            })
+            .map(|(location, observation)| (location.clone(), observation))
             .collect()
     });
     Machine::with_pre(
@@ -914,15 +882,11 @@ pub fn evaluate_operation_contract<
 /// invocation observations. This never reconstructs or clones fixed O.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn operation_contract_context<
-    'observation,
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
     kind: filament_semantic_value::location::OperationClauseKind,
-    observations: &'observation fsl_semantics::model::observation::OperationContractObservations<O>,
-) -> (
-    &'observation ObjectEnvironment,
-    Option<&'observation ObjectEnvironment>,
-) {
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+) -> (&ObjectEnvironment, Option<&ObjectEnvironment>) {
     use filament_semantic_value::location::OperationClauseKind;
     match kind {
         OperationClauseKind::Requires => (&observations.pre.borrow().environment, None),
@@ -931,35 +895,6 @@ fn operation_contract_context<
             Some(&observations.pre.borrow().environment),
         ),
     }
-}
-
-/// Run the original checked state body over its already funded native roots
-/// and borrowed original observation/read table. The actual clause owner has
-/// already resolved its identity; the same authored population bounds still
-/// refuse before entering its native Machine.
-pub(crate) fn evaluate_state_clause_frame_diagnostic<
-    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
->(
-    package: &CheckedPackage,
-    clause: &filament_checked::model::state_clause::CheckedStateClause,
-    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
-    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
-    invocation: (
-        &mut Meter,
-        SessionLimits,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    ),
-    owner: &fsl_foundation::budget::DiagnosticBudget,
-) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
-    evaluate_state_clause_frame_diagnostic_using(
-        package,
-        clause,
-        observations,
-        frame,
-        invocation,
-        owner,
-        None,
-    )
 }
 
 /// The same original native runner, requiring its authenticated prepared points.
@@ -1124,37 +1059,6 @@ fn evaluate_state_clause_frame_diagnostic_using<
         meter.disable_charge_accounting();
     }
     result
-}
-
-/// Run a native imported operation clause with already funded roots, the
-/// original borrowed observations, and its original checked read table. No
-/// evaluator-view copy or alternate read authority is constructed; requires
-/// clauses deliberately have no separate pre(...) read map as on the ordinary
-/// path. The caller retains the cache and funds every frame/metadata product.
-/// No result, origin backing, observation or read table is cloned here.
-pub(crate) fn evaluate_operation_contract_frame_diagnostic<
-    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
->(
-    package: &CheckedPackage,
-    clause: &filament_checked::model::operation_clause::CheckedOperationClause,
-    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
-    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
-    invocation: (
-        &mut Meter,
-        SessionLimits,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    ),
-    owner: &fsl_foundation::budget::DiagnosticBudget,
-) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
-    evaluate_operation_contract_frame_diagnostic_using(
-        package,
-        clause,
-        observations,
-        frame,
-        invocation,
-        owner,
-        None,
-    )
 }
 
 /// The same original native runner, requiring its authenticated prepared points.
@@ -1927,6 +1831,7 @@ pub fn evaluate_protocol_slot(
 /// value origins, original stop or occurrence, retaining binder charges.
 /// The caller supplies the actual meter and explicit evaluation-session policy.
 #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+#[cfg(test)]
 pub(crate) fn evaluate_protocol_slot_native_frame(
     package: &CheckedPackage,
     body: &filament_checked::CheckedBody,
@@ -3897,7 +3802,7 @@ pub fn evaluate_source_operation_clause(
         meter,
         graph.evaluator_dispatch_tables(),
     )
-    .with_formed_units(&evaluator_formed_units)
+    .with_formed_units(evaluator_formed_units)
     .run(function.body(), function.slots(), arguments)
     .map_err(CallFailure::Fault)
 }
@@ -4105,7 +4010,7 @@ pub(super) fn evaluate_source_clause_with_observation_using_allocation(
     .with_ordinary_allocation(allocation);
     let evaluation = evaluate_declaration(
         S6aFamilyKind::ProtocolClause,
-        &identity,
+        identity,
         EvaluationTarget::ProtocolClause(&mut env),
         meter,
     )
@@ -5030,11 +4935,12 @@ impl CheckedPackageEvaluation for CheckedPackage {
 ///
 /// Refuses as [`CheckedPackageEvaluation::evaluate_clause`] does for an
 /// unknown clause or mismatched observations; a fault of an evaluation.
+///
 pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
+    meter: &mut MeterFactory<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations)?;
     let graph = package.graph();

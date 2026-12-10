@@ -230,7 +230,7 @@ impl Run<'_, '_> {
                             charge(meter, self.cancel)?;
                             let (_, post_state) = system
                                 .state_key(&state, filament_semantic_value::identity_limits::IdentityLimits::default())
-                                .map_err(crate::model_check::ModelCheckRefusal::Encoding)?;
+                                .map_err(crate::model_check::refusal::ModelCheckRefusal::Encoding)?;
                             let mut following = path.clone();
                             following.states.push(state);
                             following.steps.push(ClosedStep {

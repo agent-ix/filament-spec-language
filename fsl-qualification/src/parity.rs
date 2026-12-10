@@ -1256,15 +1256,15 @@ fn call(
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
         .map_err(CallFailure::Supplied)?;
     let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
-    prepared.call(
+    prepared.call(fsl_eval::execution::PreparedCall {
         entry,
         arguments,
         environment,
         limits,
-        &mut meter,
-        &mut run,
+        meter: &mut meter,
+        run: &mut run,
         cancel,
-    )
+    })
 }
 
 fn evaluate_clause(
@@ -2397,7 +2397,7 @@ fn generated_text(text: &str) -> Value {
 mod generator_tests {
     use super::*;
     use fsl_eval::execution::{
-        CallLimits, ExecutionBackend, InterpreterPrepared, PrepareLimits, PreparedEntries,
+        ExecutionBackend, InterpreterPrepared, PrepareLimits, PreparedCall, PreparedEntries,
     };
     use fsl_semantics::model::observation::AdmittedObservations;
     use ix_trace_rs::trace;
@@ -2449,19 +2449,8 @@ mod generator_tests {
             self.inner.unsupported()
         }
 
-        fn call(
-            &self,
-            entry: &QualifiedName,
-            arguments: &[Value],
-            environment: &ObjectEnvironment,
-            limits: &CallLimits,
-            meter: &mut filament_exact::Meter,
-            run: &mut SuppliedRun,
-            cancel: &Cancel,
-        ) -> Result<Evaluation, CallFailure> {
-            let mut evaluation =
-                self.inner
-                    .call(entry, arguments, environment, limits, meter, run, cancel)?;
+        fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+            let mut evaluation = self.inner.call(request)?;
             match self.mutation {
                 KernelMutation::TypedCause => {
                     if matches!(

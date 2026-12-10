@@ -391,32 +391,32 @@ impl TimedModelDraft {
     }
 
     /// The clock field `id` names.
-    pub fn clock(&self, id: ClockId) -> Option<&ClockFieldDraft> {
+    pub(crate) fn clock(&self, id: ClockId) -> Option<&ClockFieldDraft> {
         self.clocks.get(id.index())
     }
 
     /// The model's guards, in clause order.
-    pub fn guards(&self) -> &[CheckedClockGuard] {
+    pub(crate) fn guards(&self) -> &[CheckedClockGuard] {
         &self.guards
     }
 
     /// The model's reset tables, in clause order.
-    pub fn resets(&self) -> &[CheckedClockResets] {
+    pub(crate) fn resets(&self) -> &[CheckedClockResets] {
         &self.resets
     }
 
     /// The model's time invariants, in declaration order.
-    pub fn invariants(&self) -> &[CheckedTimeInvariant] {
+    pub(crate) fn invariants(&self) -> &[CheckedTimeInvariant] {
         &self.invariants
     }
 
     /// The model's urgency declarations, in declaration order.
-    pub fn urgency(&self) -> &[CheckedUrgency] {
+    pub(crate) fn urgency(&self) -> &[CheckedUrgency] {
         &self.urgency
     }
 
     /// The facts recorded beside the model's records so far.
-    pub fn facts(&self) -> &TimedModelFacts {
+    pub(crate) fn facts(&self) -> &TimedModelFacts {
         &self.facts
     }
 

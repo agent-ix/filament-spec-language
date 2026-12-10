@@ -386,7 +386,9 @@ impl WindowState {
                 std::sync::Arc::clone(terminal),
             ))
         } else {
-            Ok(super::outcome::WindowEvaluationView::Owned(evaluation))
+            Ok(super::outcome::WindowEvaluationView::Owned(Box::new(
+                evaluation,
+            )))
         }
     }
 }

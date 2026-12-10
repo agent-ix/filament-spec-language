@@ -1569,8 +1569,7 @@ pub struct PackageSampledRequest<'a> {
     /// `package`'s own.
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
-    pub native_join_budget:
-        Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     /// The evaluation meter's accounting limits.
     pub accounting: filament_exact::ScalarLimits,
 }
@@ -1708,7 +1707,7 @@ pub fn run_package_valuation(
             }
             fsl_eval::temporal::ValuationStop::Letter(
                 fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
-            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(cause)),
+            ) => ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(*cause)),
             fsl_eval::temporal::ValuationStop::Letter(_)
             | fsl_eval::temporal::ValuationStop::Refused(_) => ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -1965,18 +1964,24 @@ fn evaluate_sampled(
     let evaluator_clause = clause;
     let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
         fsl_eval::temporal::evaluate_package_positions_with_aggregates(
-            request.evaluator.as_inner(),
-            &evaluator_clause,
-            key,
-            &samples,
-            shape,
-            &mut meter,
-            clause.aggregates(),
-            fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            context
-                .native_join_budget
-                .as_ref()
-                .map(|shared| (&context.claim, shared.as_ref())),
+            fsl_eval::temporal::PackagePositionsInput {
+                evaluator: request.evaluator.as_inner(),
+                clause: &evaluator_clause,
+                key,
+                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+                trace: shape,
+                meter: &mut meter,
+            },
+            &fsl_eval::temporal::PackagePositionAggregates {
+                facts: clause.aggregates(),
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            },
+            context.native_join_budget.as_ref().map(|shared| {
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &context.claim,
+                    budget: shared.as_ref(),
+                }
+            }),
         )
     } else if let Some(shared) = context.native_join_budget.as_ref() {
         if let TraceInput::Timed {
@@ -2012,14 +2017,18 @@ fn evaluate_sampled(
             )
         } else {
             fsl_eval::temporal::evaluate_package_positions_for_use(
-                request.evaluator.as_inner(),
-                &evaluator_clause,
-                key,
-                &samples,
-                shape,
-                &mut meter,
-                &context.claim,
-                shared,
+                fsl_eval::temporal::PackagePositionsInput {
+                    evaluator: request.evaluator.as_inner(),
+                    clause: &evaluator_clause,
+                    key,
+                    positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+                    trace: shape,
+                    meter: &mut meter,
+                },
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &context.claim,
+                    budget: shared.as_ref(),
+                },
             )
         }
     } else {
@@ -2786,7 +2795,7 @@ fn run_temporal_meter(
             Err(fsl_eval::temporal::ValuationStop::Letter(
                 fsl_eval::temporal::LetterStop::FamilyIncomplete(cause),
             )) => late(ClauseDisposition::Temporal(
-                TemporalVerdict::FamilyIncomplete(cause),
+                TemporalVerdict::FamilyIncomplete(*cause),
             )),
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
@@ -3578,7 +3587,7 @@ fn run_window(
         }
         (None, Ok(evaluation)) => {
             let evaluation = match evaluation {
-                fsl_eval::temporal::WindowEvaluationView::Owned(evaluation) => evaluation,
+                fsl_eval::temporal::WindowEvaluationView::Owned(evaluation) => *evaluation,
                 fsl_eval::temporal::WindowEvaluationView::Shared(evaluation) => {
                     return shared_window_run(run, node, evaluation, undefined);
                 }
@@ -3833,7 +3842,7 @@ pub(crate) fn with_decisive_by<C>(
         Some(Err(DecisiveStop::NativeConstruction(outcome))) => {
             return stopped(ClauseDisposition::TemporalRefusal(
                 TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::from_outcome(
-                    outcome,
+                    *outcome,
                 )),
             ))
         }
@@ -3844,7 +3853,7 @@ pub(crate) fn with_decisive_by<C>(
         }
         Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
             return stopped(ClauseDisposition::Temporal(
-                TemporalVerdict::FamilyIncomplete(cause),
+                TemporalVerdict::FamilyIncomplete(*cause),
             ));
         }
         Some(Err(DecisiveStop::Encoding(error))) => {
@@ -4464,7 +4473,7 @@ fn window_verdict<E>(
         }
         WindowVerdict::Undefined(undefined) => verdict_of_undefined(undefined),
         WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        WindowVerdict::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        WindowVerdict::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
         WindowVerdict::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -4936,7 +4945,7 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
         TemporalOutcome::FamilyIncompleteShared(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
         }
@@ -4963,7 +4972,7 @@ fn verdict_view(outcome: TemporalOutcomeView) -> TemporalVerdict {
 pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
     match refusal {
         TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
-            NativeConstructionFailure::from_outcome(outcome),
+            NativeConstructionFailure::from_outcome(*outcome),
         ),
         TemporalRefusal::Encoding(error) => {
             TemporalTraceRefusal::Encoding(IdentityEncodingRefusal::from_refusal(error))

@@ -1043,9 +1043,9 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
         + std::fs::metadata(directory.path().join("retention.json"))
             .unwrap()
             .len() as usize;
-    let limits = |dependent_bytes| fsl_command::command::CommandRunLimits {
+    let limits = |dependent_bytes| fsl_command::command::RunLimits {
         dependent_bytes,
-        ..fsl_command::command::CommandRunLimits::default()
+        ..fsl_command::command::RunLimits::default()
     };
     let error = fsl_command::command::run(&fsl_command::command::RunRequest {
         limits: limits(total - 1),

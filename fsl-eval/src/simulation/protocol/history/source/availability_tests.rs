@@ -39,7 +39,7 @@ fn actual_native_unavailable_slot_resolves_without_post_stop_work_or_key_search(
                 prepare_source_points(source.graph(), &[body], &owner, &mut producers, SESSION)
                     .unwrap_or_else(|_| panic!("real source point preparation"));
             producers
-                .retain_node(&flag.node())
+                .retain_node(flag.node())
                 .expect("actual binder input");
             let observation = ObjectEnvironment::default();
             // This is a native runner component control. Fixture frame buffers

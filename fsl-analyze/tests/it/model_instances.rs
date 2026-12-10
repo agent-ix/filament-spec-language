@@ -2175,7 +2175,9 @@ impl World {
 }
 
 /// The `holds(true)` atom of `node`'s formula.
-fn holds_atom(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> FormulaNodeId {
+fn holds_atom(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> FormulaNodeId {
     let formula = node.clause().formula();
     let index = (0..formula.nodes().len())
         .find(|index| matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
@@ -2248,9 +2250,10 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
     assert!(
         matches!(
             &read,
-            Err(AtomStop::Refused(ClauseOutcome::KernelRefused(
-                filament_exact::Refusal::CardinalityOutOfBound { count: 2, .. }
-            )))
+            Err(AtomStop::Refused(outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelRefused(
+                    filament_exact::Refusal::CardinalityOutOfBound { count: 2, .. }
+                ))
         ),
         "expected the bound's refusal, got {read:?}"
     );

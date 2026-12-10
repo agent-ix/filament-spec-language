@@ -7,11 +7,11 @@ mod tests {
     fn incomplete_finding() -> ModelFinding {
         ModelFinding::ProtocolExpressionUndetermined {
             node: "receive".to_owned(),
-            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(
+            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
                 crate::semantic_incomplete::snapshot(Box::new(
                     filament_semantic_value::incomplete::UnavailableObservation::new(7),
                 )),
-            )),
+            ))),
         }
     }
 
@@ -131,7 +131,7 @@ mod tests {
             value_path: None,
             source: None,
         };
-        let outcome = ClauseOutcome::FamilyIncomplete(cause);
+        let outcome = ClauseOutcome::FamilyIncomplete(Box::new(cause));
         let mapped = outcome
             .into_family_incomplete(|cause| cause)
             .expect("family cause maps");

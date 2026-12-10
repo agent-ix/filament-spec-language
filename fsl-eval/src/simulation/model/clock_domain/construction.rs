@@ -373,13 +373,15 @@ pub(super) fn collect<C: Access>(
     Ok(Ok(()))
 }
 
+type RangesResult<E> = Result<Result<Vec<(Decimal, u64)>, super::ClockDomainRefusal>, E>;
+
 #[implements("FR-226-AC-13")]
 pub(super) fn ranges<C: Access>(
     path: &[fsl_semantics::model::clock_reference::identity::PathEntry],
     node: &NodeKey,
     selectors: Option<&super::ClockSelectorMaxima>,
     access: &mut C,
-) -> Result<Result<Vec<(Decimal, u64)>, super::ClockDomainRefusal>, C::Error> {
+) -> RangesResult<C::Error> {
     use fsl_semantics::model::clock_reference::identity::PathEntry;
     let mut derived = None;
     if let Some(selectors) = selectors {
