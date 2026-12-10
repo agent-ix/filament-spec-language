@@ -512,5 +512,4 @@ fn fault(invariant: &'static str) -> DiagnosticFrameError {
 }
 
 #[cfg(test)]
-#[path = "points_imports_tests.rs"]
 mod imports_tests;
