@@ -535,7 +535,7 @@ pub(super) fn run_in_scope(
 
 fn long_run_weighting(
     weight: &Option<filament_checked::model::probabilistic::Weighting>,
-) -> (bool, Option<&String>) {
+) -> (bool, Option<&filament_exact::Identifier>) {
     let delay = matches!(
         weight,
         Some(filament_checked::model::probabilistic::Weighting::Delay)
