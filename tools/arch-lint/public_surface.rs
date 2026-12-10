@@ -13,8 +13,10 @@ use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
-const ORIGIN_FINGERPRINT: u64 = 0x7c1d0c8d92dfccf8;
-const ACTIVE_FINGERPRINT: u64 = 0x1afc6735de709ff0;
+// The origin inventory was re-frozen once, under QSL-4462. It is not re-frozen
+// again: from that inventory the baseline only shrinks.
+const ORIGIN_FINGERPRINT: u64 = 0x24297a8b4f7c6359;
+const ACTIVE_FINGERPRINT: u64 = 0x70fcbc67c40ae860;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]

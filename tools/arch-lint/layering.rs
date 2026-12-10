@@ -442,7 +442,7 @@ pub const OTHER_LAYERS: [&str; 3] = ["repository-tool", "acceptance-support", "t
 
 /// A workspace package and the roots of its library and binary targets.
 #[derive(Clone, Debug)]
-pub struct Member {
+pub struct WorkspacePackage {
     /// The package name the layering policy knows.
     pub name: String,
     /// The root source file of each library and binary target.
@@ -455,7 +455,7 @@ pub struct Member {
 /// # Errors
 ///
 /// A failing `cargo metadata` or one of an unexpected shape.
-pub fn workspace_members(root: &Path) -> Result<Vec<Member>> {
+pub fn workspace_members(root: &Path) -> Result<Vec<WorkspacePackage>> {
     let manifest = root.join("Cargo.toml");
     let output = Command::new("cargo")
         .args([
@@ -499,7 +499,7 @@ pub fn workspace_members(root: &Path) -> Result<Vec<Member>> {
                 ));
             }
         }
-        members.push(Member {
+        members.push(WorkspacePackage {
             name: name.to_owned(),
             roots,
         });
