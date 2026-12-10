@@ -2,7 +2,10 @@
 //! The existing declaration classifier on its original caller prefix.
 
 use super::*;
+use crate::exact_probabilistic::ProductStop;
+use filament_exact::CancelCause;
 use filament_exact::{Charge, ChargePoint, Integer, LimitKind, WorkScope};
+use fsl_replay::ModelCheckLimit;
 use ix_trace_rs::trace;
 
 fn world(laws: &str) -> crate::timed_world::World {

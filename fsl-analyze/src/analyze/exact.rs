@@ -8,6 +8,8 @@
 //! settle `refuted` only when FR-202 replay independently reproduces the
 //! native path set or subsystem certificate; a solved value alone never does.
 
+mod timed_route;
+use timed_route::{fairness_free_route, region_product, timed_route, TimedRoute};
 mod accounting;
 mod bound_members;
 mod candidate;
@@ -127,7 +129,7 @@ use crate::exact_probabilistic::{
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
     decide_expected_reward_with_budget, decide_reachability_with_budget, decide_until_with_budget,
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
-    ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
 use crate::engine_kernel::instance_tuples::parameter_instances;
 
@@ -3063,7 +3065,7 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject()) else {
         return Ok(None);
     };
-    let issue = match crate::exact_probabilistic::timed_route(
+    let issue = match timed_route(
         &system,
         &timed,
         request.claim,
@@ -3103,7 +3105,7 @@ fn region_not_built(
             // FR-198: a claim whose only reason to be unbuilt is its fairness set
             // takes its fairness-free twin's route once the premise scan passes.
             fair_gate::admit(&system, &timed, request, cancel, subject)?;
-            match crate::exact_probabilistic::fairness_free_route(
+            match fairness_free_route(
                 &system,
                 &timed,
                 request.claim,
@@ -3138,7 +3140,7 @@ fn region_of(
 ) -> Result<bool, ProductStop> {
     match decided {
         Some(region) => Ok(region),
-        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+        None => region_product(system, timed, claim, limits, cancel),
     }
 }
 

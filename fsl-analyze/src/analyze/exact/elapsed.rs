@@ -342,37 +342,37 @@ pub(super) fn run(
     if timed.carries_clocks() {
         return not_yet(NOT_YET);
     }
-    let route = crate::exact_probabilistic::timed_route(&system, &timed, claim, &limits, cancel);
+    let route = super::timed_route::timed_route(&system, &timed, claim, &limits, cancel);
     match route {
-        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(
             stop,
         ))) => return EngineReport::Refused(crate::analyze::items::native_construction(stop)),
-        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit {
             limit,
             value,
         })) => return settled(ExactProbBuildIssue::Limit { limit, value }, subject),
-        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
+        Some(super::timed_route::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
             return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         _ => {}
     }
     let route_unavailable = matches!(
         route,
-        Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(_))
+        Some(super::timed_route::TimedRoute::RegionNotBuilt(_))
     );
     let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
     let region_route = strict
         || route_unavailable
         || matches!(
             route,
-            Some(crate::exact_probabilistic::TimedRoute::Product { region: true })
+            Some(super::timed_route::TimedRoute::Product { region: true })
         );
     let exact_kernel = crate::exact_probabilistic::symbolic_elapsed_claim(&system, claim);
     if region_route && !exact_kernel {
         // A legacy grid walk does not establish either region values or
         // unreachable activation for a source kernel outside this quotient.
         return match route {
-            Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) => {
+            Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) => {
                 settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
             }
             _ => not_yet(NOT_YET),
@@ -517,7 +517,7 @@ pub(super) fn run(
             cancel,
         );
     }
-    if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
+    if let Some(super::timed_route::TimedRoute::RegionNotBuilt(cause)) = route {
         return settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
     let zero = Rational::from_integer(0_i64.into());

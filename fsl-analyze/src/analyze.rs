@@ -63,6 +63,8 @@ pub use task_product_item::TaskProductReport;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
+mod operation_contract_item;
+mod value_validity_item;
 pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
 pub use request::{
@@ -100,14 +102,16 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
-pub use crate::contract_check::contract_item;
-pub use crate::value_check::value_item;
 pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
+pub use operation_contract_item::contract_item;
+pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
+pub use value_validity_item::value_item;
+pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,

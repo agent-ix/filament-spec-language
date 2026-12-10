@@ -51,7 +51,7 @@ mod region;
 pub(crate) mod reset_long_run;
 mod residual;
 mod reward_interval;
-mod route;
+pub(crate) mod route;
 mod rows;
 #[cfg(test)]
 mod settle;
@@ -282,10 +282,7 @@ pub fn decide_reset_process_for_test(
 }
 pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{
-    every_delay_free, every_delay_given, fairness_free_route, region_product, timed_route,
-    TimedRoute,
-};
+pub(crate) use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
