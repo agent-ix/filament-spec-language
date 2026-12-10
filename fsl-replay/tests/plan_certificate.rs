@@ -4,16 +4,20 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, Rational, ScalarLimits};
+use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use fsl_foundation::budget::Budget;
+use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::{budget::Budget, intake_limits::IntakeLimits};
+use fsl_replay::plan_certificate_transport::{
+    CertificateKind, CertificateNodeKey, CertificateObjective, PlanCertificateCheckConfig,
+    PlanCertificateEntry, PlanCertificateTransport,
+};
 use fsl_replay::{
-    check_plan_certificate, CertificateKind, CertificateNodeKey, CertificateObjective,
-    PlanCertificateBinding, PlanCertificateCheckConfig, PlanCertificateCheckRequest,
-    PlanCertificateEntry, PlanCertificateOutcome, PlanCertificateRule, PlanCertificateTransport,
+    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckRequest,
+    PlanCertificateOutcome, PlanCertificateRule,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -177,8 +181,7 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
         .0;
 
     let cancel = Cancel::new();
-    let plan_limits = fsl_replay::PlanSearchLimits::default();
-    let budget = Budget::from_settings(&plan_limits, limits, &cancel);
+    let budget = Budget::from_settings(&IntakeLimits::default(), limits, &cancel);
     let result = check_plan_certificate(PlanCertificateCheckRequest {
         package: &package,
         synthesis,

@@ -537,7 +537,7 @@ const CORPUS: &[Entry] = &[
     Entry {
         route: "R-64",
         ticket: "QSL-4491",
-        file: "../fsl-replay/tests/it/plan_certificate.rs",
+        file: "../fsl-replay/tests/plan_certificate.rs",
         test: "r64_the_plan_checker_rejects_a_false_infeasibility_certificate",
         asserts: "PlanCertificateRule::Closure",
         forged: true,
