@@ -25,8 +25,8 @@ use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::statistical::{
-    replay_sampled_witness, StatisticalConfidence, Decision, MeasureValue, SampledParity,
-    SampledWitnessReplay, StatisticalLimit, StatisticalLimits, StatisticalMethod,
+    replay_sampled_witness, Decision, MeasureValue, SampledParity, SampledWitnessReplay,
+    StatisticalConfidence, StatisticalLimit, StatisticalLimits, StatisticalMethod,
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
@@ -128,7 +128,7 @@ fn assert_statistical_stop_fields(
         stop: &StatisticalStop,
     ) -> Option<&fsl_foundation::semantic_incomplete::SemanticIncomplete> {
         match stop {
-            StatisticalStop::FamilyIncomplete(cause) => Some(cause),
+            StatisticalStop::FamilyIncomplete(cause) => Some(cause.as_ref()),
             StatisticalStop::FamilyIncompleteShared(cause) => Some(cause.as_ref()),
             _ => None,
         }

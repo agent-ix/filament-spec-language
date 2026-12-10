@@ -715,7 +715,7 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
         }
         SampleHalt::Expansion(stop) => TestEnd::Stopped(StatisticalStop::Expansion(stop)),
         SampleHalt::FamilyIncomplete(cause) => {
-            TestEnd::Stopped(StatisticalStop::FamilyIncomplete(*cause))
+            TestEnd::Stopped(StatisticalStop::FamilyIncomplete(cause))
         }
         SampleHalt::FamilyIncompleteShared(cause) => {
             TestEnd::Stopped(StatisticalStop::FamilyIncompleteShared(cause))
