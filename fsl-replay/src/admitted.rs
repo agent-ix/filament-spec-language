@@ -7,7 +7,7 @@
 //! key. A consumer that needs the key of an enum declaration or case, of a
 //! record, tuple or union declaration and a union's member ids, or the kernel
 //! id and conversion relation of a declared unit, compiles through
-//! [`compile_admitted`] and looks it up in the
+//! [`compile_admitted`](crate::compile_admitted) and looks it up in the
 //! [`AdmittedContext`] it returns, by the wire node id the emitted package
 //! carries. The context holds the keys the checker minted and nothing else,
 //! so a lookup never creates a key; it finds one or refuses.
@@ -599,7 +599,7 @@ impl AdmittedContext {
     }
 }
 
-/// A bound that stopped [`compile_admitted`].
+/// A bound that stopped [`compile_admitted`](crate::compile_admitted).
 #[derive(Debug, thiserror::Error)]
 pub enum AdmittedResource {
     /// A stage limit the compile reached (`stage_limit_exceeded`).
@@ -610,7 +610,7 @@ pub enum AdmittedResource {
     AboveReader(LimitAboveReader),
 }
 
-/// Why [`compile_admitted`] returned no context.
+/// Why [`compile_admitted`](crate::compile_admitted) returned no context.
 #[derive(Debug, thiserror::Error)]
 pub enum AdmittedRefusal {
     /// The unit, a library or the dependency input does not compile to a

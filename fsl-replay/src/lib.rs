@@ -410,6 +410,10 @@ pub use call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use compile::{CompileRequest, CompileUnit};
+pub use compile_entry::{
+    acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
+    compile_package,
+};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
     CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
@@ -420,10 +424,6 @@ pub use exact_probabilistic::ExactProbBuildIssue;
 pub use exact_probabilistic::ExactProbBuildRecord;
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
-pub use compile_entry::{
-    acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
-    compile_package,
-};
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
     replay_value_parity, settle_verified_shadow, BoundEntries, DependencySelectionsCause, Domain,

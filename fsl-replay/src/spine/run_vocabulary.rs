@@ -8,7 +8,7 @@ use fsl_package::occurrence_source::UseSourceRefusal;
 
 /// FR-115: the operation a `Frame` selection names, `M::T::op`: model
 /// alias `M`, object type `T` and operation `op`, as FR-104 spells a
-/// clause's operation. [`CheckedGraph::resolve_operation`] resolves it once
+/// clause's operation. [`CheckedGraph::resolve_operation`](fsl_semantics::CheckedGraph::resolve_operation) resolves it once
 /// against the compiled package.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationName {
