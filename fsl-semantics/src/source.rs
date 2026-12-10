@@ -8,6 +8,10 @@
 pub use crate::check::footprint;
 pub use crate::check::node_walk::{dispatch_callees, NodeWalk};
 pub use crate::check::operation_text;
+pub use crate::check::recording_terms::{
+    package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
+    PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts, PackageRecordingTerms,
+};
 pub use crate::check::source_facts::SourceFactsCell;
 pub use crate::check::source_facts::{
     admit_universes, admitted_population_type, claim_predicates, form_predicates,
