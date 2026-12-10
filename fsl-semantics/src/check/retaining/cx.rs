@@ -240,7 +240,7 @@ pub(in crate::check) struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     pub(in crate::check) fn new(
-        remaining: Remaining,
+        remaining: Remaining<()>,
         run: CheckRun<'a>,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
@@ -292,7 +292,7 @@ impl<'a> Cx<'a> {
             temporal_clauses: _,
             temporal_selections: _,
             terminals: _,
-            time_sources: _,
+            time_sources: (),
             unit_alias_names: self_unit_alias_names,
             units: _,
             verification_plans: self_verification_plans,

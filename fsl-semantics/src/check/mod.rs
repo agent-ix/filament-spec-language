@@ -2535,7 +2535,7 @@ impl PackageDeclarations {
             policy,
         };
         let admitted = retaining::admission::admit(self, &run)?;
-        let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, mut remaining) =
+        let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, remaining) =
             retaining::environment::build(admitted, &run)?;
         let (mut functions, mut budget) =
             retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
@@ -2570,7 +2570,7 @@ impl PackageDeclarations {
             &run,
             checked.refusals,
         )?;
-        let time_sources = std::mem::take(&mut remaining.declarations.time_sources);
+        let (remaining, time_sources) = remaining.hand_over_time_sources();
         let lowered = retaining::lowering::check(
             retaining::lowering::Earlier {
                 unit: &remaining.declarations,

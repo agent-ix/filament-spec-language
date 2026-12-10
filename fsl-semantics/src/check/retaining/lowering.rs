@@ -115,7 +115,7 @@ pub(in crate::check) struct LoweredStage {
 
 /// The earlier outputs the stage reads or adds to.
 pub(in crate::check) struct Earlier<'a> {
-    pub(in crate::check) unit: &'a Declarations,
+    pub(in crate::check) unit: &'a Declarations<()>,
     pub(in crate::check) regions: &'a DeclarationRegions,
     pub(in crate::check) environment: &'a Environment<ClaimScope>,
     pub(in crate::check) functions: &'a mut Functions,
@@ -138,7 +138,7 @@ type Draft = (
 
 /// What every step of the stage lowers from and adds to.
 struct Work<'a> {
-    unit: &'a Declarations,
+    unit: &'a Declarations<()>,
     environment: &'a Environment<ClaimScope>,
     drafts: &'a [Draft],
     type_nodes: &'a mut Vec<(NodeKey, CheckedTypeNode)>,
