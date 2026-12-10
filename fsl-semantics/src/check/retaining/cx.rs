@@ -5,6 +5,7 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
+use super::ProtocolRefusals;
 use crate::check::abstraction::ModelNames;
 use crate::check::check::{StagedTypes, UntypedMember};
 use crate::check::model_spelling::ModelSpellings;
@@ -86,8 +87,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) limits: Late<CheckingLimits>,
     pub(in crate::check) cancel: Late<Cancel>,
     pub(in crate::check) reward_evaluator: Late<&'a dyn RewardEvaluator>,
-    pub(in crate::check) independent_protocols: Late<bool>,
-    pub(in crate::check) continue_state_clause_refusals: Late<bool>,
+    pub(in crate::check) policy: Late<ProtocolRefusals>,
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
     pub(in crate::check) checked_task_sets: Late<super::super::task_set::TaskSetsDraft>,
     pub(in crate::check) contract_meter: Late<Meter>,
@@ -369,18 +369,13 @@ pub(in crate::check) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the one constructor of the carried state, called once with the check's own parameters"
-    )]
     pub(in crate::check) fn new(
         parts: PackageDeclarations,
         mode: CheckMode,
         limits: CheckingLimits,
         cancel: Cancel,
         reward_evaluator: &'a dyn RewardEvaluator,
-        independent_protocols: bool,
-        continue_state_clause_refusals: bool,
+        policy: ProtocolRefusals,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
         let PackageDeclarations {
@@ -470,8 +465,7 @@ impl<'a> Cx<'a> {
             limits: Late::new(limits),
             cancel: Late::new(cancel),
             reward_evaluator: Late::new(reward_evaluator),
-            independent_protocols: Late::new(independent_protocols),
-            continue_state_clause_refusals: Late::new(continue_state_clause_refusals),
+            policy: Late::new(policy),
             protocol_check_refusals: Late::new(protocol_check_refusals),
             self_abstractions: Late::new(self_abstractions),
             self_alias_names: Late::new(self_alias_names),

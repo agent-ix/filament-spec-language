@@ -13,6 +13,29 @@ use crate::check::timed_model::TimedDrafts;
 pub(super) use cx::{Cx, Late};
 use filament_exact::{Meter, ScalarLimits};
 
+/// What the pass does once a protocol declaration's own checks refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProtocolRefusals {
+    /// End the check after the refinements and report the refusals found so
+    /// far, since the later stages would only add consequences of the
+    /// refusal (an unkeyed reference to the protocol, a work budget it
+    /// already spent).
+    StopAfterRefinements,
+    /// Run the later stages past the refused protocol, so the other
+    /// protocols keep their results (FR-383).
+    KeepIndependent(StateClauseRefusals),
+}
+
+/// What the pass does when the only refusals ahead of the protocol clauses
+/// are refused state clauses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StateClauseRefusals {
+    /// End the check with them.
+    Refuse,
+    /// Keep them on the unit and check the protocol clauses anyway.
+    KeepOnUnit,
+}
+
 /// Take the named fields out of the carried state as locals.
 macro_rules! checkout {
     ($cx:ident; $($n:ident),* $(,)?) => {
@@ -2039,11 +2062,12 @@ pub(super) fn stage_timed_models(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChec
     Ok(())
 }
 
+#[implements("FR-503-AC-6")]
 pub(super) fn stage_refinements_and_protocols(
     cx: &mut Cx<'_>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let cancel = &cx.cancel.get().clone();
-    checkout!(cx; continue_state_clause_refusals,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,independent_protocols,limits,model_inputs,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals);
+    checkout!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,limits,model_inputs,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,policy,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals);
     // FR-135 to FR-137: each `refinement` declaration, its rows typed as
     // state-clause bodies over the concrete object. FR-147: the
     // `refinement_internals` value is parsed once. A refinement over a
@@ -2171,7 +2195,7 @@ pub(super) fn stage_refinements_and_protocols(
                 check_one_refinement!(index, refinement, &[], true);
             }
         }
-        if continue_state_clause_refusals
+        if policy == ProtocolRefusals::KeepIndependent(StateClauseRefusals::KeepOnUnit)
             && refusals
                 .iter()
                 .all(|refusal| matches!(refusal.location.origin, Origin::StateClause { .. }))
@@ -2855,10 +2879,10 @@ pub(super) fn stage_refinements_and_protocols(
         checked.abstract_subject_node = root_of(checked.abstract_model_selection());
         checked.concrete_subject_node = root_of(checked.concrete_model_selection());
     }
-    if !independent_protocols && !protocol_check_refusals.is_empty() {
+    if policy == ProtocolRefusals::StopAfterRefinements && !protocol_check_refusals.is_empty() {
         return Err(refusals);
     }
-    checkin!(cx; continue_state_clause_refusals,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,independent_protocols,limits,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals,access_views,checked_protocols,protocol_bindings,protocol_places,refinements,selected_protocols);
+    checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,function_kinds,limits,model_roots,model_selections,model_versions,models,nodes_used,package_name,pending_types,protocol_check_refusals,protocol_profile,policy,refusals,regions,scope,self_alias_names,self_clock_reading,self_native_names,self_profile_selections,self_protocol_attempts,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,self_state_graph_claims,self_temporal_clauses,self_terminals,signatures,state_clause_forms,typed_clauses,unit_refusals,access_views,checked_protocols,protocol_bindings,protocol_places,refinements,selected_protocols);
     Ok(())
 }
 
