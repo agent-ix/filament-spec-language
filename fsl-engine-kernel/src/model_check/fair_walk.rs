@@ -91,8 +91,8 @@ pub fn tree_path<S, T, F, R>(
 /// retained states, the model states' enabled identities, the automaton's
 /// acceptance sets and the clause's constraints.
 pub struct FairModel<G = Graph> {
-    pub(crate) graph: G,
-    pub(crate) constraints: Vec<Constraint>,
+    pub graph: G,
+    pub constraints: Vec<Constraint>,
 }
 
 /// A fairness view over a retained product graph. Edge labels and per-state

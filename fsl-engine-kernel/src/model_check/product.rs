@@ -92,7 +92,7 @@ impl canonical_api::Encode for CanonicalValueRef<'_> {
 impl<P: canonical_api::Encode> ProductKey<canonical_api::CanonicalValue, P> {
     /// Encode a product key through its typed encoder, reusing a validated
     /// canonical model key.
-    pub(crate) fn canonical_bytes_with_model_value(
+    pub fn canonical_bytes_with_model_value(
         model: &canonical_api::CanonicalValue,
         property: P,
         max_bytes: u64,
@@ -115,7 +115,7 @@ impl<P: canonical_api::Encode> ProductKey<canonical_api::CanonicalValue, P> {
 
 impl<P: canonical_api::Encode> ProductKey<canonical_api::CanonicalValue, P> {
     /// Validate bytes previously returned by the canonical state-key encoder.
-    pub(crate) fn read_model_value(
+    pub fn read_model_value(
         model: &[u8],
         max_input_bytes: u64,
     ) -> Result<canonical_api::CanonicalValue, filament_canonical::Error> {

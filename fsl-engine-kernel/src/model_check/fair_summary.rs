@@ -30,8 +30,8 @@ pub type CandidateRelation = BTreeMap<CandidatePair, Vec<FairLabel>>;
 /// The concrete and candidate-path summaries of one retained walk.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct WalkSummary {
-    pub(crate) concrete: FairLabel,
-    pub(crate) candidates: CandidateRelation,
+    pub concrete: FairLabel,
+    pub candidates: CandidateRelation,
 }
 
 pub fn neutral_label(constraints: usize) -> FairLabel {
