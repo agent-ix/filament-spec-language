@@ -955,10 +955,8 @@ pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomple
     match stop {
         AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
         AtomStop::Incomplete(incomplete) => Err(incomplete),
-        AtomStop::FamilyIncomplete(cause) => {
-            Ok(ModelCheckRefusal::FamilyIncomplete(Box::new(cause)))
-        }
-        AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(outcome)),
+        AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
+        AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(*outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
         AtomStop::Fault(fault) => Ok(ModelCheckRefusal::Fault(fault)),
     }
@@ -6030,7 +6028,7 @@ where
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                         return Err(Finish::Stopped(
-                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            IncompleteCause::FamilySemanticIncomplete(cause),
                             None,
                         )
                         .into());
@@ -6665,7 +6663,7 @@ where
             }
             Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                 return Err(Finish::Stopped(
-                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    IncompleteCause::FamilySemanticIncomplete(cause),
                     None,
                 )
                 .into());

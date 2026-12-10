@@ -511,7 +511,7 @@ impl Run<'_, '_> {
                 Ok(Reading::Ended(self.meter_stop(counter, totals)))
             }
             ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                IncompleteCause::FamilySemanticIncomplete(cause),
                 None,
                 None,
                 totals,

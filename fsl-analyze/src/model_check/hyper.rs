@@ -396,7 +396,7 @@ fn check_hyper_inner(
                 (clause, request.facts),
                 alias.as_str(),
             )
-                .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
+            .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     for system in &systems {
@@ -404,7 +404,8 @@ fn check_hyper_inner(
     }
     let slot_of = |alias: &str| {
         clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|known| known.as_str() == alias)
             .ok_or_else(|| fault("a-quantifier-names-an-alias-of-the-clause"))
@@ -1824,11 +1825,9 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::Cancelled(source) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
-            HyperProductHalt::ConstraintFamilyIncomplete(cause) => Ending::Stopped(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-                None,
-                None,
-            ),
+            HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
+                Ending::Stopped(IncompleteCause::FamilySemanticIncomplete(cause), None, None)
+            }
             HyperProductHalt::Automaton(limit) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1870,7 +1869,8 @@ impl<'a> Run<'_, 'a> {
                 profile: evaluator_clause.profile(),
                 align_skip: evaluator_clause.align_skip(),
                 letters: self.request.letters,
-                matcher: fsl_semantics::source::has_universal_match(clause).then_some(self.request.matcher),
+                matcher: fsl_semantics::source::has_universal_match(clause)
+                    .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
                 cancel: self.cancel,
@@ -1884,7 +1884,8 @@ impl<'a> Run<'_, 'a> {
                 body: evaluator_clause.formula(),
                 profile: evaluator_clause.profile(),
                 letters: self.request.letters,
-                universal_match: fsl_semantics::source::has_universal_match(clause).then_some(self.request.matcher),
+                universal_match: fsl_semantics::source::has_universal_match(clause)
+                    .then_some(self.request.matcher),
                 existential_match: fsl_semantics::source::has_existential_match(clause)
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
@@ -1901,7 +1902,8 @@ impl<'a> Run<'_, 'a> {
                 profile: evaluator_clause.profile(),
                 sense: BodySense::Negated,
                 letters: self.request.letters,
-                matcher: fsl_semantics::source::has_universal_match(clause).then_some(self.request.matcher),
+                matcher: fsl_semantics::source::has_universal_match(clause)
+                    .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
                 cancel: self.cancel,

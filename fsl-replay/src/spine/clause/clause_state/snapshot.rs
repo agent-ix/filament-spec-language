@@ -229,7 +229,7 @@ impl<'a> ClauseState<'a> {
                     }
                     Err(StreamStop::NativeConstruction(outcome)) => {
                         return Err(ClauseRefusal::NativeConstruction(
-                            NativeConstructionFailure::from_outcome(outcome),
+                            NativeConstructionFailure::from_outcome(*outcome),
                         ))
                     }
                     Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),

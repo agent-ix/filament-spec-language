@@ -12,14 +12,14 @@ fn temporal_shared_family_cause_keeps_original_arc_through_terminal_wire() {
         work_units: 100_000,
         output_bytes: 100_000,
     });
-    let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+    let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
         code: "semantic_incomplete".to_owned(),
         cause: "missing-value".to_owned(),
         fields: IncompleteFields::Projected(None),
         occurrence_index: Some(9),
         value_path: None,
         source: None,
-    })
+    }))
     .try_share_family(&mut owner)
     .expect("one admitted temporal source");
     let TemporalOutcome::FamilyIncompleteShared(source) = &outcome else {
@@ -391,9 +391,12 @@ fn retained_family_cause_keeps_source_identity_and_funded_wire_parity() {
         value_path: None,
         source: None,
     };
-    let source = Arc::new(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause()));
+    let source =
+        Arc::new(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(Box::new(cause())));
     let original = match source.as_ref() {
-        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause as *const _,
+        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
+            cause.as_ref() as *const _
+        }
         _ => unreachable!(),
     };
     let retained = RetainedClauseSemanticIncomplete::new(Arc::clone(&source))
@@ -509,7 +512,7 @@ fn no_other_outcome_is_a_missing_fairness_premise() {
             output_bytes: 4096,
         },
     );
-    let outcome = TemporalOutcome::FamilyIncomplete(
+    let outcome = TemporalOutcome::FamilyIncomplete(Box::new(
         fsl_foundation::semantic_incomplete::SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
             cause: "missing-value".to_owned(),
@@ -518,7 +521,7 @@ fn no_other_outcome_is_a_missing_fairness_premise() {
             value_path: None,
             source: None,
         },
-    )
+    ))
     .try_share_family(&mut owner)
     .expect("one admitted original family cause");
     let used = owner.output_bytes();

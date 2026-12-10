@@ -1042,11 +1042,16 @@ fn product_stop(
             }) => ProductClosureRefusal::NativeConstruction(
                 fsl_eval::simulation::ExpansionStop::allocation(requested),
             ),
-            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(
-                fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
-            )) => ProductClosureRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(requested),
-            ),
+            HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome)) => {
+                match *outcome {
+                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                        requested, ..
+                    } => ProductClosureRefusal::NativeConstruction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ),
+                    _ => ProductClosureRefusal::Recompute("product-halt"),
+                }
+            }
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
                 if stop.allocation_requested.is_some() =>
             {
@@ -1099,7 +1104,7 @@ fn product_stop(
             }
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::FamilyIncomplete(cause))
             | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
-                ProductClosureRefusal::FamilyIncomplete(cause)
+                ProductClosureRefusal::FamilyIncomplete(*cause)
             }
             HyperProductHalt::AutomatonKey(_)
             | HyperProductHalt::Atom(_)

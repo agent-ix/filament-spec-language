@@ -1161,14 +1161,14 @@ mod shared_family_tests {
             work_units: 0,
             output_bytes: 4096,
         });
-        let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+        let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
             cause: "missing-value".to_owned(),
             fields: IncompleteFields::Projected(None),
             occurrence_index: Some(2),
             value_path: None,
             source: None,
-        })
+        }))
         .try_share_family(&mut output)
         .unwrap();
         let TemporalOutcome::FamilyIncompleteShared(cause) = outcome else {

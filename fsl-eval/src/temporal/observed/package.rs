@@ -92,20 +92,6 @@ fn evaluate_package_timed_with_context(
     }
 }
 
-/// The represented snapshot objects or record samples of a package run.
-#[derive(Clone, Copy, Debug)]
-pub enum PackagePositions<'a> {
-    /// Objects in each represented snapshot, with the clause's bound object.
-    Objects {
-        /// The admitted environments.
-        environments: &'a [ObjectEnvironment],
-        /// The object bound to the clause's subject.
-        over: &'a ObjectReference,
-    },
-    /// One record sample per represented position.
-    Samples(&'a [Value]),
-}
-
 /// The `holds` atoms and `on each` guard of a clause a checked package
 /// carries, read at the positions of an observed trace through the package's
 /// own evaluator.

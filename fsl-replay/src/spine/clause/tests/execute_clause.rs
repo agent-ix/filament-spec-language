@@ -11,7 +11,7 @@ use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     execute, CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection,
-    ExecutionBackend, Interpreter, PrepareFailure, PrepareLimits, PreparedEntries,
+    ExecutionBackend, Interpreter, PrepareFailure, PrepareLimits, PreparedCall, PreparedEntries,
     SuppliedBackends,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -269,16 +269,7 @@ impl PreparedEntries for RefusesPrepared {
         &self.0
     }
 
-    fn call(
-        &self,
-        _entry: &QualifiedName,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &CallLimits,
-        _meter: &mut Meter,
-        _run: &mut SuppliedRun,
-        _cancel: &Cancel,
-    ) -> Result<filament_eval::Evaluation, CallFailure> {
+    fn call(&self, _request: PreparedCall<'_>) -> Result<filament_eval::Evaluation, CallFailure> {
         unreachable!("only clauses are selected")
     }
 

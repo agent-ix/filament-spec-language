@@ -1976,6 +1976,7 @@ pub enum PackagePositions<'a> {
 }
 
 #[derive(Clone, Copy)]
+/// The authenticated caller context for package observed-evaluation routes.
 pub struct PackageUseContext<'a> {
     /// The authenticated claim occurrence being consumed.
     pub claim: &'a filament_semantic_value::provenance::OccurrenceKey,
