@@ -7604,7 +7604,7 @@ mod diagnostic_transport_tests {
             None,
             vec![crate::OutcomeItem::from_terminal(&mut record)],
         );
-        let bytes = document.to_bytes().unwrap();
+        let bytes = document.with_empty_lifecycle_members().to_bytes().unwrap();
         let grant = grant();
         let facts = [crate::DiagnosticItemContext {
             request_index: RequestIndex::new(0),

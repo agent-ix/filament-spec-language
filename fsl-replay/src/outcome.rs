@@ -7238,12 +7238,22 @@ fn read_outcome_document_owned_in_context(
         .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the schema requires items");
-    fn record(item: &serde_json::Value) -> &serde_json::Value {
-        item.get("record").unwrap_or(item)
+    // A terminal item holds these beside its `record`; a producer that nests
+    // the whole terminal there holds them inside it.
+    fn member<'a>(item: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+        let nested = item.get("record").and_then(|record| record.get(name));
+        nested.or_else(|| item.get(name))
     }
-    let has_stream = items
-        .iter()
-        .any(|item| record(item).get("load_buffering_diagnostics").is_some());
+    const STREAM: &str = "load_buffering_diagnostics";
+    if let Some(position) = items.iter().position(|item| {
+        item.get(STREAM).is_some() && item.get("record").and_then(|r| r.get(STREAM)).is_some()
+    }) {
+        return Err(OutcomeReadError::Schema(LocatedReason::new(
+            format!("/items/{position}/{STREAM}"),
+            "an item carries one diagnostic stream",
+        )));
+    }
+    let has_stream = items.iter().any(|item| member(item, STREAM).is_some());
     if context.is_none() && has_stream {
         return Err(crate::DiagnosticReadError::ContextRequired.into());
     }
@@ -7264,12 +7274,10 @@ fn read_outcome_document_owned_in_context(
             if !context.items.iter().any(|item| item.request_index == index) {
                 return Err(crate::DiagnosticReadError::ItemContext(index).into());
             }
-            let record = record(item);
             if streams.iter().any(|(prior, _, _)| *prior == index) {
                 return Err(crate::DiagnosticReadError::ItemContext(index).into());
             }
-            let stream = record
-                .get("load_buffering_diagnostics")
+            let stream = member(item, STREAM)
                 .map(|value| {
                     serde_json::from_value::<crate::RecordedDiagnosticStream>(value.clone())
                         .map_err(|source| OutcomeReadError::Member {
@@ -7278,8 +7286,7 @@ fn read_outcome_document_owned_in_context(
                         })
                 })
                 .transpose()?;
-            let legacy_pairs = record
-                .get("warnings")
+            let legacy_pairs = member(item, "warnings")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|warnings| {
                     warnings.iter().any(|warning| {
@@ -10327,6 +10334,31 @@ mod tests {
             read.items()[0]["diagnostics"][0]["locus"]["pointer"],
             "/traces/0/states/0/record/fields/value"
         );
+    }
+
+    /// An item holds one diagnostic stream, beside its record or inside it.
+    #[trace("FSpec-FR-331-AC-79")]
+    #[test]
+    fn an_item_with_two_diagnostic_streams_is_refused() {
+        let mut terminal = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::BoundedComplete { depth: 1 },
+                certification: Certification::Certified,
+            },
+        );
+        let items = vec![OutcomeItem::from_terminal(&mut terminal)];
+        let document =
+            OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
+        let mut wire: Value =
+            serde_json::from_slice(&document.to_bytes().expect("outcome writes")).expect("JSON");
+        wire["items"][0]["load_buffering_diagnostics"] = json!({});
+        wire["items"][0]["record"]["load_buffering_diagnostics"] = json!({});
+        assert!(matches!(
+            read_outcome_document_owned(wire),
+            Err(OutcomeReadError::Schema(reason))
+                if reason.to_string().contains("one diagnostic stream")
+        ));
     }
 
     /// FR-621-AC-18 / FSpec FR-520-AC-15: an analyze item diagnostic with code
