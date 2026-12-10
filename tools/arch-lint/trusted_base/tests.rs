@@ -137,13 +137,13 @@ impl Fixture {
         self.write(
             "Cargo.toml",
             "[workspace]\nmembers = [\"fsl-eval\", \"fsl-eval-kernel\", \"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
-        )
-        .package("fsl-eval-kernel", "")
-        .package(
+        );
+        self.package("fsl-eval-kernel", "");
+        self.package(
             "fsl-eval",
             "fsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\n",
-        )
-        .write(
+        );
+        self.write(
             "fsl-eval-kernel/src/lib.rs",
             "pub mod fairness {
 pub mod constraint { pub struct Constraint; impl Constraint { pub fn is_taken_by() {} } }
@@ -169,13 +169,14 @@ pub use lasso::{check_loop, LoopStep};
 pub use refine::analyze;
 pub use scc::{components, is_live};
 }",
-        )
-        .write(
+        );
+        self.write(
             "fsl-eval/src/lib.rs",
             "pub mod fairness {
 pub use fsl_eval_kernel::fairness::{analyze, check_loop, components, is_live, Constraint, EdgeLabel, Graph, Identity, LoopStep, Vertex};
 }",
-        )
+        );
+        self
     }
 
     fn run(&self, policy: &Policy) -> Outcome {
