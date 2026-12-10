@@ -43,6 +43,7 @@ use ix_trace_rs::implements;
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::DomainPackage;
 use crate::model::intake::{admit_selections, read_domain_package, ModelPackageInput};
+use crate::model::key::PopulationKey;
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
@@ -537,7 +538,7 @@ pub fn admit_protocol_reference_seeds(
     )>,
 ) -> Result<(), AdmissionFailure> {
     let environment = &observation.environment;
-    let mut required: Vec<(String, Vec<PathStep>)> = Vec::new();
+    let mut required: Vec<(PopulationKey, Vec<PathStep>)> = Vec::new();
     for (reference, node, path) in seeds {
         let Some(provenance) = environment.population_provenance(node) else {
             let mut record = admission_record(Code::InvalidModelBinding, "wrong-model-selection")
@@ -557,7 +558,7 @@ pub fn admit_protocol_reference_seeds(
                 return Err(refuse(record));
             }
         }
-        let identity = provenance.declaration().node.clone();
+        let identity = PopulationKey::from_declaration(provenance.declaration());
         if !required.iter().any(|(held, _)| *held == identity) {
             required.push((identity, path.clone()));
         }
@@ -570,8 +571,9 @@ pub fn admit_protocol_reference_seeds(
             return Err(fault("admitted-population-has-reference-closure"));
         };
         for nested in closure {
-            if !required.iter().any(|(held, _)| held == nested) {
-                required.push((nested.clone(), path.clone()));
+            let nested = PopulationKey::decode(nested.clone());
+            if !required.iter().any(|(held, _)| held == &nested) {
+                required.push((nested, path.clone()));
             }
         }
         index += 1;
@@ -587,7 +589,7 @@ pub fn admit_protocol_reference_seeds(
             None => "missing-required-artifact",
         };
         let mut record = admission_record(Code::IncompletePopulation, cause)
-            .with("population", population.clone());
+            .with("population", population.as_str().to_owned());
         record.path = path.clone();
         return Err(incomplete(record));
     }
@@ -608,9 +610,9 @@ pub fn admit_protocol_reference_seeds(
             .map_err(|record| refuse(record.at(path.clone())))?;
             continue;
         }
-        let population = &provenance.declaration().node;
+        let population = PopulationKey::from_declaration(provenance.declaration());
         let present = environment
-            .population_members(population)
+            .population_members(&population)
             .is_some_and(|members| members.contains(reference));
         if !present {
             let mut record = admission_record(
@@ -692,7 +694,7 @@ fn admit_protocol_clock_seed(
         .with("object", reference.object().to_string())
     };
     let owner = environment
-        .population_members(&provenance.declaration().node)
+        .population_members(&PopulationKey::from_declaration(provenance.declaration()))
         .and_then(|members| {
             members
                 .iter()
@@ -3517,7 +3519,7 @@ pub(crate) fn observe_protocol_state(
     for population in observation.populations.keys() {
         for reference in observation
             .environment
-            .population_members(population)
+            .population_members(&PopulationKey::decode(population.clone()))
             .into_iter()
             .flatten()
         {
@@ -3587,7 +3589,7 @@ pub(crate) fn observe_protocol_state(
                 }
                 next += 1;
             }
-            (seed.to_owned(), closure)
+            (PopulationKey::decode(seed.to_owned()), closure)
         })
         .collect();
     observation.environment = observation
@@ -3708,7 +3710,7 @@ fn admit_invariant(
     )?;
     let self_population = environment
         .environment
-        .population_node(&self_object.population)
+        .population_node(&PopulationKey::decode(self_object.population.clone()))
         .cloned();
 
     Ok(AdmittedObservations {
@@ -4546,7 +4548,11 @@ fn admit_pre_call(
     let usage = input.invocation_usage.merged_with(input.pre.usage);
     let self_population = input
         .self_object
-        .and_then(|object| admitted.environment.population_node(&object.population))
+        .and_then(|object| {
+            admitted
+                .environment
+                .population_node(&PopulationKey::decode(object.population.clone()))
+        })
         .cloned();
     let observation = Observation {
         identity: input.pre.identity,
@@ -4646,7 +4652,12 @@ fn admit_operation(
         .call
         .self_object
         .as_ref()
-        .and_then(|object| admitted.pre.environment.population_node(&object.population))
+        .and_then(|object| {
+            admitted
+                .pre
+                .environment
+                .population_node(&PopulationKey::decode(object.population.clone()))
+        })
         .cloned();
     let usage = admitted.usage();
     let pre = Observation {
@@ -4992,7 +5003,12 @@ pub fn admit_frame_invocation<'a, 't>(
         .call
         .self_object
         .as_ref()
-        .and_then(|object| admitted.pre.environment.population_node(&object.population))
+        .and_then(|object| {
+            admitted
+                .pre
+                .environment
+                .population_node(&PopulationKey::decode(object.population.clone()))
+        })
         .cloned();
     let usage = admitted.usage();
     let operation_contract = OperationContractObservations {

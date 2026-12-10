@@ -25,6 +25,7 @@ use crate::model::object_environment::{
     ObjectEnvironment, ReferenceOriginBuilder, ReferenceOriginLocus, ReferenceOriginPrefix,
     ReferenceOrigins,
 };
+use crate::model::key::PopulationKey;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_semantic_value::declaration::{
@@ -3657,7 +3658,7 @@ fn population_reference_closures(
     snapshot: &SnapshotDocument,
     facts: &super::relationships::ModelFacts,
     extents: &[super::relationships::CheckedExtent],
-) -> BTreeMap<String, Vec<String>> {
+) -> BTreeMap<PopulationKey, Vec<String>> {
     let mut closures = BTreeMap::new();
     for seed in facts.population_identities() {
         let mut closure = vec![seed.to_owned()];
@@ -3688,7 +3689,7 @@ fn population_reference_closures(
             }
             next += 1;
         }
-        closures.insert(seed.to_owned(), closure);
+        closures.insert(PopulationKey::decode(seed.to_owned()), closure);
     }
     closures
 }
@@ -5236,7 +5237,7 @@ pub(super) fn finish_populations(
         .iter()
         .map(|(population, keys)| {
             (
-                population.clone(),
+                PopulationKey::decode(population.clone()),
                 u64::try_from(keys.len()).unwrap_or(u64::MAX),
             )
         })
@@ -5250,14 +5251,14 @@ pub(super) fn finish_populations(
     // a population can read it (FR-391 "Evaluation"). Every listed
     // population has an entry, so a complete population with no objects is
     // an empty domain.
-    let mut members: BTreeMap<String, Vec<ObjectReference>> = values
+    let mut members: BTreeMap<PopulationKey, Vec<ObjectReference>> = values
         .completeness
         .keys()
-        .map(|population| (population.clone(), Vec::new()))
+        .map(|population| (PopulationKey::decode(population.clone()), Vec::new()))
         .collect();
     for (holder, reference) in values.holders.iter().zip(&references) {
         members
-            .entry(holder.clone())
+            .entry(PopulationKey::decode(holder.clone()))
             .or_default()
             .push(reference.clone());
     }
@@ -5303,13 +5304,19 @@ pub(super) fn finish_populations(
     .with_references(references)
     .with_out_of_range(out_of_range.clone())
     .with_extents(extents)
-    .with_population_sizes(population_sizes)
-    .with_population_members(members)
-    .with_population_completeness(values.completeness.clone())
+        .with_population_sizes(population_sizes)
+        .with_population_members(members)
+        .with_population_completeness(
+            values
+                .completeness
+                .iter()
+                .map(|(key, value)| (PopulationKey::decode(key.clone()), *value))
+                .collect(),
+        )
     .with_population_provenance(population_provenance)
     .with_field_reference_origins(values.field_origins)
     .with_context_reference_origins(values.context_origins)
-    .with_population_reference_closures(population_reference_closures);
+        .with_population_reference_closures(population_reference_closures);
     Ok(AdmittedEnvironment {
         environment,
         completeness: values.completeness,

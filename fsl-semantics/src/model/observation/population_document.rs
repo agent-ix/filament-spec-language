@@ -13,6 +13,7 @@ use super::{
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::normalize::EffectiveView;
 use crate::model::object_environment::ObjectEnvironment;
+use crate::model::key::PopulationKey;
 use crate::model::population::{MemberFieldValues, PopulationDocument, PopulationMember};
 
 /// Read an already admitted snapshot's population into the existing binding
@@ -34,7 +35,7 @@ pub fn admitted_population_document(
     view: &EffectiveView,
     types: &TypeEnvironment,
     objects: &ObjectEnvironment,
-    population: &str,
+    population: &PopulationKey,
     member_order: &[&str],
 ) -> Result<PopulationDocument, AdmissionFailure> {
     let provenance = objects

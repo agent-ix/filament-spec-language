@@ -1250,7 +1250,7 @@ impl ObjectEnvironment {
         // binding by its declaration node.
         self.populations
             .values()
-            .find(|binding| binding.population_key().node == identity)
+            .find(|binding| binding.population_key().node == identity.as_str())
             .map(Arc::as_ref)
     }
 }
