@@ -274,7 +274,7 @@ pub(super) fn refute(
             ))
         }
     };
-    let [initial] = initials.as_slice() else {
+    let Some(initial) = single_initial(initials.as_slice()) else {
         return None;
     };
     let mut witness = ProbabilisticCounterexample {

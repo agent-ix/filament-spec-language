@@ -7515,6 +7515,15 @@ fn untimed_model_state_matches(key: &crate::exact_probabilistic::ProbKey, actual
     key.model == actual
 }
 
+/// The initial state when there is exactly one, for a producer route that
+/// does not support several; each caller reports its own refusal.
+fn single_initial<T>(initials: &[T]) -> Option<&T> {
+    match initials {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
 /// The checker's own subject over the package `simulation` is over
 /// (FR-1051 "No producer objects"): the producer hands the checker the
 /// package and the request's inputs, and the checker builds its own
