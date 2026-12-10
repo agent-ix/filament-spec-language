@@ -393,9 +393,11 @@ interface data definition:
 
 This PR records 12 exact B-13 items (four types and eight operations); before
 this change B-13 recorded zero items. The approved list includes every
-operation used by the independent plan-certificate checker and its checked
-reader. These types carry only checker-owned policy data or typed evaluation
-stops:
+operation used by the independent plan-certificate checker. It also includes
+`StepPolicy::copy_states`, called by the producer/search-side checked plan
+reader; that operation copies only the supplied monitor slices and charges the
+supplied meter, without reading hidden producer or global state. These types
+carry only checker-owned policy data or typed evaluation stops:
 
 - `fsl_eval::automaton::policy::PolicyContext` — holds the checked clause node, claim occurrence, checked parameter and actual instance key supplied by the checker.
 - `fsl_eval::automaton::policy::PolicyState` — represents one checker-owned policy monitor state.
@@ -409,7 +411,7 @@ outcomes. They do not read producer search state or process-global state:
 
 - `fsl_eval::automaton::policy::StepPolicy::new` — compiles a policy from the checked temporal clause supplied by the checker.
 - `fsl_eval::automaton::policy::StepPolicy::compare_states` — compares the checker-supplied policy states under the supplied evaluation meter.
-- `fsl_eval::automaton::policy::StepPolicy::copy_states` — copies checked policy monitor states under the supplied evaluation meter for the independent certificate reader.
+- `fsl_eval::automaton::policy::StepPolicy::copy_states` — copies supplied policy monitor states under the supplied evaluation meter for the producer/search-side checked plan reader.
 - `fsl_eval::semantic_incomplete::snapshot` — reads only the catalog code and occurrence index from its passed incomplete-cause value, copies the catalog strings, and retains that same cause as the source; it reads no producer cache, search state or global state.
 - `fsl_eval::value::collections::ValueCollectionHalt::from` — converts a passed evaluator stop into a typed collection halt.
 - `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value and charges the supplied meter for its value occurrences.
