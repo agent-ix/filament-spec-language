@@ -2485,7 +2485,7 @@ impl AnalyzeRefusal {
             Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
                 match refusal {
                     fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => {
-                        match original {
+                        match original.as_ref() {
                             fsl_replay::ReplayRefusal::OutputAdmission(failure) => output_retention_document(operation, failure, original.to_string()),
                             fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => OutcomeDocument::native_allocation(operation, *requested, None),
                             original => OutcomeDocument::new(operation, Some(OutcomeStage::S6c), original.code().category()).with_diagnostics(vec![OutcomeDiagnostic::new(original.cause(), original.code().as_str(), None, original.to_string())]),
