@@ -15,7 +15,7 @@ pub fn settle_value_outcome(
     backend: fsl_foundation::BackendId,
     outcome: crate::outcome::engine::ValueOutcome<
         Box<crate::value_check::ReproducedViolation>,
-        crate::value_check::Stop,
+        crate::outcome::Stop,
         crate::value_check::ClaimForm,
         crate::ValueCheckUnsupported,
     >,
