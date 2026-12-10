@@ -56,8 +56,6 @@ pub(super) struct FairLoop<T> {
     pub constraints: Vec<Constraint>,
     /// The first fair component's vertices.
     pub component: BTreeSet<Vertex>,
-    /// The vertices of every fair component, the first included.
-    pub fair_vertices: BTreeSet<Vertex>,
     /// The edge identities a visibility refinement removed from the
     /// component.
     pub removed: BTreeSet<Identity>,
@@ -149,11 +147,6 @@ impl<S: SubjectSystem> ZeroProgress<S> {
         Ok(())
     }
 
-    /// Whether any step was added.
-    pub(super) fn is_empty(&self) -> bool {
-        self.edges.is_empty()
-    }
-
     /// The first component of the graph that holds a cycle fair under the
     /// subject's scheduler constraints and the `authored` ones (ADR-019),
     /// or `None` when no cycle is fair.
@@ -231,14 +224,10 @@ impl<S: SubjectSystem> ZeroProgress<S> {
             .copied()
             .ok_or(ZeroProgressError::Graph)?;
         let removed = passing.removed().clone();
-        let fair_vertices = Analysis::fair_in(&analyses)
-            .flat_map(|fair| fair.vertices().iter().copied())
-            .collect();
         Ok(Some(FairLoop {
             graph,
             constraints,
             component,
-            fair_vertices,
             removed,
             entry,
             transitions: self.transitions,

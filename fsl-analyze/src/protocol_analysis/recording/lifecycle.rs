@@ -88,11 +88,6 @@ impl RecordingNativeFacts {
     pub(super) fn admitted_recording(&self) -> Option<&AdmittedRecording> {
         self.admitted.as_ref()
     }
-    pub(super) fn original_observation_indices(&self) -> Option<&[usize]> {
-        self.admitted
-            .as_ref()
-            .and_then(|admitted| admitted.original_indices.as_deref())
-    }
     pub(super) fn original_observation_count(&self) -> usize {
         self.original_count
     }

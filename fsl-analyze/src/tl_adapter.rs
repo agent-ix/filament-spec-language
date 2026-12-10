@@ -126,8 +126,6 @@ pub(crate) struct TlSubject<'a> {
 /// that holds the clause.
 #[derive(Clone, Copy)]
 pub(crate) enum NativeValuation<'a> {
-    /// No valuation: the clause alone.
-    None,
     /// The source route's valuation run.
     Source(&'a TemporalValuation),
     /// The package route's sampled positions and behaviours.
@@ -144,7 +142,6 @@ impl<'a> NativeValuation<'a> {
     /// produced them ran to its end.
     fn traces(self) -> Option<(Vec<&'a fsl_replay::spine::ObservedValuation>, bool)> {
         let (positions, behaviours) = match self {
-            Self::None => return None,
             Self::Source(valuation) => {
                 (valuation.positions.as_ref(), valuation.behaviours.as_ref())
             }
@@ -470,9 +467,7 @@ pub(crate) fn lowering_record(
         (None, NativeValuation::Source(valuation)) => {
             canonical::source_labels(valuation).map_err(TlLoweringError::Atom)?
         }
-        (None, NativeValuation::None | NativeValuation::Package { .. }) => {
-            return Err(TlLoweringError::NoAtomLabels)
-        }
+        (None, NativeValuation::Package { .. }) => return Err(TlLoweringError::NoAtomLabels),
     };
     let mut lowered = Lowered::default();
     if let NativeValuation::Source(valuation) = subject.native {

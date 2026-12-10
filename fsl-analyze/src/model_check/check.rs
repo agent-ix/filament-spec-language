@@ -5567,7 +5567,6 @@ where
             graph,
             constraints,
             component,
-            fair_vertices: _,
             removed,
             entry,
             transitions,
