@@ -102,6 +102,8 @@ name = "fsl-analyze"
 rank = 3
 paths = [
     "analyze", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
+    "hybrid_plan_adapter", "hybrid_plan_rendering", "plan_adapter",
+    "tl_adapter", "tl_lowering_result", "transfer_adapter",
     "plan_search", "plan_source",
     # ADR-040 D-6: the protocol module root is the facade over the engine
     # files above and these adapter files.

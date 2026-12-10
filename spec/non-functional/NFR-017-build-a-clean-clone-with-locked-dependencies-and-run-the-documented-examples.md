@@ -55,7 +55,7 @@ under one new directory it creates in `TMPDIR`, and:
    `dangling-parent`, `incomplete-population` and `cycle`;
    `examples/config-version/requests.sh <tmp>/config-version/healthy-parent ParentOrder`
    writes `run.json` and `compile.json` there;
-   `cargo run --locked --example emit_checked_v2 -- --package-name switch --model examples/switch-transition/switch.semantic-ir.json examples/switch-transition/switch.native`
+   `cargo run --locked --example package_inputs -- --package-name switch --model examples/switch-transition/switch.semantic-ir.json examples/switch-transition/switch.native`
    exits 0 and its stdout, saved to `<tmp>/package.json`, reads back through
    FSL's I2 reader with the switch model; and
    `cargo test --locked --test it walkthrough_requests_reproduce_the_documented_exit_codes`
@@ -118,7 +118,7 @@ a sibling checkout, so they too run from a clean clone.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | NFR-017-AC-1 | `make clean-clone-check` passes at the head of `main`, and its report shows steps 1 to 5 passed: the locked build exits 0, and every package source is the clone, crates.io, or an anonymously readable `https://github.com/agent-ix/` git repository. | Test (TC-1397) |
-| NFR-017-AC-2 | In the gate's step 5, `config_version_fixtures` writes the case directories `healthy-parent`, `violating-parent`, `dangling-parent`, `incomplete-population` and `cycle`; `requests.sh` writes `run.json` and `compile.json` in `healthy-parent`; `emit_checked_v2` exits 0 and writes package bytes that FSL's I2 reader reads back with the switch model; and the walkthrough test passes with the README's exit codes 0, 10, 20, 22 and 10. | Test (TC-1398) |
+| NFR-017-AC-2 | In the gate's step 5, `config_version_fixtures` writes the case directories `healthy-parent`, `violating-parent`, `dangling-parent`, `incomplete-population` and `cycle`; `requests.sh` writes `run.json` and `compile.json` in `healthy-parent`; `package_inputs` exits 0 and writes package bytes that FSL's I2 reader reads back with the switch model; and the walkthrough test passes with the README's exit codes 0, 10, 20, 22 and 10. | Test (TC-1398) |
 | NFR-017-AC-3 | With `REPO` a scratch repository: a commit whose `Cargo.lock` lacks a dependency `Cargo.toml` declares fails at step 3 with Cargo's `--locked` refusal; a commit whose `Cargo.toml` adds a path dependency outside the repository fails, naming it; a commit that removes `examples/config-version/requests.sh` fails at step 5; and a run whose `TMPDIR` has a `.cargo/config.toml` in an ancestor of the clone refuses at step 1. Each report names the failing step. | Test (TC-1397) |
 | NFR-017-AC-4 | Run with `TMPDIR` set to a new empty directory, after a passing run and after each AC-3 failing run that directory is empty again. | Test (TC-1397) |
 | NFR-017-AC-5 | `doc_snippets` finds every FSL fence of `README.md` and `docs/**/*.md`, its count equal to a second line scan's count of opening fence lines whose info string starts with `ix:native` or `fsl`, and every fence with no `reject` or `pending` passes its declared stage; a fence with no `stage=` fails the test, naming its file and line. | Test (TC-2242) |

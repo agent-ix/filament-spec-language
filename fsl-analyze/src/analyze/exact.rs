@@ -46,10 +46,16 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
+use crate::exact_probabilistic::{decide_reachability, decide_until};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::temporal::CheckedInterval;
-use crate::exact_probabilistic::{decide_reachability, decide_until};
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
@@ -75,12 +81,6 @@ use fsl_replay::{
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
 use fsl_route::Mode;
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -660,7 +660,9 @@ fn require_witness<T>(witness: Option<T>) -> Result<T, Box<EngineReport>> {
     witness.ok_or_else(|| Box::new(witness_absent()))
 }
 
-fn is_unbounded_eventually_formula(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
+fn is_unbounded_eventually_formula(
+    formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
+) -> bool {
     let formula = formula.formula();
     let Some(FormulaNode::Unary {
         operator: UnaryTemporal::Eventually,
@@ -676,11 +678,8 @@ fn is_unbounded_eventually_formula(formula: &filament_checked::model::probabilis
     )
 }
 
-fn is_origin_bounded_always_formula(
-    claim: fsl_replay::ClaimRef<'_>,
-) -> bool {
-    if claim.activation().is_each() || !claim.fairness().is_empty()
-    {
+fn is_origin_bounded_always_formula(claim: fsl_replay::ClaimRef<'_>) -> bool {
+    if claim.activation().is_each() || !claim.fairness().is_empty() {
         return false;
     }
     let filament_checked::model::probabilistic::ProbForm::Probability {
@@ -1032,7 +1031,9 @@ fn broken() -> EngineReport {
     EngineReport::Refused(Refusal::Failed(BROKEN))
 }
 
-fn is_nested_timed_profile(formula: &filament_checked::model::probabilistic::CheckedTemporalFormula) -> bool {
+fn is_nested_timed_profile(
+    formula: &filament_checked::model::probabilistic::CheckedTemporalFormula,
+) -> bool {
     let nodes = formula.formula().nodes();
     let Some(FormulaNode::Unary {
         operator: UnaryTemporal::Eventually,
@@ -1365,7 +1366,7 @@ fn run_timed(
                     timed_horizon,
                     ..
                 },
-        } if timed_horizon.is_some() || is_nested_timed_profile(formula) => bound,
+        } if timed_horizon.is_some() || is_nested_timed_profile(&formula) => bound,
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } if window => {
             bound
         }
@@ -1401,11 +1402,11 @@ fn run_timed(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
-    {
-        Ok(timed) => timed,
-        Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
-    };
+    let timed =
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+            Ok(timed) => timed,
+            Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+        };
     let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
         Err(stop) => return settled(stop_issue(stop), subject),
@@ -1414,19 +1415,20 @@ fn run_timed(
     // product is decided here, and under a workload only with every delay
     // given. A fairness set and mixed delays are never digital (FR-204
     // "Route").
-    let timed_steps_each = claim.activation().is_each() && matches!(
-        &claim.form(),
-        ProbForm::Probability {
-            event: Event::Compare {
-                measure: filament_checked::model::probabilistic::BoundedMeasure::Steps {
-                    timed_within: Some(_),
+    let timed_steps_each = claim.activation().is_each()
+        && matches!(
+            &claim.form(),
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: filament_checked::model::probabilistic::BoundedMeasure::Steps {
+                        timed_within: Some(_),
+                        ..
+                    },
                     ..
                 },
                 ..
-            },
-            ..
-        }
-    );
+            }
+        );
     // QSL-3683 F2: a workload over free delays only is decided (the scheduler
     // picks the delay, FR-204-AC-54); mixed given and free delays stay pending.
     let free_under_workload = matches!(claim.scheduler(), ProbScheduler::Workload(_))
@@ -1532,14 +1534,14 @@ fn run_timed(
         crate::exact_probabilistic::decide_terminal_values(
             &product,
             &terminal,
-            bound,
+            &bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
         )
     } else {
         decide_bounded_event(
             &product,
-            bound,
+            &bound,
             accounting::bounded_solver(accounting, &limits),
             cancel,
         )
@@ -1598,8 +1600,8 @@ fn run_timed(
                 .lower
                 .get(start.index())
                 .is_some_and(|end| end.rational() >= *threshold),
-            (_, Bound::AtLeast(threshold)) => value >= threshold,
-            (None, Bound::AtMost(threshold)) => value <= threshold,
+            (_, Bound::AtLeast(threshold)) => *value >= *threshold,
+            (None, Bound::AtMost(threshold)) => *value <= *threshold,
         })
     };
     let adverse_start = match bound {
@@ -1678,7 +1680,7 @@ fn run_timed(
                 identity: &identity,
                 product: &product,
                 start,
-                bound,
+                bound: &bound,
                 targets,
                 binding: binding.as_ref().map(|binding| &binding.reference),
                 values: &values,
@@ -1705,7 +1707,7 @@ fn run_timed(
             &product,
             &policy,
             start,
-            bound,
+            &bound,
             binding.as_ref().map(|binding| &binding.reference),
             &limits,
             cancel,
@@ -1814,7 +1816,7 @@ fn run_timed(
                     &identity,
                     &bytes,
                     side.map_or(fsl_replay::CertificateRole::Claim, |side| {
-                        interval_role(side, bound)
+                        interval_role(side, &bound)
                     }),
                     limits,
                     cancel,
@@ -1878,7 +1880,7 @@ fn run_timed(
                         Some(side),
                         accounting::document(accounting, interval_limits),
                     );
-                    if interval_role(side, bound) == fsl_replay::CertificateRole::Claim {
+                    if interval_role(side, &bound) == fsl_replay::CertificateRole::Claim {
                         extremum = extremum_of(optimization);
                     }
                     documents.push(checked.map(|check| (certificate, check)));
@@ -1889,7 +1891,7 @@ fn run_timed(
                 };
                 finish_interval(
                     IntervalSettlement {
-                        bound,
+                        bound: &bound,
                         limits: &limits,
                         claim,
                         lower,
@@ -2575,11 +2577,11 @@ fn run_timed_mean(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
-    {
-        Ok(timed) => timed,
-        Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
-    };
+    let timed =
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+            Ok(timed) => timed,
+            Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+        };
     let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
         Ok(region) => region,
         Err(stop) => return settled(stop_issue(stop), subject),
@@ -2718,8 +2720,8 @@ fn run_timed_mean(
         bound,
     ) {
         (Some(ExtRational::PlusInfinity), Bound::AtLeast(_)) => true,
-        (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => value >= threshold,
-        (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
+        (Some(ExtRational::Finite(value)), Bound::AtLeast(threshold)) => *value >= *threshold,
+        (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => *value <= *threshold,
         _ => false,
     };
     let holds = starts.iter().all(|start| holds_for(start));
@@ -3085,7 +3087,7 @@ fn region_not_built(
                 ProbForm::Probability {
                     event: Event::Formula { formula, timed_horizon: None, .. },
                     ..
-                } if is_unbounded_eventually_formula(formula)
+                } if is_unbounded_eventually_formula(&formula)
             )) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
                 && !crate::exact_probabilistic::every_delay_free(&system, request.claim) =>
         {
@@ -3362,7 +3364,7 @@ fn run(
                 ..
             },
             ..
-        } if timed_horizon.is_some() || is_nested_timed_profile(formula)
+        } if timed_horizon.is_some() || is_nested_timed_profile(&formula)
     ) {
         return run_timed(request, cancel, region, tamper, tamper_witness, accounting);
     }
@@ -4012,10 +4014,7 @@ fn prepare(
     }
     if let Some(formula) = bounded_formula {
         let profile = temporal_profile_of(claim)?;
-        if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
-            formula.formula(),
-            profile,
-        ) {
+        if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(formula.formula(), profile) {
             return stop(not_yet(NOT_YET));
         }
     }

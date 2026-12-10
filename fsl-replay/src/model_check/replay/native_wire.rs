@@ -216,7 +216,7 @@ pub fn replay_model_wire(
     .map_err(ReplayRefusal::Admission)?;
     system.cancel_plan_with(cancel);
     poll_cancel(cancel)?;
-    let evaluator_clause = clause.map(|clause| clause);
+    let evaluator_clause = clause;
     let letters = clause
         .map(|clause| own_clause_letters(&system, clause, item))
         .transpose()?;
@@ -1593,6 +1593,195 @@ impl filament_canonical::Reservation for NativeProtocolPrefixReservation<'_, '_>
         };
         result.map_err(|_| filament_canonical::ReservationDenied)
     }
+}
+
+/// Establish a supplied raw prefix over its original borrowed native system.
+///
+/// The numeric selector is resolved lazily by the actual initial owner. Each
+/// transition, optional send record and full concrete post-state is matched
+/// against actual successors. No formula, counterexample, fairness shell,
+/// imported state, fresh allowance or cancellation handle is constructed.
+///
+/// The view cannot outlive the callback; the original ledger's guards are
+/// dropped before initial/expansion/writer/callback calls. Engine-internal
+/// allocation/evaluation retains its existing model/scalar/candidate bounds.
+///
+/// # Errors
+/// Returns the exact original ownership, representation, resource or typed
+/// cancellation refusal before exposing any checkpoint view.
+#[implements("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-57")]
+pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    initial_state: usize,
+    steps: &[crate::ProtocolWireStep],
+    cancel: &filament_exact::Cancel,
+    visit: impl for<'p> FnOnce(NativeProtocolPrefixView<'p, M>) -> R,
+) -> Result<R, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new("protocol-native-prefix-initial"),
+        source: filament_contract_model::NativeJoinLocusSource::Package,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.work(1)?;
+    // Only the actual selected Sc owner has the supported shallow component.
+    // Refuse before invoking another owner's initial, codec or evaluator.
+    if (system.memory() as &dyn std::any::Any)
+        .downcast_ref::<Sc>()
+        .is_none()
+    {
+        return Err(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "native prefix memory ownership",
+            ),
+        ));
+    }
+    let mut positions = Vec::new();
+    let mut transitions = Vec::new();
+    scope.reserve(&mut positions, 1)?;
+    let initial = scope
+        .expansion(system.initial_at_for_prefix_with_budget(
+            initial_state,
+            &mut NativeProtocolPrefixModelBudget(&scope),
+            &actual_cancel,
+        ))?
+        .ok_or(NativeProtocolPrefixRefusal::Initial {
+            index: initial_state,
+        })?;
+    let key = scope.key(system.concrete_key_with_budget(
+        &initial,
+        original.1,
+        &mut NativeProtocolPrefixModelBudget(&scope),
+        &actual_cancel,
+    ))?;
+    admit_native_prefix_transfer(system, &initial, None, &scope)?;
+    scope.push(
+        &mut positions,
+        Position {
+            state: initial,
+            state_key: key,
+        },
+    )?;
+    for (index, step) in steps.iter().enumerate() {
+        scope.position.set(index);
+        scope.form.set("protocol-native-prefix-expansion");
+        scope.work(1)?;
+        scope.reserve(&mut positions, 1)?;
+        scope.reserve(&mut transitions, 1)?;
+        let current = positions.last().ok_or(NativeProtocolPrefixRefusal::Fault(
+            "native prefix retains its initial checkpoint",
+        ))?;
+        let (expansion, cut) =
+            scope.expansion(system.concrete_successors_for_prefix_with_budget(
+                &current.state,
+                original.1,
+                &mut NativeProtocolPrefixModelBudget(&scope),
+                &actual_cancel,
+            ))?;
+        let matched = matching_protocol_successor(
+            step,
+            expansion.successors,
+            || scope.work(1),
+            |transition| {
+                scope.form.set("protocol-native-prefix-transition");
+                scope
+                    .key(crate::shared_wire::protocol_transition_wire_with_budget(
+                        transition,
+                        original.1,
+                        &mut NativeProtocolPrefixModelBudget(&scope),
+                        &actual_cancel,
+                    ))
+                    .map(Some)
+            },
+            |transition| {
+                scope.form.set("protocol-native-prefix-send");
+                transition
+                    .send_record()
+                    .map(|record| {
+                        scope.key(crate::shared_wire::protocol_send_record_wire_with_budget(
+                            record,
+                            original.1,
+                            &mut NativeProtocolPrefixModelBudget(&scope),
+                            &actual_cancel,
+                        ))
+                    })
+                    .transpose()
+            },
+            |state| {
+                scope.form.set("protocol-native-prefix-key");
+                scope.key(system.concrete_key_with_budget(
+                    state,
+                    original.1,
+                    &mut NativeProtocolPrefixModelBudget(&scope),
+                    &actual_cancel,
+                ))
+            },
+            |native: &Vec<u8>, supplied| scope.same_wire(native, supplied),
+            |native, supplied| scope.same_key(native, supplied),
+        )?;
+        let (transition, next, key) = match matched {
+            Ok(matched) => matched,
+            Err(_) if cut.memory || cut.messages || cut.instances => {
+                return Err(NativeProtocolPrefixRefusal::Limited {
+                    step: index,
+                    memory: cut.memory,
+                    messages: cut.messages,
+                    instances: cut.instances,
+                });
+            }
+            Err(member) => {
+                return Err(NativeProtocolPrefixRefusal::Mismatch {
+                    step: index,
+                    member: match member {
+                        ProtocolStepMismatch::Transition => NativeProtocolPrefixMember::Transition,
+                        ProtocolStepMismatch::SendRecord => NativeProtocolPrefixMember::SendRecord,
+                        ProtocolStepMismatch::PostState => NativeProtocolPrefixMember::PostState,
+                    },
+                });
+            }
+        };
+        scope.form.set("protocol-native-prefix-retention");
+        admit_native_prefix_transfer(system, &next, Some(&transition), &scope)?;
+        scope.work(1)?;
+        scope.reserve(&mut transitions, 1)?;
+        transitions.push(transition);
+        scope.push(
+            &mut positions,
+            Position {
+                state: next,
+                state_key: key,
+            },
+        )?;
+    }
+    scope.form.set("protocol-native-prefix-callback");
+    scope.poll()?;
+    let result = visit(NativeProtocolPrefixView {
+        system,
+        positions: &positions,
+        transitions: &transitions,
+        scope: &scope,
+    });
+    scope.poll()?;
+    Ok(result)
+}
+
+#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-59")]
+fn admit_native_prefix_transfer<M: MemoryModel + 'static>(
+    system: &ProtocolSystem<'_, M>,
+    state: &ProtocolState<M>,
+    transition: Option<&ProtocolTransition>,
+    scope: &NativeProtocolPrefixScope<'_>,
+) -> Result<(), NativeProtocolPrefixRefusal> {
+    scope.key(system.admit_prefix_ownership(
+        state,
+        transition,
+        &mut NativeProtocolPrefixModelBudget(scope),
+        scope.cancel,
+    ))
 }
 
 fn verify_native_protocol_owner<M: MemoryModel>(

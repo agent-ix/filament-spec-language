@@ -267,7 +267,7 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             use filament_semantic_value::catalog::Category;
-            use fsl_command::unique_json::{self, Deep};
+            use fsl_foundation::unique_json::{self, Deep};
             use fsl_replay::{
                 BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
                 UnavailabilityCause,
@@ -498,7 +498,7 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
     fn analyze(
         &self,
         _path: &Path,
-        _limits: fsl_command::command::CommandRunLimits,
+        _limits: fsl_command::command::RunLimits,
         _caller: &fsl_command::command::CommandLimits,
         _cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -508,7 +508,7 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
     fn run_specialized(
         &self,
         path: &Path,
-        limits: fsl_command::command::CommandRunLimits,
+        limits: fsl_command::command::RunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {

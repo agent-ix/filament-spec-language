@@ -334,11 +334,11 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject())
-    {
-        Ok(timed) => timed,
-        Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-    };
+    let timed =
+        match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
+            Ok(timed) => timed,
+            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+        };
     if timed.carries_clocks() {
         return not_yet(NOT_YET);
     }
@@ -393,11 +393,13 @@ pub(super) fn run(
         limits,
     };
     let (built, monitor, region_analysis) = if exact_kernel {
-        let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()) {
-                Ok(timed) => timed,
-                Err(error) => return EngineReport::Refused(subject_refusal(&error)),
-            };
+        let build_timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
+            &system,
+            &claim.subject(),
+        ) {
+            Ok(timed) => timed,
+            Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+        };
         match crate::exact_probabilistic::elapsed_region::build(
             &system,
             build_timed,
@@ -523,7 +525,7 @@ pub(super) fn run(
     let zero = Rational::from_integer(0_i64.into());
     let mut solved = match crate::exact_probabilistic::elapsed_region::solve(
         &product,
-        q,
+        &q,
         at_least,
         region_analysis.as_ref(),
         accounting::solver(accounting, &limits),
@@ -572,7 +574,7 @@ pub(super) fn run(
                 solved = match crate::exact_probabilistic::elapsed_region::solve_at(
                     &product,
                     *candidate,
-                    q,
+                    &q,
                     at_least,
                     region_analysis.as_ref(),
                     accounting::solver(accounting, &limits),
@@ -595,7 +597,7 @@ pub(super) fn run(
         solved = match crate::exact_probabilistic::elapsed_region::solve_at(
             &product,
             start,
-            q,
+            &q,
             at_least,
             region_analysis.as_ref(),
             accounting::solver(accounting, &limits),

@@ -3,7 +3,7 @@
 //! writes its handoff directory; a unit that declares none emits as before.
 
 use fsl_command::checked_handoff::{write, Corpus};
-use fsl_command::emit_checked_v2::{self, Request};
+use fsl_command::package_inputs::{self, Request};
 use ix_trace_rs::trace;
 
 use super::checked_handoff::request;
@@ -34,7 +34,7 @@ fn source_request(directory: &std::path::Path) -> Request {
 fn a_unit_with_a_source_object_emits() {
     let holder = tempfile::tempdir().unwrap();
     let source = source_request(holder.path());
-    let bytes = emit_checked_v2::emit(&source).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = package_inputs::emit(&source).unwrap_or_else(|error| panic!("{error}"));
     assert!(!bytes.is_empty());
 }
 
@@ -67,6 +67,6 @@ fn a_unit_without_a_source_object_still_emits() {
     )
     .unwrap();
     source.temporal_selections.clear();
-    let bytes = emit_checked_v2::emit(&source).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = package_inputs::emit(&source).unwrap_or_else(|error| panic!("{error}"));
     assert!(!bytes.is_empty());
 }

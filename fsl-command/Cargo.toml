@@ -12,6 +12,7 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 default = ["filament-extraction"]
 filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
 test-support = [
+    "fsl-export/test-support",
     "fsl-package/test-support",
     "fsl-replay/test-support",
     "fsl-analyze/test-support",
@@ -25,12 +26,12 @@ tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
-fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
 fsl-eval = { path = "../fsl-eval" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-analyze = { path = "../fsl-analyze" }
+fsl-export = { workspace = true }
 fsl-inspect = { path = "../fsl-inspect" }
 fsl-route = { path = "../fsl-route" }
 fsl-forms = { path = "../fsl-forms" }
@@ -47,16 +48,8 @@ filament-semantic-value = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
-olean-export = "0.9.0"
 sha2 = "0.10.9"
 thiserror = "2.0.20"
-# ADR-011, FR-931: the temporal correspondence stage is this crate's
-# only; no other FSL crate names the TL crates. The evaluator and bridge
-# share the same public syntax and evaluator types.
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
-tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
-
 fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.14.11"
@@ -65,7 +58,13 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
+# These crates are used by the temporal-owner integration fixture only; the
+# production lowering adapter lives in fsl-analyze.
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
+tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
 base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"
@@ -81,16 +80,19 @@ syn = { version = "2.0.119", features = ["full", "visit"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+required-features = ["test-support"]
 
 # QSL-4402: modules moved from the root crate's `it` binary, one binary per
 # area, so the root binary stays under the 60,000-line limit.
 [[test]]
 name = "it_run"
 path = "tests/it/run_binary.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "it_export"
 path = "tests/it/export_binary.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "replay_size_matrix"

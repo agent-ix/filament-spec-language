@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
-use fsl_command::unique_json;
+use fsl_foundation::unique_json;
 use ix_trace_rs::implements;
 
 use super::super::runtime_i11::NativeI11Caller;

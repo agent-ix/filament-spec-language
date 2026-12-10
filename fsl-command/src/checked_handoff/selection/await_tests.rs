@@ -403,7 +403,7 @@ fn await_selectors_refuse_unknown_duplicate_missing_and_ambiguous_requests() {
             &fixture.directory.path().join("duplicate")
         ),
         Err(Error::Compile(
-            crate::emit_checked_v2::Error::DuplicateClause { .. }
+            crate::package_inputs::Error::DuplicateClause { .. }
         ))
     ));
     fixture.request.emit.temporal_selections = vec![ClockSelection {
@@ -413,14 +413,14 @@ fn await_selectors_refuse_unknown_duplicate_missing_and_ambiguous_requests() {
     assert!(matches!(
         checked_handoff::write(&fixture.request, &fixture.directory.path().join("unknown")),
         Err(Error::Compile(
-            crate::emit_checked_v2::Error::UnknownClause { .. }
+            crate::package_inputs::Error::UnknownClause { .. }
         ))
     ));
     fixture.request.emit.temporal_selections.clear();
     let missing =
         checked_handoff::write(&fixture.request, &fixture.directory.path().join("missing"))
             .expect_err("the clock selection remains required");
-    let Error::Compile(crate::emit_checked_v2::Error::Producer(refusal)) = missing else {
+    let Error::Compile(crate::package_inputs::Error::Producer(refusal)) = missing else {
         panic!("the emitter must name the missing selection: {missing:?}");
     };
     assert_eq!(refusal.code().as_str(), "missing_declaration");
@@ -441,7 +441,7 @@ fn await_selectors_refuse_unknown_duplicate_missing_and_ambiguous_requests() {
             &fixture.directory.path().join("ambiguous")
         ),
         Err(Error::Compile(
-            crate::emit_checked_v2::Error::AmbiguousClause { .. }
+            crate::package_inputs::Error::AmbiguousClause { .. }
         ))
     ));
     for name in ["duplicate", "unknown", "missing", "ambiguous"] {

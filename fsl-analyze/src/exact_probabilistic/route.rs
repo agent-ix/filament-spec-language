@@ -9,7 +9,17 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::BTreeSet;
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
@@ -21,17 +31,6 @@ use fsl_eval::simulation::model::{
     RouteConditions, TimedSystem,
 };
 use fsl_replay::ProbabilityKeyAdmission;
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::CheckedTemporalFormula;
-use filament_checked::model::probabilistic::ClaimActivation;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::FractionMeasure;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
@@ -50,7 +49,7 @@ pub(crate) fn conditions(
     };
     let (form, takes_event_maximum) = claim_form(claim);
     let read_from = match claim.activation().is_each() {
-        false => match elapsed_from(claim.claim()) {
+        false => match elapsed_from(claim) {
             Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
             }
@@ -91,18 +90,12 @@ pub(crate) fn conditions(
 
 /// Whether every operation of `claim`'s subject has a `discrete` delay, so
 /// that no delay is the scheduler's (FR-204 "Admission").
-pub(crate) fn every_delay_given(
-    system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
-) -> bool {
+pub(crate) fn every_delay_given(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
 /// Whether no operation of the subject has a delay line (every delay is free).
-pub(crate) fn every_delay_free(
-    system: &ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
-) -> bool {
+pub(crate) fn every_delay_free(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     matches!(delay_class(system, claim), Some(DelayClass::Free))
 }
 
@@ -466,10 +459,8 @@ fn untimed_or_other(formula: &CheckedTemporalFormula) -> ClaimForm {
 }
 
 /// `A` of an elapsed measure, whose first position the measure starts at.
-fn elapsed_from(
-    claim: &filament_checked::model::probabilistic::CheckedProbabilisticClaim,
-) -> Option<&CheckedPredicate> {
-    match &claim.form() {
+fn elapsed_from<'c>(claim: fsl_replay::ClaimRef<'c>) -> Option<&'c CheckedPredicate> {
+    match claim.claim().form() {
         ProbForm::Quantile {
             measure: BoundedMeasure::Elapsed { from, .. },
             ..

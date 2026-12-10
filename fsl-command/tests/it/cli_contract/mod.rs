@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, MonitorProviders, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, MonitorProviders, RequestOverrides, RunLimits};
 use fsl_replay::Operation;
 use serde_json::Value;
 
@@ -191,7 +191,7 @@ pub(crate) fn assert_summary_schema(value: &Value) {
 /// request and dependent byte ceilings) with those ceilings set.
 pub(crate) fn compile(
     path: &Path,
-    limits: Option<CommandRunLimits>,
+    limits: Option<RunLimits>,
     overrides: &RequestOverrides<'_>,
 ) -> Outcome {
     let result = match limits {
@@ -217,7 +217,7 @@ pub(crate) fn compile(
 
 /// `fsl run <request>` through `command::run`: the run's
 /// outcome document when it has one, else its native result document.
-pub(crate) fn run(path: &Path, limits: CommandRunLimits, overrides: &RequestOverrides<'_>) -> Outcome {
+pub(crate) fn run(path: &Path, limits: RunLimits, overrides: &RequestOverrides<'_>) -> Outcome {
     match command::run(&fsl_command::command::RunRequest {
         limits,
         overrides: *overrides,
@@ -235,7 +235,7 @@ pub(crate) fn run(path: &Path, limits: CommandRunLimits, overrides: &RequestOver
 /// no configured provider, under `options` and `cancel`.
 pub(crate) fn analyze_under(
     path: &Path,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> Outcome {
@@ -257,7 +257,7 @@ pub(crate) fn analyze_under(
 pub(crate) fn analyze(path: &Path) -> Outcome {
     analyze_under(
         path,
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &ProviderOptions::default(),
         &Cancel::new(),
     )
@@ -374,7 +374,7 @@ pub(crate) fn monitor_under_limits(
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },
-        CommandRunLimits::default(),
+        RunLimits::default(),
         limits,
         cancel,
     );

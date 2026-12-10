@@ -50,7 +50,7 @@ fn assert_kind(kind: &str, hint: &str, document: &OutcomeDocument) {
     let text = fsl_inspect::render_outcome(
         document,
         fsl_inspect::RenderForm::Text,
-        &fsl_command::render_sources(&fsl_command::Sources::default()),
+        &crate::render_sources(&fsl_command::Sources::default()),
         fsl_replay::RenderLimits::default(),
         &filament_exact::Cancel::new(),
     )
@@ -134,7 +134,7 @@ fn the_unimported_library_producer_text_holds_its_hint() {
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
-        &fsl_command::render_sources(&error.sources),
+        &crate::render_sources(&error.sources),
         fsl_replay::RenderLimits::default(),
         &filament_exact::Cancel::new(),
     )

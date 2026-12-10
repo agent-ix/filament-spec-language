@@ -53,7 +53,6 @@ mod residual;
 mod reward_interval;
 pub(crate) mod route;
 mod rows;
-#[cfg(test)]
 mod settle;
 pub(crate) mod store;
 mod tail;
@@ -284,6 +283,7 @@ pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
+pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;
@@ -297,9 +297,8 @@ pub use unbounded::{
 pub(crate) use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter,
-    decide_long_run_mdp_with_meter, decide_proper_terminal, decide_reachability_with_budget,
-    decide_until_with_budget, Graph,
+    decide_long_run_mdp_with_budget_and_meter, decide_long_run_mdp_with_meter,
+    decide_proper_terminal, decide_reachability_with_budget, decide_until_with_budget, Graph,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
@@ -378,7 +377,6 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;
 

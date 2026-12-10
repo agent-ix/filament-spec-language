@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use fsl_command::checked_handoff::{write, CheckedHandoffRequest, Corpus};
-use fsl_command::emit_checked_v2::Request;
+use fsl_command::package_inputs::Request;
 
 /// Every regular file below `root`, keyed by its root-relative path.
 pub(crate) fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {

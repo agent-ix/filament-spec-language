@@ -287,7 +287,7 @@ let package: Vec<u8> =
 
 **Emit package bytes from a source file.** `compile` needs a request file with
 source labels. For a downstream reader that wants the bytes of one `1-draft`
-source, the `emit_checked_v2` example takes the files directly and calls the
+source, the `package_inputs` example takes the files directly and calls the
 same producer (`fsl_replay::compile_package`), so the bytes follow the
 producer. Pass each domain package document the
 source's `model` declarations select with `--model`, and each imported library
@@ -305,7 +305,7 @@ tool has no such flag); a `--model`, `--library` or `--execution-points` file ov
 ceiling is an explicit refusal naming the file (exit 20), never truncated.
 
 ```sh
-cargo run --locked --example emit_checked_v2 -- \
+cargo run --locked --example package_inputs -- \
   --package-name switch \
   --model examples/switch-transition/switch.semantic-ir.json \
   examples/switch-transition/switch.native > package.json

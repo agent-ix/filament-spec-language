@@ -338,8 +338,8 @@ fn qualify_corpus_scope_report_preserves_a_hundred_thousand_deep_oracle_on_a_sma
     });
     corpus["arbitrary_json_oracle"] = oracle;
     let corpus_bytes =
-        fsl_command::unique_json::Deep::text_of(&corpus).expect("the deep oracle is JSON");
-    drop(fsl_command::unique_json::Deep::new(corpus));
+        fsl_foundation::unique_json::Deep::text_of(&corpus).expect("the deep oracle is JSON");
+    drop(fsl_foundation::unique_json::Deep::new(corpus));
 
     let files = vec![
         ("input", "inputs/published.json", corpus_bytes),

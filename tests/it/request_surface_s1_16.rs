@@ -9,13 +9,14 @@
 mod no_initial_plan;
 
 use crate::support::config_version_spine::{spine, Case};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_foundation::{AccountingSetting, Setting};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
 
 /// The record of a lowering as its wire value.
-fn json_of(record: &fsl_command::command::TlLoweringRecord) -> Value {
+fn json_of(record: &fsl_analyze::tl_lowering_result::TlLoweringRecord) -> Value {
     serde_json::to_value(record).expect("a lowering record writes")
 }
 
@@ -1872,8 +1873,10 @@ fn a_tl_lowering_request_selects_its_correspondence() {
 #[trace("TC-2601", "FR-931-AC-20")]
 fn a_tl_lowering_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
-    use fsl_command::command::tl_lowering_result::{Classification, Dimension, Fragment};
-    use fsl_command::command::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
+    use fsl_analyze::tl_lowering_result::{
+        read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord,
+    };
+    use fsl_analyze::tl_lowering_result::{Classification, Dimension, Fragment};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
     let unit = low(EVENT_POSITION, LOW_BODY);
@@ -1962,7 +1965,9 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
 #[trace("TC-2601", "FR-931-AC-20")]
 fn a_cross_evaluation_result_is_written_and_strictly_read() {
     use crate::support::route_result::read_back;
-    use fsl_command::command::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
+    use fsl_analyze::tl_lowering_result::{
+        read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord,
+    };
 
     let (code, value) = cross_from(&bump_low(), &["a", "b"], true, 2);
     assert_eq!(code, 0, "{value}");
@@ -2849,7 +2854,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
@@ -2867,7 +2872,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let failing_path = directory.path().join("failing-lowering.json");
     std::fs::write(&failing_path, serde_json::to_vec(&failing_request).unwrap()).unwrap();
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&failing_path, &crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the failing clause still prepares: {error}"));
@@ -2886,9 +2891,9 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert!(paths.contains(&"spine-model.semantic-ir.json"), "{paths:?}");
 
     let limited = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits {
+        limits: fsl_command::command::RunLimits {
             dependent_bytes: 1,
-            ..fsl_command::command::CommandRunLimits::default()
+            ..fsl_command::command::RunLimits::default()
         },
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -2900,7 +2905,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
 
     let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -2940,7 +2945,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
 
     let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
-        limits: fsl_command::command::CommandRunLimits::default(),
+        limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -3062,7 +3067,8 @@ fn a_malformed_tl_lowering_member_is_refused() {
     // as a command error.
     let refused_details = |member: Value, details: Value| {
         use crate::support::route_result::canonical;
-        use fsl_command::command::{read_tl_lowering_result, RouteResult};
+        use fsl_analyze::tl_lowering_result::read_tl_lowering_result;
+        use fsl_command::command::RouteResult;
         use fsl_replay::spine::NativeRunLimits;
 
         let (code, refused) = lower(member);
@@ -3299,11 +3305,11 @@ fn a_work_budget_stop_during_enumeration_exits_incomplete() {
         else {
             panic!("a valuation: {:?}", report.disposition);
         };
-        fsl_command::command::tl_record(
+        fsl_analyze::tl_adapter::lower_valuation(
             valuation,
-            &unit,
             None,
-            &fsl_command::command::AtomMapping::default(),
+            &fsl_analyze::tl_adapter::AtomMapping::default(),
+            fsl_analyze::tl_adapter::TraceForm::Initial,
         )
         .expect("the clause lowers")
     };
@@ -4534,7 +4540,7 @@ fn package_remainder_caller_sources_admit_and_leave_tl_atoms_canonical() {
 #[test]
 #[trace("TC-3019", "FR-026-AC-8", "NFR-009-M-4")]
 fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
-    use fsl_command::command::{prepare_run, CommandRunLimits};
+    use fsl_command::command::{prepare_run, RunLimits};
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let unit = low(EVENT_POSITION, "always[0,3] holds(c.versionNumber <= 2)");
@@ -4565,7 +4571,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     })
     .sum::<usize>()
         + 61 * unit.len();
-    let limits = CommandRunLimits {
+    let limits = RunLimits {
         request_bytes: bytes.len(),
         dependent_bytes,
     };
@@ -4576,14 +4582,14 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     .expect("64 selected files exactly at both byte bounds admit");
     for (limits, setting) in [
         (
-            CommandRunLimits {
+            RunLimits {
                 request_bytes: bytes.len() - 1,
                 ..limits
             },
             "request_bytes",
         ),
         (
-            CommandRunLimits {
+            RunLimits {
                 dependent_bytes: dependent_bytes - 1,
                 ..limits
             },
@@ -4607,7 +4613,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
         .push(selected);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let refusal = prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -4620,7 +4626,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     request["request"]["sources"] = json!([]);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect("the next invocation has fresh budgets");
@@ -4839,8 +4845,7 @@ fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, lab
             assert_eq!(support.len(), labels.len());
             for ((position, atom_index), label) in support.zip(labels) {
                 assert_eq!(position, 1);
-                let atom =
-                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom_index);
+                let atom = FormulaNodeId::from_arena_index(atom_index);
                 assert_eq!(
                     report.atom_names.get(&atom).map(String::as_str),
                     Some(*label)
@@ -4909,7 +4914,7 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let (source_clause, _facts) = model
+    let (source_clause, clause) = model
         .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
@@ -5000,7 +5005,8 @@ fn package_window_adapter_controls(
         scope: replay::ProgressClosure::Closed,
         execution: replay::ProgressClosure::Closed,
     };
-    let parameters = if source_clause.profile().identity() == EVENT_POSITION {
+    let profile = view.profile().definition.identity.as_ref();
+    let parameters = if profile == EVENT_POSITION {
         fsl_package::ClockConfiguration::EventPosition {
             sequence_authority: "pulse-sequence".into(),
         }
@@ -5010,11 +5016,11 @@ fn package_window_adapter_controls(
         }
     };
     let binding = replay::TraceBinding {
-        profile: source_clause.profile().identity().to_owned(),
+        profile: profile.to_owned(),
         clock_name: "sensor".to_owned(),
         parameters,
     };
-    let trace = if source_clause.profile().identity() == EVENT_POSITION {
+    let trace = if profile == EVENT_POSITION {
         replay::TraceInput::Progressed {
             trace: positions.to_vec(),
             progress,

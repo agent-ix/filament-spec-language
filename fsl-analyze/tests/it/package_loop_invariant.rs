@@ -44,7 +44,7 @@ fn request(
 
 fn package_after_source_deletion(ws: &Workspace, path: &std::path::Path) -> Run {
     let input =
-        fsl_command::command::prepare_analyze(path, fsl_command::command::CommandRunLimits::default())
+        fsl_command::command::prepare_analyze(path, fsl_command::command::RunLimits::default())
             .expect("the source request admits")
             .into_input();
     let package_name = input
@@ -188,7 +188,7 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
         let path = request(&ws, invariant, "1", "true", "loop-invariant");
         let input = fsl_command::command::prepare_analyze(
             &path,
-            fsl_command::command::CommandRunLimits::default(),
+            fsl_command::command::RunLimits::default(),
         )
         .expect("source admits")
         .into_input();
