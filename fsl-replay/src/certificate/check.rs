@@ -109,7 +109,7 @@ impl From<ClosureRefusal> for Halt {
 
 impl From<EncodingRefusal> for Halt {
     fn from(refusal: EncodingRefusal) -> Self {
-        Self::Refusal(refusal.into())
+        Self::Refusal(Box::new(refusal.into()))
     }
 }
 
