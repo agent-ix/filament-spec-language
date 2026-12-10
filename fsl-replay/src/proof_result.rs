@@ -10,9 +10,7 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::call_site::CallSiteRefusal;
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::execute::ReplayRefusal;
 use crate::hybrid::SolverMethod;
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
@@ -34,7 +32,6 @@ use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
 use fsl_semantics::family::UnsupportedItem;
-use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
@@ -1413,7 +1410,7 @@ pub enum InconclusiveCause {
     /// `replay_refused`: the counterexample's E9 replay refused (an
     /// identity mismatch, a decode refusal, a stale dependency, a limit
     /// reached), carrying the refusal's catalog code
-    /// ([`ReplayRefusal::code`]). A fault is never this cause: it settles
+    /// (`ReplayRefusal::code`). A fault is never this cause: it settles
     /// [`TerminalValue::Failed`].
     ReplayRefused(Code),
     /// `replay_refused` for a replay read refused by the run's
@@ -1698,42 +1695,6 @@ pub struct StatedMemoryBound {
 }
 
 impl InconclusiveCause {
-    /// The cause of a refused replay: `replay_refused` with the refusal's
-    /// code, naming the cause and the setting when the run's
-    /// `replay.input_bytes` bound refused it (FR-940-AC-22).
-    pub fn from_replay_refusal(refusal: &ReplayRefusal) -> Self {
-        match refusal {
-            ReplayRefusal::Request(crate::ReplayRequestRefusal::BoundExceeded(exceeded)) => {
-                Self::ReplayRefusedAtBound {
-                    code: refusal.code(),
-                    cause: "input-bytes-exceeded",
-                    setting: "replay.input_bytes",
-                    exceeded: *exceeded,
-                }
-            }
-            ReplayRefusal::Package(admission)
-            | ReplayRefusal::PackageWithIdentity {
-                refusal: admission, ..
-            } => match admission.limit() {
-                Some(limit) => Self::ReplayRefusedAtLimit {
-                    code: refusal.code(),
-                    limit: Box::new(limit),
-                },
-                None => Self::ReplayRefused(refusal.code()),
-            },
-            ReplayRefusal::Recompile {
-                refusal: compile, ..
-            } => match &**compile {
-                crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
-                    code: refusal.code(),
-                    limit: Box::new(limit.clone()),
-                },
-                _ => Self::ReplayRefused(refusal.code()),
-            },
-            _ => Self::ReplayRefused(refusal.code()),
-        }
-    }
-
     /// The cause's FR-331 wire spelling.
     #[implements("FR-290-AC-16")]
     #[implements("FR-630-AC-14")]
@@ -2113,51 +2074,6 @@ impl TerminalValue {
     #[implements("FSpec-FR-331-AC-87")]
     pub fn certification(&self) -> Option<Certification> {
         self.proof_view().map(|(_, certification)| certification)
-    }
-
-    /// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's
-    /// E9 replay (a refusal after a backend run): `Inconclusive` with
-    /// `ReplayRefused` carrying the refusal's code, or [`Self::Failed`] when
-    /// the refusal is a fault (`ReplayRefusal::Fault`, or
-    /// `ReplayRefusal::Admission` with `AdmissionFailure::Fault`), so a
-    /// defect stays a tool failure. A refusal before any backend run is no
-    /// replay refusal: it settles `declined` (FR-121).
-    pub fn from_replay_refusal(refusal: &ReplayRefusal) -> Self {
-        match refusal {
-            ReplayRefusal::Fault(_) | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => {
-                Self::Failed
-            }
-            _ => Self::Inconclusive(InconclusiveCause::from_replay_refusal(refusal)),
-        }
-    }
-
-    /// FR-121's call-site-refusal row, for a refusal before any backend run:
-    /// the obligation's own input is refused, so a non-fault refusal settles
-    /// `Declined` with cause `InvalidInput` and the refusal's own code
-    /// ([`CallSiteRefusal::code`]); `CallSiteRefusal::Fault` settles
-    /// [`Self::Failed`], so a defect stays a tool failure.
-    pub fn from_call_site_refusal(refusal: &CallSiteRefusal) -> Self {
-        match refusal {
-            CallSiteRefusal::Fault(_) => Self::Failed,
-            CallSiteRefusal::Compile { .. }
-            | CallSiteRefusal::ModelIntake { .. }
-            | CallSiteRefusal::DependencyInput(_)
-            | CallSiteRefusal::Import { .. }
-            | CallSiteRefusal::Dependency { .. }
-            | CallSiteRefusal::UnknownFunction { .. }
-            | CallSiteRefusal::UnknownOperation { .. }
-            | CallSiteRefusal::NotAnOperationOwner { .. }
-            | CallSiteRefusal::AmbiguousOperation { .. }
-            | CallSiteRefusal::UnknownClause { .. }
-            | CallSiteRefusal::UnknownField { .. }
-            | CallSiteRefusal::UnknownPopulation { .. }
-            | CallSiteRefusal::UnknownImport { .. }
-            | CallSiteRefusal::UnknownImportedFunction { .. }
-            | CallSiteRefusal::NotImportable { .. } => Self::Declined {
-                cause: ProofRefusalCause::InvalidInput,
-                code: DeclineCode::Fsl(refusal.code()),
-            },
-        }
     }
 
     /// Bytes this value adds to an encoded record beyond its fixed size.
@@ -2953,15 +2869,16 @@ impl TerminalRecord {
     /// witnesses and other decisive protocol results are replayed. `key`
     /// retains the native projection or realizability key; `root` retains
     /// its decisive witness's assessed root. Both are absent for a
-    /// global-conformance settlement.
+    /// global-conformance settlement. `value` is the settlement's terminal
+    /// value.
     pub fn of_protocol_analysis(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: crate::protocol_analysis::ProtocolAnalysisSettlement,
+        value: TerminalValue,
         key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
         root: Option<crate::RuntimeValuePath>,
     ) -> Self {
-        let mut record = Self::with_backend(request_index, backend, settlement.value);
+        let mut record = Self::with_backend(request_index, backend, value);
         record.protocol_analysis_key = key;
         record.protocol_analysis_root = root;
         record

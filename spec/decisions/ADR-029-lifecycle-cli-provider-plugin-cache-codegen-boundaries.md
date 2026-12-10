@@ -691,7 +691,7 @@ kills the process.
   - an `Input`-arm result that settles `inconclusive` settles `inconclusive`
     with cause `replay-parity`, carrying its `DisagreementCause`, and keeps no
     replay result;
-  - a replay refusal settles as `TerminalValue::from_replay_refusal` does:
+  - a replay refusal settles as `TerminalValue::from(&ReplayRefusal)` does:
     `inconclusive` with cause `replay-refused` and the refusal's catalog code,
     or `failed` for a fault;
   - an `Input`-arm result that reproduced something other than a violation,

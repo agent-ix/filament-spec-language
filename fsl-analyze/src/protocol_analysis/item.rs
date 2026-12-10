@@ -391,7 +391,7 @@ pub(crate) fn settle(
         TerminalRecord::of_protocol_analysis(
             index,
             backend,
-            artifact.settlement(),
+            artifact.settlement().value,
             Some(key.clone()),
             artifact
                 .separating_witness()

@@ -73,8 +73,8 @@ Candidate sets (FR-075) and FR-331 terminal records.
   PL-7, "Counterexamples"). Its item settles `refuted`, naming the provider's
   `BackendId`, only when the S6a replay of those assignments reproduces the
   violation; a replay that does not reproduce it settles `inconclusive` with
-  cause `replay-parity`, and a replay refusal settles as
-  `TerminalValue::from_replay_refusal` does. A replay that reproduced
+  cause `replay-parity`, and a replay refusal settles as the
+  `From<&ReplayRefusal>` conversion to `TerminalValue` does. A replay that reproduced
   something other than a violation, and a witness-arm replay result, settle
   `failed`.
 - A process provider's `proved` result with a basis admitted for that item's
@@ -108,7 +108,7 @@ Candidate sets (FR-075) and FR-331 terminal records.
 | FR-289-AC-3 | A terminal record built with the value `refuted` and no reproducing replay result, or with the value `proved` and no `BackendId`, cannot be constructed through FSL's public API (`compile_fail` doctests with compiling controls); a record built from a reproducing replay result reads back `refuted` with that replay result. | Test (TC-773) |
 | FR-289-AC-4 | A process provider's counterexample whose replay as canonical assignments reproduces the violation settles `refuted` with the provider's `BackendId` and that replay result. | Test (TC-773) |
 | FR-289-AC-5 | A process provider's counterexample whose replay settles `inconclusive` settles `inconclusive` with cause `replay-parity` and keeps no replay result. | Test (TC-773) |
-| FR-289-AC-6 | A replay refusal of a process provider's counterexample settles as `TerminalValue::from_replay_refusal` does, a fault `failed`. | Test (TC-773) |
+| FR-289-AC-6 | A replay refusal of a process provider's counterexample settles as the `From<&ReplayRefusal>` conversion to `TerminalValue` does, a fault `failed`. | Test (TC-773) |
 | FR-289-AC-7 | A witness-arm replay result for a process provider's counterexample settles `failed`. | Test (TC-773) |
 | FR-289-AC-8 | An input-arm replay that reproduced something other than a violation settles `failed` with no replay result. | Test (TC-773) |
 | FR-289-AC-9 | A process provider's `proved` result with a basis admitted for its item settles `proved` with certification `trusted`, the provider's `BackendId` and the reported basis. For a hybrid claim, a `bounded-solver` proof settles through FR-290's coverage check: sufficient coverage settles `proved`, `trusted`; insufficient coverage settles `inconclusive`, `InsufficientHorizon`, never `proved`. A `bounded-solver` basis on a non-hybrid item is refused under FR-290. | Test (TC-773) |

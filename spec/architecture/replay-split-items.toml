@@ -113,9 +113,9 @@ note = "certificate -> engine, envelopes -> engine, spine -> engine"
 
 [[item]]
 item = "execute::refusal::ReplayRefusal"
-class = "invert"
+class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> engine, envelopes -> engine"
+note = "certificate -> engine"
 
 [[item]]
 item = "execute::request_limits"
@@ -400,12 +400,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "protocol_analysis::settle::ProtocolAnalysisSettlement"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "protocol_analysis::ProtocolReplayResult"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -439,12 +433,6 @@ note = "certificate -> engine"
 item = "request::ReplayRequestRefusal"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]
-note = "envelopes -> spine"
-
-[[item]]
-item = "request::StageLimits"
-class = "move-down"
-held_by = ["#4555", "#4556"]
 note = "envelopes -> spine"
 
 [[item]]
