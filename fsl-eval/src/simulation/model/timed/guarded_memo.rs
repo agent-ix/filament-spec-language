@@ -219,7 +219,7 @@ fn step_bytes(step: &GuardedStep) -> Option<usize> {
     for part in &step.parts {
         bytes = bytes.saturating_add(retained::vector(part));
         for constraint in part {
-            bytes = bytes.saturating_add(retained::rational(&constraint.bound));
+            bytes = bytes.saturating_add(retained::rational(constraint.bound()));
         }
     }
     for (_, value) in &step.resets {

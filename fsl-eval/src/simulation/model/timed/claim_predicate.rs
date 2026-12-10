@@ -14,8 +14,8 @@
 //! since nothing resets a clock there (FSpec FR-416 "Positions").
 
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
+use fsl_eval_kernel::ClockOp;
 
 use ix_trace_rs::implements;
 
@@ -236,10 +236,10 @@ impl TimedReading {
         match self {
             Self::Discrete(reading) => reading.clone(),
             Self::Clocked(parts) => {
-                if parts.iter().any(|part| {
-                    part.iter()
-                        .all(|constraint| constraint.holds_at(clocks.get(constraint.place())))
-                }) {
+                if parts
+                    .iter()
+                    .any(|part| part.iter().all(|constraint| constraint.holds(clocks)))
+                {
                     PredicateReading::True
                 } else {
                     PredicateReading::False
@@ -409,13 +409,7 @@ mod tests {
                 .iter()
                 .map(|part| {
                     part.iter()
-                        .map(|(op, bound)| {
-                            PlaceConstraint::new(
-                                0,
-                                crate::simulation::model::evaluator_clock_op(*op),
-                                bound.clone(),
-                            )
-                        })
+                        .map(|(op, bound)| PlaceConstraint::new(0, *op, bound.clone()))
                         .collect()
                 })
                 .collect(),

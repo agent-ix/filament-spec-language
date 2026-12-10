@@ -14,4 +14,4 @@ pub use key::{
     canonical_bytes, canonical_state_key, plain_digest, state_key, EncodingRefusal, IdentityMap,
     IdentitySet, StateKey, StateKeyMap, StateKeySet,
 };
-pub use timed::{ClockOp, PlaceConstraint};
+pub use timed::{ClockOp, ClockValues, PlaceConstraint};

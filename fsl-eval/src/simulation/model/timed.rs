@@ -199,6 +199,12 @@ impl ClockValuation {
     }
 }
 
+impl fsl_eval_kernel::ClockValues for ClockValuation {
+    fn clock_value(&self, place: usize) -> Option<&Rational> {
+        self.get(place)
+    }
+}
+
 /// How a task in a lowered timed subject releases jobs (FR-246, FR-249).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskArrivalKind {
@@ -814,7 +820,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 scope.admit(std::mem::size_of_val(part.as_slice()))?;
                 for constraint in part {
                     visit(policy, 1)?;
-                    admit_rational_clone(&constraint.bound, policy)?;
+                    admit_rational_clone(constraint.bound(), policy)?;
                 }
             }
             scope.admit(std::mem::size_of_val(step.resets.as_slice()))?;
@@ -4407,11 +4413,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Option<ClockValuation>, TimedStop> {
         visit(policy, 1)?;
-        if !step
-            .parts
-            .iter()
-            .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
-        {
+        if !step.parts.iter().any(|part| {
+            part.iter()
+                .all(|constraint| constraint.holds(&state.clocks))
+        }) {
             return Ok(None);
         }
         if let Some(policy) = policy {

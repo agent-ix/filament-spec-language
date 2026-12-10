@@ -17,16 +17,14 @@ use filament_exact::{Integer, NonZeroInteger, Rational};
 use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;
-use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockGuardPart;
 use filament_checked::model::timed::CheckedClockWritten;
 use filament_checked::model::timed::ClockPlaceStep;
+use fsl_eval_kernel::ClockOp;
 use ix_trace_rs::implements;
 
-use super::{
-    clock_op_holds, zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem,
-};
+use super::{zero, GuardedStep, PlaceConstraint, TimedState, TimedStop, TimedSystem};
 use crate::simulation::model::TerminalClass;
 
 /// An interval of delays, `lower` to `upper`, each end with whether it is
@@ -336,17 +334,17 @@ impl TimedSystem<'_, '_> {
             let fixed = reset
                 .iter()
                 .rev()
-                .find(|(place, _)| *place == constraint.place)
+                .find(|(place, _)| *place == constraint.place())
                 .map(|(_, value)| value);
-            let Some(value) = clocks.get(constraint.place) else {
+            let Some(value) = clocks.get(constraint.place()) else {
                 return DelayInterval::none();
             };
             let holding = match fixed {
-                Some(value) if clock_op_holds(constraint.op, value, &constraint.bound) => {
+                Some(value) if constraint.op().holds(value, constraint.bound()) => {
                     DelayInterval::all()
                 }
                 Some(_) => DelayInterval::none(),
-                None => DelayInterval::of(value, constraint.op, &constraint.bound),
+                None => DelayInterval::of(value, constraint.op(), constraint.bound()),
             };
             interval = interval.meet(&holding);
         }
@@ -428,12 +426,12 @@ impl TimedSystem<'_, '_> {
     pub fn upper_bound_attained(constraints: &[PlaceConstraint], place: usize) -> bool {
         let tightest = constraints
             .iter()
-            .filter(|constraint| constraint.place == place)
+            .filter(|constraint| constraint.place() == place)
             .fold(DelayInterval::all(), |interval, constraint| {
                 interval.meet(&DelayInterval::of(
                     &zero(),
-                    constraint.op,
-                    &constraint.bound,
+                    constraint.op(),
+                    constraint.bound(),
                 ))
             });
         upper_included(&tightest)
@@ -451,11 +449,11 @@ impl TimedSystem<'_, '_> {
             .iter()
             .filter(|constraint| {
                 matches!(
-                    constraint.op,
+                    constraint.op(),
                     ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
                 )
             })
-            .all(|constraint| Self::upper_bound_attained(constraints, constraint.place))
+            .all(|constraint| Self::upper_bound_attained(constraints, constraint.place()))
     }
 
     /// FR-124's `deadlocked` over time: `state` is terminal after every
@@ -1222,11 +1220,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn bound(place: usize, op: ClockOp, value: u64) -> PlaceConstraint {
-        PlaceConstraint::new(
-            place,
-            crate::simulation::model::evaluator_clock_op(op),
-            Rational::from_integer(Integer::from(value)),
-        )
+        PlaceConstraint::new(place, op, Rational::from_integer(Integer::from(value)))
     }
 
     /// FR-204 "Time-locks": the tightest upper bound decides whether time

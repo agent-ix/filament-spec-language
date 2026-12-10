@@ -4,6 +4,18 @@
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
+/// Gives a clock value by place index without coupling the kernel to a model.
+pub trait ClockValues {
+    /// The exact value of `place`, or `None` when it is outside the valuation.
+    fn clock_value(&self, place: usize) -> Option<&Rational>;
+}
+
+impl ClockValues for [Rational] {
+    fn clock_value(&self, place: usize) -> Option<&Rational> {
+        self.get(place)
+    }
+}
+
 /// A comparison between a clock value and an exact bound.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ClockOp {
@@ -62,10 +74,12 @@ impl PlaceConstraint {
         &self.bound
     }
 
-    /// Whether `value` at this constraint's place satisfies the comparison.
+    /// Whether the value at this constraint's place satisfies the comparison.
     /// A missing place has no value and does not satisfy the constraint.
-    pub fn holds_at(&self, value: Option<&Rational>) -> bool {
-        value.is_some_and(|value| self.op.holds(value, &self.bound))
+    pub fn holds<V: ClockValues + ?Sized>(&self, values: &V) -> bool {
+        values
+            .clock_value(self.place)
+            .is_some_and(|value| self.op.holds(value, &self.bound))
     }
 }
 
@@ -97,7 +111,7 @@ mod tests {
         assert!(!ClockOp::Greater.holds(&at, &at));
 
         let constraint = PlaceConstraint::new(0, ClockOp::LessOrEqual, at.clone());
-        assert!(constraint.holds_at(Some(&at)));
-        assert!(!constraint.holds_at(None));
+        assert!(constraint.holds(&[at.clone()][..]));
+        assert!(!constraint.holds(&[][..]));
     }
 }
