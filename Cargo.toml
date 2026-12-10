@@ -92,7 +92,6 @@ fsl-semantics = { path = "fsl-semantics" }
 # re-exports none of its items (ADR-011 §7.2); callers name them at
 # `fsl_package::...`.
 fsl-package = { path = "fsl-package" }
-fsl-package-base = { path = "fsl-package-base" }
 # ADR-011 §6.1 layer 6 `replay`: `command`'s CLI `compile` calls
 # its spine compile (`fsl_replay::spine`), the one S1-to-S4 chain `replay`
 # and `command` share. This crate re-exports none of its items.

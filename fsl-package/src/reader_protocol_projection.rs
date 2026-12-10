@@ -1447,7 +1447,7 @@ pub(crate) fn admit_equality_decisions(
 ) -> Result<EqualityDecisions, crate::NativeJoinFailure> {
     let mut decisions = BTreeMap::new();
     let rows = match &source {
-        ProjectionSource::Source { emission } => Some(crate::emit::equality_reader::equality_rows(
+        ProjectionSource::Source { emission } => Some(crate::read::equality_reader::equality_rows(
             emission, budget,
         )?),
         _ => None,
@@ -1458,7 +1458,7 @@ pub(crate) fn admit_equality_decisions(
     for decision in &data.equality_decisions {
         let result = match &source {
             ProjectionSource::Source { emission } => {
-                let result = crate::emit::equality_reader::admitted_equality_from(
+                let result = crate::read::equality_reader::admitted_equality_from(
                     emission,
                     rows.as_ref().expect("source rows were retained"),
                     admitted,
@@ -8064,7 +8064,7 @@ mod order_tests {
         };
         let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
         let identities =
-            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
                 .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
@@ -8247,7 +8247,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         };
         let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
         let identities =
-            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
                 .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
@@ -8414,7 +8414,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
         let identities =
-            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8651,7 +8651,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
         let identities =
-            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+            crate::read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {

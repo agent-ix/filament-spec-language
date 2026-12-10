@@ -25,20 +25,20 @@ pub use filament_contract_model as contract_model;
 
 #[cfg(feature = "std")]
 mod source_enum_catalog;
-/// Derive the reader's equality witness from one checked package emission.
-#[cfg(feature = "std")]
-#[doc(hidden)]
-pub use emit::equality_reader::equality_witness;
-/// Derive the reader's identity rows from one checked package emission.
-#[cfg(feature = "std")]
-#[doc(hidden)]
-pub use emit::identity_rows::identity_rows;
 /// Construct a selected temporal clock for an exact checked declaration.
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use emit::temporal_clock_selection;
 #[cfg(feature = "std")]
 pub use fsl_package_base::{SourceEnumCatalogError, SourceEnumRowKind, SourceEnumUnsupportedScope};
+/// Derive the reader's equality witness from one checked package emission.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use read::equality_reader::equality_witness;
+/// Derive the reader's identity rows from one checked package emission.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use read::identity_rows::identity_rows;
 #[cfg(feature = "std")]
 pub use source_enum_catalog::{EnumScope, SourceEnumCatalog};
 

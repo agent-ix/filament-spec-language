@@ -455,6 +455,7 @@ dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-mode
 build = []
 exact_normal = [
     "filament-contract-model",
+    "fsl-package-base",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",

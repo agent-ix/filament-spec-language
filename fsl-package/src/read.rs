@@ -40,6 +40,10 @@ use crate::EmitRefusal;
 use crate::TemporalClockSelection;
 use filament_exact::{NodeKey, Origin, Role};
 
+pub(crate) mod equality_reader;
+pub(crate) mod identity_rows;
+pub(crate) mod selected_rows;
+
 mod clause_root;
 mod hybrid;
 mod hyper_root;
@@ -832,7 +836,7 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 WitnessSupplyFailure::Fault
             }
         };
-        let rows = crate::emit::identity_rows::identity_rows(&self.emission, admitted, budget)
+        let rows = crate::read::identity_rows::identity_rows(&self.emission, admitted, budget)
             .map_err(|refusal| match refusal {
                 crate::IdentityFileRefusal::Native(native) => exhausted(*native),
                 crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
