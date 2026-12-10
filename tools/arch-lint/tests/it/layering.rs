@@ -105,12 +105,12 @@ fn special_scope_fixture() -> (tempfile::TempDir, Vec<tempfile::TempDir>) {
 fn write_dependency_tables(root: &Path, package: &str, tables: &[(&str, &[(&str, &Path)])]) {
     let mut manifest =
         format!("[package]\nname = {package:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n");
-    for (table, dependencies) in tables {
+    for &(table, dependencies) in tables {
         if dependencies.is_empty() {
             continue;
         }
         manifest.push_str(&format!("\n[{table}]\n"));
-        for (name, path) in dependencies {
+        for &(name, path) in dependencies {
             manifest.push_str(&format!("{name} = {{ path = {:?} }}\n", path));
         }
     }
