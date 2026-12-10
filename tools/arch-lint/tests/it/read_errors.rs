@@ -4,7 +4,7 @@
 use std::{fs, path::Path, process::Command};
 
 use arch_lint::layering::Policy;
-use arch_lint::read_errors::{report, scan, Member, Rules, Scan};
+use arch_lint::read_errors::{report, scan, Rules, Scan, WorkspacePackage};
 use ix_trace_rs::trace;
 
 const RULES: Rules<'static> = Rules {
@@ -33,7 +33,7 @@ fn write(root: &Path, path: &str, contents: &str) {
 fn scan_in(layer: &str, name: &str, library: &str) -> arch_lint::error::Result<Scan> {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "src/lib.rs", &format!("{DEFINES}{library}"));
-    let member = Member {
+    let member = WorkspacePackage {
         name: name.to_owned(),
         roots: vec![dir.path().join("src/lib.rs")],
     };
@@ -224,7 +224,7 @@ fn catch_alls_in_nested_modules_are_reported_where_they_are() {
         "src/child.rs",
         "\nfn f(e: u8) { match e { OutcomeReadError::A => 1, _ => 2 }; }",
     );
-    let member = Member {
+    let member = WorkspacePackage {
         name: "subject".to_owned(),
         roots: vec![dir.path().join("src/lib.rs")],
     };
@@ -245,18 +245,18 @@ fn a_broken_input_fails_the_scan_without_a_clean_result() {
     assert!(scan_in("nowhere", "subject", "").is_err());
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "src/lib.rs", "pub struct Other;");
-    let member = Member {
+    let member = WorkspacePackage {
         name: "subject".to_owned(),
         roots: vec![dir.path().join("src/lib.rs")],
     };
     let error = scan(dir.path(), &policy("F"), &[member], &RULES).unwrap_err();
     assert!(error.to_string().contains("OutcomeReadError"), "{error}");
-    let member = Member {
+    let member = WorkspacePackage {
         name: "subject".to_owned(),
         roots: Vec::new(),
     };
     assert!(scan(dir.path(), &policy("F"), &[member], &RULES).is_err());
-    let member = Member {
+    let member = WorkspacePackage {
         name: "subject".to_owned(),
         roots: vec![dir.path().join("src/gone.rs")],
     };

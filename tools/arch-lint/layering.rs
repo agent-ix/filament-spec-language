@@ -23,7 +23,29 @@ pub struct Policy {
     governed_prefixes: Vec<String>,
     packages: Vec<PackageRule>,
     #[serde(default)]
+    bottom_type_owners: Vec<BottomTypeOwnerRule>,
+    #[serde(default)]
+    outside_product_tooling: Vec<OutsideProductToolingRule>,
+    #[serde(default)]
     module_rules: Vec<ModuleRule>,
+}
+
+/// A bottom-rank crate that owns shared checked-type definitions.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BottomTypeOwnerRule {
+    name: String,
+    rank: String,
+    criterion: String,
+}
+
+/// Normal dependencies used only by a repository tool outside product layering.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutsideProductToolingRule {
+    package: String,
+    ticket: String,
+    normal: Vec<String>,
 }
 
 /// One module tree and its shrink-only upward/sideways reference counts.
@@ -89,6 +111,44 @@ impl Policy {
                 return Err(invalid(format!("missing layer for {}", rule.name)));
             }
         }
+        let mut type_owners = BTreeSet::new();
+        for owner in &policy.bottom_type_owners {
+            if !known.contains(owner.name.as_str())
+                || owner.rank != "bottom"
+                || owner.criterion != "FR-400"
+                || !type_owners.insert(owner.name.as_str())
+            {
+                return Err(invalid(format!(
+                    "invalid or duplicate bottom type owner {}",
+                    owner.name
+                )));
+            }
+        }
+        let mut tooling_packages = BTreeSet::new();
+        for rule in &policy.outside_product_tooling {
+            let package = policy
+                .packages
+                .iter()
+                .find(|entry| entry.name == rule.package);
+            if package.map_or(true, |entry| entry.layer != "repository-tool")
+                || rule.ticket.is_empty()
+                || !tooling_packages.insert(rule.package.as_str())
+            {
+                return Err(invalid(format!(
+                    "invalid or duplicate outside-product tooling rule for {}",
+                    rule.package
+                )));
+            }
+            let mut seen = BTreeSet::new();
+            for dependency in &rule.normal {
+                if !known.contains(dependency.as_str()) || !seen.insert(dependency) {
+                    return Err(invalid(format!(
+                        "{} has unknown or duplicate outside-product tooling target {dependency}",
+                        rule.package
+                    )));
+                }
+            }
+        }
         if policy.packages.is_empty() || policy.governed_prefixes.iter().any(String::is_empty) {
             return Err(invalid(
                 "empty packages or governed prefix in layering policy",
@@ -137,7 +197,10 @@ impl Policy {
                     )));
                 }
                 for dependency in exact {
-                    if policy.governed(dependency, &known) && !rule.normal.contains(dependency) {
+                    if policy.governed(dependency, &known)
+                        && !rule.normal.contains(dependency)
+                        && !policy.is_bottom_type_owner(dependency)
+                    {
                         return Err(invalid(format!(
                             "{} exact-normal target {dependency} is not allowed",
                             rule.name
@@ -195,6 +258,20 @@ impl Policy {
     }
 
     #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
+    fn is_bottom_type_owner(&self, name: &str) -> bool {
+        self.bottom_type_owners
+            .iter()
+            .any(|owner| owner.name == name)
+    }
+
+    #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
+    fn outside_product_tooling_allows(&self, package: &str, dependency: &str) -> bool {
+        self.outside_product_tooling.iter().any(|rule| {
+            rule.package == package && rule.normal.iter().any(|name| name == dependency)
+        })
+    }
+
+    #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
     fn check(&self, metadata: &Value) -> Result<Vec<String>> {
         let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
         let packages = metadata["packages"].as_array().ok_or_else(malformed)?;
@@ -231,14 +308,20 @@ impl Policy {
                 let (kind, permitted) = match dependency.get("kind") {
                     Some(Value::Null) => {
                         normal.insert(target);
-                        ("normal", rule.normal.iter().any(|name| name == target))
+                        (
+                            "normal",
+                            rule.normal.iter().any(|name| name == target)
+                                || self.is_bottom_type_owner(target)
+                                || self.outside_product_tooling_allows(name, target),
+                        )
                     }
                     Some(Value::String(kind)) if kind == "dev" => (
                         "dev",
                         rule.normal
                             .iter()
                             .chain(&rule.dev)
-                            .any(|name| name == target),
+                            .any(|name| name == target)
+                            || self.is_bottom_type_owner(target),
                     ),
                     Some(Value::String(kind)) if kind == "build" => {
                         ("build", rule.build.iter().any(|name| name == target))
@@ -257,6 +340,9 @@ impl Policy {
             if let Some(exact) = &rule.exact_normal {
                 let expected: BTreeSet<_> = exact.iter().map(String::as_str).collect();
                 for extra in normal.difference(&expected) {
+                    if self.is_bottom_type_owner(extra) {
+                        continue;
+                    }
                     findings.insert(format!(
                         "{name} -> {extra}: normal dependency outside exact policy"
                     ));
@@ -356,7 +442,7 @@ pub const OTHER_LAYERS: [&str; 3] = ["repository-tool", "acceptance-support", "t
 
 /// A workspace package and the roots of its library and binary targets.
 #[derive(Clone, Debug)]
-pub struct Member {
+pub struct WorkspacePackage {
     /// The package name the layering policy knows.
     pub name: String,
     /// The root source file of each library and binary target.
@@ -369,7 +455,7 @@ pub struct Member {
 /// # Errors
 ///
 /// A failing `cargo metadata` or one of an unexpected shape.
-pub fn workspace_members(root: &Path) -> Result<Vec<Member>> {
+pub fn workspace_members(root: &Path) -> Result<Vec<WorkspacePackage>> {
     let manifest = root.join("Cargo.toml");
     let output = Command::new("cargo")
         .args([
@@ -413,7 +499,7 @@ pub fn workspace_members(root: &Path) -> Result<Vec<Member>> {
                 ));
             }
         }
-        members.push(Member {
+        members.push(WorkspacePackage {
             name: name.to_owned(),
             roots,
         });

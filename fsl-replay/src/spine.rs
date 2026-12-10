@@ -302,7 +302,7 @@ pub use clause::{
     ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
     EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
-pub use refusal_types::LocatedAssemblyRefusal;
+pub(crate) use refusal_types::LocatedAssemblyRefusal;
 mod refinement;
 pub use refinement::{
     classify_clause_run, classify_compile, classify_refusal, Classification, ReachedLimit,

@@ -338,12 +338,12 @@ pub(crate) fn urgency_site(model: &str, index: usize, alternative: usize) -> Str
 /// invariant, each in the order the model lists them.
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct TimedClauseNodes {
-    /// The guards, in [`TimedModelDraft::guards`] order.
+    /// The guards, in `TimedModelDraft::guards` order.
     pub guards: Vec<GuardNodes>,
-    /// The resets, in [`TimedModelDraft::resets`] order, each postcondition's in
+    /// The resets, in `TimedModelDraft::resets` order, each postcondition's in
     /// source order.
     pub resets: Vec<ResetNodes>,
-    /// The time invariants, in [`TimedModelDraft::invariants`] order.
+    /// The time invariants, in `TimedModelDraft::invariants` order.
     pub invariants: Vec<InvariantNodes>,
 }
 

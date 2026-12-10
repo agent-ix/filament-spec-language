@@ -33,12 +33,25 @@ external = [
     "tl-syntax",
 ]
 
+# FR-400: filament-checked is the bottom-rank owner of shared checked types.
+# Any package that consumes checked types may depend on this owner; its edge is
+# not repeated as a per-package exception below.
+[[bottom_type_owners]]
+name = "filament-checked"
+rank = "bottom"
+criterion = "FR-400"
+
+# Repository-tool dependencies live outside the product layering.
+[[outside_product_tooling]]
+package = "xtask"
+ticket = "QSL-4431"
+normal = ["filament-observation", "fsl-inspect"]
+
 [[packages]]
 name = "filament-spec-language"
 layer = "root"
 core = false
 normal = [
-    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -128,7 +141,6 @@ layer = "repository-tool"
 core = false
 normal = [
     "fsl-model-intake",
-    "filament-checked",
     "filament-exact",
     "filament-semantic-value",
     "fsl-cst",
@@ -185,12 +197,12 @@ name = "fsl-command"
 layer = "command"
 core = false
 # QSL-4180: the command layer calls the stage APIs in DAG order; the ratified
-# edges (filament-checked, filament-eval, fsl-eval, fsl-forms, fsl-inspect,
+# edges (filament-eval, fsl-eval, fsl-forms, fsl-inspect,
 # fsl-package, fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
+# `filament-checked` is covered by the FR-400 owner rule above.
 normal = [
     "filament-canonical",
     "fsl-model-intake",
-    "filament-checked",
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
@@ -219,7 +231,6 @@ name = "fsl-qualification"
 layer = "product-support"
 core = false
 normal = [
-    "filament-checked",
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
@@ -265,7 +276,6 @@ dev = [
     "fsl-route",
     "fsl-replay",
     "fsl-model-intake",
-    "filament-checked",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
@@ -281,7 +291,6 @@ core = true
 # ADR-011 layer 6 row (QSL-4180): reads layer R (`fsl-route`) item-obligation and
 # reduction vocabulary and `Registry` in `build_inventory`.
 normal = [
-    "filament-checked",
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
@@ -357,7 +366,6 @@ name = "fsl-semantics"
 layer = "3"
 core = true
 normal = [
-    "filament-checked",
     # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
     "filament-exact",
@@ -391,7 +399,6 @@ name = "fsl-package"
 layer = "4"
 core = true
 normal = [
-    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -403,7 +410,6 @@ normal = [
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake"]
 build = []
 exact_normal = [
-    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -445,11 +451,10 @@ sideways = 0
 name = "fsl-route"
 layer = "R"
 core = true
-normal = ["filament-checked", "filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics"]
+normal = ["filament-exact", "filament-semantic-value", "fsl-foundation", "fsl-semantics"]
 dev = []
 build = []
 exact_normal = [
-    "filament-checked",
     "filament-exact",
     "filament-semantic-value",
     "fsl-foundation",
@@ -464,7 +469,6 @@ name = "fsl-eval"
 layer = "5"
 core = true
 normal = [
-    "filament-checked",
     "filament-eval",
     "filament-exact",
     "filament-observation",
@@ -478,7 +482,6 @@ normal = [
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-forms", "fsl-model-intake", "fsl-proptest-policy"]
 build = []
 exact_normal = [
-    "filament-checked",
     "filament-eval",
     "filament-exact",
     "filament-observation",
@@ -504,7 +507,6 @@ core = false
 # ADR-011 layer A row (QSL-4180): `filament-contract-model` for the v2 wire read
 # result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
-    "filament-checked",
     "fsl-model-intake",
     "filament-contract-model",
     "filament-eval",
@@ -538,7 +540,6 @@ name = "fsl-hybrid-reference"
 layer = "H"
 core = false
 normal = [
-    "filament-checked",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
@@ -556,7 +557,6 @@ name = "fsl-jit"
 layer = "X"
 core = false
 normal = [
-    "filament-checked",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
@@ -575,7 +575,6 @@ name = "fsl-inspect"
 layer = "P"
 core = false
 normal = [
-    "filament-checked",
     # ADR-011 layer P row (QSL-4180): CheckedNodeId, CheckedCapability
     "filament-contract-model",
     "filament-eval",
@@ -600,7 +599,6 @@ name = "fsl-bench"
 layer = "acceptance-support"
 core = false
 normal = [
-    "filament-checked",
     "fsl-model-intake",
     "filament-eval",
     "filament-exact",
@@ -650,7 +648,6 @@ name = "fsl-definitional-reference"
 layer = "acceptance-support"
 core = false
 normal = [
-    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
