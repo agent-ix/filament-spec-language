@@ -30,14 +30,8 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "certificate::closed_form::outcome::ClosedFormAnalysis"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
 item = "certificate::closed_form::outcome::ClosedFormOutcome"
-class = "invert"
+class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
@@ -180,18 +174,6 @@ held_by = []
 note = "envelopes -> certificate"
 
 [[item]]
-item = "contract_check::ContractCheckUnsupported"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "contract_check::ContractForm"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine"
-
-[[item]]
 item = "contract_check::ReproducedContractViolation"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -301,18 +283,6 @@ note = "envelopes -> certificate"
 
 [[item]]
 item = "hybrid_replay::trace::HybridTrace"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid::BoundDimension"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "hybrid::SolverHorizon"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
@@ -612,12 +582,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "proof_result::cross_check::CrossCheckRefusal"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "proof_result::cross_check::CrossCheckRefused"
 class = "invert"
 held_by = ["#4555", "#4939"]
@@ -625,12 +589,6 @@ note = "envelopes -> settle"
 
 [[item]]
 item = "proof_result::cross_check::CrossCheckRun"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::CrossCheckVerdict"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
@@ -645,12 +603,6 @@ note = "envelopes -> settle"
 item = "proof_result::cross_check::RecordedWarningView"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::cross_check::SmtCrossCheckTool"
-class = "move-down"
-held_by = ["#4555", "#4939"]
 note = "envelopes -> settle"
 
 [[item]]
@@ -2310,21 +2262,9 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "statistical::UndecidedCause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> engine; function or constant, body not checked"
-
-[[item]]
 item = "statistical::WitnessValue"
 class = "move-down"
 held_by = ["#4555"]
-note = "envelopes -> engine"
-
-[[item]]
-item = "value_check::ClaimForm"
-class = "move-down"
-held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
@@ -2374,15 +2314,3 @@ item = "witness::derivation::Derived"
 class = "move-down"
 held_by = ["#4555"]
 note = "clause -> settle, envelopes -> settle"
-
-[[item]]
-item = "written_operation::OperationIdentities"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"
-
-[[item]]
-item = "written_operation::WrittenOperation"
-class = "move-down"
-held_by = []
-note = "envelopes -> spine"

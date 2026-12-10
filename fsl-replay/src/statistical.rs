@@ -8,6 +8,9 @@
 //! (layer A). They live here, in layer 6, because ADR-024 ST-1 places every
 //! verdict type the settlement map and CG read in `fsl-replay`.
 
+pub use claim::{
+    Coverage, IdleTailReason, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
+};
 use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
@@ -42,47 +45,6 @@ pub use witness::{
     replay_sampled_witness, RecordedReading, SampledParity, SampledWitnessRefusal,
     SampledWitnessReplay, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
-
-/// How a request decides a claim from its samples (FR-189, FR-190;
-/// ADR-024 ST-4, ST-5, ST-7, ST-11). A request setting, outside the obligation
-/// identity (ST-8).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum StatisticalMethod {
-    /// Okamoto's fixed-sample bound (ST-4).
-    Okamoto,
-    /// Wald's sequential probability ratio test (ST-5).
-    Sprt,
-    /// The exact binomial (Clopper–Pearson) test (ST-11).
-    ClopperPearson,
-    /// The regenerative ratio estimator for a long-run fraction (ST-7),
-    /// closing at least `min_cycles` cycles per test before it decides.
-    Regenerative {
-        /// The fewest regeneration cycles a test closes before it decides.
-        min_cycles: u64,
-    },
-}
-
-impl StatisticalMethod {
-    /// The coverage of the method's interval (ADR-024 SV-2): `Asymptotic`
-    /// for the regenerative method, `FiniteSample` for the others.
-    pub const fn coverage(self) -> Coverage {
-        match self {
-            Self::Okamoto | Self::Sprt | Self::ClopperPearson => Coverage::FiniteSample,
-            Self::Regenerative { .. } => Coverage::Asymptotic,
-        }
-    }
-}
-
-/// Whether an interval's coverage is a finite-sample bound or a limit
-/// (ADR-024 SV-2, RU-1).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Coverage {
-    /// Okamoto and SPRT: the error bounds hold at every sample size.
-    FiniteSample,
-    /// The regenerative method: coverage approaches the level as the cycle
-    /// count grows.
-    Asymptotic,
-}
 
 impl ClaimForm {
     /// Whether `method` decides this form (FR-189 "Methods", FR-190):
@@ -312,34 +274,6 @@ pub enum WitnessValue {
     Undefined(UndefinedEvaluation),
 }
 
-/// One activated sample's bounded measure (FR-189 "Per sample"; ADR-024
-/// PF-2): its value, or censored, with no end within the window.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MeasureValue {
-    /// The measure's value, in the reward's own unit for an `accumulate`.
-    Value(Rational),
-    /// Activated with no end position: exceeds every finite threshold. The
-    /// claim's finite window, when the producer recorded it.
-    Censored {
-        /// The finite step or time horizon that censored this measure.
-        horizon: Option<MeasureHorizon>,
-    },
-}
-
-/// The finite window that bounds a censored measure (FSpec FR-410).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MeasureHorizon {
-    /// A horizon measured in model steps.
-    Steps(u64),
-    /// A horizon measured in the model's declared time unit.
-    Time {
-        /// The exact finite time horizon.
-        value: Rational,
-        /// The declared time unit.
-        unit: String,
-    },
-}
-
 /// One sampled witness (FR-193; ADR-024 SV-6): a sample on the violating
 /// side of the claim's bound, or one on which the claim evaluated
 /// undefined, with the steps it took and their exact path probability.
@@ -512,41 +446,6 @@ pub enum StatisticalStop {
         /// The limit's value in the run.
         value: u64,
     },
-}
-
-/// Why a dense idle tail's completions are not decided (FSpec FR-420
-/// "Undecided completions").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum IdleTailReason {
-    /// A predicate or `when` guard of the form reads a clock.
-    ClockPredicate,
-    /// A timed formula.
-    TimedFormula,
-}
-
-/// The `idle-tail-undecided` stop (FR-254 "Undecided completions"): the one
-/// record the sampler writes and the run, settlement and wire carry.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct IdleTailUndecided {
-    /// The canonical timed-state key at the idle tail's first position.
-    pub state: fsl_eval::simulation::StateKey,
-    /// Which kind of reading is not decided.
-    pub reason: IdleTailReason,
-}
-
-impl IdleTailUndecided {
-    /// The wire cause's name, which its writer and its reader share.
-    pub const CAUSE: &'static str = "idle-tail-undecided";
-}
-
-impl IdleTailReason {
-    /// The wire spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ClockPredicate => "clock-predicate",
-            Self::TimedFormula => "timed-formula",
-        }
-    }
 }
 
 /// Why a run is unsupported once sampling began (FR-189).

@@ -26,6 +26,7 @@
 //! (ADR-023 XC-1), so the `step-relation` form always settles
 //! `no-implementation-engine`.
 
+pub use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationKey;
@@ -64,69 +65,6 @@ use crate::refinement::{
     abstract_step_arguments, check_initial, check_step, initial_history, map_state, ConcreteStep,
     MappingFailure, RefinementPosition, RefinementRead, RefinementWorld, StepVerdict, Undetermined,
 };
-
-/// The claim form a target selects (FSpec FR-485 "Forms").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ContractForm {
-    /// An invariant clause: `initial-state` and `preservation`.
-    Invariant,
-    /// A `pre` or `post` clause.
-    Clause,
-    /// An operation's frame.
-    Frame,
-    /// A step relation every execution of which is bound.
-    StepRelation,
-    /// A refinement's per-step simulation obligation.
-    Simulation,
-}
-
-impl ContractForm {
-    /// The form's wire spelling (FSpec FR-485 "Forms").
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Invariant => "invariant",
-            Self::Clause => "clause",
-            Self::Frame => "frame",
-            Self::StepRelation => "step-relation",
-            Self::Simulation => "simulation",
-        }
-    }
-}
-
-/// Why the arm does not decide an item (FSpec FR-483 `unsupported`, whose
-/// `detail.reason` names it).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ContractCheckUnsupported {
-    /// The item's operation has an implementation binding, and the arm
-    /// holds no implementation engine (FR-485 "Clause", "Frame").
-    NoImplementationEngine,
-    /// A `frame` item whose operation has no implementation binding: the
-    /// contract relation assumes the frame (FR-485 "Frame"); or a
-    /// `simulation` item over a refinement that declares a hidden field, a
-    /// history field or an `any` row, which has no per-step reading
-    /// (FR-485 "Simulation", FR-485-AC-14).
-    NoContractLevelReading,
-    /// The model's pre-states hold a relationship extent, which the arm does
-    /// not range over.
-    RelationshipState,
-    /// The model holds a clock member, which has no value domain here.
-    ClockMember,
-    /// A field of the model has no finite domain.
-    FieldDomain,
-}
-
-impl ContractCheckUnsupported {
-    /// The reason's wire spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NoImplementationEngine => "no-implementation-engine",
-            Self::NoContractLevelReading => "no-contract-level-reading",
-            Self::RelationshipState => "relationship-state-not-enumerable",
-            Self::ClockMember => "clock-member-not-enumerable",
-            Self::FieldDomain => "field-domain-not-enumerable",
-        }
-    }
-}
 
 /// Why a claim selects no checkable target.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -32,6 +32,7 @@ pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 mod recording;
 mod recording_header;
 mod schema;
+pub(crate) mod spine_stage;
 mod unspelled;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
 pub use recording::{
@@ -101,7 +102,8 @@ use crate::spine::{
     ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure,
     ParsedUnitSource, ReasonWire, RunRefusal, SpineStage, TemporalUndefinedCause, TemporalVerdict,
 };
-use crate::statistical::{self, Decision, StatisticalVerdict};
+use crate::shared_wire::bound::verdict::Decision;
+use crate::statistical::{self, StatisticalVerdict};
 use crate::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::temporal::UndefinedCause;
@@ -5488,7 +5490,7 @@ pub fn statistical_verdict_wire(
             }
             None if test.undefined.is_some()
                 || test.decision
-                    == Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => {}
+                    == Decision::Undecided(crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor) => {}
             None => return Err(CounterexampleWireError::Unspelled("test estimate")),
         }
         if let Some(interval) = statistical_interval_wire(test.interval.as_ref()) {
@@ -5570,7 +5572,7 @@ pub fn statistical_verdict_wire(
         Some(estimate) => value["estimate"] = estimate,
         None if rejection.is_some()
             || verdict.decision
-                == Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => {}
+                == Decision::Undecided(crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor) => {}
         None => return Err(CounterexampleWireError::Unspelled("verdict estimate")),
     }
     if let Some(interval) = statistical_interval_wire(verdict.interval.as_ref()) {

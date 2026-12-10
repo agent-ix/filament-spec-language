@@ -3,6 +3,7 @@
 //! core. The bounded graph adapter below enumerates a checker-owned model
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
+pub use crate::proof_result::claim_forms::ProbabilityBoundSide;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_checked::model::probabilistic::Bound;
@@ -827,15 +828,6 @@ pub enum ProbabilityObjective {
     WorkloadMinimum,
     /// As [`Self::WorkloadMinimum`], the maximum, for a `<=` bound.
     WorkloadMaximum,
-}
-
-/// Whether the certified initial value satisfies the checked claim's bound.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProbabilityBoundSide {
-    /// The value satisfies an authored `>=` bound.
-    AtLeast,
-    /// The value satisfies an authored `<=` bound.
-    AtMost,
 }
 
 /// An exact certificate rejection and the first canonical state at fault.

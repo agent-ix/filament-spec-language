@@ -2,26 +2,11 @@
 //! FR-247's outcome of a closed-form analysis and the evidence it carries
 //! (ADR-026 RT-7), the vocabulary EN-7 returns and the checker recomputes.
 
+pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use filament_exact::{Identifier, Rational};
-use serde::Serialize;
 
 use crate::proof_result::IncompleteCause;
 use ix_trace_rs::implements;
-
-/// ADR-026 RT-7's analysis, FSpec FR-419's spelling.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ClosedFormAnalysis {
-    /// Fixed-priority response-time analysis.
-    #[serde(rename = "fixed-priority")]
-    FixedPriorityRta,
-    /// The EDF processor-demand test with Quick Processor-demand Analysis.
-    #[serde(rename = "edf")]
-    EdfQpa,
-    /// AMC-rtb.
-    #[serde(rename = "amc-rtb")]
-    AmcRtb,
-}
 
 /// The iterates of one job's recurrence: the start, then each step. A
 /// satisfied job ends with its fixpoint repeated, as `5, 9, 12, 12`; a job

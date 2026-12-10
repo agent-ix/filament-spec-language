@@ -20,7 +20,8 @@ use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
-use crate::statistical::{Decision, StatisticalVerdict};
+use crate::shared_wire::bound::verdict::Decision;
+use crate::statistical::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_contract_model::Std001Code;
@@ -38,7 +39,9 @@ use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
 mod basis_wire;
+pub(crate) mod claim_forms;
 mod cross_check;
+pub(crate) mod cross_check_vocabulary;
 #[cfg(test)]
 mod hyper_retention_tests;
 pub(crate) use basis_wire::serialize_bounded_solver;
@@ -56,6 +59,8 @@ pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
 pub(crate) mod warning_retention;
+pub(crate) mod solver_basis;
+pub(crate) mod verdict_label;
 pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;

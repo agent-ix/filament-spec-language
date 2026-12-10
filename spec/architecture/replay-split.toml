@@ -25,10 +25,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 111
+upward = 107
 sideways = 10
 scc_modules = 34
-items_upward = 420
+items_upward = 408
 items_sideways = 13
 
 [[crates]]
@@ -36,7 +36,7 @@ name = "envelopes"
 rank = 0
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
-    "limits", "outcome", "proof_result", "reference_budget", "result",
+    "limits", "outcome", "proof_result", "reference_budget", "result", "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
     "exact_probabilistic", "product_action", "reference_codec",
@@ -56,7 +56,7 @@ paths = [
     "admitted", "application", "backends", "build_inventory", "call_replay_context",
     "call_requirements", "call_site", "compile", "execute::scalar_site::walk",
     "object_environment", "replay_model_input", "request", "scalar::operator",
-    "source_inventory", "spine", "spine_eval_api", "written_operation",
+    "source_inventory", "spine", "spine_eval_api",
 ]
 
 [[crates]]

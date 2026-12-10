@@ -21,6 +21,7 @@
 //! (ADR-011 §6.1), and `replay` may not depend on `command`, so this is the
 //! one place the chain is written.
 
+pub use crate::outcome::spine_stage::SpineStage;
 pub use crate::limits::spine_limits::{
     default_accounting, DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits,
     ProgressLimits, SpineLimits, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
@@ -1279,40 +1280,6 @@ impl UnitListRefusal {
 
 /// The catalogued cause of a model whose package the request omits.
 const MISSING_SELECTION_CAUSE: &str = "missing-selection";
-
-/// The spine stage a [`CompileRefusal`] comes from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SpineStage {
-    /// S1: `fsl_cst::parse`.
-    Source,
-    /// S2: `fsl_forms::build_unit`.
-    Forms,
-    /// I1: `model::intake::admit_unit`.
-    Intake,
-    /// A model the unit selects whose package the request does not supply.
-    Compile,
-    /// The FR-091 assembler.
-    Assembly,
-    /// S3: `PackageDeclarations::check`.
-    Check,
-    /// S4: the v2 emitter.
-    Emit,
-}
-
-impl SpineStage {
-    /// The stage's name in the command-error envelope.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Source => "source",
-            Self::Forms => "forms",
-            Self::Intake => "intake",
-            Self::Compile => "compile",
-            Self::Assembly => "assembly",
-            Self::Check => "check",
-            Self::Emit => "emit",
-        }
-    }
-}
 
 /// A readable account of a kept operation clause's parse failure.
 fn clause_text_message(failure: &ClauseTextRefusal) -> String {

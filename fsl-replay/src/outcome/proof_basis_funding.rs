@@ -20,7 +20,7 @@ pub(super) enum FundedBasis {
     Native(ProofBasis),
     BoundedSolver {
         method: crate::SolverMethod,
-        horizon: crate::SolverHorizon,
+        horizon: crate::proof_result::solver_basis::SolverHorizon,
         jumps: u64,
         exhaustive: Vec<crate::BoundDimension>,
     },
@@ -302,7 +302,7 @@ pub(super) fn project(
             dimensions.extend(exhaustive.iter().copied());
             FundedBasis::BoundedSolver {
                 method: *method,
-                horizon: crate::SolverHorizon::new(rational(horizon.seconds(), owner)?)
+                horizon: crate::proof_result::solver_basis::SolverHorizon::new(rational(horizon.seconds(), owner)?)
                     .expect("the original horizon was nonnegative"),
                 jumps: *jumps,
                 exhaustive: dimensions,

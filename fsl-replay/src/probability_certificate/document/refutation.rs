@@ -11,6 +11,7 @@
 //! chain, which this checker derives itself; no producer component list or
 //! qualitative set is read.
 
+pub use crate::proof_result::claim_forms::SubsystemBoundKind;
 use super::*;
 use ix_trace_rs::implements;
 
@@ -60,24 +61,6 @@ fn fair_eventually(claim: &CheckedProbabilisticClaim) -> bool {
             ..
         } if unbounded_eventually_predicate(formula).is_some()
     )
-}
-
-/// The side of the violating quantity a subsystem certificate bounds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SubsystemBoundKind {
-    /// `x <= F(x)`: a lower bound on the violating quantity.
-    Lower,
-    /// `F(y) <= y` with a properness ranking: an upper bound on the value.
-    Upper,
-}
-
-impl SubsystemBoundKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Lower => "lower",
-            Self::Upper => "upper",
-        }
-    }
 }
 
 #[derive(Deserialize)]

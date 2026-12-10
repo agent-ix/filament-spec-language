@@ -149,6 +149,7 @@ const CLASSES: Classes = Classes {
         "outcome/hint.rs",
         "outcome.rs",
         "outcome/schema.rs",
+        "outcome/spine_stage.rs",
         "outcome/unspelled.rs",
         "plan_certificate.rs",
         "plan_certificate/**",

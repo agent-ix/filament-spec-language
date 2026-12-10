@@ -3,6 +3,7 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
+pub use super::cross_check_vocabulary::{CrossCheckRefusal, CrossCheckVerdict, SmtCrossCheckTool};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -11,41 +12,6 @@ use serde_json::Value;
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::shared_wire::TransitionIdentity;
 use crate::SmtProofSettlement;
-
-/// A solver's result for the shared SMT query, in FSpec FR-331's spelling.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CrossCheckVerdict {
-    /// The query's claim holds.
-    Proved,
-    /// A counterexample exists.
-    Refuted,
-    /// The solver did not decide.
-    Inconclusive,
-}
-
-/// The independent SMT cross-check tool FR-290's SMT row settles beside.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SmtCrossCheckTool {
-    /// The Z3 solver.
-    Z3,
-}
-
-impl SmtCrossCheckTool {
-    /// The tool's name in a cross-check report.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Z3 => "z3",
-        }
-    }
-
-    /// The tool a reported `name` names; `None` for any other tool.
-    #[implements("FR-290-AC-16")]
-    #[ix_trace_rs::string_edge]
-    pub fn from_name(name: &str) -> Option<Self> {
-        (name == Self::Z3.name()).then_some(Self::Z3)
-    }
-}
 
 /// The independent solver's run on the same query: FSpec FR-331's
 /// `cross_check` member of a `proved` result.
@@ -222,22 +188,6 @@ impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
             }
         }
     }
-}
-
-/// Why a cross-check could not be settled against a record.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum CrossCheckRefusal {
-    /// The report names no tool.
-    #[error("the cross-check names no tool")]
-    EmptyTool,
-    /// FSpec FR-331 gives `cross_check` to no such proof: it is `trusted`, or
-    /// its basis is neither `bounded-complete` nor `inductive`.
-    #[error("the proof is not an SMT proof a cross-check applies to")]
-    NotAnSmtProof,
-    /// The cross-check table has no row for a verdict beside a `tested` or
-    /// `measured` result.
-    #[error("the cross-check table has no row for this result")]
-    NoTableRow,
 }
 
 /// A cross-check [`TerminalRecord::with_cross_check`] refused, with the
