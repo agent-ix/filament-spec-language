@@ -715,7 +715,7 @@ pub(super) fn screen(
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
                         clause.formula().nodes().get(atom),
-                        Some(FormulaNode::Holds | FormulaNode::Aggregate { .. })
+                        Some(FormulaNode::Holds | FormulaNode::Aggregate)
                     )
                 })
         })
