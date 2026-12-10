@@ -679,7 +679,7 @@ impl Run<'_, '_> {
     }
 
     fn fault(invariant: &'static str) -> Halt {
-        Halt::Refusal(Checker::Simulation.fault(invariant))
+        Halt::Refusal(Box::new(Checker::Simulation.fault(invariant)))
     }
 
     fn poll(&self) -> Step<()> {

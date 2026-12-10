@@ -98,12 +98,12 @@ pub(super) enum Halt {
     /// A rejection or a stop.
     Check(TemporalCertificateCheck),
     /// The request, not the certificate, is at fault.
-    Refusal(ClosureRefusal),
+    Refusal(Box<ClosureRefusal>),
 }
 
 impl From<ClosureRefusal> for Halt {
     fn from(refusal: ClosureRefusal) -> Self {
-        Self::Refusal(refusal)
+        Self::Refusal(Box::new(refusal))
     }
 }
 
@@ -121,7 +121,7 @@ pub(super) fn finish(run: Step<()>) -> Result<TemporalCertificateCheck, ClosureR
     match run {
         Ok(()) => Ok(TemporalCertificateCheck::Accepted),
         Err(Halt::Check(result)) => Ok(result),
-        Err(Halt::Refusal(refusal)) => Err(refusal),
+        Err(Halt::Refusal(refusal)) => Err(*refusal),
     }
 }
 
@@ -162,9 +162,9 @@ pub(super) fn poll(cancel: &Cancel) -> Step<()> {
 /// limit, and a broken invariant is `checker`'s fault.
 pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
     if stop.allocation_requested.is_some() {
-        return Halt::Refusal(ClosureRefusal::from_not_simulated(
+        return Halt::Refusal(Box::new(ClosureRefusal::from_not_simulated(
             fsl_eval::simulation::NotSimulated::native_construction(*stop),
-        ));
+        )));
     }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => stopped(
@@ -175,7 +175,7 @@ pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Ch
             stopped(ModelCheckLimit::MaxCandidates, budgets.max_candidates)
         }
         None if stop.is_internal_failure() => {
-            Halt::Refusal(checker.fault("model-expansion-invariant"))
+            Halt::Refusal(Box::new(checker.fault("model-expansion-invariant")))
         }
         None => Halt::Check(TemporalCertificateCheck::Stopped(
             IncompleteCause::ResourceExhausted,
