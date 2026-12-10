@@ -10,8 +10,8 @@ use filament_contract_model::{
 };
 use fsl_command::checked_handoff::{evidence, write, Corpus};
 use fsl_package::checked_views::{
-    checked_predicate, temporal_subject, Activation, PredicateKind, PredicateSelection,
-    TemporalSubjectView,
+    checked_predicate, temporal_subject, ActivationArgument as Activation, PredicateKind,
+    PredicateSelection, TemporalSubjectView,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
