@@ -153,7 +153,6 @@ const CLASSES: Classes = Classes {
         "outcome.rs",
         "outcome/schema.rs",
         "outcome/unspelled.rs",
-        "outcome/engine/zone.rs",
         "plan_certificate.rs",
         "plan_certificate/**",
         "planner/accounting.rs",

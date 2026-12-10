@@ -330,7 +330,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-30"],
     ),
     (
-        "fsl_replay::certificate::plan::check_plan_certificate",
+        "fsl_replay::certificate::plan::checker::check_plan_certificate",
         &["R-64"],
     ),
     (
