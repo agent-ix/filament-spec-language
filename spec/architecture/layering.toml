@@ -33,6 +33,20 @@ external = [
     "tl-syntax",
 ]
 
+# FR-400: filament-checked is the bottom-rank owner of shared checked types.
+# Any package that consumes checked types may depend on this owner; its edge is
+# not repeated as a per-package exception below.
+[[bottom_type_owners]]
+name = "filament-checked"
+rank = "bottom"
+criterion = "FR-400"
+
+# Repository-tool dependencies live outside the product layering.
+[[outside_product_tooling]]
+package = "xtask"
+ticket = "QSL-4431"
+normal = ["filament-observation", "fsl-inspect"]
+
 [[packages]]
 name = "filament-spec-language"
 layer = "root"
