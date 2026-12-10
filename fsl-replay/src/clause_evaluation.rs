@@ -168,7 +168,7 @@ pub enum ClauseEvaluation {
     /// The request was refused before a value was computed.
     Refused(ClauseRefusal),
     /// The evaluation could not finish.
-    Incomplete(ClauseIncomplete),
+    Incomplete(Box<ClauseIncomplete>),
 }
 
 /// FR-491: evaluate `request.clause` at `request.observation`.
@@ -216,10 +216,10 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
     if u64::try_from(snapshot_bytes.len())
         .map_or(true, |len| len > observation_limits.document_bytes)
     {
-        return ClauseEvaluation::Incomplete(ClauseIncomplete::Observation {
+        return ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Observation {
             code: Code::ResourceExhausted.as_str(),
             cause: "observation-input-bytes",
-        });
+        }));
     }
     let supplied = match SuppliedObservation::from_document("snapshot", snapshot_bytes) {
         Ok(supplied) if is_snapshot_format(&supplied.format) => supplied,
@@ -332,15 +332,15 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             CallOutcome::Completed(CallValue::Boolean(value)) => ClauseEvaluation::Completed(value),
             CallOutcome::Undefined { reason, .. } => ClauseEvaluation::Undefined { reason },
             CallOutcome::Incomplete(incomplete) => {
-                ClauseEvaluation::Incomplete(ClauseIncomplete::Accounting(incomplete))
+                ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Accounting(incomplete)))
             }
             CallOutcome::FamilyIncomplete(cause) => {
-                ClauseEvaluation::Incomplete(ClauseIncomplete::Family(cause))
+                ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Family(cause)))
             }
             CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_) => {
-                ClauseEvaluation::Incomplete(ClauseIncomplete::Stopped {
+                ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped {
                     code: "incomplete-relationship-correlation",
-                })
+                }))
             }
             CallOutcome::Refused(refusal) => {
                 let (crate::spine::CallRefusal::Record { code, .. }
@@ -368,10 +368,10 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
                 admission.record.catalog.cause(),
             ),
             filament_eval::CallAdmissionFailure::Incomplete(admission) => {
-                ClauseEvaluation::Incomplete(ClauseIncomplete::Observation {
+                ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Observation {
                     code: admission.record.catalog.code(),
                     cause: admission.record.catalog.cause(),
-                })
+                }))
             }
         },
         ClauseDisposition::Admit(AdmissionFailure::Refused(record)) => {
@@ -402,18 +402,18 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             }
         }
         ClauseDisposition::Admit(AdmissionFailure::Incomplete(record)) => {
-            ClauseEvaluation::Incomplete(ClauseIncomplete::Observation {
+            ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Observation {
                 code: record.catalog.code(),
                 cause: record.catalog.cause(),
-            })
+            }))
         }
         ClauseDisposition::SnapshotAdmission {
             failure: AdmissionFailure::Incomplete(record),
             ..
-        } => ClauseEvaluation::Incomplete(ClauseIncomplete::Observation {
+        } => ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Observation {
             code: record.catalog.code(),
             cause: record.catalog.cause(),
-        }),
+        })),
         ClauseDisposition::Admit(AdmissionFailure::Fault(fault))
         | ClauseDisposition::SnapshotAdmission {
             failure: AdmissionFailure::Fault(fault),
@@ -432,7 +432,7 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
         ClauseDisposition::ArgumentRefusal(refusal) => {
             let code = refusal.code().as_str();
             if category == Category::Incomplete {
-                ClauseEvaluation::Incomplete(ClauseIncomplete::Stopped { code })
+                ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped { code }))
             } else {
                 coded(stage, category, code, "")
             }
@@ -610,8 +610,9 @@ mod tests {
         )));
         assert!(
             matches!(
-                stopped,
-                ClauseEvaluation::Incomplete(ClauseIncomplete::Stopped { code: "cancelled" })
+                &stopped,
+                ClauseEvaluation::Incomplete(incomplete)
+                    if matches!(incomplete.as_ref(), ClauseIncomplete::Stopped { code: "cancelled" })
             ),
             "{stopped:?}"
         );

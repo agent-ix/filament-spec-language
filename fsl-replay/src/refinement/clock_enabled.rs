@@ -13,10 +13,11 @@
 //! checker's own reading: the product in `fsl-analyze` splits its cells by
 //! the same guards with its own code.
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{GuardedStep, ModelSystem, PlaceConstraint, TimedSystem};
+use fsl_eval::simulation::model::{
+    ClockOp, GuardedStep, ModelSystem, PlaceConstraint, TimedSystem,
+};
 use fsl_semantics::model::state::ModelState;
 
 use crate::refinement::clock_rows::{row_clock_step, RowClockStep};

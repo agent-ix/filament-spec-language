@@ -151,6 +151,7 @@ pub fn from_canonical_bytes_with_budget(
 pub(crate) mod probabilistic;
 mod reference_bindings;
 mod restore;
+pub(crate) use restore::ProbabilisticKeyBudgetAdapter;
 pub use restore::{ModelRestoreBudget, ModelRestoreError};
 mod refine;
 mod state_predicate;
@@ -345,6 +346,7 @@ pub use reference_bindings::ReferenceBindings;
 pub use reference_bindings::ReferenceLiteralKey;
 pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
+pub use fsl_eval_kernel::{ClockOp, PlaceConstraint};
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{
     ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal,
@@ -380,15 +382,15 @@ pub use timed::admission::{
     DelayClass, FreeSubject, ReadFrom, RegionCause, RouteChoice, RouteConditions, SearchItem,
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
+pub use timed::evaluator_clock_op;
 pub use timed::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
-    DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow,
-    TaskArrivalKind, TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour,
-    TimedPosition, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading,
-    TimedSample, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
-    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart,
-    DEFAULT_MAX_CLOCKS,
+    DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, ScheduledWindow, TaskArrivalKind,
+    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading, TimedSample,
+    TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal,
+    TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart, DEFAULT_MAX_CLOCKS,
 };
 pub(crate) use timed::{quiescent_end, tick_actions, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};

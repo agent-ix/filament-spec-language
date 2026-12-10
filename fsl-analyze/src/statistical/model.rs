@@ -2521,7 +2521,7 @@ impl From<SampleHalt> for WitnessReadStop {
             }
             SampleHalt::Expansion(stop) => SampleStop::Expansion(stop),
             SampleHalt::FamilyIncomplete(cause) => {
-                return Self::FamilyIncomplete(Box::new(cause));
+                return Self::FamilyIncomplete(cause);
             }
             SampleHalt::FamilyIncompleteShared(cause) => {
                 return Self::FamilyIncompleteShared(cause)

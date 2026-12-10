@@ -148,18 +148,6 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> engine"
 
 [[item]]
-item = "model_check::graph_settle::GraphReplayResult"
-class = "move-down"
-held_by = ["#4555", "#4556", "#4939"]
-note = "engine -> settle, envelopes -> settle"
-
-[[item]]
-item = "model_check::graph_settle::GraphReplaySettlement"
-class = "move-down"
-held_by = ["#4555", "#4556", "#4939"]
-note = "engine -> settle, envelopes -> settle"
-
-[[item]]
 item = "model_check::graph_settle::StateGraphRecord"
 class = "invert"
 held_by = ["#4555", "#4939"]
@@ -260,12 +248,6 @@ item = "model_check::settle::ResultLabel"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "engine -> settle, envelopes -> settle"
-
-[[item]]
-item = "model_check::settle::SmtProofSettlement"
-class = "invert"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
 
 [[item]]
 item = "model_check::settle::Truth"
@@ -376,60 +358,6 @@ held_by = ["#4555"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "proof_result::plugin_read::read_assignment_counterexample"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_first_party_solver_basis"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_plugin_assignments"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_plugin_basis"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_plugin_certification"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_plugin_hybrid_counterexample_over"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_plugin_hybrid_counterexample"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::read_plugin_inconclusive_cause"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::trace::read_plugin_inconclusive_cause_over"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> certificate; function or constant, body not checked"
-
-[[item]]
 item = "proof_result::plugin_replay::PluginReplayContext"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]
@@ -520,12 +448,6 @@ held_by = ["#4555", "#4556"]
 note = "envelopes -> spine"
 
 [[item]]
-item = "result::wire::DecisiveWire"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle"
-
-[[item]]
 item = "result::wire::decode_state_value"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -554,18 +476,6 @@ item = "result::wire::RecordWire"
 class = "move-down"
 held_by = ["#4555", "#4939"]
 note = "envelopes -> settle, spine -> settle"
-
-[[item]]
-item = "result::wire::same_encoding"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
-
-[[item]]
-item = "result::wire::validate_state_element"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, spine -> settle; function or constant, body not checked"
 
 [[item]]
 item = "scalar::ScalarAgreement"

@@ -217,7 +217,7 @@ struct Failure {
 enum End {
     Violated(Box<Failure>),
     Undecided(SafetyUndecided),
-    Stopped(IncompleteCause, Option<ReachedLimit>),
+    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
     Fault(InternalFault),
     Refusal(ModelCheckRefusal),
 }
@@ -375,7 +375,7 @@ fn check_with_world(
                 match expansion_end(stop, &simulation.meter, simulation.expansion.max_candidates) {
                     End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
                     End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                        cause,
+                        cause: *cause,
                         limit,
                         stats,
                     },
@@ -474,7 +474,7 @@ fn check_opened(
                     Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
                     Ok(()) => SafetyOutcome::HoldsUncertified { stats: run.stats() },
                     Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                        cause,
+                        cause: *cause,
                         limit,
                         stats: run.stats(),
                     },
@@ -493,7 +493,7 @@ fn check_opened(
                     },
                 },
                 Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                    cause,
+                    cause: *cause,
                     limit,
                     stats: run.stats(),
                 },
@@ -528,7 +528,7 @@ fn check_opened(
                 stats: run.stats(),
             },
             Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: run.stats(),
             },
@@ -581,7 +581,7 @@ fn expansion_end(
         None if stop.is_internal_failure() => {
             End::Fault(InternalFault::new("refinement-check", "model-expansion"))
         }
-        None => End::Stopped(IncompleteCause::ResourceExhausted, None),
+        None => End::Stopped(Box::new(IncompleteCause::ResourceExhausted), None),
     }
 }
 
@@ -2213,7 +2213,10 @@ impl Run<'_, '_> {
     fn poll(&self) -> Result<(), End> {
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
-                return Err(End::Stopped(IncompleteCause::Cancelled { source }, None));
+                return Err(End::Stopped(
+                    Box::new(IncompleteCause::Cancelled { source }),
+                    None,
+                ));
             }
         }
         Ok(())
@@ -2221,7 +2224,7 @@ impl Run<'_, '_> {
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> End {
         End::Stopped(
-            IncompleteCause::ResourceExhausted,
+            Box::new(IncompleteCause::ResourceExhausted),
             Some(ReachedLimit { limit, value }),
         )
     }
@@ -2733,7 +2736,7 @@ impl Run<'_, '_> {
             )),
             StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop)),
             StepVerdict::Stopped(reached) => Err(End::Stopped(
-                IncompleteCause::ResourceExhausted,
+                Box::new(IncompleteCause::ResourceExhausted),
                 Some(reached),
             )),
             StepVerdict::Fault(fault) => Err(End::Fault(fault)),
@@ -2929,7 +2932,7 @@ impl Run<'_, '_> {
                 stats: self.stats(),
             }),
             Err(End::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
-                cause,
+                cause: *cause,
                 limit,
                 stats: self.stats(),
             }),

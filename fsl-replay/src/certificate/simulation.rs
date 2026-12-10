@@ -517,7 +517,7 @@ pub(crate) enum Declared<'a> {
         &'a CheckedPackage,
         fsl_semantics::source::SourceRefinement<'a>,
     ),
-    Package(&'a PackageModelInput<'a>, PackageRefinement<'a>),
+    Package(&'a PackageModelInput<'a>, Box<PackageRefinement<'a>>),
 }
 
 /// The refinement of `package` named `name`, or `None`.
@@ -563,7 +563,7 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
                 )
                 .ok()
             })
-            .map(|refinement| Declared::Package(owner, refinement))
+            .map(|refinement| Declared::Package(owner, Box::new(refinement)))
     })
 }
 
@@ -595,7 +595,7 @@ pub fn check_simulation_certificate(
     let (declared, world): (&dyn crate::RefinementRead, &dyn crate::RefinementWorld) = match &found
     {
         Declared::Source(package, refinement) => (refinement, *package),
-        Declared::Package(owner, refinement) => (refinement, *owner),
+        Declared::Package(owner, refinement) => (refinement.as_ref(), *owner),
     };
     let concrete_request = request.concrete.simulation();
     let budgets = Budgets::of(&concrete_request);

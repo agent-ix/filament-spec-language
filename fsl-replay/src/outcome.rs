@@ -5988,7 +5988,7 @@ pub enum OutcomeLocus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DocumentObjectLocus {
     /// The model population.
-    pub population: String,
+    pub population: fsl_semantics::model::key::PopulationKey,
     /// The snapshot object key.
     pub key: String,
 }
@@ -6033,7 +6033,7 @@ pub(crate) fn snapshot_admission_locus(
         .get("object")
         .zip(record.fields.get("population"))
         .map(|(key, population)| DocumentObjectLocus {
-            population: population.clone(),
+            population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
             key: key.clone(),
         });
     Some(OutcomeLocus::Document {

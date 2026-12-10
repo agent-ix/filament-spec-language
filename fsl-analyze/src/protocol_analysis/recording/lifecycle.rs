@@ -51,6 +51,11 @@ enum SelectedWorkflow {
     OnEach(Option<super::RecordingWorkflowBindings>),
 }
 
+/// The native-join storage one assessment's prepared handles are charged.
+const PREPARED_HANDLES_STORAGE: u128 = (std::mem::size_of::<super::RecordingAssessment>()
+    + std::mem::size_of::<RecordingNativeFacts>()
+    + 4 * std::mem::size_of::<usize>()) as u128;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NativeAuthority {
     Incomplete {
@@ -628,6 +633,12 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[trace("FR-895-AC-58")]
+    #[test]
+    fn prepared_handles_storage_charge_is_unchanged() {
+        assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+    }
 
     fn admitted(value: Value) -> AdmittedRecording {
         let input_bytes = serde_json::to_vec(&value).unwrap().len();
@@ -3792,12 +3803,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     };
     // Both handles must exist to preserve the prepared safe rows if later
     // ownership admission fails. No payload is retained by these empty slots.
-    charge(
-        NativeJoinChargeKind::Storage,
-        (std::mem::size_of::<super::RecordingAssessment>()
-            + std::mem::size_of::<RecordingNativeFacts>()
-            + 4 * std::mem::size_of::<usize>()) as u128,
-    )?;
+    charge(NativeJoinChargeKind::Storage, PREPARED_HANDLES_STORAGE)?;
     let count = original_indices
         .as_ref()
         .map_or(document.observations.len(), |(_, count)| *count);

@@ -100,7 +100,8 @@ impl TaskProof {
         self,
         outcome: &crate::zone_check::TaskProductSearchOutcome,
         owner: &mut OutputAdmission,
-    ) -> Result<(Self, Option<fsl_replay::TerminalValue>), (Self, OutputAdmissionFailure)> {
+    ) -> Result<(Self, Option<fsl_replay::TerminalValue>), (Box<Self>, OutputAdmissionFailure)>
+    {
         use fsl_replay::{TerminalValue, ZoneCertificateVerdict};
         let closed = matches!(
             outcome,
@@ -132,7 +133,7 @@ impl TaskProof {
                 .admit_work(1)
                 .and_then(|()| owner.admit_output_materialization(bytes))
             {
-                return Err((self, failure));
+                return Err((Box::new(self), failure));
             }
         }
         let Self {
@@ -154,13 +155,13 @@ impl TaskProof {
                     Ok(at) => at,
                     Err((at, failure)) => {
                         return Err((
-                            Self {
+                            Box::new(Self {
                                 verdict: ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(
                                     fsl_replay::CertificateRejection { rule, at },
                                 )),
                                 certificate,
                                 native_certificate,
-                            },
+                            }),
                             failure,
                         ));
                     }
@@ -516,7 +517,7 @@ pub(super) fn item<'a>(
                                         value
                                     }
                                     Err((proof, failure)) => {
-                                        report.proof = Some(proof);
+                                        report.proof = Some(*proof);
                                         return Err(super::AnalyzeRefusal::TaskProofRetention {
                                             failure,
                                             report,

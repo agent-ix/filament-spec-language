@@ -879,7 +879,10 @@ impl<'a> Run<'_, 'a, '_> {
         let end = end
             .try_into_shared(&mut self.output_owner.borrow_mut())
             .map_err(
-                |(original, failure)| ModelCheckRefusal::GraphStopRetention { original, failure },
+                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                    original: Box::new(original),
+                    failure,
+                },
             )?;
         Ok(Explored::Product(
             Box::new(Product {
@@ -1657,7 +1660,7 @@ fn decide_closed(
                 .try_into_shared(output_owner)
                 .map_err(
                     |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                        original,
+                        original: Box::new(original),
                         failure,
                     },
                 )?;

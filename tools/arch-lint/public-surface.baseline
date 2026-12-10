@@ -37217,15 +37217,15 @@ baseline	fsl-replay	field	model_check::graph_evidence_read::ItemEvidenceSubject:
 origin	fsl-replay	field	model_check::graph_evidence_read::ItemEvidenceSubject::single_existential
 baseline	fsl-replay	field	model_check::graph_evidence_read::ItemEvidenceSubject::single_existential
 origin	fsl-replay	field	model_check::graph_settle::GraphReplayResult::closure_nodes
-baseline	fsl-replay	field	model_check::graph_settle::GraphReplayResult::closure_nodes
+baseline	fsl-replay	field	proof_result::graph_replay_values::GraphReplayResult::closure_nodes	replaces	fsl-replay	field	model_check::graph_settle::GraphReplayResult::closure_nodes
 origin	fsl-replay	field	model_check::graph_settle::GraphReplayResult::evaluated_predicates
-baseline	fsl-replay	field	model_check::graph_settle::GraphReplayResult::evaluated_predicates
+baseline	fsl-replay	field	proof_result::graph_replay_values::GraphReplayResult::evaluated_predicates	replaces	fsl-replay	field	model_check::graph_settle::GraphReplayResult::evaluated_predicates
 origin	fsl-replay	field	model_check::graph_settle::GraphReplayResult::first_target
-baseline	fsl-replay	field	model_check::graph_settle::GraphReplayResult::first_target
+baseline	fsl-replay	field	proof_result::graph_replay_values::GraphReplayResult::first_target	replaces	fsl-replay	field	model_check::graph_settle::GraphReplayResult::first_target
 origin	fsl-replay	field	model_check::graph_settle::GraphReplayResult::settlement
-baseline	fsl-replay	field	model_check::graph_settle::GraphReplayResult::settlement
+baseline	fsl-replay	field	proof_result::graph_replay_values::GraphReplayResult::settlement	replaces	fsl-replay	field	model_check::graph_settle::GraphReplayResult::settlement
 origin	fsl-replay	field	model_check::graph_settle::GraphReplayResult::unique_path
-baseline	fsl-replay	field	model_check::graph_settle::GraphReplayResult::unique_path
+baseline	fsl-replay	field	proof_result::graph_replay_values::GraphReplayResult::unique_path	replaces	fsl-replay	field	model_check::graph_settle::GraphReplayResult::unique_path
 origin	fsl-replay	field	model_check::graph_settle::StateGraphMethod::limits
 baseline	fsl-replay	field	model_check::graph_settle::StateGraphMethod::limits
 origin	fsl-replay	field	model_check::graph_settle::StateGraphMethod::max_depth
@@ -41453,7 +41453,6 @@ baseline	fsl-replay	function	probability_certificate_wire::check_probability_cer
 origin	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
 baseline	fsl-replay	function	proof_result::plugin_refusal::read_plugin_cause_kind	replaces	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
 origin	fsl-replay	function	proof_result::plugin_read::read_assignment_counterexample
-baseline	fsl-replay	function	proof_result::plugin_read::read_assignment_counterexample
 origin	fsl-replay	function	proof_result::plugin_read::read_first_party_solver_basis
 baseline	fsl-replay	function	proof_result::plugin_read::read_first_party_solver_basis
 origin	fsl-replay	function	proof_result::plugin_read::read_plugin_assignments
@@ -41461,7 +41460,6 @@ baseline	fsl-replay	function	proof_result::plugin_read::read_plugin_assignments
 origin	fsl-replay	function	proof_result::plugin_read::read_plugin_basis
 baseline	fsl-replay	function	proof_result::plugin_read::read_plugin_basis
 origin	fsl-replay	function	proof_result::plugin_read::read_plugin_certification
-baseline	fsl-replay	function	proof_result::plugin_read::read_plugin_certification
 origin	fsl-replay	function	proof_result::plugin_read::read_plugin_hybrid_counterexample
 baseline	fsl-replay	function	proof_result::plugin_read::read_plugin_hybrid_counterexample
 origin	fsl-replay	function	proof_result::plugin_read::read_plugin_hybrid_counterexample_over
@@ -43770,7 +43768,7 @@ baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_key
 origin	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	method	proof_result::TerminalRecord::protocol_analysis_root
 origin	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
-baseline	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
+baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::proved_by_smt_proof	replaces	fsl-replay	method	proof_result::TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	method	proof_result::TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	method	proof_result::TerminalRecord::recording_diagnostic
@@ -43839,7 +43837,7 @@ baseline	fsl-replay	method	proof_result::claim_forms::ContractForm::as_str	repla
 baseline	fsl-replay	method	proof_result::closed_form_outcome::ClosedFormOutcome::stopped_cause	replaces	fsl-replay	method	certificate::closed_form::outcome::ClosedFormOutcome::stopped_cause
 baseline	fsl-replay	method	proof_result::closed_form_outcome::JobIterates::last	replaces	fsl-replay	method	certificate::closed_form::outcome::JobIterates::last
 origin	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
-baseline	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
+baseline	fsl-replay	method	proof_result::cross_check_vocabulary::InconclusiveCause::read_cross_check_disagreement	replaces	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
 baseline	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_load_buffering
@@ -43847,7 +43845,7 @@ baseline	fsl-replay	method	proof_result::cross_check::RecordedWarningView::is_lo
 origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::from_name
 origin	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
-baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
+baseline	fsl-replay	method	proof_result::cross_check_vocabulary::TerminalRecord::cross_check	replaces	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 baseline	fsl-replay	method	proof_result::cross_check::TerminalRecord::cross_check_warning
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
@@ -50633,7 +50631,6 @@ baseline	fsl-replay	reexport	TerminalRecord::protocol_analysis_key
 origin	fsl-replay	reexport	TerminalRecord::protocol_analysis_root
 baseline	fsl-replay	reexport	TerminalRecord::protocol_analysis_root
 origin	fsl-replay	reexport	TerminalRecord::proved_by_smt_proof
-baseline	fsl-replay	reexport	TerminalRecord::proved_by_smt_proof
 origin	fsl-replay	reexport	TerminalRecord::recording_acquisition_disposition
 baseline	fsl-replay	reexport	TerminalRecord::recording_acquisition_disposition
 origin	fsl-replay	reexport	TerminalRecord::recording_diagnostic
@@ -52452,25 +52449,16 @@ baseline	fsl-replay	reexport	proof_result::ValueFault
 origin	fsl-replay	reexport	proof_result::plugin_read::read_plugin_inconclusive_cause_over
 baseline	fsl-replay	reexport	proof_result::plugin_read::read_plugin_inconclusive_cause_over
 origin	fsl-replay	reexport	proof_result::read_assignment_counterexample
-baseline	fsl-replay	reexport	proof_result::read_assignment_counterexample
 origin	fsl-replay	reexport	proof_result::read_first_party_solver_basis
-baseline	fsl-replay	reexport	proof_result::read_first_party_solver_basis
 origin	fsl-replay	reexport	proof_result::read_plugin_assignments
-baseline	fsl-replay	reexport	proof_result::read_plugin_assignments
 origin	fsl-replay	reexport	proof_result::read_plugin_basis
-baseline	fsl-replay	reexport	proof_result::read_plugin_basis
 origin	fsl-replay	reexport	proof_result::read_plugin_cause_kind
 baseline	fsl-replay	reexport	proof_result::read_plugin_cause_kind
 origin	fsl-replay	reexport	proof_result::read_plugin_certification
-baseline	fsl-replay	reexport	proof_result::read_plugin_certification
 origin	fsl-replay	reexport	proof_result::read_plugin_hybrid_counterexample
-baseline	fsl-replay	reexport	proof_result::read_plugin_hybrid_counterexample
 origin	fsl-replay	reexport	proof_result::read_plugin_hybrid_counterexample_over
-baseline	fsl-replay	reexport	proof_result::read_plugin_hybrid_counterexample_over
 origin	fsl-replay	reexport	proof_result::read_plugin_inconclusive_cause
-baseline	fsl-replay	reexport	proof_result::read_plugin_inconclusive_cause
 origin	fsl-replay	reexport	proof_result::read_plugin_inconclusive_cause_over
-baseline	fsl-replay	reexport	proof_result::read_plugin_inconclusive_cause_over
 origin	fsl-replay	reexport	protocol_analysis::artifact
 baseline	fsl-replay	reexport	protocol_analysis::artifact
 origin	fsl-replay	reexport	protocol_analysis::realizability_replay
@@ -56637,11 +56625,11 @@ baseline	fsl-replay	variant	model_check::graph_evidence_read::ItemOutcome::Prove
 origin	fsl-replay	variant	model_check::graph_evidence_read::ItemOutcome::Refuted
 baseline	fsl-replay	variant	model_check::graph_evidence_read::ItemOutcome::Refuted
 origin	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Inconclusive
-baseline	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Inconclusive
+baseline	fsl-replay	variant	proof_result::graph_replay_values::GraphReplaySettlement::Inconclusive	replaces	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Inconclusive
 origin	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Reproduced
-baseline	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Reproduced
+baseline	fsl-replay	variant	proof_result::graph_replay_values::GraphReplaySettlement::Reproduced	replaces	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Reproduced
 origin	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Stopped
-baseline	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Stopped
+baseline	fsl-replay	variant	proof_result::graph_replay_values::GraphReplaySettlement::Stopped	replaces	fsl-replay	variant	model_check::graph_settle::GraphReplaySettlement::Stopped
 origin	fsl-replay	variant	model_check::hyper_counterexample::HyperStep::TerminalStutter
 baseline	fsl-replay	variant	model_check::hyper_counterexample::HyperStep::TerminalStutter
 origin	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Accepted

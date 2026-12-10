@@ -2945,7 +2945,7 @@ pub(crate) fn finish(
                     engine.id().clone(),
                 ) {
                     Ok(report) => account_report(report, accounting),
-                    Err(refusal) => EngineReport::Refused(refusal),
+                    Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
             ProviderPluginInput::Diagnostic(diagnostic) => {
@@ -2981,7 +2981,7 @@ pub(crate) fn finish(
             | ProviderPluginInput::EntryRefusal { .. }) => {
                 match settle_plugin_input(input, index, engine.id().clone()) {
                     Ok(report) => account_report(report, accounting),
-                    Err(refusal) => EngineReport::Refused(refusal),
+                    Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
         };
@@ -3112,15 +3112,15 @@ fn settle_plugin_terminal(
     diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
     index: RequestIndex,
     backend: BackendId,
-) -> Result<ProviderReport, Refusal> {
+) -> Result<ProviderReport, Box<Refusal>> {
     if matches!(
         value.native_value(),
         fsl_replay::TerminalValue::Declined { .. }
     ) && diagnostic.is_none()
     {
-        return Err(Refusal::Failed(
+        return Err(Box::new(Refusal::Failed(
             InternalFault::new("external-provider", "decline-diagnostic-missing").catalog_code(),
-        ));
+        )));
     }
     let record = TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(
         |_| {
@@ -3137,7 +3137,7 @@ fn settle_plugin_input(
     plugin: ProviderPluginInput,
     index: RequestIndex,
     backend: BackendId,
-) -> Result<ProviderReport, Refusal> {
+) -> Result<ProviderReport, Box<Refusal>> {
     match plugin {
         ProviderPluginInput::ResultRefusal {
             refusal,

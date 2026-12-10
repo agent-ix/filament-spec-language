@@ -1518,7 +1518,7 @@ pub(crate) fn apply_certification_policy(
             let result = original.require_certified(output_owner);
             let (record, failure) = match result {
                 Ok(record) => (record, None),
-                Err((record, failure)) => (record, Some(failure)),
+                Err((record, failure)) => (*record, Some(failure)),
             };
             let last = records.len();
             records.push(record);
@@ -1958,7 +1958,7 @@ pub enum AnalyzeRefusal {
     HyperTerminalRetention(fsl_replay::HyperTerminalRetentionError),
     /// Replay byte materialization stopped with its original native denial.
     #[error(transparent)]
-    ReplayMaterialization(fsl_replay::ReplayRefusal),
+    ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
     /// Replacement native model metadata could not be admitted before consuming its original box.
     #[error("native model metadata retention refused: {failure:?}")]
     ModelMetadataRetention {
@@ -1994,7 +1994,7 @@ pub enum AnalyzeRefusal {
     #[error("closed-form source retention refused: {failure:?}")]
     ClosedFormRetention {
         /// Original checked scheduling subject.
-        subject: fsl_replay::ScheduleSubject,
+        subject: Box<fsl_replay::ScheduleSubject>,
         /// Original native outcome, restored before returning denial.
         original: Box<fsl_replay::ClosedFormOutcome>,
         /// Native miss projection established before source retention.
@@ -2013,9 +2013,9 @@ pub enum AnalyzeRefusal {
     #[error("closed-form source retention returned a non-stop terminal: {terminal:?}")]
     ClosedFormRetentionInvariant {
         /// Original checked scheduling subject.
-        subject: fsl_replay::ScheduleSubject,
+        subject: Box<fsl_replay::ScheduleSubject>,
         /// Unexpected terminal returned by retention.
-        terminal: fsl_replay::TerminalValue,
+        terminal: Box<fsl_replay::TerminalValue>,
         /// Native miss projection established before source retention.
         miss: Option<serde_json::Value>,
         /// Native accounting retained without substituting a successful record.
@@ -2113,7 +2113,7 @@ pub enum AnalyzeRefusal {
     #[error("graph stop retention refused: {failure:?}")]
     GraphStopRetention {
         /// The untouched native stop, including its original cause and named limit.
-        original: fsl_replay::RunEnd,
+        original: Box<fsl_replay::RunEnd>,
         /// The actual originating request admission refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
@@ -2443,7 +2443,7 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::ReplayMaterialization(error) => match error {
+            Self::ReplayMaterialization(error) => match error.as_ref() {
                 fsl_replay::ReplayRefusal::OutputAdmission(failure) => {
                     output_retention_document(operation, failure, error.to_string())
                 }
@@ -3453,7 +3453,7 @@ impl EngineReport {
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
     /// Transport an actual replay byte materialization failure without a terminal stand-in.
-    ReplayMaterialization(fsl_replay::ReplayRefusal),
+    ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
     /// Canonical identity resource refusal, preserved through provider settlement.
     Identity(fsl_eval::simulation::EncodingRefusal),
     /// The original recording owner's typed admission refusal and source chain.
@@ -3464,7 +3464,7 @@ pub(crate) enum Refusal {
     NativeExactBuild(fsl_replay::ExactProbBuildIssue),
     /// A graph stop whose original source survived refused request admission.
     GraphStopRetention {
-        original: fsl_replay::RunEnd,
+        original: Box<fsl_replay::RunEnd>,
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// The original product reconstruction failure with physical allocation evidence.
@@ -3506,14 +3506,14 @@ pub(crate) enum Refusal {
         DeclineCode,
         CatalogCode,
         Box<serde_json::Map<String, serde_json::Value>>,
-        OutcomeDiagnostic,
+        Box<OutcomeDiagnostic>,
     ),
     /// A declined input with its canonical item diagnostic and source locus.
     DeclinedWithOutcomeDiagnostic(
         ProofRefusalCause,
         DeclineCode,
         CatalogCode,
-        OutcomeDiagnostic,
+        Box<OutcomeDiagnostic>,
     ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
@@ -4230,9 +4230,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
 
 /// The diagnostic storage belonging to a protocol record in its analyze parent.
 #[derive(Debug)]
-pub enum ProtocolDiagnosticSource {
+pub enum ProtocolDiagnosticSource<Stream = Box<fsl_replay::RecordedDiagnosticStream>> {
     /// An independently supplied original diagnostic stream.
-    Owned(fsl_replay::RecordedDiagnosticStream),
+    Owned(Stream),
     /// The canonical stream owned by this same analyze record's terminal.
     Terminal,
 }
@@ -4509,14 +4509,14 @@ impl AnalyzeRecord {
     fn require_certified(
         mut self,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, (Self, fsl_foundation::budget::OutputAdmissionFailure)> {
+    ) -> Result<Self, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
         let certified = match self.settlement {
             AnalysisSettlement::Terminal(record) => {
                 let record = match record.require_certified(output_owner) {
                     Ok(record) => record,
                     Err((original, failure)) => {
                         self.settlement = AnalysisSettlement::Terminal(original);
-                        return Err((self, failure));
+                        return Err((Box::new(self), failure));
                     }
                 };
                 let certified = matches!(
@@ -5777,7 +5777,7 @@ enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
         original: Box<ModelCheckRecord<T>>,
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
-    Terminal(fsl_replay::ModelCheckTerminalRetentionError<T>),
+    Terminal(Box<fsl_replay::ModelCheckTerminalRetentionError<T>>),
 }
 
 /// Settle a model-check record without re-entering the large report dispatcher.
@@ -5794,6 +5794,15 @@ fn settle_model_record(
         model_check: Some(model),
         ..AnalyzeRecord::of(index, terminal(terminal_record))
     })
+}
+
+/// The output bytes one retained protocol or model record is charged: the
+/// record with its diagnostic stream inline, whatever its stored layout.
+#[implements("FR-226-AC-6", "FR-226-AC-16")]
+const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> usize {
+    std::mem::size_of::<
+        ModelCheckRecord<T, ProtocolDiagnosticSource<fsl_replay::RecordedDiagnosticStream>>,
+    >()
 }
 
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
@@ -5813,16 +5822,14 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     if matches!(model.value.native_value(), TerminalValue::Refuted)
         && model.counterexample.is_none()
     {
-        return Err(NativeModelRetention::Terminal(
+        return Err(NativeModelRetention::Terminal(Box::new(
             fsl_replay::ModelCheckTerminalRetentionError::Terminal {
                 original: *model,
                 refusal: fsl_replay::TerminalRecordRefusal::RefutedWithoutCounterexample,
             },
-        ));
+        )));
     }
-    if let Err(failure) = owner.admit_output_materialization(std::mem::size_of::<
-        ModelCheckRecord<T, ProtocolDiagnosticSource>,
-    >()) {
+    if let Err(failure) = owner.admit_output_materialization(model_record_charge::<T>()) {
         return Err(NativeModelRetention::Metadata {
             original: model,
             failure,
@@ -5832,7 +5839,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
         .into_terminal_retaining(index, backend, owner, |stream| {
             stream.map(|_| ProtocolDiagnosticSource::Terminal)
         })
-        .map_err(NativeModelRetention::Terminal)?;
+        .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
     Ok((terminal, Box::new(original)))
 }
 
@@ -5841,9 +5848,7 @@ fn model_retention_refusal(error: NativeModelRetention<ModelTransition>) -> Anal
         NativeModelRetention::Metadata { original, failure } => {
             AnalyzeRefusal::ModelMetadataRetention { original, failure }
         }
-        NativeModelRetention::Terminal(error) => {
-            AnalyzeRefusal::ModelTerminalRetention(Box::new(error))
-        }
+        NativeModelRetention::Terminal(error) => AnalyzeRefusal::ModelTerminalRetention(error),
     }
 }
 
@@ -5852,9 +5857,7 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
         NativeModelRetention::Metadata { original, failure } => {
             AnalyzeRefusal::ProtocolMetadataRetention { original, failure }
         }
-        NativeModelRetention::Terminal(error) => {
-            AnalyzeRefusal::ProtocolTerminalRetention(Box::new(error))
-        }
+        NativeModelRetention::Terminal(error) => AnalyzeRefusal::ProtocolTerminalRetention(error),
     }
 }
 
@@ -6396,7 +6399,7 @@ fn settle(
                     detail,
                     item_admission_diagnostic,
                 ) => AnalyzeRecord {
-                    item_admission_diagnostic: Some(Box::new(item_admission_diagnostic)),
+                    item_admission_diagnostic: Some(item_admission_diagnostic),
                     ..AnalyzeRecord::of(
                         index,
                         terminal_by(|| {
@@ -6413,7 +6416,7 @@ fn settle(
                         }),
                         None,
                     );
-                    record.item_diagnostics.push(diagnostic);
+                    record.item_diagnostics.push(*diagnostic);
                     record
                 }
                 Refusal::Recording(error) => *boxed_arm(|| {

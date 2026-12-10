@@ -209,7 +209,7 @@ impl CompositionFacts {
         root: &BarePackage<'_>,
         view: &CompositionView<'_>,
         budget: &mut NativeJoinBudget,
-    ) -> Result<Self, PackageCompositionRefusal> {
+    ) -> Result<Self, Box<PackageCompositionRefusal>> {
         let projected = PackageComposition::from_view(root, view, budget)?;
         let declared_mismatch = if projected.cycles().is_empty() {
             projected.interface_mismatch_with_budget(budget)?
@@ -227,7 +227,7 @@ impl CompositionFacts {
                     // The owner `from_view` authenticated for the clause.
                     owner: Some(clause.owner.package().name().to_owned()),
                 })
-                .ok_or(PackageCompositionRefusal::Member)
+                .ok_or_else(|| Box::new(PackageCompositionRefusal::Member))
         };
         let mut cycles = Vec::with_capacity(projected.cycles().len());
         for cycle in projected.cycles() {
@@ -259,7 +259,9 @@ impl CompositionFacts {
         };
         let mut by_name = BTreeMap::new();
         for member in view.members_with_budget(budget) {
-            if let CompositionMemberValue::Component(component) = member?.value() {
+            if let CompositionMemberValue::Component(component) =
+                member.map_err(PackageCompositionRefusal::from)?.value()
+            {
                 by_name.insert(
                     component.name.as_ref().to_owned(),
                     component.package.as_ref().to_owned(),

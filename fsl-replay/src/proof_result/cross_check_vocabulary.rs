@@ -4,6 +4,9 @@
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{InconclusiveCause, TerminalRecord};
 
 /// A solver's result for the shared SMT query, in FSpec FR-331's spelling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -88,4 +91,60 @@ pub(super) fn tool_name<'de, D: serde::Deserializer<'de>>(
         return Err(serde::de::Error::custom("the cross-check names no tool"));
     }
     Ok(tool)
+}
+
+impl InconclusiveCause {
+    /// Read a serialized `cross-check-disagreement{tool, primary,
+    /// cross_check}` cause (FR-286, `kind` spelling) back into its variant.
+    /// `None` for another `kind`, a missing or unknown member, an empty
+    /// `tool` or a result outside FSpec FR-331's three.
+    #[implements("FR-290-AC-16")]
+    pub fn read_cross_check_disagreement(cause: &Value) -> Option<Self> {
+        #[derive(Deserialize)]
+        enum Kind {
+            #[serde(rename = "cross-check-disagreement")]
+            CrossCheckDisagreement,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(rename = "kind")]
+            _kind: Kind,
+            #[serde(deserialize_with = "tool_name")]
+            tool: String,
+            primary: CrossCheckVerdict,
+            cross_check: CrossCheckVerdict,
+        }
+        let Wire {
+            tool,
+            primary,
+            cross_check,
+            ..
+        } = Wire::deserialize(cause).ok()?;
+        Some(Self::CrossCheckDisagreement {
+            tool,
+            primary,
+            cross_check,
+        })
+    }
+}
+
+impl TerminalRecord {
+    /// The independent solver's result a `proved` record holds.
+    pub fn cross_check(&self) -> Option<&CrossCheck> {
+        match &self.cross_check {
+            Some(CrossCheckRun::Ran(check)) => Some(check),
+            Some(CrossCheckRun::Absent { .. }) | None => None,
+        }
+    }
+
+    /// The bytes the record's cross-check report retains.
+    pub(super) fn cross_check_bytes(&self) -> usize {
+        match &self.cross_check {
+            Some(CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) => {
+                tool.len()
+            }
+            None => 0,
+        }
+    }
 }
