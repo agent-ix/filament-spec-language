@@ -471,7 +471,8 @@ exact_normal = [
 [[module_rules]]
 name = "fsl-package"
 plan = "spec/architecture/package-split.toml"
-upward = 0
+# QSL-4442 staged CheckedPackage owner; returns to zero with writer extraction.
+upward = 10
 sideways = 0
 
 [[module_rules]]

@@ -4,10 +4,10 @@
 version = 1
 source = "fsl-package/src"
 # QSL-4442 base-carriers stage: CheckedPackage remains in fsl-package on the
-# writer side until the checker cut; its 11 reader crossings retire with that move.
+# writer side until the checker cut; its 10 reader crossings retire with that move.
 
 [ratchet]
-upward = 11
+upward = 10
 sideways = 0
 scc_modules = 21
 
