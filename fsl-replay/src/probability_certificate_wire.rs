@@ -19,6 +19,7 @@ pub type CertificateCheck = ExactProbabilityCertificateCheck;
 /// Source recompile, subject admission, or certificate checking refused.
 #[derive(Debug, thiserror::Error)]
 pub enum ProbabilityCertificateWireError {
+    /// Source recompile, subject admission, or certificate checking refused.
     #[error(transparent)]
     Check(#[from] ProbabilitySourceError),
 }
