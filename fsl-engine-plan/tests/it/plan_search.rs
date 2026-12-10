@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational, ScalarLimits};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::plan_search::{
+use fsl_engine_plan::plan_search::{
     search, CertificateKind, CertificateOutcome, CertificateRule,
     CheckedPackagePlanCertificateChecker, Direction, MonitorStep, ObjectiveKind,
     PlanCertificateChecker, PlanFault, PlanLengths, PlanLimit, PlanResult, PlanRules,
@@ -185,7 +185,7 @@ impl PlanRules for Counter<'_> {
     /// FSpec FR-804: `inc` is declared before `double`.
     fn step_key(
         &mut self,
-        step: &fsl_analyze::plan_search::PlanStep,
+        step: &fsl_engine_plan::plan_search::PlanStep,
     ) -> Result<Self::StepKey, RuleStop> {
         if let Some(observe) = &mut self.on_native_payload {
             observe(step);
@@ -620,7 +620,7 @@ fn the_canonical_exploration_pins_stopped_counts() {
                 setting: actual_setting,
             }) if *actual_limit == limit.member()
                 && *actual_value == value
-                && actual_setting == &limit.setting()
+                && actual_setting == limit.setting()
         ));
     }
 }
@@ -1315,7 +1315,7 @@ fn source_policy_instances_share_the_request_work_counter() {
 #[trace("FSpec-FR-803")]
 fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
     use filament_exact::Meter;
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::simulation::model::{read_clause, ClauseReading};
     use fsl_eval::simulation::TransitionSystem;
 
@@ -1467,8 +1467,8 @@ population servers: Server;
 #[trace("FSpec-FR-800-AC-1", "FSpec-FR-804-AC-3")]
 fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
     use filament_exact::Value;
-    use fsl_analyze::plan_search::replay;
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_search::replay;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let servers = [
         ("n2", json!({"drained":{"boolean":false}})),
         ("n1", json!({"drained":{"boolean":false}})),
@@ -1525,7 +1525,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
     assert_eq!(plan.states.len(), 3);
     rules.begin_replay();
     assert_eq!(
-        fsl_analyze::plan_search::replay::replay(
+        fsl_engine_plan::plan_search::replay::replay(
             &system,
             &mut rules,
             &plan,
@@ -1573,7 +1573,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
 #[trace("FSpec-FR-804-AC-3", "FSpec-FR-804-AC-4")]
 fn finite_reference_and_enum_arguments_follow_typed_product_order() {
     use filament_exact::Value;
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -1671,7 +1671,7 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
 #[test]
 #[trace("FSpec-FR-800-AC-1", "FSpec-FR-804-AC-3")]
 fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let model = DRAIN_MODEL.replace("population servers", "object Router { active: Boolean; operation drain(s: Server) modifies self.active { pre Idle { not self.active }; post Routed { self.active }; } } population routers: Router;\npopulation servers");
     let servers = [
         ("n1", json!({"drained":{"boolean":false}})),
@@ -1742,7 +1742,7 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
 #[test]
 #[trace("FSpec-FR-800", "FSpec-FR-806-AC-5")]
 fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -1979,7 +1979,7 @@ fn finite_reference_arguments_exclude_objects_deleted_by_an_earlier_step() {
 #[trace("FSpec-FR-801-AC-2", "FSpec-FR-804")]
 fn finite_argument_retention_denies_the_exact_named_occurrence_bound() {
     use filament_exact::LimitKind;
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -2239,7 +2239,7 @@ fn finite_payload_search_and_replay_preserve_retention_stops() {
         ..UNLIMITED
     });
     let mut rules = finite_payload_rules(&world, &system);
-    let replayed = fsl_analyze::plan_search::replay::replay(
+    let replayed = fsl_engine_plan::plan_search::replay::replay(
         &system,
         &mut rules,
         &plan,
@@ -2288,7 +2288,7 @@ fn finite_payload_search_and_replay_preserve_retention_stops() {
         let (cancel, _keep_slot) = finite_payload_cancel_at(completed_at + 1, cause);
         system.cancel_plan_with(&cancel);
         let mut rules = finite_payload_rules(&world, &system);
-        let replayed = fsl_analyze::plan_search::replay::replay(
+        let replayed = fsl_engine_plan::plan_search::replay::replay(
             &system,
             &mut rules,
             &plan,
@@ -2576,7 +2576,7 @@ fn inline_integer_initial_values_refuse_outside_the_declared_interval() {
 #[test]
 #[trace("FSpec-FR-650", "FSpec-FR-804")]
 fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
-    use fsl_analyze::plan_search::replay;
+    use fsl_engine_plan::plan_search::replay;
     let world = native_plan_world(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type ValueRange = Int[0,2]; object Counter { number: ValueRange; operation choose(): Boolean modifies self.number; } population counters: Counter;",
         "post Chosen using v on M::Counter::choose { (not result and self.number >= 1) or (result and self.number <= 1) }\n",
@@ -2662,7 +2662,7 @@ fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
 #[test]
 #[trace("FSpec-FR-650", "FSpec-FR-804")]
 fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
-    use fsl_analyze::plan_search::replay;
+    use fsl_engine_plan::plan_search::replay;
     let world = native_plan_world(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type ValueRange = Int[0,1]; object Counter { number: ValueRange; operation settle() modifies self.number; } object Other { number: ValueRange; } population counters: Counter;",
         "post Settles using v on M::Counter::settle { self.number = 1 }\n",
@@ -2820,7 +2820,7 @@ fn native_outcome_collection_names_its_retained_value_limit() {
 /// Intercept the real source arithmetic at the first potential addition.
 /// Every other rule remains the production source adapter's implementation.
 struct CancelPotentialAdd<'a, 'c> {
-    source: fsl_analyze::plan_source::SourcePlan<'a>,
+    source: fsl_engine_plan::plan_source::SourcePlan<'a>,
     system: &'a ModelSystem<'a>,
     cancel: &'c Cancel,
     cause: CancelCause,
@@ -2828,7 +2828,7 @@ struct CancelPotentialAdd<'a, 'c> {
 }
 
 impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
-    type StepKey = <fsl_analyze::plan_source::SourcePlan<'a> as PlanRules>::StepKey;
+    type StepKey = <fsl_engine_plan::plan_source::SourcePlan<'a> as PlanRules>::StepKey;
     fn direction(&self) -> Direction {
         self.source.direction()
     }
@@ -2884,15 +2884,15 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
         &mut self,
         plan: &PlanView<'_>,
         index: usize,
-    ) -> Result<Option<fsl_analyze::plan_search::StepTotal>, RuleStop> {
+    ) -> Result<Option<fsl_engine_plan::plan_search::StepTotal>, RuleStop> {
         self.source.step_cost_typed(plan, index)
     }
     fn extend_step_sum(
         &mut self,
         plan: &PlanView<'_>,
-        total: &fsl_analyze::plan_search::StepTotal,
-        cost: &fsl_analyze::plan_search::StepTotal,
-    ) -> Result<Option<fsl_analyze::plan_search::StepTotal>, RuleStop> {
+        total: &fsl_engine_plan::plan_search::StepTotal,
+        cost: &fsl_engine_plan::plan_search::StepTotal,
+    ) -> Result<Option<fsl_engine_plan::plan_search::StepTotal>, RuleStop> {
         self.source.extend_step_sum(plan, total, cost)
     }
     fn add_objective_values(
@@ -2940,8 +2940,8 @@ fn lambda_objective_world_for_goal(objective: &str, types: &str, goal: &str) -> 
 #[test]
 #[trace("FSpec-FR-801-AC-2", "FSpec-FR-802")]
 fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
-    use fsl_analyze::plan_search::StepTotal;
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_search::StepTotal;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let world = lambda_objective_world(
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
@@ -3085,7 +3085,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
 #[test]
 #[trace("FSpec-FR-802-AC-4", "FSpec-FR-650")]
 fn lambda_objective_certificate_rejects_a_forged_accumulated_total() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let world = lambda_objective_world("minimize Reach.steps.sum(s => -2) + 7", "");
     let system = world_system(&world);
     for forged in [false, true] {
@@ -3138,7 +3138,7 @@ fn lambda_objective_certificate_rejects_a_forged_accumulated_total() {
 #[test]
 #[trace("FSpec-FR-802-AC-1", "FSpec-FR-650")]
 fn lambda_objective_certificate_rejects_a_forged_initial_offset() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let world = lambda_objective_world("minimize Reach.steps.sum(s => 2) + 7", "");
     let system = world_system(&world);
     for (forged, rule) in [
@@ -3181,7 +3181,7 @@ fn lambda_objective_certificate_rejects_a_forged_initial_offset() {
 #[test]
 #[trace("FSpec-FR-802-AC-1", "FSpec-FR-802-AC-6")]
 fn lambda_objective_classification_preserves_whole_plan_terms_and_default_length() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     for (objective, kind, expected, certificate, length) in [
         ("", ObjectiveKind::StepSum, 1, CertificateKind::Potential, 1),
         (
@@ -3514,7 +3514,7 @@ fn imported_operation_contracts_preserve_diamond_witnesses_and_proof() {
 }
 
 fn assert_policy_diamond(unit_contracts: bool) {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     for (formula, expected) in [
         ("eventually[0,3] holds(c.number = 2)", "left"),
         ("always holds(c.number >= 0)", "right"),
@@ -3592,7 +3592,7 @@ fn assert_policy_diamond(unit_contracts: bool) {
             assert_eq!(numbers, [0, if expected == "left" { 2 } else { 1 }, 3, 4]);
             rules.begin_replay();
             assert_eq!(
-                fsl_analyze::plan_search::replay::replay(
+                fsl_engine_plan::plan_search::replay::replay(
                     &system,
                     &mut rules,
                     plan,
@@ -3639,7 +3639,7 @@ fn imported_operation_contracts_reject_safety_and_forged_certificates() {
 }
 
 fn assert_policy_diamond_forgery(unit_contracts: bool) {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let world = policy_diamond_world("always holds(c.number != 4)", unit_contracts);
     let system = world_system(&world);
     let mut rules = SourcePlan::new(
@@ -3720,7 +3720,7 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
 #[test]
 #[trace("FSpec-FR-803")]
 fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let world = positive_policy_world("eventually[0,3] holds(c.number = 2)");
     let system = world_system(&world);
     let mut rules = SourcePlan::new(
@@ -3765,7 +3765,7 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
 #[trace("FR-1011-AC-2")]
 fn positive_source_policy_accounting_and_cancellation_keep_the_original_session() {
     use filament_exact::{CancelCause, ScalarLimits};
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     let world = positive_policy_world("always holds(c.number >= 0)");
     let system = world_system(&world);
     let node = &world.package.graph().temporal_clauses()[0];
@@ -3835,7 +3835,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
 #[trace("FSpec-FR-803")]
 fn positive_source_policy_instances_preserve_order_and_original_denials() {
     use filament_exact::{CancelCause, LimitKind, Meter, ScalarLimits};
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::automaton::PolicyStateError;
     for start in [
         vec![
@@ -3942,7 +3942,7 @@ fn source_policy_instances_exclude_unadmitted_universe_keys() {
     "FSpec-FR-803-AC-5"
 )]
 fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::simulation::TransitionSystem;
     for formula in [
         "eventually holds(c.number = 2)",
@@ -3976,7 +3976,7 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
 const _: fn() = || {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<fsl_eval::simulation::model::PreparedClauseLetters<'static, 'static>>();
-    send_sync::<fsl_analyze::plan_source::SourcePlan<'static>>();
+    send_sync::<fsl_engine_plan::plan_source::SourcePlan<'static>>();
 };
 
 fn preparation_totals(system: &ModelSystem<'_>) -> (u64, u64) {
@@ -4040,7 +4040,7 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
         assert!(letters.take_call_failure().is_none());
         assert!(letters.take_use_failure().is_none());
     }
-    let mut rules = fsl_analyze::plan_source::SourcePlan::new(
+    let mut rules = fsl_engine_plan::plan_source::SourcePlan::new(
         &world.package,
         &world.package.graph().syntheses()[0],
         &system,
@@ -4066,7 +4066,7 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
 #[trace("FR-1011-AC-2", "NFR-009-AC-1")]
 fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
     use filament_exact::{ChargeAdmission, ChargePoint, LimitKind, Meter};
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::automaton::StepPolicy;
     use fsl_eval::simulation::model::PreparedClauseLetters;
     let world = positive_policy_world("always holds(c.number >= 0)");
@@ -4174,7 +4174,7 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
 #[trace("FR-1011-AC-2", "NFR-009-AC-1")]
 fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
     use filament_exact::{ChargeAdmission, LimitKind, Meter};
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::automaton::{PolicyState, SafetyState, StepPolicy};
     let world = positive_policy_world("always holds(c.number >= 0)");
     let node = &world.package.graph().temporal_clauses()[0];
@@ -4313,7 +4313,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
 #[test]
 #[trace("FR-1011-AC-2", "NFR-009-AC-1", "FSpec-FR-801-AC-3")]
 fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_foundation::budget::DiagnosticBudget;
     let world = positive_policy_world("always holds(c.number >= 0)");
@@ -4451,7 +4451,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
 #[trace("FR-1012-AC-11")]
 fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
     use filament_exact::{LimitKind, Meter};
-    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_engine_plan::plan_source::SourcePlan;
     use fsl_eval::automaton::StepPolicy;
     let clauses = [model_world::Clause {
         activation: "on origin",

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# QSL-4435 / ADR-040: planned homes before extraction from fsl-analyze.
+# QSL-4435 / ADR-040: engine ownership after the first family extraction.
 # Lower ranks are allowed to depend on higher ranks only when the ratchet
 # records the existing references; every count may only decrease.
 
@@ -80,7 +80,9 @@ paths = ["protocol_analysis"]
 [[crates]]
 name = "fsl-engine-plan"
 rank = 2
-paths = ["plan_search", "plan_source"]
+# The implementation now lives in its own Cargo source root. These names are
+# assigned to fsl-analyze below only for its retained public facade modules.
+paths = []
 
 [[crates]]
 name = "fsl-engine-arms"
@@ -94,6 +96,7 @@ paths = [
     "analyze", "analyze_tests", "provider", "plan", "step_simulation", "monitor_root",
     "hybrid_plan_adapter", "hybrid_plan_rendering", "plan_adapter",
     "tl_adapter", "tl_lowering_result", "transfer_adapter",
+    "plan_search", "plan_source",
     "protocol_analysis::item", "protocol_analysis::conformance",
     "protocol_analysis::recording_workflow_bindings",
     "shared_world", "test_support", "analyze_tests", "native_allocation_location_fixture",
