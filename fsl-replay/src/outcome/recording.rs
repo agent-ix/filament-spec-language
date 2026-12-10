@@ -317,6 +317,7 @@ pub(crate) fn is_recording_result_member(name: &str) -> bool {
     "FR-990-AC-16",
     "FR-990-AC-17",
     "FR-990-AC-18",
+    "FR-990-AC-19",
     "FR-990-AC-20",
     "FSpec-FR-059-AC-17"
 )]
@@ -373,7 +374,7 @@ fn read_payload(
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
         read_summaries(summaries, &child(pointer, "instance_recovery"))?;
-    } else if !prefix && !prefix_aggregate {
+    } else if !prefix_aggregate {
         return Err(failure(
             RecordingResultCause::MissingMember,
             &child(pointer, "instance_recovery"),
