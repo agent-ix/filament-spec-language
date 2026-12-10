@@ -55,9 +55,7 @@ use fsl_replay::{
 use filament_checked::model::probabilistic::Bound as CheckedBound;
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::FractionMeasure;
 use filament_checked::model::probabilistic::ProbForm;

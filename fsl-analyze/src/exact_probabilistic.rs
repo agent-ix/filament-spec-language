@@ -243,8 +243,7 @@ pub use fair::{
     FairUnboundedResult, SchedulerChoice,
 };
 pub(crate) use fair::{
-    decide_fair_long_run_mdp_with_budget_and_meter, decide_fair_long_run_mdp_with_meter,
-    decide_fair_reachability_with_budget, decide_fair_reachability_with_meter,
+    decide_fair_long_run_mdp_with_budget_and_meter, decide_fair_reachability_with_budget,
 };
 pub use fair_interval::decide_fair_reachability_threshold;
 pub(crate) use finite_horizon::round as round_probability;
@@ -294,7 +293,7 @@ pub use unbounded::{
 pub(crate) use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter, decide_long_run_mdp_with_meter,
+    decide_long_run_mdp_with_budget_and_meter,
     decide_proper_terminal, decide_reachability_with_budget, decide_until_with_budget, Graph,
 };
 pub use witness::{

@@ -8,7 +8,6 @@ use filament_exact::Rational;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, StatisticalConfidence, MeasureValue, StatisticalRefusal, VerdictBound,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbScheduler;
 
 use super::bounds::int;
@@ -261,7 +260,7 @@ pub fn reduce_quantile(
 /// [`check_statistical`](super::check_statistical) runs it first, before it
 /// reads the subject.
 ///
-/// It refuses exactly the claims [`CheckedProbabilisticClaim::exact_only`]
+/// It refuses exactly the claims [`filament_checked::model::probabilistic::CheckedProbabilisticClaim::exact_only`]
 /// marks. The cause is the first that applies: a claim under every scheduler,
 /// then an exact-only form, then a claim that states no confidence
 /// parameters.

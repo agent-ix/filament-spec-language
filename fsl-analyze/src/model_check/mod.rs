@@ -17,7 +17,7 @@ mod concretise;
 mod cycle_reads;
 pub mod digital;
 pub(crate) mod digitisable;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) use fsl_engine_kernel::model_check::scripted;
 #[cfg(test)]
 #[path = "scripted_tests.rs"]
@@ -56,11 +56,8 @@ pub use check::{
     ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
-};
-pub(crate) use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, check_protocol_retaining_with_accounting,
+    check_protocol_finalizing_with_accounting,
 };
 #[cfg(feature = "test-support")]
 pub use check::{
@@ -102,9 +99,7 @@ pub use relation::{
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
-pub(crate) use scc::{
-    component_groups, component_visits, try_component_groups, walk_components, Walk,
-};
+pub(crate) use scc::{component_visits, try_component_groups};
 #[cfg(feature = "test-support")]
 pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;

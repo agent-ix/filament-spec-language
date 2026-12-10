@@ -1190,7 +1190,6 @@ impl Plan<'_> {
     ) -> Result<TestEnd, StatisticalRefusal> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
-        let limits = self.request.limits;
         let budget = self.budget();
         let trace = u64::from(index);
         let mut walk = sampler.walk(subject, self.request.seed, trace);

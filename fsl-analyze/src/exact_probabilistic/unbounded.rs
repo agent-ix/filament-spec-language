@@ -3096,50 +3096,6 @@ fn fraction_policy_bytes(candidate: &FractionPolicy) -> Option<u64> {
 
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-203-AC-29", "FR-204-AC-41")]
 #[implements("FR-199-AC-9", "FR-199-AC-10")]
-/// Per component state, the choices whose every edge stays in the component.
-fn internal_actions(
-    graph: &Graph<'_>,
-    component: &[usize],
-) -> Result<Vec<Vec<usize>>, UnboundedError> {
-    let members = component
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    component
-        .iter()
-        .map(|state| {
-            let actions = graph.choices[*state]
-                .iter()
-                .enumerate()
-                .filter_map(|(index, choice)| {
-                    choice
-                        .edges
-                        .iter()
-                        .all(|edge| members.contains(&edge.to.index()))
-                        .then_some(index)
-                })
-                .collect::<Vec<_>>();
-            (!actions.is_empty())
-                .then_some(actions)
-                .ok_or(UnboundedError::MissingAction)
-        })
-        .collect::<Result<Vec<_>, _>>()
-}
-
-pub(crate) fn optimize_mec_fraction(
-    graph: &Graph<'_>,
-    component: &[usize],
-    predicate: &[bool],
-    fraction: FractionObjective<'_>,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    meter: &mut Meter,
-) -> Result<MecOptimization, UnboundedError> {
-    optimize_mec_fraction_with_budget(
-        graph, component, predicate, fraction, limits, cancel, meter, None,
-    )
-}
-
 pub(crate) fn optimize_mec_fraction_with_budget(
     graph: &Graph<'_>,
     component: &[usize],

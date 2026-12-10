@@ -104,8 +104,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
-#[cfg(not(feature = "test-support"))]
-pub(crate) use crate::engine_kernel::claim_identity::claim_identity;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
@@ -3502,6 +3500,7 @@ pub(crate) enum Refusal {
     ),
     /// A selected snapshot admission refusal with the original item-level
     /// diagnostic, in addition to the closed terminal-record diagnostic.
+    #[cfg(test)]
     DeclinedWithAdmissionDiagnostic(
         ProofRefusalCause,
         DeclineCode,
@@ -3744,33 +3743,6 @@ impl<'a> AnalyzeItem<'a> {
             backend,
             move |cancel, _, _| work(cancel),
         )
-    }
-
-    /// Work that spells a carrier while its runtime and final claim coexist.
-    pub(crate) fn new_with_claim(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl FnOnce(&Cancel, Option<&OccurrenceKey>) -> EngineReport + 'a,
-    ) -> Self {
-        Self {
-            index,
-            kind,
-            family,
-            mode,
-            disposition: RouteDisposition::Supported(Candidate::new(BackendId::new(backend))),
-            diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(
-                move |cancel, _, claim, _diagnostic, _output| Ok(work(cancel, claim)),
-            ))),
-            required: false,
-            claim: None,
-            hybrid: false,
-            operation_contract_finite_bound_available: None,
-            diagnostic_grant_required: false,
-        }
     }
 
     /// As [`Self::new`], for work that reads the actual engine descriptor.
@@ -6416,6 +6388,7 @@ fn settle(
                     }),
                     None,
                 ),
+                #[cfg(test)]
                 Refusal::DeclinedWithAdmissionDiagnostic(
                     cause,
                     code,

@@ -33,7 +33,6 @@ pub use selection::select_contract;
 
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::ExpansionStop;

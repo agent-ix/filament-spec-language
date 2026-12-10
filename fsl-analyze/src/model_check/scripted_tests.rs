@@ -3,7 +3,6 @@
 
 use fsl_engine_kernel::model_check::scripted::{Script, Scripted};
 
-use super::*;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
