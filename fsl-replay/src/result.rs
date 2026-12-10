@@ -166,18 +166,34 @@ pub fn projected_fields_json(
     Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
 }
 
-/// Project an original incomplete cause into JSON directly under its output owner.
-#[implements("FSpec-FR-331-AC-87")]
+/// An incomplete cause's catalog fields as JSON, under its output owner:
+/// fields already projected are written as held, and a pending cause is
+/// projected from its original source.
+///
+/// # Errors
+/// [`CauseCodecError`] when the family has no projection, a pending cause
+/// retains no source, or the owner refuses the work or bytes.
+#[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
 pub fn incomplete_fields_json(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: &mut OutputAdmission,
 ) -> Result<Option<serde_json::Value>, CauseCodecError> {
     use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
+    use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
+    match cause.projected_fields() {
+        Ok(fields) => {
+            return fields
+                .map(|fields| projected_fields_json(fields, owner))
+                .transpose()
+        }
+        Err(IncompleteProjectionState::Pending) => {}
+        Err(state) => return Err(CauseCodecError::IncompleteProjection(state)),
+    }
     let source = cause
         .source
         .as_ref()
         .ok_or(CauseCodecError::IncompleteProjection(
-            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+            IncompleteProjectionState::Pending,
         ))?;
     let fields = incomplete_fields_with_funding(source.as_ref(), &mut |request| {
         owner
@@ -201,9 +217,7 @@ pub fn incomplete_fields_json(
         }
     })?;
     let fields = fields.map_err(|_| {
-        CauseCodecError::IncompleteProjection(
-            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
-        )
+        CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
     })?;
     fields
         .map(|fields| projected_fields_json(&fields, owner))

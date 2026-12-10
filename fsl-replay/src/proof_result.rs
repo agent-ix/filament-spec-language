@@ -4599,7 +4599,7 @@ mod tests {
         let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
             cause: "missing-value".to_owned(),
-            fields: IncompleteFields::Unavailable,
+            fields: IncompleteFields::Projected(None),
             occurrence_index: Some(9),
             value_path: None,
             source: None,

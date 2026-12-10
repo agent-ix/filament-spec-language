@@ -345,17 +345,15 @@ fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Option<Value>, CauseCodecError> {
-    match cause.projected_fields() {
-        Ok(None) => Ok(None),
-        Ok(Some(fields)) => {
-            let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::projected_fields_json(fields, owner).map(Some)
+    use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
+    match (cause.projected_fields(), owner) {
+        (_, Some(owner)) => crate::incomplete_fields_json(cause, owner),
+        // Only an answer that writes nothing is available without an owner.
+        (Ok(None), None) => Ok(None),
+        (Err(state @ IncompleteProjectionState::Unavailable), None) => {
+            Err(CauseCodecError::IncompleteProjection(state))
         }
-        Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
-            let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::incomplete_fields_json(cause, owner)
-        }
-        Err(state) => Err(CauseCodecError::IncompleteProjection(state)),
+        (_, None) => Err(CauseCodecError::OutputAdmissionUnavailable),
     }
 }
 
