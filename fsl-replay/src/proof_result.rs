@@ -3416,9 +3416,12 @@ impl TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         original: TerminalValue,
-    ) -> Result<Self, (TerminalValue, TerminalRecordRefusal)> {
+    ) -> Result<Self, Box<(TerminalValue, TerminalRecordRefusal)>> {
         if original.invalid_not_markov() {
-            return Err((original, TerminalRecordRefusal::InvalidNotMarkov));
+            return Err(Box::new((
+                original,
+                TerminalRecordRefusal::InvalidNotMarkov,
+            )));
         }
         let declined_diagnostic = match original.native_value() {
             TerminalValue::Declined {
@@ -3436,7 +3439,10 @@ impl TerminalRecord {
             | TerminalValue::IncompleteShared(_) => None,
             _ => {
                 let category = original.category();
-                return Err((original, TerminalRecordRefusal::NotAPluginRefusal(category)));
+                return Err(Box::new((
+                    original,
+                    TerminalRecordRefusal::NotAPluginRefusal(category),
+                )));
             }
         };
         let mut record = Self::with_backend(request_index, backend, original);
