@@ -153,8 +153,8 @@ mod native_limit_tests {
             let denied = original
                 .accounted_charge(kind, 4, locus)
                 .expect_err("original spent allowance refuses");
-            let request = CompositionSettlementRefusal::Request(
-                Box::new(fsl_replay::planner::RequestRefusal::Native {
+            let request = CompositionSettlementRefusal::Request(Box::new(
+                fsl_replay::planner::RequestRefusal::Native {
                     denied,
                     attempted_total: u128::from(match kind {
                         NativeJoinChargeKind::Work => original.consumed().work,
@@ -163,8 +163,8 @@ mod native_limit_tests {
                     .saturating_add(denied.amount),
                     locus: original.first_unpaid_locus(),
                     configured_bound: 10,
-                }),
-            );
+                },
+            ));
             let declaration = CompositionSettlementRefusal::AdmittedDeclaration(
                 fsl_replay::planner::AdmittedDeclarationRefusal::Composition(Box::new(
                     fsl_replay::planner::PackageCompositionRefusal::Native {
