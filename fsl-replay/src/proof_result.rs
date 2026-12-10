@@ -3039,7 +3039,8 @@ impl TerminalRecord {
                 );
                 Ok(self)
             }
-            Err((original, failure)) => {
+            Err(failure) => {
+                let (original, failure) = *failure;
                 self.value = original;
                 Err((self, failure))
             }
