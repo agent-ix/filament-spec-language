@@ -7,13 +7,13 @@ use filament_semantic_value::catalog::InternalFault;
 use crate::model::clock_reference::normalization::{SourceDeclarationFact, SourceDeclarations};
 use crate::value::identity::Owner;
 
-use super::CheckedGraph;
+use super::SourceCheckedGraph;
 
 /// Read source declaration provenance retained by checking.
 ///
 /// No short-name search or caller-created numeric id becomes authority.
 pub fn source_declarations_from_graph(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<SourceDeclarations, InternalFault> {
     source_declarations_from_graph_with_composites(graph, graph.scope().types().composites())
 }
@@ -21,7 +21,7 @@ pub fn source_declarations_from_graph(
 /// Read source declaration provenance, including composites retained in
 /// isolated checked scopes, through their semantic declaration nodes.
 pub fn source_declarations_from_graph_with_composites<'a>(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     composites: impl IntoIterator<Item = &'a filament_semantic_value::declaration::CompositeDeclaration>,
 ) -> Result<SourceDeclarations, InternalFault> {
     let composites: Vec<_> = composites.into_iter().collect();

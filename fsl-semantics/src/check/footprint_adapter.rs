@@ -9,9 +9,9 @@ use crate::model::footprint::{
 use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 
-use super::CheckedGraph;
+use super::SourceCheckedGraph;
 
-impl FootprintGraph for CheckedGraph {
+impl FootprintGraph for SourceCheckedGraph {
     fn footprint_types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         self.scope().types()
     }
