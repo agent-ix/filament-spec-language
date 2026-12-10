@@ -22,7 +22,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
-    let read = crate::read::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
@@ -426,7 +426,7 @@ fn composition_view_projection_preserves_the_cumulative_native_budget() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
-    let read = crate::read::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
@@ -673,7 +673,7 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
     let emission = emit_checked(&package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
-    let read = crate::read::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
@@ -740,7 +740,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let emission = emit_checked(&dependency.package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
-    let read = crate::read::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &dependency.package,
         &emission,
         dependency.identity.clone(),

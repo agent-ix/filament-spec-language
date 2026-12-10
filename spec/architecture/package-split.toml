@@ -5,9 +5,9 @@ version = 1
 source = "fsl-package/src"
 
 [ratchet]
-upward = 12
+upward = 0
 sideways = 0
-scc_modules = 28
+scc_modules = 21
 
 [[crates]]
 name = "fsl-package-base"
@@ -80,5 +80,6 @@ paths = [
     "analysis_emission",
     "emit",
     "emit_own_evidence",
+    "verification_plan_write",
     "source_supply",
 ]

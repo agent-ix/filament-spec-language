@@ -67,7 +67,7 @@ pub use base::{
     OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow, SelectedModelEnumShapeRow,
     SelectedSourceCollectionRow, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
     SourceObjectMemberFacts, SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef,
-    TemporalRows, UseEmissionBudget,
+    TemporalClockSelection, TemporalRows, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 mod composition_context;
@@ -186,6 +186,8 @@ pub mod protocol_view;
 mod reader_protocol_projection;
 #[cfg(feature = "std")]
 pub mod verification_plan;
+#[cfg(feature = "std")]
+mod verification_plan_write;
 
 #[cfg(feature = "std")]
 pub use bare::{
@@ -226,9 +228,10 @@ pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, emit, emit_monitor_plan_over, emit_timed_models,
     hyper_clock_name, hyper_wrapper, is_model_binding_name, profile_clock_kind,
-    read_evaluation_package, Analysis, Dependency, EmitPurpose, EmitRequest, Linked,
-    MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult,
-    ProtocolResults, RegionResolver, SourceEmissionOperation, TemporalClockSelection,
+    read_evaluation_emission, read_evaluation_package, read_import_view, supply_closure, Analysis,
+    Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission,
+    ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults, RegionResolver,
+    SourceEmissionOperation,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{
@@ -241,20 +244,19 @@ pub use evaluation_view::{
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
 pub use read::{
-    checked_package_refusal_code, clause_roots, hyper_roots, read_evaluation_emission,
-    read_hybrids, read_import_view, read_terminal, read_terminals, resolve_clause_root,
-    resolve_hyper_root, resolve_schedulability_root, resolve_state_graph_root, resolve_terminals,
-    schedulability_roots, state_graph_roots, supply_closure, AdmittedPackageRead, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
-    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved,
-    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode,
-    EvaluationWitnessSupplier, EvaluationWitnesses, HybridRead, HybridReadError, HyperRoot,
-    HyperRootUnresolved, ImportViewRefusal, PackageTerminal, PackageTerminalDeclaration,
-    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
-    SchedulabilityRoot, SourceMapDefect, SourceRead, SourceWitnessSupplier, StateGraphKind,
-    StateGraphRoot, TerminalResolveRefusal, TimeInvariantNode, TimedLiteralTypes, TimedModelError,
-    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadRefusal,
-    WitnessSupplyFailure,
+    checked_package_refusal_code, clause_roots, hyper_roots, read_hybrids, read_terminal,
+    read_terminals, resolve_clause_root, resolve_hyper_root, resolve_schedulability_root,
+    resolve_state_graph_root, resolve_terminals, schedulability_roots, state_graph_roots,
+    AdmittedPackageRead, AdmittedPackages, CheckedClockPlace, CheckedConstraintTarget,
+    CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource,
+    CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved, ClockComparison, ClockConstraintNode,
+    ClockGuardNode, ClockPathStep, ClockResetNode, EvaluationWitnessSupplier, EvaluationWitnesses,
+    HybridRead, HybridReadError, HyperRoot, HyperRootUnresolved, ImportViewRefusal,
+    PackageTerminal, PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
+    ReadTerminalDeclaration, ResolvedClockPathStep, SchedulabilityRoot, SourceMapDefect,
+    SourceRead, SourceWitnessSupplier, StateGraphKind, StateGraphRoot, TerminalResolveRefusal,
+    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedNodeMetadata,
+    UnsupportedWire, UrgencyNode, V2ReadRefusal, WitnessSupplyFailure,
 };
 #[cfg(feature = "std")]
 pub use read_limits::{NativeJoinLimits, V2ReadLimits};
@@ -292,11 +294,15 @@ pub use reader_protocol_projection::{
 };
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    clock_claim_unnamed, emit_verification_plans, read_verification_plan, VerificationPlan,
-    VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
-    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
-    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanRefusal,
-    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    read_verification_plan, VerificationPlan, VerificationPlanClaim,
+    VerificationPlanDeclarationKey, VerificationPlanEdge, VerificationPlanIdentity,
+    VerificationPlanMethod, VerificationPlanNode, VerificationPlanNodeIdentity,
+    VerificationPlanPathSegment, VerificationPlanRefusal, VerificationPlanSource,
+    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+};
+#[cfg(feature = "std")]
+pub use verification_plan_write::{
+    clock_claim_unnamed, emit_verification_plans, write_verification_plan,
 };
 
 #[cfg(feature = "std")]

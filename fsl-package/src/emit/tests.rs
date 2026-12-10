@@ -4012,7 +4012,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
 fn read_linked(package: &CheckedPackage) {
     let emission = emit(package);
     let mut evidence = read_evidence(&emission);
-    crate::read::supply_closure(
+    crate::supply_closure(
         package,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         crate::V2ReadLimits::fixture(),

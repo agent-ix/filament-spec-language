@@ -33,7 +33,9 @@ pub use crate::base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
 pub(crate) use crate::V2ReadLimits;
 
 use crate::checked::{CheckedPackage, EmitLimits};
-use crate::emit::{emit, Emission, EmitRefusal, TemporalClockSelection};
+use crate::emit::Emission;
+use crate::EmitRefusal;
+use crate::TemporalClockSelection;
 use filament_exact::{NodeKey, Origin, Role};
 
 mod clause_root;
@@ -857,14 +859,14 @@ impl ImportViewRefusal {
 /// lock. The authority for a library is its source compile (ADR-015 D-1);
 /// this read only turns the emitted bytes into the view E3 resolves
 /// against, through the one verified-binding path (ADR-011 §4).
-pub fn read_import_view(
+pub(crate) fn read_import_view_from_closure(
     package: &CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &BTreeMap<LibraryName, Emission>,
 ) -> Result<ImportView, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
@@ -873,7 +875,7 @@ pub fn read_import_view(
         domain_packages,
         admitted: std::mem::take(&mut admitted.0),
         limits,
-        emit,
+        emissions,
     };
     let read = reader.read_emitted(package, emission, identity.clone());
     admitted.0 = reader.admitted;
@@ -983,13 +985,13 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 /// through the I2 reader, and retain the successful read for evaluator use.
 ///
 /// Refuses [`ImportViewRefusal::Emission`] for an emission that omits a node.
-pub fn read_evaluation_emission<'package>(
+pub(crate) fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &BTreeMap<LibraryName, Emission>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -999,7 +1001,7 @@ pub fn read_evaluation_emission<'package>(
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
-        emit,
+        emissions,
     };
     let read = reader.read_emitted(package, emission, identity.clone())?;
     let mut closure = reader.admitted;
@@ -1367,11 +1369,11 @@ impl AdmittedPackages {
 /// `package`'s `dependency_selections`, each read as [`read_import_view`]
 /// reads it under `limits`, with the supplied `domain_packages`: for a caller
 /// that reads `package`'s own bytes itself.
-pub fn supply_closure(
+pub(crate) fn supply_closure(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &BTreeMap<LibraryName, Emission>,
     evidence: &mut CheckedPackageEvidence,
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -1381,7 +1383,7 @@ pub fn supply_closure(
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
-        emit,
+        emissions,
     }
     .supply(package, evidence)
 }
@@ -1412,35 +1414,10 @@ struct ClosureReader<'p> {
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
-    emit: EmitLimits,
+    emissions: &'p BTreeMap<LibraryName, Emission>,
 }
 
 impl ClosureReader<'_> {
-    /// `package` read under `identity` from the emission it was linked at,
-    /// emitted when none was, with its closure's admitted packages supplied
-    /// first.
-    fn read(
-        &mut self,
-        package: &CheckedPackage,
-        linked: Option<&Emission>,
-        identity: LibraryName,
-    ) -> Result<V2Read, ImportViewRefusal> {
-        let fresh;
-        let emission = match linked {
-            Some(emission) => emission,
-            None => {
-                fresh = emit(package, &crate::EmitRequest::new(self.emit)).map_err(|refusal| {
-                    ImportViewRefusal::Emission {
-                        package: identity.clone(),
-                        refusal: Some(Box::new(refusal)),
-                    }
-                })?;
-                &fresh
-            }
-        };
-        self.read_emitted(package, emission, identity)
-    }
-
     /// `package`'s `emission`, read under `identity`, with its closure's
     /// admitted packages supplied first.
     fn read_emitted(
@@ -1518,7 +1495,7 @@ impl ClosureReader<'_> {
             if self.admitted.contains_key(&identity) {
                 continue;
             }
-            let (held, linked) =
+            let (held, _) =
                 *self
                     .held
                     .get(&identity)
@@ -1534,7 +1511,14 @@ impl ClosureReader<'_> {
                 }
                 continue;
             }
-            let read = self.read(held, linked, identity.clone())?;
+            let emission =
+                self.emissions
+                    .get(&identity)
+                    .ok_or_else(|| ImportViewRefusal::Emission {
+                        package: identity.clone(),
+                        refusal: None,
+                    })?;
+            let read = self.read_emitted(held, emission, identity.clone())?;
             self.admitted.insert(identity, read.admitted);
         }
         Ok(())

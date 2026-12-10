@@ -853,6 +853,28 @@ pub struct SelectedModelEnumShapeCaseRow {
     pub variant: filament_exact::VariantId,
 }
 
+/// One clock configuration selected for an exact checked temporal declaration
+/// or quantified hyper trace. The emitter obtains the clock name and
+/// structural declaration identity from the checked graph; this selection
+/// supplies only the independent typed clock configuration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TemporalClockSelection {
+    /// The exact source document containing the checked declaration.
+    pub source: fsl_foundation::source::provenance::RawSourceRef,
+    /// The declaration's exact half-open source byte span.
+    pub declaration_span: fsl_foundation::Span,
+    /// The independently selected typed clock configuration.
+    pub clock: filament_contract_model::ClockConfiguration,
+    /// The selected temporal definition identity. Emission requires it to
+    /// equal the declaration's `temporal_profile` law, which the lock's
+    /// `profile_selections` row names (FSpec FR-322 "Temporal clock
+    /// bindings"); the wire carries no second copy.
+    pub definition: filament_contract_model::CheckedArtifactRef,
+    /// The quantified hyper trace this model-derived selection serves.
+    /// Configurable clock-role selections are unscoped.
+    pub trace: Option<Box<str>>,
+}
+
 /// The emitted package and the nodes it omits.
 #[derive(Clone)]
 pub struct Emission {

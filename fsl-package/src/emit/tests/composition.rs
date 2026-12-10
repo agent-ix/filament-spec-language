@@ -111,7 +111,7 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
     );
     let emission = emit_checked(&package).expect("the dependency emits");
     let identity = LibraryName::new(identity).expect("a library identity");
-    let view = crate::read::read_import_view(
+    let view = crate::read_import_view(
         &package,
         &emission,
         identity.clone(),
@@ -621,7 +621,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     }));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
-    crate::read::read_import_view(
+    crate::read_import_view(
         &package,
         &emission,
         library(),
@@ -678,7 +678,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
     })));
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
-    crate::read::read_import_view(
+    crate::read_import_view(
         &package,
         &emission,
         library(),
@@ -772,7 +772,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
-    let read = crate::read::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
@@ -1135,7 +1135,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model package");
-    let read = crate::read::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
@@ -1468,7 +1468,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let models =
         fsl_model_intake::package_input([model_bytes.as_slice()]).expect("the model package");
-    crate::read::read_import_view(
+    crate::read_import_view(
         &package,
         &emission,
         LibraryName::new("pkg").expect("the root package identity"),

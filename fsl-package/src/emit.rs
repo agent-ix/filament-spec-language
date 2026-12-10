@@ -72,9 +72,12 @@ use fsl_semantics::value::{
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::string_edge;
 
+pub(crate) use super::TemporalClockSelection;
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::{DependencyPath, EmitLimits, Import};
-use crate::read::{AdmittedPackageRead, ImportViewRefusal};
+use crate::read::{
+    AdmittedPackageRead, AdmittedPackages, EvaluationWitnessSupplier, ImportViewRefusal,
+};
 use crate::read::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
@@ -90,7 +93,7 @@ use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
 use crate::{LinkRefusal, ResolvedDependency};
 use crate::{SourceObjectMemberFacts, SourceObjectOperationFacts};
 use crate::{UseEmissionBudget, V2ReadLimits};
-use fsl_semantics::library::LibraryName;
+use fsl_semantics::library::{ImportView, LibraryName};
 
 impl CheckedPackage {
     /// Link a source graph with the exact owner its emissions run under.
@@ -442,28 +445,6 @@ pub(crate) enum EmitProbeEvent<'a> {
 /// `DefinitionRef`.
 fn diagnostics_catalog() -> CheckedArtifactRef {
     artifact(&native_diagnostics_catalog())
-}
-
-/// One clock configuration selected for an exact checked temporal declaration
-/// or quantified hyper trace. The emitter obtains the clock name and
-/// structural declaration identity from the checked graph; this selection
-/// supplies only the independent typed clock configuration.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TemporalClockSelection {
-    /// The exact source document containing the checked declaration.
-    pub source: fsl_foundation::source::provenance::RawSourceRef,
-    /// The declaration's exact half-open source byte span.
-    pub declaration_span: fsl_foundation::Span,
-    /// The independently selected typed clock configuration.
-    pub clock: filament_contract_model::ClockConfiguration,
-    /// The selected temporal definition identity. Emission requires it to
-    /// equal the declaration's `temporal_profile` law, which the lock's
-    /// `profile_selections` row names (FSpec FR-322 "Temporal clock
-    /// bindings"); the wire carries no second copy.
-    pub definition: filament_contract_model::CheckedArtifactRef,
-    /// The quantified hyper trace this model-derived selection serves.
-    /// Configurable clock-role selections are unscoped.
-    pub trace: Option<Box<str>>,
 }
 
 impl TemporalClockSelection {
@@ -13937,6 +13918,123 @@ mod original_roots;
 mod source_operation;
 mod use_budget;
 
+/// Produce every missing dependency emission before the byte-only reader is
+/// called. Linked emissions are retained verbatim; unlinked packages are
+/// emitted in dependency order with the same limits as the original path.
+fn provide_closure_emissions(
+    root: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
+    let mut held = BTreeMap::new();
+    let mut packages = vec![root];
+    while let Some(package) = packages.pop() {
+        for (identity, dependency) in package.dependencies() {
+            held.insert(
+                identity.clone(),
+                (&**dependency, root.dependency_emission(identity)),
+            );
+            packages.push(dependency);
+        }
+    }
+
+    let mut emissions = BTreeMap::new();
+    let mut pending: Vec<(LibraryName, bool)> = root
+        .direct_dependency_selections()
+        .rev()
+        .map(|(identity, _)| (identity.clone(), false))
+        .collect();
+    while let Some((identity, expanded)) = pending.pop() {
+        if emissions.contains_key(&identity) {
+            continue;
+        }
+        let (package, linked) =
+            held.get(&identity)
+                .copied()
+                .ok_or_else(|| ImportViewRefusal::UnheldDependency {
+                    identity: identity.clone(),
+                })?;
+        if !expanded {
+            pending.push((identity, true));
+            for (dependency, _) in package.direct_dependency_selections().rev() {
+                if !emissions.contains_key(dependency) {
+                    pending.push((dependency.clone(), false));
+                }
+            }
+            continue;
+        }
+        let emission = match linked {
+            Some(emission) => emission.clone(),
+            None => emit(package, &EmitRequest::new(limits)).map_err(|refusal| {
+                ImportViewRefusal::Emission {
+                    package: identity.clone(),
+                    refusal: Some(Box::new(refusal)),
+                }
+            })?,
+        };
+        emissions.insert(identity, emission);
+    }
+    Ok(emissions)
+}
+
+/// Read an emitted package and its closure, producing any missing dependency
+/// emissions before entering the reader.
+pub fn read_import_view(
+    package: &CheckedPackage,
+    emission: &Emission,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    admitted: &mut AdmittedPackages,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+) -> Result<ImportView, ImportViewRefusal> {
+    let emissions = provide_closure_emissions(package, emit)?;
+    crate::read::read_import_view_from_closure(
+        package,
+        emission,
+        identity,
+        domain_packages,
+        admitted,
+        limits,
+        &emissions,
+    )
+}
+
+/// Supply the reader evidence with the admitted package of every direct
+/// selection, producing any missing dependency emissions first.
+pub fn supply_closure(
+    package: &CheckedPackage,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+    evidence: &mut CheckedPackageEvidence,
+) -> Result<(), ImportViewRefusal> {
+    let emissions = provide_closure_emissions(package, emit)?;
+    crate::read::supply_closure(package, domain_packages, limits, &emissions, evidence)
+}
+
+/// Read an emission and its dependency closure, producing any missing
+/// dependency emissions before entering the byte reader.
+pub fn read_evaluation_emission<'package>(
+    package: &'package CheckedPackage,
+    emission: &Emission,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+    witnesses: impl EvaluationWitnessSupplier + 'package,
+) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
+    let emissions = provide_closure_emissions(package, emit)?;
+    crate::read::read_evaluation_emission(
+        package,
+        emission,
+        identity,
+        domain_packages,
+        limits,
+        &emissions,
+        witnesses,
+    )
+}
+
 /// Emit `package`, admit those bytes and its dependency closure through the
 /// I2 reader, and retain the successful read for evaluator use.
 pub fn read_evaluation_package<'package>(
@@ -13958,7 +14056,7 @@ pub fn read_evaluation_package<'package>(
         package: identity.clone(),
         refusal: Some(Box::new(refusal)),
     })?;
-    crate::read::read_evaluation_emission(
+    read_evaluation_emission(
         package,
         &emission,
         identity,

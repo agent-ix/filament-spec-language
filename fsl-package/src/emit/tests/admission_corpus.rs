@@ -1987,7 +1987,7 @@ fn import_protocol_dependency(
     let library = fsl_semantics::library::LibraryName::new("test/protocol-dependency")
         .expect("library identity");
     let mut admitted = crate::read::AdmittedPackages::default();
-    let view = crate::read::read_import_view(
+    let view = crate::read_import_view(
         &package,
         &emission,
         library.clone(),
@@ -2595,7 +2595,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
     ));
     let dependency_emission = emit_checked(&dependency).expect("dependency emits");
     let mut admitted = crate::read::AdmittedPackages::default();
-    let view = crate::read::read_import_view(
+    let view = crate::read_import_view(
         &dependency,
         &dependency_emission,
         library.clone(),

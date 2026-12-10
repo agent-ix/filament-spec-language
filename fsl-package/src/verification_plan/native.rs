@@ -184,14 +184,14 @@ impl<'a> Fold for StructuralIdentity<'a> {
 /// The input is the native structural_id producer's Name/Node form, never
 /// an unresolved document or node-held identity.
 #[implements("FR-753-AC-3", "FR-356-AC-14")]
-pub(super) fn from_structural(identity: &CheckedNodeId) -> VerificationPlanNodeIdentity {
+pub(crate) fn from_structural(identity: &CheckedNodeId) -> VerificationPlanNodeIdentity {
     fold(&mut StructuralIdentity(PhantomData), identity)
         .unwrap_or_else(|never| match never {})
         .expect("a structural identity has a root result")
 }
 
 #[implements("FR-753-AC-3", "FR-356-AC-14")]
-pub(super) fn write(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
+pub(crate) fn write(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
     let mut text = NodeText {
         bytes: Vec::new(),
         document: PhantomData,
