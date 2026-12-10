@@ -51,7 +51,7 @@ use super::{
     AnalyzeItem, AnalyzeLimits, AnalyzeRefusal, EngineReport, GraphReport, Refusal,
     SourceProvision, SubjectBinding, TemporalItem,
 };
-use crate::analyze::settlement::{self, zone_check::undecided_cause};
+use crate::analyze::settlement;
 use crate::model_check::digitisable::{digitisation_decline, DigitalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::{
@@ -62,6 +62,7 @@ use crate::zone_check::{
     explore_timed_state_graph, TimedStateGraphDecision, ZoneCheckLimit, ZoneCheckRefusal, ZoneStop,
     ZoneUndecided,
 };
+use fsl_replay::settle::zone_check::undecided_cause;
 
 /// The property form of a checked claim.
 fn property_form(form: &StateGraphForm) -> StateGraphPropertyForm {

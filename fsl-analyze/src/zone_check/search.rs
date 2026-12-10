@@ -50,15 +50,30 @@ use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
 use fsl_replay::{
-    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep,
-    InstanceVerdict, Lasso, NonZeno, ReductionCause, SymmetryBrokenCause, SymmetryRefusal,
-    TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceRecordStep, InstanceVerdict, Lasso,
+    NonZeno, ReductionCause, SymmetryRefusal, TemporalCounterexample, TimedPoint,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     CheckedTemporalClause, ClockOp, FormulaNodeId, TemporalProfile, TimedPropertyForm,
 };
 use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
+
+pub use fsl_replay::outcome::engine::zone::{
+    ZoneCheckLimit, ZoneCheckOutcome, ZoneCheckRefusal, ZoneReduction, ZoneStats, ZoneStop,
+    ZoneUndecided,
+};
+
+fn plus_stats(left: ZoneStats, right: ZoneStats) -> ZoneStats {
+    ZoneStats {
+        symbolic_states: left.symbolic_states.saturating_add(right.symbolic_states),
+        divergence_states: left.divergence_states.saturating_add(right.divergence_states),
+        retained_edges: left.retained_edges.saturating_add(right.retained_edges),
+        automaton_states: left.automaton_states.saturating_add(right.automaton_states),
+        zone_bytes: left.zone_bytes.saturating_add(right.zone_bytes),
+    }
+}
 
 use super::certificate::Proof;
 
@@ -232,110 +247,6 @@ pub struct ZoneCheckRequest<'r, 's, 'a, S> {
     pub reductions: &'r Reductions,
 }
 
-/// A reduction cause EN-6's pre-check settles, with no state explored
-/// (FR-159, FSpec FR-430).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ZoneReduction {
-    /// ADR-018 V-8: a selected reduction EN-6 does not apply. Over any
-    /// item, partial-order reduction or a state constraint (FSpec FR-430),
-    /// named first in the order partial-order, constraint; failing that,
-    /// symmetry over the time-lock item or a TT-3 or TT-4 clause.
-    Unsupported {
-        /// The reduction.
-        reduction: ReductionKind,
-    },
-    /// FR-151: the initial states are not closed under a declaration's
-    /// group.
-    SymmetryBroken {
-        /// The declaration's population.
-        population: DeclarationKey,
-        /// Why.
-        cause: SymmetryBrokenCause,
-    },
-}
-
-/// The budget a run reached, with its setting.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ZoneCheckLimit {
-    /// `max_symbolic_states`.
-    MaxSymbolicStates(u64),
-    /// `max_symbolic_transitions`.
-    MaxSymbolicTransitions(u64),
-    /// `max_automaton_states`.
-    MaxAutomatonStates(u64),
-    /// `max_zone_bytes`.
-    MaxZoneBytes(u64),
-    /// The timed subject's `max_clocks` (FSpec FR-415 "Cardinality bound"):
-    /// a state's live clocks exceed it.
-    MaxClocks(u64),
-}
-
-/// Why a run stopped with no verdict.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ZoneStop {
-    /// A budget was reached.
-    LimitReached(ZoneCheckLimit),
-    /// The caller's `Cancel` handle was cancelled.
-    Cancelled,
-}
-
-/// Why a completed run decided nothing.
-#[derive(Clone, Debug)]
-pub enum ZoneUndecided {
-    /// The subject has no initial state.
-    NoInitialState,
-    /// The claim's `over` type admits no key.
-    NoInstance,
-    /// An expansion or a timed member's reading had no value.
-    UndecidedSuccessor(TimedStop),
-    /// No initial symbolic state has a time-divergent behaviour (ADR-026
-    /// TD-6): the claim would hold vacuously.
-    NoAdmittedBehaviour,
-    /// FR-241: a violation has a time-divergent continuation, but no
-    /// concretisation of its path ends at a valuation that has one. FR-241
-    /// defines it for lassos; a finite path reuses it (spec gap STD-493).
-    LassoNotConcretized,
-    /// A quiescent symbolic state has deadlocked valuations only after a
-    /// delay, which no position of a counterexample names: FR-236 and FSpec
-    /// FR-417 give `final_delay` to time-locks only (spec gap STD-493).
-    DeadlockAfterDelay,
-    /// FR-242 over ADR-024 WA-4: no violation was found, but an admitted
-    /// behaviour read a window aggregate short of data for this instance,
-    /// which the evaluator reports `InsufficientData`, so the claim is not
-    /// proved.
-    InsufficientData(ModelInstance),
-}
-
-/// The run's counts.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ZoneStats {
-    /// Stored symbolic states.
-    pub symbolic_states: u64,
-    /// Stored states in FR-240 divergence searches.
-    pub divergence_states: u64,
-    /// Retained edges, real and covering.
-    pub retained_edges: u64,
-    /// Claim-automaton states.
-    pub automaton_states: u64,
-    /// Bytes of stored zones.
-    pub zone_bytes: u64,
-}
-
-impl ZoneStats {
-    /// The counts of `self` and `other` together.
-    fn plus(self, other: Self) -> Self {
-        Self {
-            symbolic_states: self.symbolic_states.saturating_add(other.symbolic_states),
-            divergence_states: self
-                .divergence_states
-                .saturating_add(other.divergence_states),
-            retained_edges: self.retained_edges.saturating_add(other.retained_edges),
-            automaton_states: self.automaton_states.saturating_add(other.automaton_states),
-            zone_bytes: self.zone_bytes.saturating_add(other.zone_bytes),
-        }
-    }
-}
-
 /// Where [`Run::insert_at`] put a symbolic state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Inserted {
@@ -402,62 +313,6 @@ impl SymbolicEdge {
     pub(super) fn ends(&self) -> (usize, usize) {
         (self.from, self.to)
     }
-}
-
-/// FR-239's outcome.
-#[derive(Clone, Debug)]
-pub enum ZoneCheckOutcome<S> {
-    /// No admitted violation is reachable, and an initial state has a
-    /// time-divergent behaviour.
-    Holds {
-        /// FR-244's certificate, built from the retained graph.
-        certificate: Box<fsl_replay::ZoneCertificate<ItemObligation<S>>>,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// No admitted violation is reachable in the symmetry-reduced graph of
-    /// any instance the run checked (FR-160, FSpec FR-430). No core checker
-    /// reads a reduced graph, so it carries no certificate.
-    HoldsReduced {
-        /// The applied symmetry, one entry per instance checked.
-        reductions: Vec<AppliedReduction>,
-        /// The runs' counts together.
-        stats: ZoneStats,
-    },
-    /// A reduction cause the pre-check settled, with no state explored.
-    Reduction {
-        /// The cause.
-        cause: ZoneReduction,
-        /// The run's counts: none.
-        stats: ZoneStats,
-    },
-    /// The first admitted violation in breadth-first order, concretised
-    /// with exact delays (FR-241), to be replayed before it counts.
-    Violated {
-        /// The counterexample.
-        counterexample: Box<TemporalCounterexample>,
-        /// FR-235's liveness-product premise; absent for finite-prefix
-        /// counterexamples and non-liveness items.
-        non_zeno: Option<NonZeno>,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The run decided nothing.
-    Undecided {
-        /// Why.
-        cause: ZoneUndecided,
-        /// `Refuted` when a liveness-product item has no admitted behavior.
-        non_zeno: Option<NonZeno>,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
-    /// The run stopped.
-    Stopped {
-        /// Why.
-        cause: ZoneStop,
-        /// The run's counts.
-        stats: ZoneStats,
-    },
 }
 
 /// Explore the timed state graph, without applying a temporal-property
@@ -688,117 +543,6 @@ pub fn concretise_timed_state_graph_path(
     .map_err(|_| ZoneCheckRefusal::Fault("state-graph-path-concretisation"))
 }
 
-/// Why EN-6 does not take the request.
-#[derive(Debug, thiserror::Error)]
-pub enum ZoneCheckRefusal {
-    /// Replay materialization stopped with its original native output or reservation refusal.
-    #[error(transparent)]
-    ReplayMaterialization(fsl_replay::ReplayRefusal),
-    /// The original native constructor stopped before a value existed.
-    #[error("native construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
-    /// A checked source key could not be constructed, with its original native classification.
-    #[error("zone certificate source key refused ({code:?}): {original:?}")]
-    SourceKey {
-        /// The complete original source key refusal.
-        original: fsl_eval::simulation::model::ModelKeyError,
-        /// The canonical checker code obtained before moving the source.
-        code: fsl_foundation::Code,
-    },
-    /// The request owner refused retaining the original rejected certificate locus.
-    #[error("zone certificate rejection retention refused: {failure:?}")]
-    CertificateRetention {
-        /// The original rule and typed locus, returned unchanged on admission denial.
-        rejection: fsl_replay::CertificateRejection,
-        /// The cumulative request owner's original denial.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
-    },
-    /// A state-graph-only exploration stopped before its graph was complete.
-    #[error("the zone graph exploration stopped: {0:?}")]
-    Stopped(ZoneStop),
-    /// The clause is of no profile EN-6 reads, a TT-2 window's negation
-    /// starts a punctual interval at many positions, which no timed
-    /// automaton reads (FR-242; Alur and Dill, 1994), or its claim
-    /// automaton needs more clocks than the construction builds.
-    #[error("the clause is of no form EN-6 decides")]
-    UnsupportedForm,
-    /// The subject has an unbounded population root (FR-239, FR-126):
-    /// refused before any state is explored.
-    #[error("the subject has an unbounded domain and requires a proof bound")]
-    RequiresBound(RequiresBound),
-    /// The subject's extent could not be classified (FR-126): neither
-    /// `RequiresBound` nor an exploration.
-    #[error("the subject's extent could not be classified: {0:?}")]
-    Extent(Box<ClassifyFailure>),
-    /// An atom's evaluation could not give a reading.
-    #[error("the atom's evaluation stopped: {0}")]
-    Atom(String),
-    /// The request's obligation is not its item's: an authored claim's
-    /// occurrence for a clause, `deadlock-freedom` or `time-lock-freedom`
-    /// for those items.
-    #[error("the request's obligation is not its item's")]
-    ObligationMismatch,
-    /// The clause's negation automaton could not be built (FR-240).
-    #[error("the clause's automaton could not be built: {0}")]
-    Automaton(AutomatonError),
-    /// The refinement checker has not mapped clock places moved by a
-    /// collection-valued write yet.
-    #[error("the refinement checker does not map carried clock places")]
-    CarriedClocks,
-    /// The alive hidden candidates of one product step apply different
-    /// clock carries or resets, which needs one clock block per candidate;
-    /// the product keeps one abstract clock block per position.
-    #[error(
-        "the refinement checker does not decide a timed abstract side whose alive hidden candidates apply different clock carries or resets at one step"
-    )]
-    HiddenCandidateClockBlocks,
-    /// The liveness half of a timed abstract side under a concrete tick
-    /// source: abstract class enabledness is read over the instants between
-    /// positions, which a tick source does not have.
-    #[error(
-        "the refinement checker does not decide the liveness half of a timed abstract side under a tick source"
-    )]
-    TimedAbstractLivenessTickSource,
-    /// A symmetry declaration does not admit (FR-151).
-    #[error(transparent)]
-    Symmetry(SymmetryRefusal),
-    /// An invariant of the engine broke.
-    #[error("the zone engine broke an invariant: {0}")]
-    Fault(&'static str),
-}
-
-impl From<ExpansionStop> for ZoneCheckRefusal {
-    fn from(stop: ExpansionStop) -> Self {
-        Self::NativeConstruction(stop)
-    }
-}
-
-/// The timed outcome layer's classification as an EN-6 run states it.
-impl From<TimedVacuity> for ZoneUndecided {
-    fn from(vacuity: TimedVacuity) -> Self {
-        match vacuity {
-            TimedVacuity::NoInitialState => Self::NoInitialState,
-            TimedVacuity::NoInstance => Self::NoInstance,
-            TimedVacuity::NoAdmittedBehaviour => Self::NoAdmittedBehaviour,
-        }
-    }
-}
-
-impl From<WindowRefusal> for ZoneCheckRefusal {
-    fn from(refusal: WindowRefusal) -> Self {
-        match refusal {
-            WindowRefusal::UnsupportedForm | WindowRefusal::NestedWindow => Self::UnsupportedForm,
-            WindowRefusal::FormulaNode | WindowRefusal::Broken(_) => Self::Fault("window-formula"),
-        }
-    }
-}
-
-impl From<DbmError> for ZoneCheckRefusal {
-    fn from(_: DbmError) -> Self {
-        Self::Fault("dbm-shape")
-    }
-}
-
 /// What makes a node bad.
 #[derive(Clone, Debug)]
 pub(super) enum Badness {
@@ -835,8 +579,8 @@ impl From<ExpansionStop> for Halt {
 }
 
 impl From<DbmError> for Halt {
-    fn from(error: DbmError) -> Self {
-        Self::Refusal(error.into())
+    fn from(_error: DbmError) -> Self {
+        Self::Refusal(ZoneCheckRefusal::Fault("dbm-shape"))
     }
 }
 
@@ -1027,11 +771,11 @@ pub fn check_timed_model<S: Clone>(
                 return Err(ZoneCheckRefusal::Fault("unexpected-state-graph"));
             }
             Searched::Holds { proof, stats } => {
-                total = total.plus(stats);
+                total = plus_stats(total, stats);
                 InstanceVerdict::Proved(PlanEnd::Proof(proof))
             }
             Searched::HoldsReduced { stats } => {
-                total = total.plus(stats);
+                total = plus_stats(total, stats);
                 InstanceVerdict::Proved(PlanEnd::Reduced(AppliedReduction::Symmetry {
                     groups: group.classes.clone(),
                     orbit: plan.orbit,
@@ -1042,7 +786,7 @@ pub fn check_timed_model<S: Clone>(
                 counterexample,
                 stats,
             } => {
-                total = total.plus(stats);
+                total = plus_stats(total, stats);
                 let non_zeno = (liveness_product
                     && matches!(&counterexample.kind, CounterexampleKind::Formula)
                     && counterexample.lasso.is_some())
@@ -1053,14 +797,14 @@ pub fn check_timed_model<S: Clone>(
                 })
             }
             Searched::Undecided { cause, stats } => {
-                total = total.plus(stats);
+                total = plus_stats(total, stats);
                 let non_zeno = (liveness_product
                     && matches!(&cause, ZoneUndecided::NoAdmittedBehaviour))
                 .then_some(NonZeno::Refuted);
                 InstanceVerdict::NotProved(PlanEnd::Undecided { cause, non_zeno })
             }
             Searched::Stopped { cause, stats } => {
-                total = total.plus(stats);
+                total = plus_stats(total, stats);
                 match zone_end(&cause) {
                     End::Run { cancel } => InstanceVerdict::RunStop {
                         outcome: PlanEnd::Stopped(cause),
@@ -1360,7 +1104,9 @@ fn renamed_zone(
     let images = subject
         .place_images(permutation)
         .ok_or(ZoneCheckRefusal::Fault("clock-image"))?;
-    Ok(zone.renamed(&images)?)
+    Ok(zone
+        .renamed(&images)
+        .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?)
 }
 
 /// A run's outcome before its certificate names the item's obligation.
@@ -3364,7 +3110,7 @@ pub(super) fn uncovered(zone: &Dbm, covers: &[Dbm]) -> Result<Vec<Dbm>, DbmError
             distinct.push(cover.clone());
         }
     }
-    subtract(zone, &distinct, &mut |_| Ok(()))
+    subtract(zone, &distinct, &mut |_| Ok(()), |error| error)
 }
 
 /// What [`subtract`] reports before it goes on, for its caller to charge,
@@ -3383,10 +3129,11 @@ pub(super) enum Split {
 /// list, not on the call stack, so any number of covers can be read; `meter`
 /// stops the subtraction by returning an error.
 #[implements("FR-852-AC-33")]
-pub(super) fn subtract<E: From<DbmError>>(
+pub(super) fn subtract<E>(
     zone: &Dbm,
     covers: &[Dbm],
     meter: &mut impl FnMut(Split) -> Result<(), E>,
+    dbm_fault: impl Fn(DbmError) -> E,
 ) -> Result<Vec<Dbm>, E> {
     let mut parts = Vec::new();
     // Each piece with the position of the first cover it has not read; the
@@ -3401,11 +3148,11 @@ pub(super) fn subtract<E: From<DbmError>>(
             continue;
         };
         meter(Split::Read)?;
-        if cover.includes(&piece)? {
+        if cover.includes(&piece).map_err(&dbm_fault)? {
             continue;
         }
         let mut meet = piece.clone();
-        intersect(&mut meet, cover)?;
+        intersect(&mut meet, cover).map_err(&dbm_fault)?;
         if meet.is_empty() {
             pending.push((piece, next + 1));
             continue;
@@ -3416,10 +3163,12 @@ pub(super) fn subtract<E: From<DbmError>>(
                 if i == j {
                     continue;
                 }
-                let Bound::Finite { value, strict } = cover.bound(i, j)? else {
+                let Bound::Finite { value, strict } = cover.bound(i, j).map_err(&dbm_fault)? else {
                     continue;
                 };
-                if piece.bound(i, j)? <= cover.bound(i, j)? {
+                if piece.bound(i, j).map_err(&dbm_fault)?
+                    <= cover.bound(i, j).map_err(&dbm_fault)?
+                {
                     continue;
                 }
                 // Outside `x_i - x_j ≺ value`: `x_j - x_i ≺' -value`.
@@ -3429,7 +3178,9 @@ pub(super) fn subtract<E: From<DbmError>>(
                 } else {
                     Bound::lt(-value)
                 };
-                outside.constrain(j, i, negation)?;
+                outside
+                    .constrain(j, i, negation)
+                    .map_err(&dbm_fault)?;
                 if outside.is_empty() {
                     continue;
                 }

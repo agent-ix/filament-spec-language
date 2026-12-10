@@ -25,7 +25,7 @@ ratchet_crate = "*"
 ratchet_item = "TerminalValue"
 # The adapter's zone settlement and TerminalValue readers add lines until
 # their replay-side move in the follow-up settlement PR.
-max_lines = 87
+max_lines = 73
 
 # ADR-040 D-9: the current plan certificate check still evaluates the
 # producer's PlanRules. QSL-4411 replaces it with an independent checked-

@@ -134,12 +134,12 @@ mod clause_evaluation;
 mod compile;
 mod composite;
 pub mod contract_check;
-mod exact_probabilistic;
 mod execute;
 #[cfg(test)]
 mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
+mod exact_probabilistic;
 mod id_text;
 mod identity;
 mod instance_records;
@@ -186,6 +186,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded"),
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
+pub mod plan_certificate;
 pub mod planner;
 mod probability_certificate;
 mod probability_certificate_wire;
@@ -386,9 +387,8 @@ pub use composite::{
     NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
     VerifiedShadowResult,
 };
-pub use exact_probabilistic::{
-    settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
-};
+pub use exact_probabilistic::ExactProbBuildIssue;
+pub use settle::exact_probabilistic::{settle_exact_prob_build_issue, ExactProbBuildRecord};
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{

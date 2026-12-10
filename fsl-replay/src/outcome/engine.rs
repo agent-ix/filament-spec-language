@@ -10,6 +10,13 @@ use fsl_foundation::diagnostic::LimitExceeded;
 /// The FR-286 spelling of a reproduced operation-contract counterexample.
 pub type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
 
+pub mod zone;
+pub use zone::{
+    TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
+    TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
+    ZoneCheckRefusal, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
+};
+
 /// Why a value-validity engine evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Stop {

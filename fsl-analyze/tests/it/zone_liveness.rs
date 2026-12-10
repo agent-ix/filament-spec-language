@@ -482,8 +482,8 @@ fn settled_non_zeno(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Option<fsl_replay::NonZeno> {
     let outcome = decide(world);
-    let record = fsl_analyze::analyze::settlement::zone_check::settle_zone_check(
-        fsl_analyze::analyze::settlement::zone_check::ZoneItem::Outcome(&outcome),
+    let record = fsl_replay::settle::zone_check::settle_zone_check(
+        fsl_replay::settle::zone_check::ZoneItem::Outcome(&outcome),
         output_admission,
         &Cancel::new(),
         |certificate| {

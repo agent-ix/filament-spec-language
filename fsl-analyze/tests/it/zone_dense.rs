@@ -4,7 +4,6 @@
 //! over time.
 
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_analyze::analyze::settlement::zone_check::{settle_zone_check, ZoneItem};
 use fsl_analyze::model_check::admit;
 use fsl_analyze::zone_check::{
     canonical_symbolic_state, Bound, Dbm, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRefusal,
@@ -13,6 +12,7 @@ use fsl_analyze::zone_check::{
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_eval::simulation::Permutation;
 use fsl_foundation::ReductionKind;
+use fsl_replay::settle::zone_check::{settle_zone_check, ZoneItem};
 use fsl_replay::{
     AppliedReduction, CertificateCheckLimits, ComponentReason, CounterexampleKind,
     InconclusiveCause, ProofBasis, SymmetryRefusal, TerminalValue, UnavailabilityCause,

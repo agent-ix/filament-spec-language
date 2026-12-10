@@ -2,6 +2,7 @@ mod backends
 mod canonical_atom
 mod contract_check
 mod outcome
+mod plan_certificate
 mod planner
 mod protocol_analysis
 mod refinement
