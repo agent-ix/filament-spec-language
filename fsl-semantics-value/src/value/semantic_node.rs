@@ -237,7 +237,7 @@ impl RationalDocument {
 }
 
 /// A schema `QualifiedName`: one or more identifiers.
-pub(crate) fn is_qualified_name(segments: &[String]) -> bool {
+pub fn is_qualified_name(segments: &[String]) -> bool {
     !segments.is_empty()
         && segments
             .iter()

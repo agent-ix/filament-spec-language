@@ -14,7 +14,8 @@ use filament_exact::{
     IntegerDomain, IntegerInterval, LimitKind, Meter, Outcome, Refusal, ScalarLimits, Undefined,
 };
 use filament_semantic_value::definition::{PackageCause, PackageRefusal, PackageRefusalCode};
-use fsl_semantics::value::{admit_integer_division, divide, DefinitionReference, DefinitionRole};
+use fsl_semantics::check::admit_integer_division;
+use fsl_semantics::value::{divide, DefinitionReference, DefinitionRole};
 use ix_trace_rs::trace;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {

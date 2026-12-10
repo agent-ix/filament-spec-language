@@ -71,31 +71,31 @@
 //! import, not a type or borrow error.
 //!
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::negotiate_ieee;
+//! use fsl_semantics_value::value::negotiate_ieee;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::negotiate_integer_division;
+//! use fsl_semantics_value::value::negotiate_integer_division;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IeeeBackendCapabilities;
+//! use fsl_semantics_value::value::IeeeBackendCapabilities;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IeeeItemRequirement;
+//! use fsl_semantics_value::value::IeeeItemRequirement;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IeeeUnsupportedCause;
+//! use fsl_semantics_value::value::IeeeUnsupportedCause;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IeeeDisposition;
+//! use fsl_semantics_value::value::IeeeDisposition;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IntegerDivisionBounds;
+//! use fsl_semantics_value::value::IntegerDivisionBounds;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IntegerDivisionConsumer;
+//! use fsl_semantics_value::value::IntegerDivisionConsumer;
 //! ```
 //! ```compile_fail,E0432
-//! use fsl_semantics::value::IntegerDivisionDisposition;
+//! use fsl_semantics_value::value::IntegerDivisionDisposition;
 //! ```
 //!
 //! A positive control: the module path itself still resolves, and a
@@ -103,34 +103,35 @@
 //! removed item, not a broken crate path.
 //!
 //! ```
-//! use fsl_semantics::value::AdmittedIeeeProfile;
+//! use fsl_semantics_value::value::AdmittedIeeeProfile;
 //! fn _use(_: AdmittedIeeeProfile) {}
 //! ```
 
 // ADR-011 §6.1 layer 3: the §6.2 `semantic_value` submodules, with the flat
-// re-exports of their own items. The layer-5 S6a evaluator, `value::expression`,
-// is in the `fsl-eval` crate's own `value` module and imports these by their
-// `fsl_semantics::value::<submodule>` path. The `pub` submodules are those
-// it imports by submodule path: `enumeration` and `environment_stage`;
+// re-exports of their own items. Higher-ranked crates import these through
+// `fsl-semantics`' named `value` facade or through the public member paths.
+// The `pub` submodules retain the paths that are part of that facade:
+// `enumeration`, `environment_stage`, `identity`, `layer`, `node_path`, and
+// `nominal_payload`;
 // `declaration`, `containment`, `quantity` and `stop` are in
-// the `filament-semantic-value` crate (ADR-011 layer SV). `definition` and `semantic_node` stay
-// `pub(crate)`: their consumers outside `value` are `check`, `model` and
-// `library`, all in this crate. `decimal`, `ieee`,
+// the `filament-semantic-value` crate (ADR-011 layer SV). Some helpers retain
+// `pub(crate)` visibility where they are used only inside this member crate.
+// `decimal`, `ieee`,
 // `numeric` and `text` are deleted; their former items are imported from `filament_exact`
 // directly.
 
-pub(crate) mod definition;
+pub mod definition;
 mod diagnostics_catalog;
 pub mod enumeration;
 pub mod environment_stage;
 pub mod identity;
 pub mod layer;
-pub(crate) mod limits;
-pub(crate) mod member;
+pub mod limits;
+pub mod member;
 pub mod node_path;
 pub mod nominal_payload;
-pub(crate) mod semantic_node;
-pub(crate) mod unit;
+pub mod semantic_node;
+pub mod unit;
 
 // `ChargePoint`, `Incomplete`, `InjectedDenial`, `LimitKind`,
 // `Meter`, `ScalarLimits`, `Charge` and `length_amount` were this module's
@@ -164,8 +165,8 @@ pub(crate) mod unit;
 // `filament_semantic_value::definition`'s (ADR-011 §6.1 layer SV); consumers
 // import them from there, not through a re-export here.
 pub use definition::{
-    admit_ieee_profile, admit_integer_division, admit_integer_division_with, admit_selection,
-    always_roles, divide, qualification_roles, AdmittedIeeeProfile, AdmittedSelection,
+    admit_ieee_profile, admit_selection, always_roles, divide, qualification_roles,
+    AdmittedIeeeProfile, AdmittedSelection,
     DefinitionReference, DefinitionRole, ModelRole, TemporalRole, Trigger,
 };
 pub use diagnostics_catalog::{native_diagnostics_catalog, NATIVE_DIAGNOSTICS_IDENTITY};

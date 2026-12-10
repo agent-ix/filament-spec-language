@@ -22,12 +22,10 @@ use crate::value::definition::DefinitionReference;
 use crate::value::member::{AcceptedPoint, Member};
 use filament_exact::NodeKey;
 
-impl NodeRef {
-    /// Require a resolved structural identity at an admission boundary.
-    fn require_admitted(&self) -> Result<&NodeKey, NodeKeyRefusal> {
-        self.admitted().ok_or(NodeKeyRefusal::UnresolvedPlaceholder)
-    }
+fn require_admitted(node: &NodeRef) -> Result<&NodeKey, NodeKeyRefusal> {
+    node.admitted().ok_or(NodeKeyRefusal::UnresolvedPlaceholder)
 }
+
 pub use crate::value::identity::{
     InvalidModelOwner, InvalidSourceOwner, ModelOwner, NodeRef, NodeTag, Owner, PlaceholderId,
     SourceOwner,
@@ -1209,7 +1207,7 @@ impl BodyTerm {
                 if let Some(population) = operation.member.as_ref().and_then(Member::population) {
                     visit(population);
                 }
-                visit(result_type.require_admitted()?.clone());
+                visit(require_admitted(result_type)?.clone());
             }
             Self::Frame(FrameTerm {
                 modifies,
@@ -1218,10 +1216,10 @@ impl BodyTerm {
                 deletes_scoped: _,
             }) => {
                 for entry in modifies {
-                    visit(entry.declaration().require_admitted()?.clone());
+                    visit(require_admitted(&entry.declaration())?.clone());
                 }
                 for reference in creates.iter().chain(deletes) {
-                    visit(reference.require_admitted()?.clone());
+                    visit(require_admitted(reference)?.clone());
                 }
             }
             Self::Abstraction(term) => {
@@ -1246,19 +1244,19 @@ impl BodyTerm {
             }
             Self::StepRead(term) => {
                 if let Some(target) = term.target() {
-                    visit(target.require_admitted()?.clone());
+                    visit(require_admitted(target)?.clone());
                 }
             }
             Self::Leaf(_) | Self::Aggregate(_) => {}
         }
         for leaf in self.leaves() {
             match leaf {
-                LeafTerm::Literal { ty, .. } => visit(ty.require_admitted()?.clone()),
-                LeafTerm::Reference { target } => visit(target.require_admitted()?.clone()),
+                LeafTerm::Literal { ty, .. } => visit(require_admitted(ty)?.clone()),
+                LeafTerm::Reference { target } => visit(require_admitted(target)?.clone()),
                 // A dependency target is outside this graph, so it is not
                 // visited, but a local pending handle cannot cross admission.
                 LeafTerm::DependencyReference { node } => {
-                    node.require_admitted()?;
+                    require_admitted(node)?;
                 }
             }
         }
@@ -2028,7 +2026,7 @@ mod stack_safe_tests {
     #[trace("FR-212-AC-3")]
     #[test]
     fn pending_protocol_root_fairness_reference_survives_body_settlement() {
-        let pending = NodeRef::Pending(PlaceholderId(42));
+        let pending = NodeRef::Pending(PlaceholderId::new(42));
         let body = BodyTerm::application(
             Operator::TemporalFairness,
             Operation {
