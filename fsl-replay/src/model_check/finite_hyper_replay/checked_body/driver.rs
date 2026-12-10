@@ -83,15 +83,18 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        Self::root(
-            graph,
-            expression.body().root(),
-            expression.slots(),
-            expression.formed_units(),
-            arguments,
+        Self::new(
+            World::Source(graph),
             objects,
             meter,
             live,
+            None,
+        )
+        .cursor_root(
+            expression.body().root(),
+            expression.slots(),
+            Some(expression.formed_units()),
+            arguments,
         )
     }
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
@@ -103,88 +106,33 @@ impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
     ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        Self::root(
-            graph,
-            function.body(),
-            function.slots(),
-            function.formed_units(),
-            arguments,
-            objects,
-            meter,
-            live,
-        )
-    }
-    #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn root(
-        graph: &'a CheckedGraph,
-        root: CheckedNode<'a>,
-        slots: usize,
-        formed: &filament_checked::model::function::FormedUnits,
-        arguments: Vec<Value>,
-        objects: &'a ObjectEnvironment,
-        meter: &'run mut filament_exact::Meter,
-        live: &'run mut LiveContext,
-    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        Self::cursor_root(
+        Self::new(
             World::Source(graph),
-            root,
-            slots,
-            Some(formed),
-            arguments,
             objects,
             meter,
             live,
             None,
+        )
+        .cursor_root(
+            function.body(),
+            function.slots(),
+            Some(function.formed_units()),
+            arguments,
         )
     }
 }
 
 impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
-    #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
-    pub(super) fn hyper_root(
+    /// Initialize the shared evaluator state for one source or admitted world.
+    pub(super) fn new(
         world: World<'a>,
-        root: N,
-        slots: usize,
-        arguments: Vec<Value>,
-        objects: &'a ObjectEnvironment,
-        meter: &'run mut filament_exact::Meter,
-        live: &'run mut LiveContext,
-        context: &'run Context<'a>,
-        _cancel: &filament_exact::Cancel,
-    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        Self::cursor_root(
-            world,
-            root,
-            slots,
-            None,
-            arguments,
-            objects,
-            meter,
-            live,
-            Some(context),
-        )
-    }
-
-    fn cursor_root(
-        world: World<'a>,
-        root: N,
-        slots: usize,
-        formed: Option<&filament_checked::model::function::FormedUnits>,
-        arguments: Vec<Value>,
         objects: &'a ObjectEnvironment,
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
         context: Option<&'run Context<'a>>,
-    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
-        let mut units = UnitScope::new(world.types().units());
-        if let Some(formed) = formed {
-            formed.seed(&mut units);
-        }
-        let flags = context.map_or_else(
-            || vec![false; slots.max(arguments.len())],
-            |context| context.root_flags(slots, arguments.len()),
-        );
-        let mut driver = Self {
+    ) -> Self {
+        let units = UnitScope::new(world.types().units());
+        Self {
             world,
             objects,
             meter,
@@ -193,14 +141,36 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             values: Vec::new(),
             provenance: Vec::new(),
             context,
-            frames: vec![Frame::expression(slots, arguments).with_provenance(flags)],
-            tasks: vec![Task::Eval(root)],
+            frames: Vec::new(),
+            tasks: Vec::new(),
             losses: Vec::new(),
             imported: Vec::new(),
-        };
-        let result = driver.drive(root);
-        for frame in driver.frames.drain(..).rev() {
-            frame.close(driver.live);
+        }
+    }
+
+    #[implements("FR-487-AC-3", "FR-487-AC-9", "FR-487-AC-12")]
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
+    /// Evaluate a checked root using this driver's retained execution context.
+    pub(super) fn cursor_root(
+        mut self,
+        root: N,
+        slots: usize,
+        formed: Option<&filament_checked::model::function::FormedUnits>,
+        arguments: Vec<Value>,
+    ) -> Result<Evaluation, fsl_foundation::diagnostic::FaultEnvelope> {
+        if let Some(formed) = formed {
+            formed.seed(&mut self.units);
+        }
+        let flags = self.context.map_or_else(
+            || vec![false; slots.max(arguments.len())],
+            |context| context.root_flags(slots, arguments.len()),
+        );
+        self.frames
+            .push(Frame::expression(slots, arguments).with_provenance(flags));
+        self.tasks.push(Task::Eval(root));
+        let result = self.drive(root);
+        for frame in self.frames.drain(..).rev() {
+            frame.close(self.live);
         }
         result
     }
