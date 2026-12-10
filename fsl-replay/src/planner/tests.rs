@@ -17,10 +17,10 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::outcome::ItemLabel;
+use crate::proof_result::plugin_read::read_plugin_inconclusive_cause;
 use crate::proof_result::{
-    read_plugin_inconclusive_cause, Certification, FslOnlyCause, InconclusiveCause,
-    PluginResultRefusal, PremiseOutcome, ProofBasis, RetainedUncertifiedProof, TerminalRecord,
-    TerminalValue, TransferReason,
+    Certification, FslOnlyCause, InconclusiveCause, PluginResultRefusal, PremiseOutcome,
+    ProofBasis, RetainedUncertifiedProof, TerminalRecord, TerminalValue, TransferReason,
 };
 use std::sync::Arc;
 

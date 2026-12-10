@@ -819,11 +819,13 @@ mod settlement {
         SolverOutcome, SolverResult,
     };
     use crate::model_check::limits::ModelCheckLimit;
-    use crate::proof_result::{
+    use crate::proof_result::plugin_read::{
         read_first_party_solver_basis, read_plugin_hybrid_counterexample,
-        read_plugin_inconclusive_cause_over, AppliedReduction, Certification, IncompleteCause,
-        InconclusiveCause, PluginResultRefusal, ProofBasis, Proviso, TerminalRecord, TerminalValue,
-        ValueFault,
+        read_plugin_inconclusive_cause_over,
+    };
+    use crate::proof_result::{
+        AppliedReduction, Certification, IncompleteCause, InconclusiveCause, PluginResultRefusal,
+        ProofBasis, Proviso, TerminalRecord, TerminalValue, ValueFault,
     };
     use crate::result::{DisagreementCause, HybridTraceDisagreement};
     use filament_exact::LimitKind;
@@ -1334,7 +1336,7 @@ mod settlement {
     #[trace("TC-773", "FR-289-AC-9")]
     #[test]
     fn plugin_bases_read_and_settle_by_item_kind() {
-        use crate::proof_result::read_plugin_basis;
+        use crate::proof_result::plugin_read::read_plugin_basis;
         let plugin = || BackendId::new("acme");
         let solver = |method: &str, horizon: Value| {
             json!({"type": "bounded-solver", "exhaustive": ["time"], "horizon": horizon,
@@ -1711,7 +1713,7 @@ mod settlement {
     #[test]
     fn an_undefined_evaluation_counterexample_reads_back_with_its_interval() {
         use crate::hybrid::hybrid_locus_wire;
-        use crate::proof_result::read_plugin_hybrid_counterexample_over;
+        use crate::proof_result::plugin_read::read_plugin_hybrid_counterexample_over;
         let unit = braking_unit(FLOW, "v = 0");
         let text = format!("{HEADER}{FUNCTIONS}{}{CLAIMS}", braking(FLOW, "v = 0"));
         let package = crate::compile_package(crate::CompileRequest::new(
@@ -1818,7 +1820,7 @@ mod settlement {
     fn the_four_undefined_causes_round_trip_through_wire_read_back() {
         use crate::hybrid::hybrid_locus_wire;
         use crate::hybrid_replay::locus::term_at_locus as hybrid_term_at_locus;
-        use crate::proof_result::read_plugin_hybrid_counterexample_over;
+        use crate::proof_result::plugin_read::read_plugin_hybrid_counterexample_over;
 
         let claims = concat!(
             "temporal DivisionCase using p over (h: Braking) clock \"model-time\" on origin { ",

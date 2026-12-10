@@ -486,10 +486,7 @@ pub use model_check::graph_replay::{
     replay_model_graph_with_cancel_and_temporal_selections,
     replay_model_graph_with_temporal_selections,
 };
-pub use model_check::graph_settle::{
-    settle_state_graph, GraphReplayResult, GraphReplaySettlement, StateGraphMethod,
-    StateGraphRecord,
-};
+pub use model_check::graph_settle::{settle_state_graph, StateGraphMethod, StateGraphRecord};
 pub use model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, MatchWitness, MatchWitnessCheck, StepMark,
@@ -509,6 +506,7 @@ pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMet
 pub use model_check::hyper_smt_query::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
 };
+pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
@@ -758,25 +756,28 @@ pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
+pub use proof_result::plugin_read::{
+    read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
+    read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
+    read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
+    read_plugin_inconclusive_cause_over,
+};
 pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
-    read_assignment_counterexample, read_backend_provider_envelope,
-    read_backend_provider_envelope_with_diagnostics, read_first_party_solver_basis,
-    read_plugin_assignments, read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
-    read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
-    read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
-    BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
-    CrossCheckRefused, DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds,
-    ExactRational, Extremum, FslOnlyCause, HyperTerminalRetentionError, IncompleteCause,
-    InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState,
-    PluginInconclusiveRefused, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
-    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
-    Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
-    RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
-    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
-    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
-    TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
-    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
+    read_plugin_cause_kind, AppliedReduction, BackendProviderSource, BoundsExploration,
+    BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
+    EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
+    FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause, InstanceBound,
+    MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
+    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
+    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
+    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
+    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SpillStorageFailure,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
+    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordParts,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

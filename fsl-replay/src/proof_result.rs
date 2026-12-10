@@ -49,10 +49,11 @@ pub(crate) mod hybrid_record;
 #[cfg(test)]
 mod hyper_retention_tests;
 pub(crate) use basis_wire::serialize_bounded_solver;
+pub(crate) mod graph_replay_values;
 #[cfg(test)]
 mod graph_retention_tests;
 mod plugin;
-mod plugin_read;
+pub(crate) mod plugin_read;
 mod plugin_refusal;
 mod plugin_replay;
 mod read_proof_cap;
@@ -76,12 +77,6 @@ mod wire_members;
 pub use cross_check::{CrossCheckRefused, RecordedWarning, RecordedWarningView};
 pub(crate) use cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
-};
-pub use plugin_read::{
-    read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
-    read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
-    read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
-    read_plugin_inconclusive_cause_over,
 };
 pub use plugin_refusal::{
     read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
@@ -2726,35 +2721,6 @@ impl TerminalRecord {
                 certification: Certification::Certified,
             },
         )
-    }
-
-    /// A temporal SMT proof accepted by FR-314's certificate checker.
-    ///
-    /// A record is produced only from the matching certified settlement;
-    /// callers cannot label an uncertified result as an accepted SMT proof.
-    #[implements("FR-290-AC-16")]
-    pub fn proved_by_smt_proof(
-        request_index: RequestIndex,
-        backend: BackendId,
-        settlement: crate::SmtProofSettlement,
-    ) -> Option<Self> {
-        if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
-            || !matches!(
-                settlement.value(),
-                TerminalValue::Proved {
-                    certification: Certification::Certified,
-                    ..
-                }
-            )
-        {
-            return None;
-        }
-        // A cross-check the table refuses yields no record: the caller faults
-        // rather than settling a proof whose cross-check was lost.
-        let (value, _, _, cross_check) = settlement.into_parts();
-        Self::with_backend(request_index, backend, value)
-            .settled_beside_handed_cross_check(cross_check)
-            .ok()
     }
 
     /// A `proved` record for a supplied finite trace that replayed step by step
