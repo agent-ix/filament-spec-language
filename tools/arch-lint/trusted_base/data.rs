@@ -295,6 +295,7 @@ const CLASSES: Classes = Classes {
     ],
     producer_crates: &[
         "fsl-analyze",
+        "fsl-engine-kernel",
         "fsl-engine-plan",
         "fsl-hybrid-reference",
         "fsl-command",

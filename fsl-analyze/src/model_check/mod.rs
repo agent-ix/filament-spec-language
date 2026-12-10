@@ -17,31 +17,23 @@ mod concretise;
 mod cycle_reads;
 pub mod digital;
 pub(crate) mod digitisable;
-pub(crate) mod fair_summary;
-pub(crate) mod fair_walk;
-pub(crate) mod false_extension;
-mod fingerprint;
-pub(crate) mod graph;
+pub(crate) use fsl_engine_kernel::model_check::{
+    fair_summary, fair_walk, false_extension, fingerprint, graph, instance_end, product, reduce,
+    refinement_kernel, refusal, scc, spill,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use fsl_engine_kernel::model_check::scripted;
 mod hyper;
 mod initial;
-pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
 #[cfg(feature = "engine-probe")]
 mod probe;
-mod product;
 mod quotient;
-pub(crate) mod reduce;
 mod refine;
-pub(crate) mod refinement_kernel;
-pub(crate) mod refusal;
 mod relation;
 mod request;
-mod scc;
-#[cfg(test)]
-pub(crate) mod scripted;
 pub mod smt;
-mod spill;
 mod state_graph;
 #[cfg(test)]
 mod state_key_index;

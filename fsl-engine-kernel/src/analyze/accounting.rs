@@ -5,7 +5,7 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use ix_trace_rs::implements;
 
-pub(crate) fn update(
+pub fn update(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
 ) {
@@ -17,7 +17,7 @@ pub(crate) fn update(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
+pub fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T, D>,
     method: AccountingMethod,
@@ -54,7 +54,7 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn reached(
+pub fn reached(
     accounting: &mut ItemAccounting,
     reached: Option<fsl_replay::ReachedLimit>,
 ) -> Result<(), AccountingError> {
@@ -73,7 +73,7 @@ pub(crate) fn reached(
 }
 
 #[implements("FR-621-AC-37")]
-pub(super) fn zone_checker(
+pub fn zone_checker(
     accounting: &mut ItemAccounting,
     limits: fsl_replay::CertificateCheckLimits,
 ) -> Result<(), AccountingError> {
@@ -88,7 +88,7 @@ pub(super) fn zone_checker(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn incomplete_stop(
+pub fn incomplete_stop(
     accounting: &mut ItemAccounting,
     cause: &fsl_replay::IncompleteCause,
 ) -> Result<(), AccountingError> {

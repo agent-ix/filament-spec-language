@@ -15,7 +15,7 @@
 mod certificate;
 pub(crate) use certificate::state_graph_certificate;
 mod concretise;
-pub(crate) mod dbm;
+pub(crate) use fsl_engine_kernel::zone_check::dbm;
 mod divergence;
 mod lasso;
 mod live_certificate;

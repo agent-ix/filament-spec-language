@@ -123,11 +123,11 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 pub mod analyze;
-pub mod claim_family;
+pub use fsl_engine_kernel::claim_family;
 pub mod contract_check;
-mod engine_kernel;
+pub(crate) use fsl_engine_kernel::engine_kernel;
 pub mod exact_probabilistic;
-mod extent_failure;
+pub(crate) use fsl_engine_kernel::extent_failure;
 #[cfg(test)]
 #[path = "../tests/support/claims.rs"]
 pub(crate) mod test_claims;

@@ -26,7 +26,7 @@
 
 mod derive;
 pub mod manifest;
-pub(crate) mod selection;
+pub(crate) use fsl_engine_kernel::contract_check::selection;
 pub use derive::ContractTarget;
 pub use fsl_replay::contract_check::ContractRefusal;
 pub use selection::select_contract;

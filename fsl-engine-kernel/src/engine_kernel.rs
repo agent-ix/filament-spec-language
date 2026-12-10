@@ -4,12 +4,12 @@
 //! `spec/architecture/engine-homes.toml` it becomes `fsl-engine-kernel`; it
 //! names no engine family and no adapter.
 
-pub(crate) mod claim_identity;
-pub(crate) mod document_selection;
-pub(crate) mod formula_monitor;
-pub(crate) mod instance_tuples;
-pub(crate) mod manifest_ids;
-pub(crate) mod on_each_instancing;
-pub(crate) mod reference_system;
-pub(crate) mod refusal_document;
-pub(crate) mod subject;
+pub mod claim_identity;
+pub mod document_selection;
+pub mod formula_monitor;
+pub mod instance_tuples;
+pub mod manifest_ids;
+pub mod on_each_instancing;
+pub mod reference_system;
+pub mod refusal_document;
+pub mod subject;
