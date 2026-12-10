@@ -972,7 +972,7 @@ where
             return Ok(GraphExploration {
                 graph,
                 outcome,
-                fingerprint_key_inputs,
+                fingerprint_key_inputs: count,
             });
         }
     };
