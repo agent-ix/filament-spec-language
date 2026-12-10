@@ -935,7 +935,12 @@ pub enum DependencySelectionsCause {
 /// #         output_bytes: u64::MAX,
 /// #     },
 /// # );
-/// let replayed = replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default(), &mut output_admission);
+/// let replayed = replay(ReplayJob::new(
+///     wire,
+///     &fsl_semantics::model::intake::ModelPackageInput::new(),
+///     ReplayLimits::default(),
+///     &mut output_admission,
+/// ));
 /// assert!(replayed.is_ok(), "{replayed:?}");
 /// ```
 ///
@@ -1021,7 +1026,12 @@ pub enum DependencySelectionsCause {
 /// #         output_bytes: u64::MAX,
 /// #     },
 /// # );
-/// let replayed = replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default(), &mut output_admission);
+/// let replayed = replay(ReplayJob::new(
+///     wire,
+///     &fsl_semantics::model::intake::ModelPackageInput::new(),
+///     ReplayLimits::default(),
+///     &mut output_admission,
+/// ));
 /// assert!(replayed.is_ok(), "{replayed:?}");
 /// ```
 fn replay_observed_temporal(
