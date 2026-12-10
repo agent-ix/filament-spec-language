@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn adding_a_baseline_allowance_without_reviewed_code_change_fails() {
-        let changed = super::BASELINE.replace("expect_used = 102", "expect_used = 103");
+        let changed = super::BASELINE.replace("expect_used = 91", "expect_used = 92");
         assert_ne!(changed, super::BASELINE);
         let result = check_with_baseline(
             std::path::Path::new("."),
