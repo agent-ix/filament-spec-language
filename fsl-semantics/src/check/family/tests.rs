@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::fixtures::{empty_scope, root_location};
 use super::*;
 use fsl_forms::{BuiltinType, TypeForm};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use filament_exact::{
     Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, ReservationDenied, ScalarLimits,
