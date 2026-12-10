@@ -243,6 +243,24 @@ pub(crate) struct ReferenceModel<'a> {
 }
 
 impl<'a> ReferenceModel<'a> {
+    /// The selected model owners used for reference universes and object
+    /// environment admission.
+    pub(super) const fn selections(
+        &self,
+    ) -> fsl_semantics::model::observation::ModelSelections<'a> {
+        self.selections
+    }
+
+    /// The admitted domain packages used by this reference model.
+    pub(super) const fn packages(&self) -> &'a fsl_semantics::model::intake::ModelPackageInput {
+        self.packages
+    }
+
+    /// The normalization limits applied to its selected models.
+    pub(super) const fn limits(&self) -> ModelNormalizationLimits {
+        self.limits
+    }
+
     /// FSpec FR-154 "Unit bounds": refuse a replayed value holding a quantity
     /// beyond a bound on the slot of a model record or tuple. The models are
     /// read only when a value is a container.
