@@ -364,7 +364,12 @@ fn read_payload(
         && !entry.contains_key("global")
         && !entry.contains_key("instance_recovery");
     if partial {
-        let (terminal, terminal_pointer) = terminal(entry, pointer, prefix);
+        // The record is checked whether or not it holds the terminal. A record
+        // that is itself a recording entry is read as one by the document reader.
+        let record = entry
+            .get("record")
+            .and_then(Value::as_object)
+            .filter(|record| !prefix && !is_recording_result_entry(record));
         for member in [
             "global",
             "instance_recovery",
@@ -380,8 +385,8 @@ fn read_payload(
             if entry.contains_key(member) {
                 return Err(invalid(&child(pointer, member)));
             }
-            if !is_recording_result_entry(terminal) && terminal.contains_key(member) {
-                return Err(invalid(&child(&terminal_pointer, member)));
+            if record.is_some_and(|record| record.contains_key(member)) {
+                return Err(invalid(&child(&child(pointer, "record"), member)));
             }
         }
     } else if let Some(summaries) = entry.get("instance_recovery") {
@@ -784,14 +789,10 @@ fn acquisition_display(
     let Some(record) = carrying.get("record").and_then(Value::as_object) else {
         return Ok(false);
     };
-    // FR-621: a disposition record carries its diagnostic.
-    if record
-        .iter()
-        .any(|(member, _)| !matches!(member.as_str(), "settled_by" | "diagnostic"))
+    // FR-621: a disposition record carries its FR-272 diagnostic.
+    if record.len() != 2
         || record.get("settled_by").and_then(Value::as_str) != Some("disposition")
-        || record
-            .get("diagnostic")
-            .is_some_and(|recorded| carrying.get("diagnostic") != Some(recorded))
+        || record.get("diagnostic") != carrying.get("diagnostic")
     {
         return Ok(false);
     }
@@ -1528,7 +1529,7 @@ mod tests {
                 .expect("diagnostic details")
                 .clone(),
         ));
-        let mut item = typed_item(&mut terminal, vec![diagnostic], false);
+        let item = typed_item(&mut terminal, vec![diagnostic], false);
         assert_eq!(
             item.pointer("/record/diagnostic/code"),
             Some(&json!("invalid-request")),
@@ -1536,6 +1537,17 @@ mod tests {
         );
         read_recording_result_entry(&item)
             .expect("the exact producer-shaped recording disposition parses");
+
+        // The item holds the terminal here; its record still carries no proof.
+        for member in ["witness", "certificate", "basis", "evidence"] {
+            let mut changed = item.clone();
+            changed["record"][member] = json!([]);
+            refusal(
+                &changed,
+                RecordingResultCause::InvalidValue,
+                &format!("/record/{member}"),
+            );
+        }
     }
 
     #[trace("FR-990-AC-19", "FR-990-AC-20", "FR-621-AC-38")]
@@ -1654,12 +1666,12 @@ mod tests {
             detail.clone(),
         );
         let mut item = native_item(&mut terminal, Vec::new());
-        item["diagnostic"] = item["record"]
-            .as_object_mut()
-            .expect("record")
-            .remove("diagnostic")
-            .expect("original diagnostic");
-        assert_eq!(item["record"], json!({"settled_by":"disposition"}));
+        // FR-621: a disposition record carries its FR-272 diagnostic.
+        item["diagnostic"] = item["record"]["diagnostic"].clone();
+        assert_eq!(
+            item["record"],
+            json!({"settled_by":"disposition", "diagnostic": item["diagnostic"]})
+        );
         assert_eq!(
             item["accounting"],
             json!({"request_index":0,"settled_by":"disposition"})
@@ -1705,6 +1717,7 @@ mod tests {
         }
         let mut changed = document.clone();
         changed["items"][0]["diagnostic"]["detail"]["pointer"] = json!("/forged");
+        changed["items"][0]["record"]["diagnostic"]["detail"]["pointer"] = json!("/forged");
         match read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes"))
             .expect_err("read detail must correlate")
         {
@@ -1731,6 +1744,15 @@ mod tests {
         changed["diagnostics"] = json!([]);
         assert!(
             read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes")).is_err()
+        );
+        changed = document.clone();
+        changed["items"][0]["record"]
+            .as_object_mut()
+            .expect("record")
+            .remove("diagnostic");
+        assert!(
+            read_outcome_document(&serde_json::to_vec(&changed).expect("mutant writes")).is_err(),
+            "a disposition record without its diagnostic is not the display"
         );
         assert!(
             read_recording_result_entry(&item).is_err(),
