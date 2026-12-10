@@ -201,9 +201,6 @@ pub fn incomplete_fields_json(
             .map_err(CauseCodecError::IncompleteProjectionAdmission)
     })
     .map_err(|failure| match failure {
-        filament_exact::ValueFundingError::Policy(
-            CauseCodecError::IncompleteProjectionAdmission(failure),
-        ) => CauseCodecError::IncompleteProjectionAdmission(failure),
         filament_exact::ValueFundingError::Policy(error) => error,
         filament_exact::ValueFundingError::Allocation { requested } => {
             CauseCodecError::IncompleteProjectionNative(
@@ -222,6 +219,46 @@ pub fn incomplete_fields_json(
     fields
         .map(|fields| projected_fields_json(&fields, owner))
         .transpose()
+}
+
+/// [`incomplete_fields_json`] for a writer that owns its cause: the
+/// projection is kept on the cause for the views written after this one.
+///
+/// # Errors
+/// The refusals of [`incomplete_fields_json`].
+#[implements("FSpec-FR-331-AC-87", "FR-090-AC-27")]
+pub(crate) fn keep_incomplete_fields_json(
+    cause: &mut fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: &mut OutputAdmission,
+) -> Result<Option<serde_json::Value>, CauseCodecError> {
+    use filament_exact::ValueFundingError;
+    use fsl_foundation::semantic_incomplete::{
+        IncompleteProjectionFailure, IncompleteProjectionState,
+    };
+    cause
+        .project_fields(&mut |request| owner.admit_value_funding(request))
+        .map_err(|failure| match failure {
+            IncompleteProjectionFailure::Pending => {
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
+            }
+            IncompleteProjectionFailure::Unavailable => {
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
+            }
+            IncompleteProjectionFailure::Funding(ValueFundingError::Policy(error)) => {
+                CauseCodecError::IncompleteProjectionAdmission(error)
+            }
+            IncompleteProjectionFailure::Funding(ValueFundingError::Allocation { requested }) => {
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Allocation { requested },
+                )
+            }
+            IncompleteProjectionFailure::Funding(ValueFundingError::Capacity { requested }) => {
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Capacity { requested },
+                )
+            }
+        })?;
+    incomplete_fields_json(cause, owner)
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
