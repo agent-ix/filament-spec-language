@@ -45,6 +45,8 @@ mod fixture {
 }
 use fixture::{obligation_model_with, HEADER};
 
+mod pass_pins;
+
 /// Fixture R with the population `nodes` of its `Node`s.
 fn concrete_model() -> SelectedModel {
     obligation_model_with(vec![DomainPackageRecord::Population(PopulationRecord {
