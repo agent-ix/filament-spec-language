@@ -70,7 +70,7 @@ fn run(directory: &Path, package: Value) -> (u8, Value) {
 fn run_request(
     directory: &Path,
     request: Value,
-    limits: fsl_command::command::CommandRunLimits,
+    limits: fsl_command::command::RunLimits,
 ) -> (u8, Value) {
     let path = directory.join("run.json");
     std::fs::write(
@@ -301,7 +301,7 @@ fn analyze(directory: &Path, request: Value, replay_input_bytes: u64) -> (u8, Va
     ));
     match fsl_command::command::analyze_with_limits(
         &path,
-        fsl_command::command::CommandRunLimits::default(),
+        fsl_command::command::RunLimits::default(),
         &caller,
         &crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
@@ -568,7 +568,7 @@ fn artifact_intake_counts_the_unique_closure_bytes_at_exact_and_one_short_bounds
         let (exit, result) = run_request(
             directory.path(),
             request.clone(),
-            fsl_command::command::CommandRunLimits {
+            fsl_command::command::RunLimits {
                 dependent_bytes: bound,
                 ..Default::default()
             },

@@ -67,12 +67,10 @@ pub use prove::{
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
-pub use tl::{record as tl_record, AtomMapping, TlLoweringError, TlRecord};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
-    refinement_transfer_result,
-    ModelBasedTestDocument, ModelBasedTestResultRecord, RefinementTransferDocument,
-    RefinementTransferRecord,
+    refinement_transfer_result, ModelBasedTestDocument, ModelBasedTestResultRecord,
+    RefinementTransferDocument, RefinementTransferRecord,
 };
 
 use crate::formal_source::FormalSource;
@@ -473,7 +471,7 @@ fn check_outcome_inner(
             },
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             },
             inputs.limits.source,
             &cancel,
@@ -1722,7 +1720,7 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             fsl_replay::OutcomeReadError::Encoding(_)
             | fsl_replay::OutcomeReadError::SchemaDefinition(_) => Code::RuntimeInvariant,
             fsl_replay::OutcomeReadError::Recording { .. }
-            | fsl_replay::OutcomeReadError::Schema { .. }
+            | fsl_replay::OutcomeReadError::Schema(_)
             | fsl_replay::OutcomeReadError::Member { .. }
             | fsl_replay::OutcomeReadError::Diagnostics(_) => Code::InvalidResult,
         },
@@ -1839,7 +1837,7 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
             | fsl_replay::OutcomeReadError::SchemaDefinition(_),
         ) => Some("established-invariant-broken"),
         Read::Outcome(
-            fsl_replay::OutcomeReadError::Schema { .. }
+            fsl_replay::OutcomeReadError::Schema(_)
             | fsl_replay::OutcomeReadError::Member { .. }
             | fsl_replay::OutcomeReadError::Diagnostics(_),
         )
@@ -1882,8 +1880,8 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             details.insert("pointer".to_owned(), json!(pointer));
             details.insert("locus".to_owned(), json!(locus));
         }
-        Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) => {
-            details.insert("pointer".to_owned(), json!(pointer));
+        Read::Outcome(fsl_replay::OutcomeReadError::Schema(reason)) => {
+            details.insert("pointer".to_owned(), json!(reason.at));
         }
         Read::Context(pointer) => {
             details.insert("pointer".to_owned(), json!(pointer));
@@ -2219,8 +2217,8 @@ fn finish_recording_acquisition_headers(
                 valid &= header.set_str("pointer", pointer);
                 valid &= header.set_str("locus", locus);
             }
-            Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) if attributed => {
-                valid &= header.set_str("pointer", pointer)
+            Read::Outcome(fsl_replay::OutcomeReadError::Schema(reason)) if attributed => {
+                valid &= header.set_str("pointer", &reason.at)
             }
             Read::Record(refusal) if attributed => {
                 valid &= header.set_str("pointer", &refusal.pointer);
@@ -3048,7 +3046,7 @@ fn reject_current_parameters_before_sources(
     let _observation_limits =
         fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
             .map_err(|error| RunCause::ClauseRequest {
-                member: error.member,
+                member: error.at,
                 reason: error.reason,
             })?;
     let file = clause
@@ -4005,7 +4003,7 @@ fn check_markdown_document(
             .as_ref()
             .map(|catalog| fsl_replay::spine::ProfileCatalogInput {
                 catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             }),
         integer_division: None,
     };
@@ -4982,9 +4980,12 @@ fn compile_formal_model_unit(
     context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_model_intake::CompiledModelUnit, RunCause> {
-    let parsed =
-        fsl_forms::cst::parse_source(context, source.source().clone(), fsl_cst::Limits::default())
-            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed = fsl_forms::cst::parse_source(
+        context,
+        source.source().clone(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_model_intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -5028,7 +5029,7 @@ fn package_input_from_formal_sources(
                 source.source().identity().clone(),
                 relative_path,
                 source.source().text().as_bytes(),
-                fsl_cst::Limits::default().source_bytes,
+                fsl_cst::SyntaxLimits::default().source_bytes,
             )
             .map_err(|_refusal| RunCause::ClauseRequest {
                 member: "models".to_owned(),
@@ -5327,21 +5328,41 @@ fn handoff_clock_selections(
         let name = graph
             .temporal_clauses()
             .iter()
-            .find(|node| node.clause().span() == selection.declaration_span)
+            .find(|node| {
+                graph
+                    .temporal_clause_facts_of(node)
+                    .is_some_and(|facts| facts.span() == selection.declaration_span)
+            })
             .map(|node| node.clause().name().to_owned())
             .or_else(|| {
                 graph
                     .protocols()
                     .iter()
-                    .flat_map(|protocol| &protocol.obligations.compensations)
-                    .find(|template| template.span == selection.declaration_span)
-                    .map(|template| template.name.clone())
+                    .flat_map(|protocol| {
+                        let facts = graph.protocol_facts_of(protocol);
+                        protocol
+                            .obligations()
+                            .compensations()
+                            .iter()
+                            .enumerate()
+                            .map(move |(index, template)| (template, facts, index))
+                    })
+                    .find(|(_, facts, index)| {
+                        facts
+                            .and_then(|facts| facts.compensation_span(*index))
+                            .is_some_and(|span| span == selection.declaration_span)
+                    })
+                    .map(|(template, _, _)| template.name().to_owned())
             })
             .or_else(|| {
                 graph
                     .hyper_clauses()
                     .iter()
-                    .find(|hyper| hyper.span() == selection.declaration_span)
+                    .find(|hyper| {
+                        graph
+                            .hyper_clause_facts_of(hyper)
+                            .is_some_and(|facts| facts.span() == selection.declaration_span)
+                    })
                     .map(|hyper| hyper.name().to_owned())
             });
         let Some(name) = name else {
@@ -5349,15 +5370,21 @@ fn handoff_clock_selections(
                 .protocols()
                 .iter()
                 .flat_map(|protocol| {
+                    let facts = graph.protocol_facts_of(protocol);
                     protocol
-                        .awaits
+                        .awaits()
                         .iter()
-                        .map(move |awaited| (protocol, awaited))
+                        .enumerate()
+                        .map(move |(index, awaited)| (protocol, awaited, facts, index))
                 })
-                .find(|(_, awaited)| awaited.span == selection.declaration_span);
-            if let Some((protocol, awaited)) = awaited {
+                .find(|(_, _, facts, index)| {
+                    facts
+                        .and_then(|facts| facts.await_span(*index))
+                        .is_some_and(|span| span == selection.declaration_span)
+                });
+            if let Some((protocol, awaited, _, _)) = awaited {
                 let found = crate::package_inputs::ClockSelection {
-                    clause: format!("await {}::{}", protocol.name, awaited.name),
+                    clause: format!("await {}::{}", protocol.name(), awaited.name()),
                     clock: selection.clock.clone(),
                 };
                 if !named.contains(&found) {
@@ -5542,7 +5569,7 @@ fn check_sources<T>(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                    limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
                 },
                 limits.source,
                 &cancel,
@@ -6189,7 +6216,7 @@ fn prepare_run_bytes_with_sources(
             .map(|stated| fsl_replay::spine::ObservationLimitsWire::resolve(Some(stated)))
             .transpose()
             .map_err(|error| RunCause::ClauseRequest {
-                member: error.member,
+                member: error.at,
                 reason: error.reason,
             })?;
         let effective = overrides::effective_limits(
@@ -6701,7 +6728,7 @@ fn prepare_complete_run(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
             },
             stage_limits.source,
             &cancel,
@@ -6742,7 +6769,7 @@ fn prepare_complete_run(
         let observation =
             fsl_replay::spine::SuppliedObservation::from_document("snapshot", snapshot_bytes)
                 .map_err(|error| RunCause::ClauseRequest {
-                    member: error.member,
+                    member: error.at,
                     reason: error.reason,
                 })?;
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
@@ -6765,8 +6792,9 @@ fn prepare_complete_run(
             extension_catalog,
             limits: stage_limits,
             call: spine_call,
-            emit_output_bytes: overrides::stated_emit(overrides)
-                .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
+            emit_output_bytes: overrides::stated_emit(overrides).unwrap_or_else(|| {
+                fsl_replay::spine::PackageEmissionLimits::default().output_bytes
+            }),
             integer_division,
             requirements,
             certification_override: analyze::read_certification_override(
@@ -6959,7 +6987,7 @@ fn execute_prepared(
         integer_division: prepared.integer_division,
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
-            limits: fsl_semantics::library::bundle::PackageLimits::default(),
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
         }),
         ..fsl_replay::spine::RunRequest::new(
             fsl_replay::CompileUnit {
@@ -7359,7 +7387,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:model"),
             "model.fsl",
             b"@",
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the source is read");
         let diagnostics = parsed.diagnostics();

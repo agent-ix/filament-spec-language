@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
-use fsl_command::command::{self, PreparedRun, CommandRunLimits};
+use fsl_command::command::{self, PreparedRun, RunLimits};
 use fsl_foundation::source::Source;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
@@ -140,7 +140,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         );
         let PreparedRun::Function(prepared) =
             command::prepare_run(&fsl_command::command::RunRequest {
-                limits: CommandRunLimits::default(),
+                limits: RunLimits::default(),
                 ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
             })
             .unwrap()
@@ -246,7 +246,7 @@ fn prepared_function_input_retains_the_request_integer_division_law() {
         }}),
     );
     let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap() else {
@@ -280,7 +280,7 @@ fn intake_failures_have_their_original_codes_and_no_invented_stage() {
     let path = directory.path().join("invalid.json");
     std::fs::write(&path, b"{not-json").unwrap();
     let malformed = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -451,7 +451,7 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
     )
     .unwrap();
     let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap() else {
@@ -460,9 +460,9 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
     assert_eq!(prepared.into_input().source.text(), "not a native program");
     let request_bytes = std::fs::read(&path).unwrap().len();
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits {
+        limits: RunLimits {
             request_bytes: request_bytes - 1,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -473,9 +473,9 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
         if maximum == request_bytes - 1)
     );
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits {
+        limits: RunLimits {
             dependent_bytes: 2,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         },
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -572,7 +572,7 @@ fn clause_preparation_failure_retains_all_admitted_sources() {
     });
     let path = write_request(directory.path(), "clause.json", request);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .err()
@@ -617,7 +617,7 @@ fn observation_override_conflict_refuses_before_observation_read() {
         1_048_576,
     )]);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         overrides: command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -816,7 +816,7 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
         "call":{"function":function, "arguments":arguments}}}),
     );
     let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .unwrap() else {

@@ -437,7 +437,7 @@ pub fn plan_outcome(
             return None;
         }
         let mut written = json!({"type": report.kind.name(), "entries": report.entries});
-        match report.outcome() {
+        match report.outcome {
             CertificateOutcome::Accepted => written["outcome"] = json!("accepted"),
             CertificateOutcome::Rejected { rule, entry } => {
                 written["outcome"] = json!("rejected");
@@ -492,9 +492,9 @@ pub fn plan_outcome(
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
         "explored".to_owned(),
-        json!({"states": explored.states(), "work": explored.work(),
-            "nan_objectives": explored.nan_objectives(),
-            "undefined_objectives": explored.undefined_objectives()}),
+        json!({"states": explored.states, "work": explored.work,
+            "nan_objectives": explored.nan_objectives,
+            "undefined_objectives": explored.undefined_objectives}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert(

@@ -8,7 +8,7 @@
 use super::super::request;
 use super::super::{assemble_for_evidence, Rederived};
 use super::refuse;
-use crate::command::{CommandRunLimits, RequestOverrides, Result, RunCause, RunResult};
+use crate::command::{RunLimits, RequestOverrides, Result, RunCause, RunResult};
 use fsl_export::evidence::Assembled;
 use fsl_export::{Floor, Target};
 use ix_trace_rs::implements;
@@ -89,7 +89,7 @@ pub(super) fn bind(
     directory: &Path,
     bytes: &[u8],
     body: &Map<String, Value>,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Binding> {
     let obligation = member(body, "obligation");

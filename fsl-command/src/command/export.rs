@@ -10,7 +10,7 @@ mod request;
 
 use super::{
     check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
-    FileCounts, RequestOverrides, Result, RunCause, CommandRunLimits, RunResult,
+    FileCounts, RequestOverrides, Result, RunCause, RunLimits, RunResult,
 };
 use filament_semantic_value::catalog::Category;
 use fsl_export::evidence::{Assembled, InitialSnapshot, ReplayDerivation};
@@ -54,7 +54,7 @@ fn producer_error(error: fsl_export::ExportError) -> RunCause {
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Option<RunResult>> {
     let document = admitted_document(bytes)?;
@@ -66,7 +66,7 @@ pub(super) fn run_selected_bytes(
     directory: &Path,
     bytes: &[u8],
     selection: ExportSelection,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
     let document = admitted_document(bytes)?;
@@ -104,7 +104,7 @@ fn run_document(
     directory: &Path,
     bytes: &[u8],
     document: fsl_foundation::unique_json::Deep,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Option<RunResult>> {
     if document.get("format").and_then(Value::as_str)
@@ -433,7 +433,7 @@ fn compile_and_map(
     directory: &Path,
     compile: &wire::CompileRequest,
     request: &Request,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<(Mapped, Program, ReplayDerivation)> {
     if compile.program.extraction {
@@ -600,7 +600,7 @@ fn assemble_for_evidence(
     directory: &Path,
     bytes: &[u8],
     request: &Request,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Rederived> {
     let compile = request_without_export(
@@ -771,7 +771,7 @@ mod tests {
             let cause = run_bytes(
                 directory.path(),
                 bytes,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &RequestOverrides::default(),
             )
             .expect_err("the repeated key must be refused");

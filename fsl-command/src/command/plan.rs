@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    CommandRunLimits, FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunResult,
+    RunLimits, FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunResult,
 };
 
 /// Read the `verification_plan` member of the `native-run/1` request in
@@ -90,7 +90,7 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &Settle<'_>,
 ) -> Result<Option<RunResult>> {

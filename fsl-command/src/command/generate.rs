@@ -20,7 +20,7 @@ use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::CommandRunLimits;
+use super::RunLimits;
 
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
@@ -3347,7 +3347,7 @@ pub fn generate_bytes<E: GenerateExecutor>(
     bytes: &[u8],
     executor: &mut E,
     caller_limits: &super::limits::CommandLimits,
-    read_limits: CommandRunLimits,
+    read_limits: RunLimits,
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
@@ -3407,7 +3407,7 @@ pub fn generate_from_path<E: GenerateExecutor>(
     output: Option<&Path>,
     executor: &mut E,
     caller_limits: &super::limits::CommandLimits,
-    read_limits: CommandRunLimits,
+    read_limits: RunLimits,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     let bytes = super::read_file(request_path, read_limits.request_bytes)
@@ -4006,7 +4006,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            super::CommandRunLimits::default(),
+            super::RunLimits::default(),
             &Cancel::new(),
         )
         .expect_err("missing request file is a typed I/O failure");
@@ -4043,7 +4043,7 @@ mod tests {
             output,
             executor,
             &caller_limits,
-            super::CommandRunLimits::default(),
+            super::RunLimits::default(),
             cancel,
         )
     }
@@ -4495,7 +4495,7 @@ mod tests {
                 &serde_json::to_vec(&document).unwrap(),
                 &mut executor,
                 &super::super::limits::CommandLimits::generate(),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 None,
                 &Cancel::new(),
             );
@@ -4660,7 +4660,7 @@ mod tests {
                 &serde_json::to_vec(&document).unwrap(),
                 &mut executor,
                 &super::super::limits::CommandLimits::generate(),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 None,
                 &Cancel::new(),
             )
@@ -4694,7 +4694,7 @@ mod tests {
             &serde_json::to_vec(&missing).unwrap(),
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             None,
             &Cancel::new(),
         )
@@ -4711,7 +4711,7 @@ mod tests {
             Some(&output),
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -4750,7 +4750,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -4860,7 +4860,7 @@ mod tests {
             None,
             &mut executor,
             &limits,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -4873,7 +4873,7 @@ mod tests {
             &serde_json::to_vec(&source).unwrap(),
             &mut executor,
             &limits,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             None,
             &Cancel::new(),
         )
@@ -4992,7 +4992,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -5109,7 +5109,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .expect("the real parser stop remains a strict typed generate outcome");
@@ -5139,9 +5139,9 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits {
+            RunLimits {
                 dependent_bytes: 1,
-                ..CommandRunLimits::default()
+                ..RunLimits::default()
             },
             &Cancel::new(),
         )
@@ -5200,7 +5200,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .expect("the common typed native-stop payload remains a strict generate outcome");
@@ -5267,7 +5267,7 @@ mod tests {
             &serde_json::to_vec(&source).unwrap(),
             &mut source_executor,
             &limits,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             None,
             &Cancel::new(),
         )
@@ -5291,7 +5291,7 @@ mod tests {
                 None,
                 &mut executor,
                 &limits,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &Cancel::new(),
             )
             .unwrap();
@@ -5430,7 +5430,7 @@ mod tests {
                 &serde_json::to_vec(&request).unwrap(),
                 &mut executor,
                 &limits,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 Some(&output),
                 &Cancel::new(),
             )
@@ -5472,7 +5472,7 @@ mod tests {
             Some(&output),
             &mut executor,
             &super::super::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -5558,7 +5558,7 @@ mod tests {
                 Some(&output),
                 &mut executor,
                 &super::super::CommandLimits::generate(),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &cancel,
             )
             .unwrap();
@@ -5676,7 +5676,7 @@ mod tests {
             None,
             &mut probe,
             &super::super::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -5708,7 +5708,7 @@ mod tests {
                 None,
                 &mut executor,
                 &caller,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &Cancel::new(),
             )
             .unwrap();
@@ -5758,7 +5758,7 @@ hybrid Braking using p {
             None,
             &mut executor,
             &super::super::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();

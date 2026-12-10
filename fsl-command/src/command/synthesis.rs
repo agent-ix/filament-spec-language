@@ -740,7 +740,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    run_limits: super::CommandRunLimits,
+    run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
     engines: &fsl_analyze::analyze::Engines,
     cancel: &filament_exact::Cancel,

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-819: source-derived hybrid models for native plan proofs.
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{CancelCause, Integer, Rational};
 use fsl_analyze::analyze::document::{ItemSelection, SettledRun, SubjectSelection};
 use fsl_analyze::hybrid_plan_adapter as adapter;
 use fsl_analyze::hybrid_plan_rendering::{self as rendering, ScheduledTransition};
 use fsl_forms::HybridForm;
-use fsl_semantics::check::{Capability, CheckedHybridSynthesis, HybridPlanGoal};
+use fsl_semantics::check::{CheckedHybridSynthesis, HybridPlanGoal};
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -147,7 +148,7 @@ fn settle_generated_claim(
             ..ItemSelection::default()
         }]),
         limits: super::analyze::analyze_limits(
-            &super::wire::AnalyzeLimits::default(),
+            &super::wire::AnalyzeRequestLimitOverrides::default(),
             remaining_ms,
         ),
         deadline_ms: remaining_ms,

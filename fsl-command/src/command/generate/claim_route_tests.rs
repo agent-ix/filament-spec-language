@@ -179,7 +179,7 @@ fn run(path: &Path, executor: &mut Recorder) -> GenerateResult {
         None,
         executor,
         &crate::command::limits::CommandLimits::generate(),
-        crate::command::CommandRunLimits::default(),
+        crate::command::RunLimits::default(),
         &Cancel::new(),
     )
     .expect("a typed outcome")
@@ -192,7 +192,7 @@ fn assert_refused_naming_file(path: &Path, executor: &mut Recorder) {
         None,
         executor,
         &crate::command::limits::CommandLimits::generate(),
-        crate::command::CommandRunLimits::default(),
+        crate::command::RunLimits::default(),
         &Cancel::new(),
     )
     .err()
@@ -262,7 +262,7 @@ fn with_inputs<R>(
         None,
         &mut probe,
         &crate::command::limits::CommandLimits::generate(),
-        crate::command::CommandRunLimits::default(),
+        crate::command::RunLimits::default(),
         &Cancel::new(),
     )
     .expect("the package route admits");
@@ -626,7 +626,7 @@ fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() 
         None,
         &mut recorder,
         &crate::command::limits::CommandLimits::generate(),
-        crate::command::CommandRunLimits::default(),
+        crate::command::RunLimits::default(),
         &Cancel::new(),
     );
     let text = match broken {
@@ -646,7 +646,7 @@ fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() 
         None,
         &mut recorder,
         &crate::command::limits::CommandLimits::generate(),
-        crate::command::CommandRunLimits::default(),
+        crate::command::RunLimits::default(),
         &Cancel::new(),
     );
     let text = match refused {
@@ -720,7 +720,7 @@ fn generate_text(directory: &Path, request: Value) -> (Option<u8>, String, usize
         None,
         &mut recorder,
         &crate::command::limits::CommandLimits::generate(),
-        crate::command::CommandRunLimits::default(),
+        crate::command::RunLimits::default(),
         &Cancel::new(),
     );
     match result {

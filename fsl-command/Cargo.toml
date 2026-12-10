@@ -58,6 +58,7 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
 # These crates are used by the temporal-owner integration fixture only; the
@@ -79,16 +80,19 @@ syn = { version = "2.0.119", features = ["full", "visit"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+required-features = ["test-support"]
 
 # QSL-4402: modules moved from the root crate's `it` binary, one binary per
 # area, so the root binary stays under the 60,000-line limit.
 [[test]]
 name = "it_run"
 path = "tests/it/run_binary.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "it_export"
 path = "tests/it/export_binary.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "replay_size_matrix"

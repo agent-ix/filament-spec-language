@@ -712,19 +712,21 @@ fn render(
     };
     let scope = package.graph().scope();
     let steps = reported
-        .steps()
+        .steps
         .iter()
         .map(|step| {
             let operation = rules
                 .operation(step)
                 .ok_or_else(|| method_failure("a reported step has no admitted operation"))?;
-            if operation.name.is_empty() || operation.parameters.len() != step.arguments().len() {
+            if operation.name().is_empty()
+                || operation.parameters().len() != step.arguments().len()
+            {
                 return Err(method_failure(
                     "a reported step violates its admitted operation signature",
                 ));
             }
             let arguments = operation
-                .parameters
+                .parameters()
                 .iter()
                 .zip(step.arguments())
                 .map(|((name, _), text)| {
@@ -733,7 +735,7 @@ fn render(
                 })
                 .collect::<Result<_, RunCause>>()?;
             Ok(RenderedStep {
-                operation: operation.name.clone(),
+                operation: operation.name().to_owned(),
                 arguments,
                 delay: rules.timed_delay(step).map(|(delay, unit)| {
                     json!({
@@ -749,7 +751,7 @@ fn render(
         })
         .collect::<Result<_, RunCause>>()?;
     let states = reported
-        .states()
+        .states
         .iter()
         .map(|state| {
             state_document(system, scope, state)

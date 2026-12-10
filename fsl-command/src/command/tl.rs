@@ -326,9 +326,10 @@ pub(super) fn lower_over_package(
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     // Preserve source-route refusal order: classify the checked profile before
     // doing package observation, which may read snapshots and build a world.
-    let profile =
-        fsl_semantics::check::TemporalProfile::from_identity(&view.profile().definition.identity)
-            .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
+    let profile = filament_checked::model::temporal::TemporalProfile::ALL
+        .into_iter()
+        .find(|profile| profile.identity() == view.profile().definition.identity.as_ref())
+        .ok_or_else(|| fault("an admitted clause selects a temporal profile"))?;
     let key = view
         .declaration_key()
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;

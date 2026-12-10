@@ -22,7 +22,7 @@ fn operation_identity(node: &filament_contract_model::CheckedSemanticNodeV2) -> 
 
 fn resolved(package: &Value) -> CheckedPackageV2 {
     let bytes = serde_json::to_vec(package).expect("the package remains JSON");
-    crate::package_inputs::read_back(&bytes, &[])
+    crate::package_inputs_helpers::read_back(&bytes, &[])
 }
 
 fn applications_resolved<'a>(

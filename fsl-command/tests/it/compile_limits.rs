@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, RequestOverrides, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -42,9 +42,9 @@ fn compile_request_byte_limit_is_caller_configurable() {
     assert_eq!(failure["details"]["maximum"], 1_048_576, "{failure}");
 
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits {
+        limits: Some(RunLimits {
             request_bytes: bytes.len(),
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         }),
         overrides: RequestOverrides::default(),
         ..fsl_command::command::CompileRequest::new(&path)
@@ -85,7 +85,7 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
         ..RequestOverrides::default()
     };
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits::default()),
+        limits: Some(RunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -99,7 +99,7 @@ fn compile_stage_and_output_limits_come_from_request_overrides() {
         ..RequestOverrides::default()
     };
     let error = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits::default()),
+        limits: Some(RunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })

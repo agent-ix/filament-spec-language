@@ -58,7 +58,7 @@ temporal Second using t over (c: Alpha::ConfigVersion) clock "model-steps" on or
     })
     .expect("the real producer emits the shared clauses");
     let package =
-        super::package_inputs::read_back(&bytes, &[original.as_bytes(), auxiliary.as_bytes()]);
+        super::package_inputs_helpers::read_back(&bytes, &[original.as_bytes(), auxiliary.as_bytes()]);
     let clauses: Vec<_> = package
         .resolved_graph()
         .nodes
