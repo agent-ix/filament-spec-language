@@ -21,11 +21,11 @@ use super::{
     OutOfRange, PathStep, PostStateRange, RawForm, RawNative, RawNativeKind, RawValue, ReadMeter,
     SelectedObject, SnapshotValue,
 };
+use crate::model::key::PopulationKey;
 use crate::model::object_environment::{
     ObjectEnvironment, ReferenceOriginBuilder, ReferenceOriginLocus, ReferenceOriginPrefix,
     ReferenceOrigins,
 };
-use crate::model::key::PopulationKey;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_semantic_value::declaration::{
@@ -1281,9 +1281,8 @@ pub(super) struct References<'a> {
     record_keys: Option<BTreeMap<String, filament_exact::NodeKey>>,
     /// Each selected variant type by its IR node identity, built on first
     /// use from the same declarations the type environment holds.
-    variant_keys: Option<
-        BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>,
-    >,
+    variant_keys:
+        Option<BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>>,
 }
 
 impl<'a> References<'a> {
@@ -1389,12 +1388,9 @@ impl<'a> References<'a> {
             .get_or_insert_with(|| {
                 let mut found = BTreeMap::new();
                 for view in views {
-                    let Ok(declared) =
-                        crate::model::variant_declaration::variant_type_declarations(
-                            &view.view,
-                            "",
-                        )
-                    else {
+                    let Ok(declared) = crate::model::variant_declaration::variant_type_declarations(
+                        &view.view, "",
+                    ) else {
                         continue;
                     };
                     for (key, declaration) in declared {
@@ -3405,7 +3401,8 @@ fn form_collection_value(
             Ok(filament_exact::from_admitted(collection.clone(), elements))
         }
         CollectionKind::Set | CollectionKind::Bag => {
-            let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
+            let mut meter =
+                filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
             filament_exact::form_grouped(collection, elements, &mut meter)
                 .completed()
                 .ok_or_else(|| refuse("invalid-value"))
@@ -3658,23 +3655,25 @@ fn population_reference_closures(
     snapshot: &SnapshotDocument,
     facts: &super::relationships::ModelFacts,
     extents: &[super::relationships::CheckedExtent],
-) -> BTreeMap<PopulationKey, Vec<String>> {
+) -> BTreeMap<PopulationKey, Vec<PopulationKey>> {
     let mut closures = BTreeMap::new();
     for seed in facts.population_identities() {
-        let mut closure = vec![seed.to_owned()];
+        let seed_key = PopulationKey::decode(seed.to_owned());
+        let mut closure = vec![seed_key.clone()];
         let mut next = 0;
         while next < closure.len() {
             let population = closure[next].clone();
             if let Some(entry) = snapshot
                 .populations
                 .iter()
-                .find(|entry| entry.population == population)
+                .find(|entry| entry.population == population.as_str())
             {
                 for object in &entry.objects {
                     for (_, raw) in &object.fields {
                         let mut references = Vec::new();
                         collect_references(raw, &mut references);
                         for (target, _) in references {
+                            let target = PopulationKey::decode(target);
                             if !closure.contains(&target) {
                                 closure.push(target);
                             }
@@ -3682,14 +3681,16 @@ fn population_reference_closures(
                     }
                 }
             }
-            for target in super::relationships::related_population_ids(extents, &population) {
+            for target in super::relationships::related_population_ids(extents, population.as_str())
+            {
+                let target = PopulationKey::decode(target);
                 if !closure.contains(&target) {
                     closure.push(target);
                 }
             }
             next += 1;
         }
-        closures.insert(PopulationKey::decode(seed.to_owned()), closure);
+        closures.insert(seed_key, closure);
     }
     closures
 }
@@ -5304,19 +5305,19 @@ pub(super) fn finish_populations(
     .with_references(references)
     .with_out_of_range(out_of_range.clone())
     .with_extents(extents)
-        .with_population_sizes(population_sizes)
-        .with_population_members(members)
-        .with_population_completeness(
-            values
-                .completeness
-                .iter()
-                .map(|(key, value)| (PopulationKey::decode(key.clone()), *value))
-                .collect(),
-        )
+    .with_population_sizes(population_sizes)
+    .with_population_members(members)
+    .with_population_completeness(
+        values
+            .completeness
+            .iter()
+            .map(|(key, value)| (PopulationKey::decode(key.clone()), *value))
+            .collect(),
+    )
     .with_population_provenance(population_provenance)
     .with_field_reference_origins(values.field_origins)
     .with_context_reference_origins(values.context_origins)
-        .with_population_reference_closures(population_reference_closures);
+    .with_population_reference_closures(population_reference_closures);
     Ok(AdmittedEnvironment {
         environment,
         completeness: values.completeness,

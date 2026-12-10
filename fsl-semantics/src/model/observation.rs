@@ -43,10 +43,10 @@ use ix_trace_rs::implements;
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::DomainPackage;
 use crate::model::intake::{admit_selections, read_domain_package, ModelPackageInput};
-use crate::model::key::PopulationKey;
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
+use crate::model::key::PopulationKey;
 use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 use filament_checked::key::DeclarationKey;
@@ -496,6 +496,13 @@ pub struct Observation {
     pub out_of_range: Vec<OutOfRange>,
 }
 
+pub(super) fn typed_population_map<T>(values: BTreeMap<String, T>) -> BTreeMap<PopulationKey, T> {
+    values
+        .into_iter()
+        .map(|(key, value)| (PopulationKey::decode(key), value))
+        .collect()
+}
+
 /// FR-652's no-clause value-invariant input: a current snapshot and, when
 /// requested, the values admitted from one invocation. This deliberately
 /// carries no clause identity or synthetic receiver.
@@ -571,9 +578,8 @@ pub fn admit_protocol_reference_seeds(
             return Err(fault("admitted-population-has-reference-closure"));
         };
         for nested in closure {
-            let nested = PopulationKey::decode(nested.clone());
-            if !required.iter().any(|(held, _)| held == &nested) {
-                required.push((nested, path.clone()));
+            if !required.iter().any(|(held, _)| held == nested) {
+                required.push((nested.clone(), path.clone()));
             }
         }
         index += 1;
@@ -2803,7 +2809,7 @@ pub fn admit_value_invariants_snapshot<'a>(
         Observation {
             identity: read.identity,
             environment: admitted.environment,
-            populations: admitted.completeness,
+            populations: typed_population_map(admitted.completeness),
             out_of_range: admitted.out_of_range,
         },
         read.usage,
@@ -2948,13 +2954,13 @@ pub fn admit_value_invariant_selection<'a>(
     let pre = Observation {
         identity: admitted.documents.pre.identity.clone(),
         environment: admitted.pre.environment,
-        populations: admitted.pre.completeness,
+        populations: typed_population_map(admitted.pre.completeness),
         out_of_range: admitted.pre.out_of_range,
     };
     let post = Observation {
         identity: admitted.documents.post.identity.clone(),
         environment: admitted.post.environment,
-        populations: admitted.post.completeness,
+        populations: typed_population_map(admitted.post.completeness),
         out_of_range: admitted.post.out_of_range,
     };
     Ok((
@@ -3519,7 +3525,7 @@ pub(crate) fn observe_protocol_state(
     for population in observation.populations.keys() {
         for reference in observation
             .environment
-            .population_members(&PopulationKey::decode(population.clone()))
+            .population_members(population)
             .into_iter()
             .flatten()
         {
@@ -3553,7 +3559,7 @@ pub(crate) fn observe_protocol_state(
                 }
             }
         }
-        edges.insert(population.node.clone(), targets);
+        edges.insert(PopulationKey::decode(population.node.clone()), targets);
     }
     // `observe_state` has already admitted these typed extents. Their
     // reference endpoints resolve through the same current-state holders.
@@ -3577,7 +3583,8 @@ pub(crate) fn observe_protocol_state(
     let closures = facts
         .population_identities()
         .map(|seed| {
-            let mut closure = vec![seed.to_owned()];
+            let seed = PopulationKey::decode(seed.to_owned());
+            let mut closure = vec![seed.clone()];
             let mut next = 0;
             while next < closure.len() {
                 let population = &closure[next];
@@ -3589,7 +3596,7 @@ pub(crate) fn observe_protocol_state(
                 }
                 next += 1;
             }
-            (PopulationKey::decode(seed.to_owned()), closure)
+            (seed, closure)
         })
         .collect();
     observation.environment = observation
@@ -3719,7 +3726,7 @@ fn admit_invariant(
         current: Some(Observation {
             identity: read.identity,
             environment: environment.environment,
-            populations: environment.completeness,
+            populations: typed_population_map(environment.completeness),
             out_of_range: environment.out_of_range,
         }),
         pre: None,
@@ -4557,7 +4564,7 @@ fn admit_pre_call(
     let observation = Observation {
         identity: input.pre.identity,
         environment: admitted.environment,
-        populations: admitted.completeness,
+        populations: typed_population_map(admitted.completeness),
         out_of_range: admitted.out_of_range,
     };
     let (current, pre) = if context.as_context {
@@ -4663,13 +4670,13 @@ fn admit_operation(
     let pre = Observation {
         identity: admitted.documents.pre.identity,
         environment: admitted.pre.environment,
-        populations: admitted.pre.completeness,
+        populations: typed_population_map(admitted.pre.completeness),
         out_of_range: admitted.pre.out_of_range,
     };
     let post = Observation {
         identity: admitted.documents.post.identity,
         environment: admitted.post.environment,
-        populations: admitted.post.completeness,
+        populations: typed_population_map(admitted.post.completeness),
         out_of_range: admitted.post.out_of_range,
     };
     if as_context {
@@ -5015,13 +5022,13 @@ pub fn admit_frame_invocation<'a, 't>(
         pre: Observation {
             identity: admitted.documents.pre.identity.clone(),
             environment: admitted.pre.environment,
-            populations: admitted.pre.completeness,
+            populations: typed_population_map(admitted.pre.completeness),
             out_of_range: admitted.pre.out_of_range,
         },
         post: Observation {
             identity: admitted.documents.post.identity.clone(),
             environment: admitted.post.environment,
-            populations: admitted.post.completeness,
+            populations: typed_population_map(admitted.post.completeness),
             out_of_range: admitted.post.out_of_range,
         },
         self_reference: admitted.self_reference,

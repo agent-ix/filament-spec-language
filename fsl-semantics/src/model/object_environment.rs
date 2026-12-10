@@ -13,9 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::model::key::PopulationKey;
 use crate::model::observation::{OutOfRange, RelationshipExtents};
 use crate::model::population::PopulationBinding;
-use crate::model::key::PopulationKey;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_exact::{
@@ -613,7 +613,7 @@ pub struct ObjectEnvironment {
     context_origins: Option<Arc<ContextOriginIndex>>,
     /// The FR-106 check-7 population closure rooted at each declared
     /// population, retaining the snapshot's exact reference provenance.
-    population_reference_closures: Arc<BTreeMap<PopulationKey, Vec<String>>>,
+    population_reference_closures: Arc<BTreeMap<PopulationKey, Vec<PopulationKey>>>,
     /// The history fields a refinement keeps for these objects, by object
     /// and field name (FR-138); empty for every other environment.
     history: Arc<BTreeMap<(ObjectReference, String), Value>>,
@@ -738,7 +738,10 @@ impl ObjectEnvironment {
         value: BTreeMap<PopulationKey, u64>,
         budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
     ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(std::alloc::Layout::new::<BTreeMap<PopulationKey, u64>>(), budget)?;
+        admit_arc(
+            std::alloc::Layout::new::<BTreeMap<PopulationKey, u64>>(),
+            budget,
+        )?;
         Ok(self.with_population_sizes(value))
     }
 
@@ -769,7 +772,10 @@ impl ObjectEnvironment {
         value: BTreeMap<PopulationKey, bool>,
         budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
     ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(std::alloc::Layout::new::<BTreeMap<PopulationKey, bool>>(), budget)?;
+        admit_arc(
+            std::alloc::Layout::new::<BTreeMap<PopulationKey, bool>>(),
+            budget,
+        )?;
         Ok(self.with_population_completeness(value))
     }
 
@@ -1054,7 +1060,7 @@ impl ObjectEnvironment {
     #[must_use]
     pub fn with_population_reference_closures(
         mut self,
-        closures: BTreeMap<PopulationKey, Vec<String>>,
+        closures: BTreeMap<PopulationKey, Vec<PopulationKey>>,
     ) -> Self {
         self.population_reference_closures = Arc::new(closures);
         self
@@ -1064,7 +1070,7 @@ impl ObjectEnvironment {
     pub fn population_reference_closure(
         &self,
         population: &PopulationKey,
-    ) -> Option<&[String]> {
+    ) -> Option<&[PopulationKey]> {
         self.population_reference_closures
             .get(population)
             .map(Vec::as_slice)
