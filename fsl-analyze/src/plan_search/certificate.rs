@@ -2,12 +2,13 @@
 //! FSpec FR-650's `potential` and `closure` certificate writer and the
 //! neutral transport conversion handed to replay's independent checker.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_exact::{Cancel, Rational, ScalarLimits};
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedSynthesis, TemporalClauseNode};
+use fsl_semantics::check::CheckedSynthesis;
 
 use super::{
     certificate_outcome, checker_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind,

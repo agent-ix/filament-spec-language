@@ -269,6 +269,7 @@ pub(super) const B12: &[&str] = &[
 pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy::StepPolicy::new",
     "fsl_eval::automaton::policy::StepPolicy::compare_states",
+    "fsl_eval::automaton::policy::StepPolicy::copy_states",
     "fsl_eval::semantic_incomplete::snapshot",
     "fsl_eval::value::collections::ValueCollectionHalt::from",
     "fsl_eval::value::collections::retain_accumulator",
