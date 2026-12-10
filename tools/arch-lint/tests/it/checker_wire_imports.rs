@@ -57,6 +57,13 @@ fn a_re_export_outside_the_checker_is_refused() {
     for refused in [
         "pub use filament_contract_model::CheckedNodeId;",
         "pub(crate) type Node = filament_contract_model::CheckedNodeId;",
+        "use filament_contract_model::CheckedNodeId; pub type Node = CheckedNodeId;",
+        "use filament_contract_model::CheckedNodeId; pub use CheckedNodeId;",
+        "use filament_contract_model::CheckedNodeId as Id; pub use self::Id;",
+        "use filament_contract_model::{CheckedTerm, CheckedNodeId as Id}; pub type Node = Vec<Id>;",
+        "use filament_contract_model as ir; pub type Node = ir::CheckedNodeId;",
+        "use filament_contract_model::CheckedNodeId; type Id = CheckedNodeId; pub type Node = Id;",
+        "use filament_contract_model::*;",
     ] {
         assert_eq!(
             findings(&[("model/a.rs", refused)]),
@@ -64,6 +71,9 @@ fn a_re_export_outside_the_checker_is_refused() {
             "{refused}"
         );
     }
+    let private = "use filament_contract_model::CheckedNodeId; pub struct Row(CheckedNodeId);\n\
+                   pub use std::fmt::Debug;";
+    assert_eq!(findings(&[("model/a.rs", private)]), []);
 }
 
 #[test]

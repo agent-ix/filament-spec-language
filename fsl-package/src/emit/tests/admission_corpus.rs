@@ -1881,6 +1881,23 @@ fn the_internal_list_value_hosts_abstract_internal() {
     assert!(nodes["R2"]["body"].get("abstract_internal").is_none());
 }
 
+/// FR-147-AC-9: the body lists `abstract_internal` alias-free, in ascending
+/// UTF-8 byte order of the spellings, whatever order the value writes them in.
+#[trace("TC-552", "FR-147-AC-9")]
+#[test]
+fn the_body_lists_abstract_internal_alias_free_in_byte_order() {
+    let (unit, documents) = protocol_subject();
+    let listed = emit_with_internals(
+        &unit,
+        &documents,
+        Some(json!([{"refinement": "R", "internal": ["lose A::Local::ch", "A::Local::Done"]}])),
+    );
+    assert_eq!(
+        listed["R"]["body"]["abstract_internal"],
+        json!(["Local::Done", "lose Local::ch"])
+    );
+}
+
 /// FR-147-AC-1 (TC-552 step 1): protocol refinement emission owns one
 /// temporal-satisfaction record with the refinement form and emits no
 /// temporal-satisfaction record for the protocol declaration.
