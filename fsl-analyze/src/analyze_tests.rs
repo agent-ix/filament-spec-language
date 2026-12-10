@@ -649,7 +649,7 @@ mod tests {
         let engine = engine("conformance", Capability::GlobalConformance);
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(limits);
-        let record = settle(
+        let mut record = settle(
             index,
             Capability::GlobalConformance,
             &engine,
@@ -677,12 +677,19 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        assert_eq!(
-            std::sync::Arc::strong_count(&original),
-            4,
-            "every owner shares the original row allocation"
-        );
-        let mut records = [into_terminal(record)];
+        // The document takes the record's own terminal while the record, and so
+        // its handle on the rows, stays alive through the count below.
+        let AnalysisSettlement::Terminal(settled) = std::mem::replace(
+            &mut record.settlement,
+            AnalysisSettlement::Terminal(Box::new(TerminalRecord::proved(
+                index,
+                BackendId::new("conformance"),
+                1,
+            ))),
+        ) else {
+            panic!("the conformance report settles with a terminal record");
+        };
+        let mut records = [*settled];
         let document = analyze_document_routed_with_conformance(
             &mut records,
             &[],
@@ -693,6 +700,11 @@ mod tests {
             &mut output_admission,
         )
         .unwrap();
+        assert_eq!(
+            std::sync::Arc::strong_count(&original),
+            4,
+            "every owner shares the original row allocation"
+        );
         let wire = serde_json::to_value(document).unwrap();
         assert_eq!(
             wire["items"][0]["obligations"][0]["witness"],
