@@ -207,7 +207,7 @@ pub(crate) fn check<R: PlanRules>(
             }
             continue;
         }
-        if !check_deterministic_successors(
+        if let Some(rule) = check_deterministic_successors(
             system,
             rules,
             certificate,
@@ -220,7 +220,7 @@ pub(crate) fn check<R: PlanRules>(
             limits,
             cancel,
         )? {
-            return reject(CertificateRule::Closure, index);
+            return reject(rule, index);
         }
     }
     // The goal-dependent rules re-evaluate the goal at every entry whose
@@ -307,7 +307,7 @@ fn check_deterministic_successors<R: PlanRules>(
     meter: &mut CheckMeter<'_>,
     limits: PlanSearchLimits,
     cancel: &Cancel,
-) -> Result<bool, PlanStopCause> {
+) -> Result<Option<CertificateRule>, PlanStopCause> {
     let native = rules.native_operations();
     let mut derived = Vec::new();
     if let Some(operations) = &native {
@@ -421,17 +421,17 @@ fn check_deterministic_successors<R: PlanRules>(
             match expansion_stop(stop, system) {
                 Stop::Cause(cause) => return Err(cause),
                 Stop::Error(_) | Stop::Negative(_) => {
-                    return Ok(false);
+                    return Ok(Some(CertificateRule::Closure));
                 }
             }
         }
         if refused {
-            return Ok(false);
+            return Ok(Some(CertificateRule::Closure));
         }
     } else {
         let expansion = match system.successors(&entry.state) {
             Ok(expansion) => expansion,
-            Err(_) => return Ok(false),
+            Err(_) => return Ok(Some(CertificateRule::Closure)),
         };
         // A contract conjunction with no value is no disabled step
         // (ADR-018 UE-6): a derivation resting on it is not a proof.
@@ -458,7 +458,7 @@ fn check_deterministic_successors<R: PlanRules>(
     }
     let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
         let Some(total) = step_total(rules, &states, &steps)? else {
-            return Ok(false);
+            return Ok(Some(CertificateRule::Closure));
         };
         Some(total)
     } else {
@@ -472,7 +472,7 @@ fn check_deterministic_successors<R: PlanRules>(
         match invariants_hold(system, &state)? {
             Some(true) => {}
             Some(false) => continue,
-            None => return Ok(false),
+            None => return Ok(Some(CertificateRule::Closure)),
         }
         let mut next_monitors = rules.policy_states().map_err(stop_cause)?;
         let mut rejected = false;
@@ -524,16 +524,16 @@ fn check_deterministic_successors<R: PlanRules>(
             .iter()
             .find(|(recorded, _)| *recorded == step)
         else {
-            return Ok(false);
+            return Ok(Some(CertificateRule::Closure));
         };
         let Some(successor) = entries.get(*target) else {
-            return Ok(false);
+            return Ok(Some(CertificateRule::Closure));
         };
         let Ok((state_key, _)) = system.state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         ) else {
-            return Ok(false);
+            return Ok(Some(CertificateRule::Closure));
         };
         // With no cost dominance the node keeps its accumulated value,
         // which the re-derived step must reproduce.
@@ -548,7 +548,7 @@ fn check_deterministic_successors<R: PlanRules>(
             && (certificate.merges
                 || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
         if !names_node {
-            return Ok(false);
+            return Ok(Some(CertificateRule::Closure));
         }
         if certificate.kind == CertificateKind::Potential {
             // Rule `descent`: pi(n) <= cost(a) + pi(n').
@@ -561,15 +561,15 @@ fn check_deterministic_successors<R: PlanRules>(
                     .is_some_and(|through| *pi <= through),
             };
             if !holds {
-                return Ok(false);
+                return Ok(Some(CertificateRule::Descent));
             }
         }
     }
     // Every record names a re-derived, admissible step.
     if records != entry.successors.len() {
-        return Ok(false);
+        return Ok(Some(CertificateRule::Closure));
     }
-    Ok(true)
+    Ok(None)
 }
 
 /// The arguments needed to independently check one probabilistic entry.
