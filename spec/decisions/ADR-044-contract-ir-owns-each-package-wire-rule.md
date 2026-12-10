@@ -101,23 +101,20 @@ keep a third copy.
 
 ### Behaviour change
 
-Switching FSL's readers to Contract IR's walk test changes reader output: a
-`map_value` node becomes a walk node (`body_walk_node` is true for it in
-`reader_protocol_projection`), as FR-322-AC-659 requires. The pull request
-that switches the readers tests the reader's walk adapter with the admitted
-`map_value` kind and tags the assertion `FSpec-FR-322-AC-659`; it names the
-change as following that criterion. The emitter's output does not change,
-because it writes no `map_value`.
+Switching FSL's readers to Contract IR's walk rule changes reader behavior:
+`map_value` entries are traversed as FR-322-AC-659 requires. FSL also emits
+`value/map_value` nodes (QSL-3668), so correcting its independent producer walk
+adds a `body_locations` row when a function body has an application inside a
+map literal such as `pure { map[a -> x + 1] }`. That output change corrects the
+producer's disagreement with Contract IR's cursor. The producer keeps its own
+implementation; the test checks that its rows agree with the Contract IR
+cursor and that the reader projection locates the same application.
 
-No admitted FSpec vector package carries a `map_value` (at the pinned revision
-only the `checked-package-v2` schema names the form), and FSL's emitter writes
-none. Therefore this change cannot yet exercise a complete package read with
-that node. The reader-side test supplies `CheckedNodeKind::Value(MapValue)` to
-the same `reader_body_walk_node` adapter used while reconstructing admitted
-body locations and asserts that Contract IR classifies it as walked. This
-checks the reader's rule boundary, but leaves full package projection of a
-`map_value` pending an admitted FSpec fixture; do not claim that full route is
-covered until such a fixture is available.
+`a_map_value_body_emits_and_projects_the_cursor_rows` exercises the complete
+source-emission, strict-admission and reader-projection route and carries
+`FSpec-FR-322-AC-659`. No published FSpec vector package carries a
+`map_value` at the pinned revision, so the source fixture covers this case
+until FSpec publishes a vector for it.
 
 ### Order of pull requests
 

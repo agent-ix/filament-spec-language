@@ -8730,6 +8730,28 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         assert_eq!(located, read);
     }
 
+    /// FSpec FR-322-AC-659: a map value is part of the function-body walk,
+    /// and the emitted rows and reader projection agree with Contract IR's
+    /// cursor for an application inside a map literal.
+    #[trace("FSpec-FR-322-AC-659")]
+    #[test]
+    fn a_map_value_body_emits_and_projects_the_cursor_rows() {
+        let source = "function m using v(a: Integer, x: Integer): Map<Integer, Integer> pure \
+                      { map[a -> x + 1] }\n";
+        let request = crate::EmitRequest::new(crate::checked::EmitLimits::new(1 << 20));
+        let (_, checked) = crate::emit::tests::package_from_text(source);
+        let emission = crate::emit(&checked, &request).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+        let emitted = wire["checked_term_data"]["body_locations"]
+            .as_array()
+            .expect("the map body has body-location rows")
+            .len();
+        let (located, read) = unpaid_and_admitted_body_paths(source, "m");
+        assert_eq!(read.len(), 1);
+        assert_eq!(emitted, read.len());
+        assert_eq!(located, read);
+    }
+
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
     #[test]
     fn compact_body_projection_refuses_a_captured_coordinate_that_cannot_fit() {
