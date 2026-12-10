@@ -28,14 +28,14 @@ pub enum ModelCheckSettlementError {
     #[error("request output admission refused refinement replay retention: {failure:?}")]
     ReplayRetention {
         /// The original replay settlement returned unchanged on denial.
-        original: RefinementTraceSettlement,
+        original: Box<RefinementTraceSettlement>,
         /// The original typed output-admission denial.
         failure: OutputAdmissionFailure,
     },
     /// Replay could not materialize its request-owned output and did not
     /// produce a terminal result.
     #[error("replay output materialization failed: {0}")]
-    ReplayMaterialization(ReplayRefusal),
+    ReplayMaterialization(Box<ReplayRefusal>),
     /// The shared run-end record could not be retained under the request owner.
     #[error("request output admission refused run-end retention: {failure:?}")]
     RunEndAdmission {
@@ -73,10 +73,12 @@ impl ModelCheckSettlementError {
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,
-            Self::ReplayMaterialization(
-                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested },
-            ) => Some(*requested),
-            Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
+            Self::ReplayMaterialization(refusal) => match refusal.as_ref() {
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => {
+                    Some(*requested)
+                }
+                refusal => refusal.native_allocation_requested(),
+            },
             Self::OutputAdmission { .. }
             | Self::ReplayRetention { .. }
             | Self::RunEndAdmission { .. } => None,
