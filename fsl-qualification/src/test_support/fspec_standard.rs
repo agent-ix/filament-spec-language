@@ -183,7 +183,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{is_ticket_key, registry_failures, settle, Settled};
-    use super::fspec_pending::{Pending, ALLOWED_TICKETS};
+    use super::super::fspec_pending::{Pending, ALLOWED_TICKETS};
 
     const RUNNER: &str = "state-core";
 
@@ -340,6 +340,6 @@ mod tests {
         assert!(registry_failures(UNPINNED)
             .iter()
             .any(|text| text.contains("pins no failure reason")));
-        assert!(registry_failures(super::fspec_pending::PENDING).is_empty());
+        assert!(registry_failures(super::super::fspec_pending::PENDING).is_empty());
     }
 }
