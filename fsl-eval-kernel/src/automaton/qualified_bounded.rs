@@ -2,7 +2,7 @@
 //! FR-201 bounded-event checker primitives over the actual property monitor.
 //! FR-338 owns the canonical representation; local numbering never enters it.
 
-use crate::simulation::model::encode::Enc;
+use crate::Enc;
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 
 use super::{

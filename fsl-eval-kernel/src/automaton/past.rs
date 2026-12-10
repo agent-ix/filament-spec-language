@@ -21,7 +21,7 @@ use crate::automaton::dnf::Dnf;
 use crate::automaton::formula::{PastKind, Window};
 use crate::automaton::key::SubjectKind;
 use crate::automaton::key_state::{DistanceBucket, HistoryOperand, PastMemory, PastOperator};
-use crate::simulation::model::encode::Enc;
+use crate::Enc;
 
 struct PastStep {
     guard: bool,

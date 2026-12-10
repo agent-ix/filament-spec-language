@@ -52,7 +52,7 @@ use crate::automaton::letter::{Atom, Guard, Letter};
 use crate::automaton::numbering::Numbering;
 use crate::automaton::past::{Memory, Outcome, Past};
 use crate::automaton::state::StateId;
-use crate::simulation::model::encode::Enc;
+use crate::Enc;
 use filament_exact::{Cancel, Charge, ChargePoint, Meter};
 use ix_trace_rs::implements;
 
@@ -1083,7 +1083,8 @@ fn translate_formula(
 /// Scalar limits that bound nothing, for a translation whose route carries no
 /// meter (the qualified bounded monitor, which the independent checker tool
 /// also builds). A meter over these limits charges and polls no handle.
-pub(crate) const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
+#[doc(hidden)]
+pub const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
