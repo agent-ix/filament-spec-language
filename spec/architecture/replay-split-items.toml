@@ -418,76 +418,58 @@ held_by = ["#4555"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "proof_result::plugin_read::child"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::first_undefined"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
-
-[[item]]
-item = "proof_result::plugin_read::name_order"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
-
-[[item]]
 item = "proof_result::plugin_read::read_assignment_counterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_first_party_solver_basis"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_assignments"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_basis"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle, planner -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_certification"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle, planner -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_hybrid_counterexample_over"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_hybrid_counterexample"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::read_plugin_inconclusive_cause"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle, planner -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_read::trace::read_plugin_inconclusive_cause_over"
 class = "move-down"
 held_by = ["#4555", "#4939"]
-note = "certificate -> settle, envelopes -> settle; function or constant, body not checked"
+note = "envelopes -> certificate; function or constant, body not checked"
 
 [[item]]
 item = "proof_result::plugin_replay::PluginReplayContext"
@@ -500,12 +482,6 @@ item = "proof_result::plugin_replay::PluginReplayRefusal"
 class = "move-down"
 held_by = ["#4555", "#4556", "#4939"]
 note = "envelopes -> settle"
-
-[[item]]
-item = "proof_result::plugin::read_plugin_cause_kind"
-class = "move-down"
-held_by = ["#4555", "#4939"]
-note = "envelopes -> settle; function or constant, body not checked"
 
 [[item]]
 item = "protocol_analysis::admit_native_protocol_charge"
