@@ -38,7 +38,7 @@ const DELAYS: [(&str, &str); 4] = [
 #[trace("TC-2062", "FR-740-AC-3")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-2")]
 #[test]
-fn delay_round_trips() {
+pub(super) fn delay_round_trips() {
     for (family, written) in DELAYS {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
@@ -108,7 +108,7 @@ fn delay_round_trips() {
 
 /// Each literal term under `term`, in order, as its kind, its value and its
 /// type.
-fn parameter_literals(term: &Value, found: &mut Vec<(String, String, Value)>) {
+pub(super) fn parameter_literals(term: &Value, found: &mut Vec<(String, String, Value)>) {
     if let Some(kind) = term.get("value_kind") {
         found.push((
             kind.as_str().expect("a kind").to_owned(),
@@ -133,7 +133,7 @@ fn parameter_literals(term: &Value, found: &mut Vec<(String, String, Value)>) {
 /// and weights exact and the discrete delays in declared order.
 #[trace("TC-2062", "FR-740-AC-3")]
 #[test]
-fn a_delay_reads_back_as_the_s3_record() {
+pub(super) fn a_delay_reads_back_as_the_s3_record() {
     for (_, written) in DELAYS {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
@@ -146,7 +146,7 @@ fn a_delay_reads_back_as_the_s3_record() {
 /// FSpec FR-640-AC-3: a changed delay parameter changes the node identity.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-fn changing_a_delay_parameter_changes_the_node_identity() {
+pub(super) fn changing_a_delay_parameter_changes_the_node_identity() {
     let delay_id = |written: &str| {
         let (document, package) =
             delay_package(&format!("delay ConfigVersion::attemptUpdate ~ {written};"));
@@ -172,7 +172,7 @@ fn changing_a_delay_parameter_changes_the_node_identity() {
 /// have refused the declaration.
 #[trace("TC-708", "FR-253-AC-3")]
 #[test]
-fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
+pub(super) fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
     use fsl_semantics::check::{DelayFault, PackageDelayFamily, PackageProbabilisticRefusal};
     let rational = |numerator: i64, denominator: i64| {
         filament_exact::Rational::new(numerator.into(), denominator.into()).expect("a rational")
@@ -238,7 +238,7 @@ fn a_package_delay_that_breaks_fr_253_is_refused_on_read_back() {
 /// any delay is checked.
 #[trace("TC-685", "FR-230-AC-38")]
 #[test]
-fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source() {
+pub(super) fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source() {
     use super::abstraction::fixture;
     let document = crate::emit::tests::wire_bytes(&fixture::lineage_document())
         .expect("the fixture serializes");
@@ -280,7 +280,7 @@ fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source() {
 /// declaring node, and no other node has one.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-2")]
 #[test]
-fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
+pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
     let (_, package) = delay_package("delay ConfigVersion::attemptUpdate ~ uniform;");
     let (_, (nodes, _)) = emit_checked_with_typed_graph(&package);
     let [delay] = package.graph().probabilistic_model().delays() else {
@@ -309,7 +309,7 @@ fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
 
 /// The abstraction fixture's unit with the random parameter `attemptUpdate(n)`
 /// over `{ 3: 1, 1: 3 }` and `declarations` after it.
-fn reward_over_parameter(declarations: &str) -> (Vec<u8>, CheckedPackage) {
+pub(super) fn reward_over_parameter(declarations: &str) -> (Vec<u8>, CheckedPackage) {
     use super::abstraction::fixture;
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
@@ -334,7 +334,7 @@ fn reward_over_parameter(declarations: &str) -> (Vec<u8>, CheckedPackage) {
 }
 
 /// The value of the body binding `name` of the aggregate `term`.
-fn bound<'t>(term: &'t Value, name: &str) -> &'t Value {
+pub(super) fn bound<'t>(term: &'t Value, name: &str) -> &'t Value {
     term["members"]
         .as_array()
         .and_then(|members| members.iter().find(|member| member["name"] == name))
@@ -343,7 +343,7 @@ fn bound<'t>(term: &'t Value, name: &str) -> &'t Value {
 }
 
 /// The node of `wire` with `id`.
-fn node_by_id<'w>(wire: &'w Value, id: &Value) -> &'w Value {
+pub(super) fn node_by_id<'w>(wire: &'w Value, id: &Value) -> &'w Value {
     super::nodes(wire)
         .iter()
         .find(|node| &node["node_id"] == id)
@@ -361,7 +361,7 @@ fn node_by_id<'w>(wire: &'w Value, id: &Value) -> &'w Value {
 #[trace("FSpec-TC-1563", "FSpec-FR-322-AC-471")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-1")]
 #[test]
-fn a_reward_is_emitted_with_its_clause_function() {
+pub(super) fn a_reward_is_emitted_with_its_clause_function() {
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
     let (wire, read) = emit_and_read(&package, &document);
@@ -424,7 +424,7 @@ fn a_reward_is_emitted_with_its_clause_function() {
 #[trace("TC-2062", "FR-740-AC-1")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-1")]
 #[test]
-fn reward_round_trips() {
+pub(super) fn reward_round_trips() {
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
     let [checked] = package.graph().probabilistic_model().rewards() else {
@@ -472,7 +472,7 @@ fn reward_round_trips() {
 /// the expression to and the reward's value type node.
 #[trace("TC-2062", "FR-740-AC-1")]
 #[test]
-fn a_reward_reads_back_as_the_s3_record() {
+pub(super) fn a_reward_reads_back_as_the_s3_record() {
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
     let checked = package.graph().probabilistic_model();
@@ -506,7 +506,7 @@ fn a_reward_reads_back_as_the_s3_record() {
 /// name on one operation, or name an operation the object type does not
 /// declare, is refused on read-back.
 #[test]
-fn a_package_reward_that_breaks_the_reader_rules_is_refused_on_read_back() {
+pub(super) fn a_package_reward_that_breaks_the_reader_rules_is_refused_on_read_back() {
     use fsl_semantics::check::PackageProbabilisticRefusal as Refusal;
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
@@ -536,7 +536,7 @@ fn a_package_reward_that_breaks_the_reader_rules_is_refused_on_read_back() {
 /// lowering order), so the function's id is not asserted to change.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-fn reward_order_changes_no_node_and_the_expression_changes_the_identity() {
+pub(super) fn reward_order_changes_no_node_and_the_expression_changes_the_identity() {
     let nodes_of = |declarations: &str| {
         let (document, package) = reward_over_parameter(declarations);
         let (wire, read) = emit_and_read(&package, &document);
@@ -631,7 +631,7 @@ pub(super) fn resolved_id(wire: &Value, id: &Value, depth: usize) -> Value {
 /// The emitted `probabilistic` nodes and model-owned functions of the
 /// ConfigVersion unit with `declarations` (claims use the profile `ev`), as
 /// wire JSON with occurrences removed.
-fn probabilistic_nodes_of(declarations: &[&str]) -> Vec<Value> {
+pub(super) fn probabilistic_nodes_of(declarations: &[&str]) -> Vec<Value> {
     let package = claims_package(declarations);
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let (wire, read) = emit_and_read(&package, document);
@@ -658,7 +658,7 @@ fn probabilistic_nodes_of(declarations: &[&str]) -> Vec<Value> {
 /// expression changes that reward's identity and no other node's.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-fn rewards_keep_their_nodes_whatever_unrelated_declarations_surround_them() {
+pub(super) fn rewards_keep_their_nodes_whatever_unrelated_declarations_surround_them() {
     let cost = "reward cost on ConfigVersion::attemptUpdate = 1;";
     let load = "reward load on ConfigVersion::attemptUpdate = 7;";
     let workload = "workload Steady on Config { weight ConfigVersion::attemptUpdate = 1; }";
@@ -703,7 +703,7 @@ fn rewards_keep_their_nodes_whatever_unrelated_declarations_surround_them() {
 }
 
 /// A unit with source-declared objects and `declarations`, no model package.
-fn source_object_reward(declarations: &str) -> CheckedPackage {
+pub(super) fn source_object_reward(declarations: &str) -> CheckedPackage {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile P = \"filament.model.complete/v1\";\n\
@@ -731,7 +731,7 @@ fn source_object_reward(declarations: &str) -> CheckedPackage {
 /// (QSL-2592).
 #[trace("TC-2062", "FR-740-AC-1")]
 #[test]
-fn a_reward_on_a_source_object_is_emitted() {
+pub(super) fn a_reward_on_a_source_object_is_emitted() {
     let package = source_object_reward("reward cost on O::step = x;");
     let emission = emit_checked(&package).expect("the reward emits");
     let wire = wire(&emission);
@@ -742,7 +742,7 @@ fn a_reward_on_a_source_object_is_emitted() {
 }
 
 /// The S4 refusal of the unit `source` over the domain `documents`.
-fn refusal_of(
+pub(super) fn refusal_of(
     source: &str,
     documents: &[&[u8]],
 ) -> (
@@ -772,7 +772,7 @@ fn refusal_of(
 /// reference.
 #[trace("TC-2062", "FR-185-AC-12")]
 #[test]
-fn probabilistic_refusals_have_locus() {
+pub(super) fn probabilistic_refusals_have_locus() {
     use super::abstraction::fixture as abstraction;
     use fsl_semantics::check::ProbabilisticFeature;
     let head = "language \"ix:native\" edition \"1-draft\";\n";
@@ -840,7 +840,7 @@ fn probabilistic_refusals_have_locus() {
 /// strict reader checks them.
 #[trace("TC-621", "FR-186-AC-5")]
 #[test]
-fn claim_names_rows_follow_the_graphs_node_order() {
+pub(super) fn claim_names_rows_follow_the_graphs_node_order() {
     let package = claims_package(&[&claim("Stable", "0.5")]);
     let wire = wire(&emit_checked(&package).expect("the package emits"));
     let nodes: Vec<&Value> = wire["semantic_graph"]["nodes"]
@@ -872,7 +872,7 @@ fn claim_names_rows_follow_the_graphs_node_order() {
 /// asserted here.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-7")]
 #[test]
-fn a_source_declared_reward_is_a_source_owned_declaration_at_ordinal_zero() {
+pub(super) fn a_source_declared_reward_is_a_source_owned_declaration_at_ordinal_zero() {
     let package = source_object_reward("reward cost on O::step = x;");
     let emission = emit_checked(&package).expect("the reward emits");
     let wire = wire(&emission);
@@ -899,7 +899,7 @@ fn a_source_declared_reward_is_a_source_owned_declaration_at_ordinal_zero() {
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-7")]
 #[trace("FSpec-TC-1563", "FSpec-FR-322-AC-471")]
 #[test]
-fn the_reader_admits_the_reward_clause_kind() {
+pub(super) fn the_reader_admits_the_reward_clause_kind() {
     let (document, package) =
         reward_over_parameter("reward cost on ConfigVersion::attemptUpdate = n + 1;");
     let (_, read) = emit_and_read(&package, &document);
@@ -908,11 +908,11 @@ fn the_reader_admits_the_reward_clause_kind() {
 
 /// `probabilistic name` over the workload `Steady` with `confidence` and
 /// `body`.
-fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
+pub(super) fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
     format!("probabilistic {name} using ev on Config under Steady on origin {confidence} {body}")
 }
 
-fn read_bounded_claim(
+pub(super) fn read_bounded_claim(
     body: &str,
     profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> (Read, Emission, OccurrenceKey) {
@@ -944,7 +944,7 @@ fn read_bounded_claim(
     (read, emission, claim)
 }
 
-fn projected_bounded_claim(
+pub(super) fn projected_bounded_claim(
     body: &str,
     profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
@@ -967,7 +967,7 @@ fn projected_bounded_claim(
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[trace("FR-531-AC-74")]
 #[test]
-fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
+pub(super) fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
     use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace,
     };
@@ -1025,7 +1025,7 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
 #[trace("FR-940-AC-39")]
 #[trace("FR-531-AC-75")]
 #[test]
-fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
+pub(super) fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
     use filament_checked::model::probabilistic::{Event, ProbForm};
     use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
@@ -1072,7 +1072,7 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
 
 #[trace("FR-940-AC-39", "FR-531-AC-79")]
 #[test]
-fn a_long_run_claim_retains_its_selected_event_position_profile() {
+pub(super) fn a_long_run_claim_retains_its_selected_event_position_profile() {
     use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
     };
@@ -1126,7 +1126,7 @@ fn a_long_run_claim_retains_its_selected_event_position_profile() {
 
 /// [`claims_package`] with both `ev` and `inf` declared, so each claim
 /// states its own `using`.
-fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
+pub(super) fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
@@ -1149,7 +1149,7 @@ fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
 #[trace("FR-531-AC-79")]
 #[trace("FSpec-FR-640-AC-16", "FSpec-FR-322-AC-661")]
 #[test]
-fn mixed_long_run_profiles_read_each_claims_own_selection() {
+pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
     use filament_checked::model::temporal::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace,
     };
@@ -1212,7 +1212,7 @@ fn mixed_long_run_profiles_read_each_claims_own_selection() {
 
 /// The path of the claim `name` after its `form` binding, each text segment
 /// as written and each operand as `<node>`.
-fn statement_spelling(wire: &Value, name: &str) -> Vec<String> {
+pub(super) fn statement_spelling(wire: &Value, name: &str) -> Vec<String> {
     let path = claim_named(wire, name)["node_id"]["path"]
         .as_array()
         .expect("a path")
@@ -1233,7 +1233,7 @@ fn statement_spelling(wire: &Value, name: &str) -> Vec<String> {
 
 /// `wire` of `package` with the claim body's binding `name` replaced by
 /// `edit`, read by the strict reader.
-fn read_with_body_edit(package: &CheckedPackage, edit: &dyn Fn(&mut Value)) -> Read {
+pub(super) fn read_with_body_edit(package: &CheckedPackage, edit: &dyn Fn(&mut Value)) -> Read {
     read_document_with_body_edit(
         package,
         config_version_unit::DOMAIN_PACKAGE.as_bytes(),
@@ -1242,7 +1242,7 @@ fn read_with_body_edit(package: &CheckedPackage, edit: &dyn Fn(&mut Value)) -> R
 }
 
 /// [`read_with_body_edit`] over the domain package `document`.
-fn read_document_with_body_edit(
+pub(super) fn read_document_with_body_edit(
     package: &CheckedPackage,
     document: &[u8],
     edit: &dyn Fn(&mut Value),
@@ -1272,7 +1272,7 @@ fn read_document_with_body_edit(
 #[trace("TC-1288", "FR-498-AC-7")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-10")]
 #[test]
-fn a_claim_states_its_form_over_activation_and_confidence_in_body_and_path() {
+pub(super) fn a_claim_states_its_form_over_activation_and_confidence_in_body_and_path() {
     let wire = emit_wire(&claims_package(&[
         STEADY,
         &claim_stated(
@@ -1320,7 +1320,7 @@ fn a_claim_states_its_form_over_activation_and_confidence_in_body_and_path() {
 #[trace("TC-1288", "FR-498-AC-7")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-fn a_claim_path_moves_with_what_it_states_and_not_with_how_it_is_written() {
+pub(super) fn a_claim_path_moves_with_what_it_states_and_not_with_how_it_is_written() {
     let spelling_of = |confidence: &str, body: &str| {
         let wire = emit_wire(&claims_package(&[
             STEADY,
@@ -1384,7 +1384,7 @@ fn a_claim_path_moves_with_what_it_states_and_not_with_how_it_is_written() {
 #[trace("TC-1288", "FR-498-AC-7")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-10")]
 #[test]
-fn an_on_each_claim_states_its_trigger_and_guard() {
+pub(super) fn an_on_each_claim_states_its_trigger_and_guard() {
     let wire = emit_wire(&claims_package(&[
         &claim_each("E", "0.5"),
         &claim("O", "0.5"),
@@ -1433,7 +1433,7 @@ fn an_on_each_claim_states_its_trigger_and_guard() {
 /// confidence is incomplete, each at its exact code, cause and pointer.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-11")]
 #[test]
-fn the_reader_refuses_a_claim_statement_that_breaks_rule_7() {
+pub(super) fn the_reader_refuses_a_claim_statement_that_breaks_rule_7() {
     let package = claims_package(&[
         STEADY,
         &claim_stated(
@@ -1518,7 +1518,7 @@ fn the_reader_refuses_a_claim_statement_that_breaks_rule_7() {
 }
 
 /// The code, cause and first locus pointer of a refused read.
-fn refusal_summary(read: Read) -> (String, String, String) {
+pub(super) fn refusal_summary(read: Read) -> (String, String, String) {
     let refusal = super::operation_bodies::refusal_of(read);
     (
         format!("{:?}", refusal.code),
@@ -1535,7 +1535,7 @@ fn refusal_summary(read: Read) -> (String, String, String) {
 /// The ConfigVersion unit over a time source with `declarations` appended,
 /// unchecked: the timed claims of FSpec FR-640 rule 7.3, under the model's
 /// `time` declaration `time_clause`.
-fn timed_claims_source_in(time_clause: &str, declarations: &[&str]) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn timed_claims_source_in(time_clause: &str, declarations: &[&str]) -> (Vec<u8>, Vec<u8>) {
     let document = super::timed_source::package_units_document();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -1552,7 +1552,7 @@ fn timed_claims_source_in(time_clause: &str, declarations: &[&str]) -> (Vec<u8>,
     (document, unit.into_bytes())
 }
 
-fn timed_claims_check(
+pub(super) fn timed_claims_check(
     declarations: &[&str],
 ) -> (
     Vec<u8>,
@@ -1562,7 +1562,7 @@ fn timed_claims_check(
 }
 
 /// [`timed_claims_check`] over the model's `time` declaration `time_clause`.
-fn timed_claims_check_in(
+pub(super) fn timed_claims_check_in(
     time_clause: &str,
     declarations: &[&str],
 ) -> (
@@ -1582,7 +1582,7 @@ fn timed_claims_check_in(
 /// reward's own unit node.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-10")]
 #[test]
-fn a_timed_claim_states_time_quantities_at_the_model_unit() {
+pub(super) fn a_timed_claim_states_time_quantities_at_the_model_unit() {
     let claims = [
         "probabilistic E using tm on Config under Steady on origin \
          { expected elapsed until holds(true) <= 3 ms }",
@@ -1614,7 +1614,7 @@ fn a_timed_claim_states_time_quantities_at_the_model_unit() {
 /// spelling, so lowering refuses it at the claim and emits no package the
 /// strict reader would refuse.
 #[test]
-fn a_step_horizon_over_a_timed_subject_is_refused_at_the_claim() {
+pub(super) fn a_step_horizon_over_a_timed_subject_is_refused_at_the_claim() {
     let (_, checked) =
         timed_claims_check(
             &["probabilistic W using tm on Config under Steady on origin \
@@ -1638,7 +1638,7 @@ fn a_step_horizon_over_a_timed_subject_is_refused_at_the_claim() {
 #[trace("TC-1288", "FR-498-AC-7")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-10")]
 #[test]
-fn a_quantity_reward_bound_is_spelled_at_the_reward_unit() {
+pub(super) fn a_quantity_reward_bound_is_spelled_at_the_reward_unit() {
     let (document, checked) = timed_claims_check(&[
         "reward duration on ConfigVersion::attemptUpdate = 2 ms;",
         "probabilistic P95 using tm on Config under Steady on origin \
@@ -1675,7 +1675,7 @@ fn a_quantity_reward_bound_is_spelled_at_the_reward_unit() {
 /// changes the claim's identity.
 #[trace("TC-1288", "FR-498-AC-6")]
 #[test]
-fn weighting_by_delay_is_the_delay_weighting_even_when_a_reward_is_named_delay() {
+pub(super) fn weighting_by_delay_is_the_delay_weighting_even_when_a_reward_is_named_delay() {
     let emitted = |weight: u32| {
         let delay = format!(
             "delay ConfigVersion::attemptUpdate ~ discrete {{ 1 ms: 90, 3 ms: {weight} }};"
@@ -1715,7 +1715,7 @@ fn weighting_by_delay_is_the_delay_weighting_even_when_a_reward_is_named_delay()
 /// in.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-fn a_claim_keeps_its_identity_whichever_order_its_workload_weights_are_written() {
+pub(super) fn a_claim_keeps_its_identity_whichever_order_its_workload_weights_are_written() {
     let claim_id = |weights: &str| {
         let (document, package) = lineage_package_with_profiles(
             "profile ev = \"filament.temporal.event-position.false-extension/v1\";",
@@ -1741,7 +1741,7 @@ fn a_claim_keeps_its_identity_whichever_order_its_workload_weights_are_written()
 /// same interval with other spacing moves nothing.
 #[trace("TC-1288", "FR-498-AC-7")]
 #[test]
-fn a_lone_claim_path_moves_with_the_interval_of_its_event() {
+pub(super) fn a_lone_claim_path_moves_with_the_interval_of_its_event() {
     let id_of = |event: &str| {
         let wire = emit_wire(&claims_package(&[
             STEADY,
@@ -1770,7 +1770,7 @@ fn a_lone_claim_path_moves_with_the_interval_of_its_event() {
 #[trace("TC-1288", "FR-498-AC-1")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-fn claims_that_differ_only_in_an_interval_keep_their_identities_when_reordered() {
+pub(super) fn claims_that_differ_only_in_an_interval_keep_their_identities_when_reordered() {
     let confidence = "with alpha 0.01, beta 0.01, indifference 0.01";
     let narrow = claim_stated(
         "A",
@@ -1796,7 +1796,7 @@ fn claims_that_differ_only_in_an_interval_keep_their_identities_when_reordered()
 /// model's unit node is refused at the quantity's type, over a timed subject.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-11")]
 #[test]
-fn the_reader_refuses_a_quantity_typed_at_the_wrong_unit() {
+pub(super) fn the_reader_refuses_a_quantity_typed_at_the_wrong_unit() {
     let (document, checked) =
         timed_claims_check(
             &["probabilistic E using tm on Config under Steady on origin \
@@ -1842,7 +1842,7 @@ fn the_reader_refuses_a_quantity_typed_at_the_wrong_unit() {
 /// the unit node of `ms`, and the strict reader admits it.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-11")]
 #[test]
-fn a_time_window_over_a_tick_model_is_a_quantity_at_the_model_unit() {
+pub(super) fn a_time_window_over_a_tick_model_is_a_quantity_at_the_model_unit() {
     let (document, checked) = timed_claims_check_in(
         "time Config tick ConfigVersion::attemptUpdate period 1 ms unit ms;",
         &["probabilistic W using tm on Config under Steady on origin \
@@ -1866,7 +1866,7 @@ fn a_time_window_over_a_tick_model_is_a_quantity_at_the_model_unit() {
 /// `it` target).
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
-fn a_source_random_parameter_and_workload_are_read_back_equal() {
+pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
     use fsl_semantics::model::observation::ModelSelections;
     let package = source_object_reward(
         "random O::step(x) ~ { 1: 1, 3: 3 };\nworkload W on O { weight O::step = 1; }",
@@ -1936,7 +1936,7 @@ fn a_source_random_parameter_and_workload_are_read_back_equal() {
     assert_eq!(read_workload.model_key(), checked_workload.model_key());
 }
 
-fn spelling(value: &filament_exact::Rational) -> String {
+pub(super) fn spelling(value: &filament_exact::Rational) -> String {
     format!("{}/{}", value.numerator(), value.denominator())
 }
 
@@ -1947,7 +1947,7 @@ fn spelling(value: &filament_exact::Rational) -> String {
 /// record names the ordinal its own visit takes.
 #[trace("FSpec-FR-825-AC-11", "FR-740-AC-1")]
 #[test]
-fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
+pub(super) fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
     let package = reward_package(
         "function total using v(): Integer pure { 1 + 2 }\n\
          reward cost on ConfigVersion::attemptUpdate = 1 + 2;",
@@ -1968,7 +1968,7 @@ fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
 /// needs the renumbering.
 #[trace("FSpec-FR-825-AC-11")]
 #[test]
-fn a_clause_use_of_a_shared_application_follows_the_functions_visit() {
+pub(super) fn a_clause_use_of_a_shared_application_follows_the_functions_visit() {
     let package = reward_package(
         "pre Early using v on Config::ConfigVersion::attemptUpdate { 1 + 2 > 0 }\n\
          function total using v(): Integer pure { 1 + 2 }",

@@ -1672,3 +1672,4 @@ fn the_reader_refuses_a_workload_that_misnames_an_operation() {
 /// declaration `delay`, over the domain package that declares `ms`; with the
 /// document.
 mod delay_reward;
+pub(super) use delay_reward::*;
