@@ -93,7 +93,7 @@ paths = [
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
-    "result::wire", "outcome::engine", "settle",
+    "result::wire", "settle",
 ]
 
 [[crates]]

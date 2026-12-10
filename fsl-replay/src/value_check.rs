@@ -53,6 +53,17 @@ use crate::limits::AccountingLimits;
 use crate::spine::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
+/// Why a value-validity engine evaluation stopped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Stop {
+    /// A setting's configured bound was exceeded.
+    Limit(fsl_foundation::diagnostic::LimitExceeded),
+    /// A scalar accounting counter was denied.
+    Meter(filament_exact::Incomplete),
+    /// The caller cancelled, or its deadline ended the run.
+    Cancelled(filament_exact::CancelCause),
+}
+
 mod domain_walk;
 
 /// The claim form a target selects (FSpec FR-484 "Forms").

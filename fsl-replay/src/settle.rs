@@ -13,7 +13,12 @@ pub mod zone_check;
 pub fn settle_value_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
-    outcome: crate::outcome::engine::ValueOutcome,
+    outcome: crate::outcome::engine::ValueOutcome<
+        Box<crate::value_check::ReproducedViolation>,
+        crate::value_check::Stop,
+        crate::value_check::ClaimForm,
+        crate::ValueCheckUnsupported,
+    >,
 ) -> (
     crate::TerminalRecord,
     Option<crate::value_check::ReproducedViolation>,
@@ -26,12 +31,20 @@ pub fn settle_value_outcome(
 pub fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
-    outcome: crate::outcome::engine::ContractOutcome,
+    outcome: crate::outcome::engine::ContractOutcome<
+        Box<crate::contract_check::ReproducedContractViolation>,
+        Box<Result<serde_json::Value, crate::CounterexampleWireError>>,
+        crate::contract_check::ContractForm,
+        crate::contract_check::ContractCheckUnsupported,
+        filament_exact::CancelCause,
+        fsl_eval::simulation::ExpansionStop,
+        filament_exact::ScalarLimits,
+    >,
 ) -> (
     crate::TerminalRecord,
     Option<(
         crate::contract_check::ContractCounterexample,
-        crate::outcome::engine::ContractWire,
+        Result<serde_json::Value, crate::CounterexampleWireError>,
     )>,
 ) {
     contract_check::settle_contract_outcome(index, backend, outcome)

@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-483's mapping from value-validity outcomes to terminal records.
 
-use crate::outcome::engine::{Stop, ValueOutcome};
-use crate::value_check::ReproducedViolation;
+use crate::outcome::engine::ValueOutcome;
+use crate::value_check::{ClaimForm, ReproducedViolation, Stop};
 use crate::{
     DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
     TerminalRecord,
 };
 use filament_semantic_value::catalog::Category;
 
+type ValueOutcomeInput = ValueOutcome<
+    Box<ReproducedViolation>,
+    Stop,
+    ClaimForm,
+    crate::ValueCheckUnsupported,
+>;
+
 /// Settle one value-validity engine outcome as its FR-331 terminal record.
 pub(super) fn settle_value_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
-    outcome: ValueOutcome,
+    outcome: ValueOutcomeInput,
 ) -> (TerminalRecord, Option<ReproducedViolation>) {
     let (record, reproduced) = match outcome {
         ValueOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),

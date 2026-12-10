@@ -823,7 +823,7 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
     .expect("the native control evaluates");
     assert!(matches!(
         native,
-        fsl_replay::outcome::engine::ValueOutcome::Refuted(_)
+        fsl_analyze::value_check::ValueOutcome::Refuted(_)
     ));
     let (engines, calls) = engines(
         ProviderVerdict::Unknown,

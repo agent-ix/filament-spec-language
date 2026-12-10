@@ -503,7 +503,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     )
     .expect("native value check");
     assert!(
-        matches!(native, fsl_replay::outcome::engine::ValueOutcome::Refuted(_)),
+        matches!(native, fsl_analyze::value_check::ValueOutcome::Refuted(_)),
         "{native:?}"
     );
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
