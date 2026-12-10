@@ -148,24 +148,7 @@ pub fn encode_hyper_script(
     // The subjects of the trace variables, one reading for each alias used.
     let quantifiers = clause.quantifiers();
     let variables = quantifiers.len();
-    let mut used: Vec<usize> = Vec::new();
-    let mut dense = Vec::new();
-    for quantifier in quantifiers {
-        let slot = clause
-            .identity()
-            .aliases()
-            .iter()
-            .position(|alias| *alias == quantifier.model_alias())
-            .ok_or_else(|| FAULT("a quantifier names an alias of the clause"))?;
-        let at = match used.iter().position(|seen| *seen == slot) {
-            Some(at) => at,
-            None => {
-                used.push(slot);
-                used.len() - 1
-            }
-        };
-        dense.push(at);
-    }
+    let (used, dense) = quantifier_alias_slots(clause)?;
     let mut symbolics = Vec::new();
     for slot in &used {
         let system = systems
@@ -448,6 +431,30 @@ pub fn encode_hyper_script(
     }
     .script()
     .map(Script::render)
+}
+
+fn quantifier_alias_slots(
+    clause: &CheckedHyperClause,
+) -> Result<(Vec<usize>, Vec<usize>), SmtEncodingRefusal> {
+    let mut used: Vec<usize> = Vec::new();
+    let mut dense = Vec::new();
+    for quantifier in clause.quantifiers() {
+        let slot = clause
+            .identity()
+            .aliases()
+            .iter()
+            .position(|alias| *alias == quantifier.model_alias())
+            .ok_or_else(|| FAULT("a quantifier names an alias of the clause"))?;
+        let at = match used.iter().position(|seen| *seen == slot) {
+            Some(at) => at,
+            None => {
+                used.push(slot);
+                used.len() - 1
+            }
+        };
+        dense.push(at);
+    }
+    Ok((used, dense))
 }
 
 /// The fields of the subject's objects, each optional field counted twice:

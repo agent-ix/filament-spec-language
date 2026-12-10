@@ -282,18 +282,43 @@ fn field_setup_slot<T>(
 
 /// Setup retains the actual native stop or the original higher-owned point
 /// projection refusal. These are separate owners, not a replacement wire cause.
+///
 pub(super) enum SetupStop {
-    Driver(super::driver::Stop),
-    Native(super::native::Stop),
+    Driver(Box<super::driver::Stop>),
+    Native(Box<super::native::Stop>),
     Point(fsl_foundation::budget::DiagnosticProjectionError),
+
     Preparation(fsl_package::BareProtocolPreparationError),
+
     Universe(crate::simulation::model::UniverseError),
 }
+impl core::fmt::Debug for SetupStop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Driver(original) => formatter.debug_tuple("Driver").field(original).finish(),
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+            Self::Point(original) => formatter.debug_tuple("Point").field(original).finish(),
+            Self::Preparation(original) => formatter
+                .debug_tuple("Preparation")
+                .field(original)
+                .finish(),
+            Self::Universe(original) => formatter.debug_tuple("Universe").field(original).finish(),
+        }
+    }
+}
+impl SetupStop {
+    pub(super) fn driver(stop: super::driver::Stop) -> Self {
+        Self::Driver(Box::new(stop))
+    }
 
+    pub(super) fn native(stop: super::native::Stop) -> Self {
+        Self::Native(Box::new(stop))
+    }
+}
 impl From<super::admission::ProjectionStop> for SetupStop {
     #[implements("FR-226-AC-13")]
     fn from(original: super::admission::ProjectionStop) -> Self {
-        Self::Native(super::native::Stop::Projection(original))
+        Self::native(super::native::Stop::Projection(original))
     }
 }
 
@@ -373,11 +398,11 @@ pub(super) fn prepare_wire_points<'table, 'authority, Where>(
     };
     // Fixed final indexed moves are admitted before native work can stop.
     // Their actual keys/Where products remain in the aligned ready columns.
-    super::driver::work(owner, 4).map_err(|original| SetupStop::Native(original.into()))?;
+    super::driver::work(owner, 4).map_err(|original| SetupStop::native(original.into()))?;
     let result = points
         .try_for_each_occurrence(owner, &mut |index, occurrence| {
             if index != prepared.ready.len() {
-                return Err(SetupStop::Native(point_fault(
+                return Err(SetupStop::native(point_fault(
                     "wire-projection-preserves-every-original-row-index",
                 )));
             }
@@ -388,14 +413,14 @@ pub(super) fn prepare_wire_points<'table, 'authority, Where>(
                 None => None,
             };
             field_setup_slot(owner, &mut prepared.ready)
-                .map_err(|original| SetupStop::Native(original.into()))?;
+                .map_err(|original| SetupStop::native(original.into()))?;
             prepared.ready.push(point);
             let node = match occurrence {
                 Some((node, _)) => {
                     super::driver::work(owner, 1)
-                        .map_err(|original| SetupStop::Native(original.into()))?;
+                        .map_err(|original| SetupStop::native(original.into()))?;
                     owner.retain(8).map_err(|original| {
-                        SetupStop::Native(super::native::Stop::Projection(
+                        SetupStop::native(super::native::Stop::Projection(
                             super::admission::ProjectionStop::Owned(original),
                         ))
                     })?;
@@ -404,11 +429,11 @@ pub(super) fn prepare_wire_points<'table, 'authority, Where>(
                 None => None,
             };
             field_setup_slot(owner, &mut prepared.nodes)
-                .map_err(|original| SetupStop::Native(original.into()))?;
+                .map_err(|original| SetupStop::native(original.into()))?;
             prepared.nodes.push(node);
             Ok(())
         })
-        .map_err(|original| SetupStop::Native(super::native::Stop::Frame(original)))?;
+        .map_err(|original| SetupStop::native(super::native::Stop::Frame(original)))?;
     result?;
     Ok(prepared)
 }
@@ -1123,8 +1148,8 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             let Some(binder) = binders.next() else {
                 break;
             };
-            self.node(&binder.node(), producers)?;
-            self.node(&binder.semantic_type(), producers)?;
+            self.node(binder.node(), producers)?;
+            self.node(binder.semantic_type(), producers)?;
         }
         super::driver::work(owner, 1)?;
         let mut expressions = keys.expressions().iter();
@@ -1140,8 +1165,8 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                 let Some(binder) = binders.next() else {
                     break;
                 };
-                self.node(&binder.node(), producers)?;
-                self.node(&binder.semantic_type(), producers)?;
+                self.node(binder.node(), producers)?;
+                self.node(binder.semantic_type(), producers)?;
             }
         }
     }

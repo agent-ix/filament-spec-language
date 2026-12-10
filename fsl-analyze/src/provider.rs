@@ -36,7 +36,7 @@ use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -2895,13 +2895,13 @@ pub(crate) fn finish(
         ProviderSelection::Value(Err(ValueCheckSelection::NoForm))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::NoForm)) =>
         {
-            return EngineReport::Refused(crate::value_check::invalid_input());
+            return EngineReport::Refused(crate::analyze::invalid_input());
         }
         ProviderSelection::Value(Err(ValueCheckSelection::MissingNode))
         | ProviderSelection::Contract(Err(
             fsl_replay::contract_check::ContractSelection::MissingNode
             | fsl_replay::contract_check::ContractSelection::Unbound(_),
-        )) => return EngineReport::Refused(crate::value_check::incomplete_input()),
+        )) => return EngineReport::Refused(crate::analyze::incomplete_input()),
         ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::Fault(
             fault,
@@ -3237,7 +3237,7 @@ fn report(
         // An interface mismatch answers a `composition` item, whose target
         // is never a value target.
         ProviderVerdict::Mismatch(_) => {
-            return EngineReport::Refused(crate::value_check::invalid_input());
+            return EngineReport::Refused(crate::analyze::invalid_input());
         }
         ProviderVerdict::Unknown => {
             return EngineReport::Provider(Box::new(ProviderReport::Unknown));
@@ -3398,7 +3398,7 @@ fn component_premises(
     premises: &[serde_json::Value],
     assumptions: &[Vec<usize>],
 ) -> Result<Vec<serde_json::Value>, serde_json::Error> {
-    use fsl_semantics::check::wire_id::{component_key_held, key_subject_package};
+    use fsl_package::wire_id::{component_key_held, key_subject_package};
     use serde::ser::Error as _;
     let mut assumed = assumptions.iter();
     premises
@@ -3435,7 +3435,7 @@ fn read_contract(
 ) -> EngineReport {
     use crate::contract_check::ContractRefusal;
     use crate::contract_check::{read_received, ContractReport, ReceivedContract};
-    use fsl_replay::outcome::engine::ContractOutcome;
+    use crate::contract_check::ContractOutcome;
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
     match read_received(request, received) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(

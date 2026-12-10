@@ -55,8 +55,8 @@ pub(super) fn order_protocol_sets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire_id::{structural_id, WireGraph};
     use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment as Segment};
-    use fsl_semantics::check::wire_id::{structural_id, WireGraph};
     use ix_trace_rs::trace;
     use serde_json::json;
 

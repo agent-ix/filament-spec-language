@@ -20,7 +20,7 @@ use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::CommandRunLimits;
+use super::RunLimits;
 
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
@@ -74,7 +74,7 @@ pub struct GenerateKaniContext {
 pub struct GenerateRequest {
     /// The original closed request object, retained only by the FSL lifecycle
     /// while it admits the selected files.
-    document: crate::unique_json::Deep,
+    document: fsl_foundation::unique_json::Deep,
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
@@ -875,19 +875,6 @@ impl GeneratePackageItemError {
 }
 
 #[implements("FR-280-AC-12")]
-fn checked_occurrence_role(role: &filament_contract_model::CheckedOccurrenceRole) -> &'static str {
-    use filament_contract_model::CheckedOccurrenceRole;
-    match role {
-        CheckedOccurrenceRole::Declaration => "declaration",
-        CheckedOccurrenceRole::Type => "type",
-        CheckedOccurrenceRole::Expression => "expression",
-        CheckedOccurrenceRole::Anchor => "anchor",
-        CheckedOccurrenceRole::Claim => "claim",
-        CheckedOccurrenceRole::Generated => "generated",
-    }
-}
-
-#[implements("FR-280-AC-12")]
 fn capability_from_row(
     kind: filament_contract_model::CapabilityKind,
 ) -> filament_checked::model::capability::Capability {
@@ -1131,7 +1118,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             semantic_value::provenance::OccurrenceKey::new(
                 node,
                 filament_exact::Origin::new(
-                    filament_exact::Role::new(checked_occurrence_role(&claim.occurrence.role)),
+                    filament_exact::Role::new(claim.occurrence.role.as_wire()),
                     claim.occurrence.ordinal,
                 ),
             ),
@@ -1459,7 +1446,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let occurrence = semantic_value::provenance::OccurrenceKey::new(
             claim.clone(),
             filament_exact::Origin::new(
-                filament_exact::Role::new(checked_occurrence_role(&row.occurrence.role)),
+                filament_exact::Role::new(row.occurrence.role.as_wire()),
                 row.occurrence.ordinal,
             ),
         );
@@ -1997,7 +1984,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             semantic_value::provenance::OccurrenceKey::new(
                 node,
                 filament_exact::Origin::new(
-                    filament_exact::Role::new(checked_occurrence_role(&row.occurrence.role)),
+                    filament_exact::Role::new(row.occurrence.role.as_wire()),
                     row.occurrence.ordinal,
                 ),
             ),
@@ -2172,7 +2159,7 @@ impl<'a> GenerateValueValidityRecord<'a> {
         Some(semantic_value::provenance::OccurrenceKey::new(
             node,
             filament_exact::Origin::new(
-                filament_exact::Role::new(checked_occurrence_role(&self.row.occurrence.role)),
+                filament_exact::Role::new(self.row.occurrence.role.as_wire()),
                 self.row.occurrence.ordinal,
             ),
         ))
@@ -2246,10 +2233,11 @@ impl GenerateRequest {
                 message: cause.to_string(),
             },
         )?;
-        let document = crate::unique_json::read(bytes).map_err(|error| GenerateAdmissionError {
-            pointer: String::new(),
-            message: error.to_string(),
-        })?;
+        let document =
+            fsl_foundation::unique_json::read(bytes).map_err(|error| GenerateAdmissionError {
+                pointer: String::new(),
+                message: error.to_string(),
+            })?;
         Self::admit(document.into_inner())
     }
 
@@ -2263,7 +2251,7 @@ impl GenerateRequest {
     #[implements("FSpec-FR-834-AC-20")]
     #[implements("FR-964-AC-6", "FSpec-FR-520-AC-21")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
-        let document = crate::unique_json::Deep::new(document);
+        let document = fsl_foundation::unique_json::Deep::new(document);
         let invalid = |pointer: &str, message: &str| GenerateAdmissionError {
             pointer: pointer.to_owned(),
             message: message.to_owned(),
@@ -2445,7 +2433,7 @@ impl GenerateRequest {
         })
     }
 
-    pub(super) fn admission_document(&self) -> crate::unique_json::Deep {
+    pub(super) fn admission_document(&self) -> fsl_foundation::unique_json::Deep {
         let mut document = self.document.clone();
         if let Some(envelope) = document.as_object_mut() {
             envelope.insert(
@@ -3346,7 +3334,7 @@ pub fn generate_bytes<E: GenerateExecutor>(
     bytes: &[u8],
     executor: &mut E,
     caller_limits: &super::limits::CommandLimits,
-    read_limits: CommandRunLimits,
+    read_limits: RunLimits,
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
@@ -3406,7 +3394,7 @@ pub fn generate_from_path<E: GenerateExecutor>(
     output: Option<&Path>,
     executor: &mut E,
     caller_limits: &super::limits::CommandLimits,
-    read_limits: CommandRunLimits,
+    read_limits: RunLimits,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     let bytes = super::read_file(request_path, read_limits.request_bytes)
@@ -4005,7 +3993,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            super::CommandRunLimits::default(),
+            super::RunLimits::default(),
             &Cancel::new(),
         )
         .expect_err("missing request file is a typed I/O failure");
@@ -4042,7 +4030,7 @@ mod tests {
             output,
             executor,
             &caller_limits,
-            super::CommandRunLimits::default(),
+            super::RunLimits::default(),
             cancel,
         )
     }
@@ -4494,7 +4482,7 @@ mod tests {
                 &serde_json::to_vec(&document).unwrap(),
                 &mut executor,
                 &super::super::limits::CommandLimits::generate(),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 None,
                 &Cancel::new(),
             );
@@ -4659,7 +4647,7 @@ mod tests {
                 &serde_json::to_vec(&document).unwrap(),
                 &mut executor,
                 &super::super::limits::CommandLimits::generate(),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 None,
                 &Cancel::new(),
             )
@@ -4693,7 +4681,7 @@ mod tests {
             &serde_json::to_vec(&missing).unwrap(),
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             None,
             &Cancel::new(),
         )
@@ -4710,7 +4698,7 @@ mod tests {
             Some(&output),
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -4749,7 +4737,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -4859,7 +4847,7 @@ mod tests {
             None,
             &mut executor,
             &limits,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -4872,7 +4860,7 @@ mod tests {
             &serde_json::to_vec(&source).unwrap(),
             &mut executor,
             &limits,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             None,
             &Cancel::new(),
         )
@@ -4991,7 +4979,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -5108,7 +5096,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .expect("the real parser stop remains a strict typed generate outcome");
@@ -5138,9 +5126,9 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits {
+            RunLimits {
                 dependent_bytes: 1,
-                ..CommandRunLimits::default()
+                ..RunLimits::default()
             },
             &Cancel::new(),
         )
@@ -5199,7 +5187,7 @@ mod tests {
             None,
             &mut executor,
             &super::super::limits::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .expect("the common typed native-stop payload remains a strict generate outcome");
@@ -5266,7 +5254,7 @@ mod tests {
             &serde_json::to_vec(&source).unwrap(),
             &mut source_executor,
             &limits,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             None,
             &Cancel::new(),
         )
@@ -5290,7 +5278,7 @@ mod tests {
                 None,
                 &mut executor,
                 &limits,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &Cancel::new(),
             )
             .unwrap();
@@ -5429,7 +5417,7 @@ mod tests {
                 &serde_json::to_vec(&request).unwrap(),
                 &mut executor,
                 &limits,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 Some(&output),
                 &Cancel::new(),
             )
@@ -5471,7 +5459,7 @@ mod tests {
             Some(&output),
             &mut executor,
             &super::super::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -5557,7 +5545,7 @@ mod tests {
                 Some(&output),
                 &mut executor,
                 &super::super::CommandLimits::generate(),
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &cancel,
             )
             .unwrap();
@@ -5675,7 +5663,7 @@ mod tests {
             None,
             &mut probe,
             &super::super::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();
@@ -5707,7 +5695,7 @@ mod tests {
                 None,
                 &mut executor,
                 &caller,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &Cancel::new(),
             )
             .unwrap();
@@ -5757,7 +5745,7 @@ hybrid Braking using p {
             None,
             &mut executor,
             &super::super::CommandLimits::generate(),
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &Cancel::new(),
         )
         .unwrap();

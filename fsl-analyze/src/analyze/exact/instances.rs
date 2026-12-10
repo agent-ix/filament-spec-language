@@ -55,7 +55,7 @@ pub(super) fn run(
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
-    let item = match super::claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -97,14 +97,14 @@ pub(super) fn run(
             ..
         }
     ) {
-        return match super::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
-            Ok(super::on_each_instancing::OnEachInstances::NoInitialState) => {
+        return match crate::engine_kernel::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+            Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState) => {
                 EngineReport::Exact(Box::new(ExactReport::NoInitialState))
             }
-            Ok(super::on_each_instancing::OnEachInstances::NoInstance) => {
+            Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInstance) => {
                 EngineReport::Exact(Box::new(ExactReport::NoInstance))
             }
-            Ok(super::on_each_instancing::OnEachInstances::Some) => {
+            Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::Some) => {
                 super::long_run::run_delay_general_in_scope(
                     request,
                     cancel,

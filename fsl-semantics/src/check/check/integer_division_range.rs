@@ -234,7 +234,7 @@ mod tests {
                     crate::value::definition::DefinitionRole::IntegerDivisionEuclidean
                 }
             };
-            let selected = crate::value::admit_integer_division(&[role.reference()], None).unwrap();
+            let selected = crate::check::admit_integer_division(&[role.reference()], None).unwrap();
             for a in -4_i64..=4 {
                 for b in a..=4 {
                     for l in -3_i64..=3 {

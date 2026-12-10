@@ -52,30 +52,9 @@ use super::{
 };
 use fsl_foundation::SourceIdentity;
 
-/// FR-100: the default `work_units` limit when a request omits it.
-pub const DEFAULT_WORK_UNITS: u64 = 1_000_000;
-
 /// NFR-130, FR-255: the default `evaluation.live_occurrences` limit when a
 /// request omits it.
 pub const DEFAULT_LIVE_OCCURRENCES: u64 = 1_048_576;
-
-/// FR-100's default `work_units` with every other accounting counter at
-/// `u64::MAX`.
-pub fn default_accounting(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
-}
 
 /// One `{parameter, value}` argument of a [`Call`], keyed by the parameter's
 /// declared name. File request adapters lower their canonical integer

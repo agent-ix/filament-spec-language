@@ -595,7 +595,7 @@ pub(crate) fn order_protocol(receive: bool) -> String {
 }
 
 /// [`analyze`] under the run's `replay.input_bytes` (FR-255), the
-/// `CommandRunLimits` value FR-940-AC-22 names.
+/// `RunLimits` value FR-940-AC-22 names.
 pub(crate) fn analyze_under_replay_bytes(request: &Path, replay_input_bytes: u64) -> Run {
     analyze_under(
         request,
@@ -618,7 +618,7 @@ pub(crate) fn analyze_under(request: &Path, settings: &[(fsl_foundation::Setting
     }
     match fsl_command::command::analyze_with_limits(
         request,
-        fsl_command::command::CommandRunLimits::default(),
+        fsl_command::command::RunLimits::default(),
         &caller,
         &Fr290,
         &filament_exact::Cancel::new(),
@@ -660,7 +660,7 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     let written = std::fs::read(ws.path("analyze.json")).expect("the request document");
     let document: Value = serde_json::from_slice(&written).expect("the request is JSON");
     let (_, package) = package_selection(ws, &document["request"]);
-    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&package)
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&package)
         .expect("the package has a graph");
     let claim = graph
         .structural_value(&item["request"]["claim"]["node"])
@@ -676,7 +676,7 @@ pub(crate) fn assert_no_nested_node_ids(document: &Value) {
     while let Some(current) = pending.pop() {
         if let Some(identity) = current
             .as_object()
-            .filter(|object| fsl_semantics::check::wire_id::certificate_identity(object))
+            .filter(|object| fsl_package::wire_id::certificate_identity(object))
         {
             assert_structural_node_id(&identity["node_id"]);
             continue;

@@ -9,9 +9,10 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_contract_model::{
-    BoundDirection, CheckedNodeId, CheckedOccurrenceRole, CheckedSelectionRole,
-    ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
-    ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticScheduler,
+    BoundDirection, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedSelectionRole,
+    ClaimForm, ExpressionForm, ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm,
+    ProbabilisticEvent, ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget,
+    ProbabilisticScheduler,
 };
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
@@ -559,7 +560,9 @@ impl BarePackage<'_> {
                     claim.node().clone(),
                 ))
             })?;
-            if node.semantic_form.as_ref() == "clock_predicate" {
+            if self.package().node_kind(&node.node_id)
+                == Some(CheckedNodeKind::Expression(ExpressionForm::ClockPredicate))
+            {
                 return Ok(true);
             }
         }
@@ -638,8 +641,13 @@ impl BarePackage<'_> {
                     CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
                 ) && self.package().resolved_graph().nodes.iter().any(|node| {
                     node.node_id == entry.node_id
-                        && (node.node_tag.as_ref() == "probabilistic"
-                            || node.semantic_form.as_ref() == "probabilistic_claim")
+                        && matches!(
+                            self.package().node_kind(&node.node_id),
+                            Some(
+                                CheckedNodeKind::Probabilistic(_)
+                                    | CheckedNodeKind::Claim(ClaimForm::ProbabilisticClaim)
+                            )
+                        )
                 }) && entry
                     .regions
                     .first()

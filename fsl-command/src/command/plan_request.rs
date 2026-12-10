@@ -13,7 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, IeeeWidth, Integer, Rational};
+use filament_exact::{CancelCause, Integer, Rational};
+use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
@@ -328,104 +329,9 @@ fn exact_positive(value: &Value) -> Result<Rational, PlanRequestCause> {
     Ok(rational)
 }
 
-/// The FR-181 typed form an objective value is written in.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ValueForm {
-    /// `{"type": "integer", "value": ...}`.
-    Integer,
-    /// `{"type": "decimal", "coefficient": ..., "scale": ...}` at `scale`.
-    Decimal {
-        /// The retained scale.
-        scale: u32,
-    },
-    /// The normalized `{"type": "rational", ...}` form.
-    Rational,
-    /// The normalized rational form with its `unit`.
-    Quantity {
-        /// The unit symbol, e.g. `min`.
-        unit: String,
-    },
-    /// The exact IEEE bits in their width's total-order value projection.
-    Float {
-        /// The binary32 or binary64 interchange width.
-        width: IeeeWidth,
-    },
-}
-
-impl ValueForm {
-    /// `value` in this form; `None` for an integer or decimal form that
-    /// cannot hold it exactly.
-    pub fn write(&self, value: &Rational) -> Option<Value> {
-        match self {
-            Self::Integer => value
-                .is_integer()
-                .then(|| json!({"type": "integer", "value": value.numerator().to_string()})),
-            Self::Decimal { scale } => {
-                let shifted = value.mul(&Rational::from_integer(ten_to(*scale)));
-                shifted.is_integer().then(|| {
-                    json!({"type": "decimal", "coefficient": shifted.numerator().to_string(),
-                        "scale": scale.to_string()})
-                })
-            }
-            Self::Rational => Some(rational(value)),
-            Self::Quantity { unit } => {
-                let mut written = rational(value);
-                written["unit"] = Value::String(unit.clone());
-                Some(written)
-            }
-            Self::Float { width } => {
-                if !value.is_integer() {
-                    return None;
-                }
-                let key = value.numerator().to_u64()?;
-                let bit_width = width.bits();
-                let mask = if bit_width == 64 {
-                    u64::MAX
-                } else {
-                    (1_u64 << bit_width) - 1
-                };
-                if key > mask {
-                    return None;
-                }
-                let sign = 1_u64 << (bit_width - 1);
-                let bits = if key & sign != 0 {
-                    key ^ sign
-                } else {
-                    !key & mask
-                };
-                let tag = match width {
-                    IeeeWidth::Binary32 => "float32",
-                    IeeeWidth::Binary64 => "float64",
-                };
-                Some(json!({
-                    "type": tag,
-                    "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
-                }))
-            }
-        }
-    }
-}
-
-fn ten_to(exponent: u32) -> Integer {
-    (0..exponent).fold(Integer::from(1_i64), |power, _| {
-        power.mul(&Integer::from(10_i64))
-    })
-}
-
 fn rational(value: &Rational) -> Value {
     json!({"type": "rational", "numerator": value.numerator().to_string(),
         "denominator": value.denominator().to_string()})
-}
-
-/// The objective as the outcome names it (FSpec FR-805 `objective`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PlanObjective {
-    /// `minimize` or `maximize`.
-    pub direction: Direction,
-    /// The objective's source text; `length` when the declaration has none.
-    pub expression: String,
-    /// The form its value is written in.
-    pub form: ValueForm,
 }
 
 /// One plan step as the outcome writes it.
@@ -504,7 +410,7 @@ pub fn plan_outcome(
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
-            return Err(original);
+            return Err(*original);
         }
     }
     let reported = result.plan.is_some();
@@ -512,12 +418,14 @@ pub fn plan_outcome(
         .objective
         .as_ref()
         .filter(|_| reported)
-        .and_then(|value| header.objective.form.write(value));
+        .and_then(|value| header.objective.form().write(value));
     let mut objective = objective_member(header.objective, objective_value);
     if let Some(step) = result.negative_step {
         objective["negative_step"] = json!(step);
     }
-    let certificate = result.certificate.as_ref().and_then(|report| {
+    let certificate: Option<&fsl_analyze::plan_search::CertificateReport> =
+        result.certificate.as_ref();
+    let certificate = certificate.and_then(|report| {
         // An `incomplete` result keeps only a rejected closure certificate
         // (FSpec FR-805 "Members by status").
         if result.status == PlanStatus::Incomplete
@@ -529,7 +437,7 @@ pub fn plan_outcome(
             return None;
         }
         let mut written = json!({"type": report.kind.name(), "entries": report.entries});
-        match &report.outcome {
+        match report.outcome {
             CertificateOutcome::Accepted => written["outcome"] = json!("accepted"),
             CertificateOutcome::Rejected { rule, entry } => {
                 written["outcome"] = json!("rejected");
@@ -572,7 +480,7 @@ pub fn plan_outcome(
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
     let bound = result.bound.as_ref().and_then(|bound| {
-        header.objective.form.write(&bound.value).map(|value| {
+        header.objective.form().write(&bound.value).map(|value| {
             json!({
                 "side": "lower",
                 "value": value,
@@ -581,11 +489,12 @@ pub fn plan_outcome(
         })
     });
     document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
+    let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
         "explored".to_owned(),
-        json!({"states": result.explored.states, "work": result.explored.work,
-            "nan_objectives": result.explored.nan_objectives,
-            "undefined_objectives": result.explored.undefined_objectives}),
+        json!({"states": explored.states, "work": explored.work,
+            "nan_objectives": explored.nan_objectives,
+            "undefined_objectives": explored.undefined_objectives}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert(
@@ -619,11 +528,11 @@ pub fn unsupported_outcome(header: OutcomeHeader<'_>, cause: Value) -> Value {
 
 fn objective_member(objective: &PlanObjective, value: Option<Value>) -> Value {
     json!({
-        "direction": match objective.direction {
+        "direction": match objective.direction() {
             Direction::Minimize => "minimize",
             Direction::Maximize => "maximize",
         },
-        "expression": objective.expression,
+        "expression": objective.expression(),
         "value": value.unwrap_or(Value::Null),
     })
 }
@@ -655,7 +564,7 @@ fn cause_member(
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     Ok(match cause {
-        PlanStopCause::NativeFailure(original) => return Err(original),
+        PlanStopCause::NativeFailure(original) => return Err(*original),
         PlanStopCause::LimitReached {
             limit,
             value,
@@ -720,8 +629,9 @@ fn family_incomplete_member(
 
 #[cfg(test)]
 mod tests {
-    use super::{cause_member, PlanRequest, PlanRequestCause, ValueForm};
+    use super::{cause_member, PlanRequest, PlanRequestCause};
     use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
+    use fsl_analyze::plan_adapter::ValueForm;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -731,14 +641,15 @@ mod tests {
     fn native_plan_stop_returns_the_original_failure_before_json() {
         use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause, RuleStop};
         let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
-        let original = PlanSearchError::Expansion(stop);
+        let original = PlanSearchError::Expansion(Box::new(stop));
         assert!(matches!(
-            cause_member(PlanStopCause::NativeFailure(original), None),
+            cause_member(PlanStopCause::NativeFailure(Box::new(original)), None),
             Err(PlanSearchError::Expansion(_)),
         ));
-        let original = PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop));
+        let original =
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop))));
         assert!(matches!(
-            cause_member(PlanStopCause::NativeFailure(original), None),
+            cause_member(PlanStopCause::NativeFailure(Box::new(original)), None),
             Err(PlanSearchError::RuleStopped(_)),
         ));
     }
@@ -923,7 +834,7 @@ mod tests {
             },
         );
         let value = cause_member(
-            fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+            fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
@@ -932,7 +843,7 @@ mod tests {
                     value_path: None,
                     source: Some(Box::new(DynamicFields)),
                 },
-            ),
+            )),
             Some(&mut owner),
         )
         .unwrap();
@@ -992,7 +903,7 @@ mod tests {
         };
         assert!(matches!(
             cause_member(
-                fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(cause),
+                fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(cause)),
                 Some(&mut owner),
             ),
             Err(fsl_analyze::plan_search::PlanSearchError::Output(

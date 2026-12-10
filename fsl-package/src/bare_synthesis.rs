@@ -2,7 +2,9 @@
 //! FR-1039: value synthesis terms read from an admitted package and its
 //! `claim_names` rows, without source recompilation.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{
+    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
+};
 use filament_exact::{Integer, IntegerInterval, NodeKey};
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
@@ -102,8 +104,8 @@ impl BarePackage<'_> {
             .get(declaration)
             .copied()
             .filter(|node| {
-                node.node_tag.as_ref() == "claim"
-                    && node.semantic_form.as_ref() == "synthesis_request"
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::Claim(ClaimForm::SynthesisRequest))
             })
             .ok_or_else(|| malformed(package, declaration))?;
         let domain_id = reference(
@@ -125,8 +127,10 @@ impl BarePackage<'_> {
             .get(domain_id)
             .copied()
             .filter(|node| {
-                node.node_tag.as_ref() == "bounded_domain"
-                    && node.semantic_form.as_ref() == "integer_range"
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::BoundedDomain(
+                        BoundedDomainForm::IntegerRange,
+                    ))
             })
             .ok_or_else(|| malformed(package, declaration))?;
         let lower =
@@ -222,13 +226,26 @@ pub fn is_plan_synthesis(package: &CheckedPackageV2, declaration: &CheckedNodeId
     })
 }
 
+/// The Contract IR kind of one node of a package document.
+#[ix_trace_rs::string_edge]
+fn wire_kind(node: &serde_json::Value) -> Option<filament_contract_model::CheckedNodeKind> {
+    filament_contract_model::CheckedNodeTag::from_wire(node["node_tag"].as_str()?).and_then(|tag| {
+        filament_contract_model::CheckedNodeKind::decode(tag, node["semantic_form"].as_str()?)
+    })
+}
+
 /// Whether a checked grammar node selects either FSpec FR-800's state plan
 /// or FR-819's hybrid schedule plan.
 #[implements("FR-1021-AC-3")]
 fn is_plan_grammar(node_tag: &str, semantic_form: &str) -> bool {
+    use filament_contract_model::{CheckedNodeKind, CheckedNodeTag, HybridForm, ModelForm};
     matches!(
-        (node_tag, semantic_form),
-        ("model", "object_type") | ("hybrid", "hybrid_model")
+        CheckedNodeTag::from_wire(node_tag)
+            .and_then(|tag| CheckedNodeKind::decode(tag, semantic_form)),
+        Some(
+            CheckedNodeKind::Model(ModelForm::ObjectType)
+                | CheckedNodeKind::Hybrid(HybridForm::Model)
+        )
     )
 }
 
@@ -338,7 +355,7 @@ pub(crate) fn locate_plan_candidate_refusal(
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return;
     };
-    let Ok(graph) = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire) else {
+    let Ok(graph) = crate::wire_id::WireGraph::of_package_value(&wire) else {
         return;
     };
     let Some(locus) = refusal.locus.as_ref().and_then(|id| graph.key(id).ok()) else {
@@ -347,21 +364,26 @@ pub(crate) fn locate_plan_candidate_refusal(
     if graph.keys().get(position) != Some(&locus) {
         return;
     }
-    if fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire).is_err() {
+    if crate::wire_id::resolve_operand_slots(&mut wire).is_err() {
         return;
     }
     let Some(nodes) = wire["semantic_graph"]["nodes"].as_array() else {
         return;
     };
-    let Some(parameter) = nodes
-        .get(position)
-        .filter(|node| node["node_tag"] == "value" && node["semantic_form"] == "parameter")
-    else {
+    let Some(parameter) = nodes.get(position).filter(|node| {
+        wire_kind(node)
+            == Some(filament_contract_model::CheckedNodeKind::Value(
+                filament_contract_model::ValueForm::Parameter,
+            ))
+    }) else {
         return;
     };
     let mut joined = None;
     for (claim_at, claim) in nodes.iter().enumerate().filter(|(_, node)| {
-        node["node_tag"] == "claim" && node["semantic_form"] == "synthesis_request"
+        wire_kind(node)
+            == Some(filament_contract_model::CheckedNodeKind::Claim(
+                filament_contract_model::ClaimForm::SynthesisRequest,
+            ))
     }) {
         let Some(members) = claim["body"]["members"].as_array() else {
             continue;
@@ -384,8 +406,10 @@ pub(crate) fn locate_plan_candidate_refusal(
             continue;
         };
         if targets.next().is_some()
-            || !((target["node_tag"] == "model" && target["semantic_form"] == "object_type")
-                || (target["node_tag"] == "hybrid" && target["semantic_form"] == "hybrid_model"))
+            || !target["node_tag"]
+                .as_str()
+                .zip(target["semantic_form"].as_str())
+                .is_some_and(|(tag, form)| is_plan_grammar(tag, form))
         {
             continue;
         }

@@ -9,12 +9,13 @@ use fsl_eval::value::S6aRewardEvaluator;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
+    admit_integer_division, AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault,
+    TopologyRetained,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
 
 const P_WITH_ROOT: &str = "language \"ix:native\" edition \"1-draft\";\n\

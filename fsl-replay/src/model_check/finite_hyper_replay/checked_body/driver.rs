@@ -257,18 +257,18 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                         FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
                         site.location().cloned(),
                     ),
-                    Halt::Located {
-                        stop: Stop::Refused(filament_exact::Refusal::CheckedInvariant { cause }),
-                        ..
-                    } => {
-                        return Err(InternalFault::from_kernel(
-                            "S6a",
-                            "checked-program-invariant",
-                            cause,
-                        )
-                        .into())
-                    }
                     Halt::Located { stop, location } => {
+                        let stop = match *stop {
+                            Stop::Refused(filament_exact::Refusal::CheckedInvariant { cause }) => {
+                                return Err(InternalFault::from_kernel(
+                                    "S6a",
+                                    "checked-program-invariant",
+                                    cause,
+                                )
+                                .into())
+                            }
+                            stop => stop,
+                        };
                         let location = self
                             .imported
                             .first()
@@ -1056,7 +1056,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 .ok_or_else(|| invariant("sum-family-invalid"))?;
             let (value, loss) = stepped.map_err(|halt| match halt {
                 CollectionHalt::SumSeedOutOfDomain => Halt::Located {
-                    stop: Stop::Undefined(Undefined::SumOutOfDomain),
+                    stop: Box::new(Stop::Undefined(Undefined::SumOutOfDomain)),
                     location: body.location().cloned(),
                 },
                 other => other.into(),
@@ -1069,7 +1069,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
         let Some(total) = total else {
             if !sum_admits(value_type, &summand) {
                 return Err(Halt::Located {
-                    stop: Stop::Undefined(Undefined::SumOutOfDomain),
+                    stop: Box::new(Stop::Undefined(Undefined::SumOutOfDomain)),
                     location: body.location().cloned(),
                 });
             }

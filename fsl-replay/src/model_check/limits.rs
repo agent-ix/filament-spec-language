@@ -746,8 +746,8 @@ impl ReachedLimit {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExactProbLimits, ModelCheckLimit};
     use crate::limits::statistical_limits::StatisticalLimit;
+    use crate::model_check::limits::{ExactProbLimits, ModelCheckLimit};
     use filament_exact::LimitKind;
     use ix_trace_rs::trace;
 
@@ -1133,6 +1133,25 @@ mod tests {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
                 "{name} must match ^[a-z][a-z0-9_]*$"
             );
+        }
+    }
+}
+
+/// Caller-owned byte and working-storage ceilings for certificate transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProbabilityDocumentIoLimits {
+    /// Maximum canonical certificate document bytes.
+    pub bytes: u64,
+    /// Maximum working bytes admitted by the canonical writer or reader.
+    pub storage_bytes: u64,
+}
+
+impl Default for ProbabilityDocumentIoLimits {
+    fn default() -> Self {
+        let bytes = crate::CertificateCheckLimits::default().max_certificate_bytes;
+        Self {
+            bytes,
+            storage_bytes: bytes,
         }
     }
 }

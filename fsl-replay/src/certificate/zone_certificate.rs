@@ -82,8 +82,10 @@
 //! initial node of the certificate's `initials` (FSpec FR-418).
 
 mod divergence;
+mod identity;
 mod wire;
-pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
+pub(crate) use crate::limits::CertificateCheckLimits;
+pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 mod product;
 mod state_graph;
 pub use task_check::{
@@ -560,34 +562,6 @@ pub enum DivergentTarget {
     Cycle(Vec<usize>),
 }
 
-/// FR-245's budgets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CertificateCheckLimits {
-    /// The most certificate edges a check reads.
-    pub max_certificate_edges: u64,
-    /// The most certificate bytes a check reads.
-    pub max_certificate_bytes: u64,
-    /// The most states of the claim automaton the checker rebuilds itself
-    /// (ADR-018 LA-5): reaching it stops the check as EN-6's own
-    /// `max_automaton_states` stops the search (SR-1647001 FND-002).
-    pub max_automaton_states: u64,
-    /// FSpec FR-418's `zone_check.max_check_work`: the work units of a
-    /// task-product check (default 100000).
-    pub max_check_work: u64,
-}
-
-impl Default for CertificateCheckLimits {
-    #[implements("FR-239-AC-7", "FR-255-AC-27")]
-    fn default() -> Self {
-        Self {
-            max_certificate_edges: 1 << 24,
-            max_certificate_bytes: 1 << 30,
-            max_automaton_states: crate::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES,
-            max_check_work: fsl_foundation::setting::DEFAULT_ZONE_CHECK_MAX_CHECK_WORK,
-        }
-    }
-}
-
 /// What the check needs beside the certificate: the subject, re-admitted
 /// by the checker itself, the model whose timed reading the proof is over,
 /// and the item.
@@ -620,7 +594,7 @@ pub enum CertifiedItem<'a> {
     /// subject is `simulation` and whose concrete model is `model`.
     Refinement {
         /// The checked refinement.
-        refinement: crate::refinement::SourceRefinement<'a>,
+        refinement: fsl_semantics::source::SourceRefinement<'a>,
         /// The package holding the abstract model.
         abstract_package: &'a CheckedPackage,
         /// The abstract model's initial states.
@@ -970,7 +944,7 @@ fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
 /// A refinement form's check (FR-245 "Refinement form"): `check_step` in
 /// place of the claim automaton, over the positions the part lists.
 struct Refined<'c, 'a> {
-    refinement: crate::refinement::SourceRefinement<'c>,
+    refinement: fsl_semantics::source::SourceRefinement<'c>,
     abstract_system: &'c ModelSystem<'a>,
     part: &'c RefinementPart,
 }
@@ -1171,7 +1145,7 @@ fn own_item<'a>(
                 .iter()
                 .zip(graph.refinement_facts())
                 .find(|(_, own)| own.requirement_occurrence() == Some(occurrence))
-                .map(|(own, facts)| crate::refinement::SourceRefinement::new(own, facts))?;
+                .map(|(own, facts)| fsl_semantics::source::SourceRefinement::new(own, facts))?;
             CertifiedItem::Refinement {
                 refinement,
                 abstract_package,
@@ -1246,60 +1220,13 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     // The recompiled item's identity (FR-245): a clause's `claim`
     // occurrence in the package, or the derived item's kind.
     let named = obligation_identity::Read::identity(&certificate.obligation);
-    let recompiled = if let Some(source) = source {
-        match request.item.clone() {
-            CertifiedItem::Clause { claim } => own_clause
-                .as_ref()
-                .map_or(ItemIdentity::UnlistedClause, |_| {
-                    ItemIdentity::Clause(claim)
-                }),
-            CertifiedItem::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
-            CertifiedItem::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
-            CertifiedItem::Refinement {
-                refinement,
-                abstract_initial,
-                ..
-            } => refinement
-                .facts()
-                .requirement_occurrence()
-                .map_or(ItemIdentity::Other, |occurrence| ItemIdentity::Refinement {
-                    occurrence: occurrence.clone(),
-                    abstract_initial: abstract_initial.iter().cloned().collect(),
-                }),
-            CertifiedItem::StateGraph { claim, .. } => source
-                .checked()
-                .state_graph_claims()
-                .iter()
-                .find(|own| own.name() == claim.name())
-                .filter(|own| own.occurrence() == claim.occurrence())
-                .and_then(|own| own.occurrence())
-                .map_or(ItemIdentity::Other, |occurrence| {
-                    ItemIdentity::StateGraph(occurrence.clone())
-                }),
-            CertifiedItem::Schedulability { claim } => source
-                .checked()
-                .task_sets()
-                .claims()
-                .iter()
-                .find(|own| {
-                    own.name() == claim.name()
-                        && fsl_semantics::source::schedule_claim_occurrence(own)
-                            == fsl_semantics::source::schedule_claim_occurrence(claim)
-                })
-                .and_then(fsl_semantics::source::schedule_claim_occurrence)
-                .map_or(ItemIdentity::Other, ItemIdentity::Schedulability),
-        }
-    } else if let CertifiedItem::Clause { claim } = &request.item {
-        own_clause
-            .as_ref()
-            .map_or(ItemIdentity::UnlistedClause, |_| {
-                ItemIdentity::Clause(claim.clone())
-            })
-    } else if let CertifiedItem::StateGraph { claim, .. } = request.item {
-        package_state_graph_identity(&simulation.input, claim)
-    } else {
-        return Err(ZoneCertificateRefusal::Fault(CheckerFault::SourceForms));
-    };
+    let recompiled = identity::recompiled_item_identity(
+        &request.item,
+        own_clause.is_some(),
+        source,
+        &simulation.input,
+    )
+    .map_err(ZoneCertificateRefusal::Fault)?;
     if named != recompiled || recompiled == ItemIdentity::Other {
         return Err(ZoneCertificateRefusal::IdentityMismatch {
             certificate: Box::new(named),

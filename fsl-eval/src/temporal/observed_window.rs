@@ -113,7 +113,7 @@ impl<'a> ObservedWindowSource<'a> {
                 evaluation.location.as_ref(),
             );
             if outcome.allocation_stop().is_some() {
-                return Err(LetterStop::NativeConstruction(outcome));
+                return Err(LetterStop::NativeConstruction(Box::new(outcome)));
             }
         }
         match evaluation.outcome {
@@ -128,7 +128,7 @@ impl<'a> ObservedWindowSource<'a> {
                 Err(LetterStop::Incomplete(incomplete))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
+                LetterStop::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause))),
             ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {

@@ -112,7 +112,7 @@ fn emission_keeps_package_identity_and_writes_the_plan_graph() {
         .expect("the package retains the checked claim");
     assert_eq!(
         serde_json::to_value(&safe.claim.node).expect("plan node identity serializes"),
-        serde_json::to_value(fsl_semantics::check::wire_id::structural_id(
+        serde_json::to_value(fsl_package::wire_id::structural_id(
             &checked_claim.identity()
         ))
         .expect("checked node identity serializes")

@@ -20,8 +20,9 @@ use fsl_eval::temporal::{
     TimedTrace,
 };
 use fsl_foundation::SourceIdentity;
+use fsl_package::ClockConfiguration;
 use fsl_semantics::check::{
-    check_clauses, ClockConfiguration, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;

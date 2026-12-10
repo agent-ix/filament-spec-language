@@ -507,57 +507,43 @@ impl<'a, 'p> Context<'a, 'p> {
         classes: &[usize],
         meter: &mut Meter,
     ) -> Result<WindowRun, PackageSelectionNotRead> {
+        let window_input = fsl_eval::temporal::PackageFiniteWindowInput {
+            evaluator: self.evaluator,
+            clause: self.clause,
+            key: self.key,
+            positions,
+            trace,
+            valuations: fsl_eval::temporal::WindowValuations {
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+                absent,
+                classes,
+                silent_from,
+            },
+            meter,
+        };
         let observed = if !self.clause.aggregates().is_empty() {
             fsl_eval::temporal::evaluate_package_window_with_aggregates(
-                self.evaluator,
-                self.clause,
-                self.key,
-                positions,
-                trace,
-                fsl_eval::temporal::WindowValuations {
-                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-                    absent,
-                    classes,
-                    silent_from,
+                window_input,
+                &fsl_eval::temporal::PackageAggregateFacts {
+                    facts: self.clause.aggregates(),
                 },
-                meter,
-                self.clause.aggregates(),
-                self.native_join_budget
-                    .as_ref()
-                    .map(|budget| (&self.claim, budget.as_ref())),
+                self.native_join_budget.as_ref().map(|budget| {
+                    fsl_eval::temporal::PackageUseContext {
+                        claim: &self.claim,
+                        budget: budget.as_ref(),
+                    }
+                }),
             )
         } else if let Some(budget) = self.native_join_budget.as_ref() {
             fsl_eval::temporal::evaluate_package_finite_window_for_use(
-                self.evaluator,
-                self.clause,
-                self.key,
-                positions,
-                trace,
-                fsl_eval::temporal::WindowValuations {
-                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-                    absent,
-                    classes,
-                    silent_from,
+                window_input,
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &self.claim,
+                    budget: budget.as_ref(),
                 },
-                meter,
-                &self.claim,
-                budget.as_ref(),
             )
         } else {
-            fsl_eval::temporal::evaluate_package_finite_window(
-                self.evaluator,
-                self.clause,
-                self.key,
-                positions,
-                trace,
-                fsl_eval::temporal::WindowValuations {
-                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-                    absent,
-                    classes,
-                    silent_from,
-                },
-                meter,
-            )
+            fsl_eval::temporal::evaluate_package_finite_window(window_input)
         };
         let undefined = observed.undefined;
         if let Some(stop) = observed.stopped {
@@ -935,14 +921,18 @@ pub(super) fn run(
             })?;
             let mut observed = if let Some(budget) = context.native_join_budget.as_ref() {
                 fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
-                    context.evaluator,
-                    context.clause,
-                    context.key,
-                    positions,
-                    shape,
-                    meter,
-                    &context.claim,
-                    budget.as_ref(),
+                    fsl_eval::temporal::PackagePositionsInput {
+                        evaluator: context.evaluator,
+                        clause: context.clause,
+                        key: context.key,
+                        positions,
+                        trace: shape,
+                        meter,
+                    },
+                    fsl_eval::temporal::PackageUseContext {
+                        claim: &context.claim,
+                        budget: budget.as_ref(),
+                    },
                 )
             } else {
                 fsl_eval::temporal::evaluate_package_positions_decisive(

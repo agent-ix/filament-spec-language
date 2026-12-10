@@ -18,13 +18,13 @@ use filament_contract_model::{
 };
 use fsl_semantics::check::BuiltinScalar;
 
+use crate::wire_id::StructuralIds;
 use filament_checked::model::probabilistic::{
     CheckedDelay, CheckedRandomParameter, CheckedReward, DelayDistribution, ProbForm, ProbScheduler,
 };
 use filament_checked::model::task::Workload;
 use filament_exact::{NodeKey, Rational, UnitId, Value};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     claim_declaration_location, claim_reads, claim_reward_read, declaration_location,

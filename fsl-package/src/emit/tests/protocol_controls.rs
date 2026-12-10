@@ -373,7 +373,7 @@ fn pair(name: &str, level: &str) -> (String, String) {
 /// Sets `node`'s dependencies to the reference targets of its body, once each
 /// in ascending structural-key order (a control depends on what it names).
 fn redepend(envelope: &mut Value, position: usize) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(envelope).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(envelope).unwrap();
     let node = &mut envelope["semantic_graph"]["nodes"][position];
     let mut found = Vec::new();
     targets(&node["body"], &mut found);
@@ -2021,7 +2021,7 @@ fn two_contracts_are_listed_in_digest_order_whatever_the_source_order() {
              contracts [{listed}] as (tried: Boolean) {{ true }};\n\
              finish End as (outcome: Boolean) {{ true }};\n}}\n"
         ));
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire).unwrap();
+        let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
         control(&wire, &["Flow", "run", "Update"])["body"]["arguments"][3]["value"]["members"]
             .as_array()
             .unwrap()

@@ -19,6 +19,7 @@ matching (a textual prefix that is not a segment boundary, such as
 reproduces the real, current pending/failing/passing state of
 the live rules against FSL's own head. T12-B, T12-C, T12-D and T12-F are
 RETIRED (the constructors they guarded no longer exist). Scope: FR-060-AC-1 through FR-060-AC-4.
+The checker wire-type check (FR-060-AC-13) is verified over seeded trees and the repository's own source.
 The same test case also verifies FR-060-AC-11 and FR-060-AC-12: the separate
 public-surface ratchet and per-crate `unreachable_pub` lint.
 

@@ -87,8 +87,8 @@ pub use native_wire::{
     clone_recording_read_json, materialize_recording_read_json,
     materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
     project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
-    replay_model_wire, replay_protocol_wire, CheckedItemSource, NativeProtocolPrefixMember,
-    NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
 };
 pub(crate) use native_wire::{
     project_native_protocol_effective_text, project_native_protocol_recording_witness,
@@ -3340,12 +3340,11 @@ fn resolve_item<'p, T: SubjectTransition>(
                 clause_node: item_node.clone(),
             }));
         };
-        let valid_repeat =
-            package.checked().protocol(name).is_some_and(|protocol| {
-                protocol.slots().repeats().iter().any(|repeat| {
-                    repeat.node().index() == proof.repeat && repeat.loop_proof().is_some()
-                })
-            });
+        let valid_repeat = package.checked().protocol(name).is_some_and(|protocol| {
+            protocol.slots().repeats().iter().any(|repeat| {
+                repeat.node().index() == proof.repeat && repeat.loop_proof().is_some()
+            })
+        });
         if !valid_repeat {
             return Err(identity_mismatch(
                 clause_node.clone(),
@@ -3493,7 +3492,7 @@ fn invariant(
         let at_last = index == last;
         match (value, &payload.kind) {
             (ConstraintValue::FamilyIncomplete(cause), _) => {
-                return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+                return Ok(ModelTraceSettlement::FamilyIncomplete(*cause));
             }
             (ConstraintValue::Holds, _) if !at_last => {}
             (ConstraintValue::Holds, _) => return Ok(disagrees(Category::Success)),
@@ -4106,7 +4105,7 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(TemporalOutcome::Holds) => (disagrees(Category::Success), Vec::new()),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
-            (ModelTraceSettlement::FamilyIncomplete(cause), Vec::new())
+            (ModelTraceSettlement::FamilyIncomplete(*cause), Vec::new())
         }
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => (
             ModelTraceSettlement::FamilyIncompleteShared(cause),
@@ -4307,7 +4306,7 @@ fn undefined_letter<S: SubjectSystem>(
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
-            ModelTraceSettlement::FamilyIncomplete(cause),
+            ModelTraceSettlement::FamilyIncomplete(*cause),
         )),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
             ModelTraceSettlement::FamilyIncompleteShared(cause),
@@ -4832,7 +4831,7 @@ fn first_undefined<S: SubjectSystem>(
                 Ok(ConstraintValue::Holds | ConstraintValue::Boundary) => {}
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                     return Ok(FirstUndefined::Settled(
-                        ModelTraceSettlement::FamilyIncomplete(cause),
+                        ModelTraceSettlement::FamilyIncomplete(*cause),
                     ));
                 }
                 Err(stop) if stop.is_internal_failure() => return Err(fault("state-constraint")),

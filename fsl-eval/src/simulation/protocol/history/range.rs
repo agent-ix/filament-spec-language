@@ -64,20 +64,22 @@ pub(super) fn visit<'owner>(
         }
     };
     let result = native.model.visit_diagnostic_values(
-        native.observed,
-        native.observation,
-        native.identity,
-        value_type,
-        candidates,
-        &construct,
-        &construct_value,
+        crate::simulation::model::DiagnosticValueInputs {
+            observed: native.observed,
+            observation: native.observation,
+            identity: native.identity,
+            value_type,
+            candidates,
+            construct_origins: &construct,
+            construct_value: &construct_value,
+        },
         &on_value,
     );
     if let Some(original) = failed.into_inner() {
         return Err(original);
     }
     if let Some(original) = native.model.take_diagnostic_stop() {
-        return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+        return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
             cause: original,
             location: None,
             locus: None,

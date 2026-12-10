@@ -740,7 +740,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    run_limits: super::CommandRunLimits,
+    run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
     engines: &fsl_analyze::analyze::Engines,
     cancel: &filament_exact::Cancel,
@@ -840,7 +840,7 @@ pub(super) fn run_bytes(
         .iter()
         .zip(&library_sources)
         .map(|(library, source)| {
-            crate::emit_checked_v2::supplied_library(
+            crate::package_inputs::supplied_library(
                 library.identity.clone(),
                 &directory.join(&library.source.file),
                 source.source().text().as_bytes().to_vec(),
@@ -848,9 +848,9 @@ pub(super) fn run_bytes(
         })
         .collect();
     let package_name = super::package_name(source.source().identity());
-    let compiled = crate::emit_checked_v2::compile_inputs(
+    let compiled = crate::package_inputs::compile_inputs(
         intake.parser_context(),
-        crate::emit_checked_v2::Inputs {
+        crate::package_inputs::Inputs {
             source_path: directory.join(&program.source.file),
             source_identity: Some(source.source().identity().clone()),
             source: source.source().text().as_bytes().to_vec(),
@@ -863,7 +863,7 @@ pub(super) fn run_bytes(
         },
     )
     .map_err(|error| match error {
-        crate::emit_checked_v2::Error::Producer(producer) => match *producer {
+        crate::package_inputs::Error::Producer(producer) => match *producer {
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -960,15 +960,14 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-            compiled.emitted.package().bytes(),
-        )
-        .map_err(|_| {
-            refused(
-                "/request/synthesis",
-                "the emitted hybrid package has no wire graph",
-            )
-        })?;
+        let wire =
+            fsl_package::wire_id::WireGraph::read_package_bytes(compiled.emitted.package().bytes())
+                .map_err(|_| {
+                    refused(
+                        "/request/synthesis",
+                        "the emitted hybrid package has no wire graph",
+                    )
+                })?;
         let selected_name = claim.name.as_ref();
         let synthesis_node = graph
             .synthesis_claims()
@@ -1414,7 +1413,10 @@ fn select_claim<'p>(
         .nodes
         .iter()
         .filter(|node| {
-            node.node_tag.as_ref() == "claim" && node.semantic_form.as_ref() == "synthesis_request"
+            package.node_kind(&node.node_id)
+                == Some(filament_contract_model::CheckedNodeKind::Claim(
+                    filament_contract_model::ClaimForm::SynthesisRequest,
+                ))
         })
         .map(|node| &node.node_id)
         .collect();

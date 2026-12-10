@@ -984,8 +984,9 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, feature = "test-support"))]
+/// Test-support access to checked-formula walk differential assertions.
+pub mod test_support {
     use super::*;
     use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
@@ -1281,13 +1282,9 @@ mod tests {
         id(nodes.len() - 1)
     }
 
-    /// `top` and `state` build the same expressions and obligations, in the
-    /// same order, and raise the same refusal, as the recursive bodies; and
-    /// `read` and `read_root` value each built expression as the recursive
-    /// bodies do.
-    #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
-    fn window_walks_match_the_recursive_bodies() {
+    /// Run the checked-formula differential corpus against the original
+    /// recursive oracle, retaining the private-expression assertions.
+    pub fn window_walks_match_the_recursive_bodies() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
         let (mut built, mut refused) = (0, 0);
         for _ in 0..4000 {
@@ -1312,7 +1309,6 @@ mod tests {
             };
             built += 1;
 
-            // Most nodes are read with a value; the rest read unknown.
             let mut values = BTreeMap::new();
             for atom in (0..formula.nodes().len()).filter_map(|index| formula.node_id(index)) {
                 if rng.below(4) != 0 {
@@ -1359,7 +1355,7 @@ mod tests {
     /// A 1,000,000-deep expression, through every connective, drops on a
     /// 512 KiB stack.
     #[trace("FR-356-AC-8", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = Expr::Obligation(0);
@@ -1377,7 +1373,7 @@ mod tests {
     /// A 100,000-deep expression is read, read at the root and written on a
     /// 512 KiB stack.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_expression_is_read_and_written_on_a_small_stack() {
         on_small_stack(|| {
             let atom = FormulaNodeId::from_arena_index(0);
@@ -1463,7 +1459,7 @@ mod tests {
     /// The hand `Debug` writes the derived text in the plain, alternate and
     /// hexadecimal forms on random expressions.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn debug_writes_the_derived_form_in_every_form() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         for _ in 0..500 {

@@ -446,7 +446,8 @@ fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
     .expect("IR admits the producer rows' package");
     let admitted = read.into_value().admitted;
     let identities = checked
-        .selected_exact_identities(
+        .selected_rows()
+        .exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
         )

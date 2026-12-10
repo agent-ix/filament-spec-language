@@ -67,7 +67,7 @@ pub enum ReplayRefusal {
     ReplayMaterializationReservationSizeOverflow,
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// Exact consuming-use projection failed; preserve the native replay result
     /// or original refusal without publishing it as a completed verdict.
     #[error("consuming-use source projection refused: {failure}")]

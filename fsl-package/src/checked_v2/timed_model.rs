@@ -560,7 +560,7 @@ impl TimedModelNodes {
 }
 
 fn checked_id(key: impl std::borrow::Borrow<filament_exact::NodeKey>) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key.borrow())
+    crate::wire_id::structural_id(key.borrow())
 }
 
 impl TimedNodeMetadata {
@@ -577,14 +577,14 @@ impl TimedNodeMetadata {
         }
     }
 
-    fn node(&self, form: &str, body: CheckedTerm) -> CheckedSemanticNodeV2 {
+    fn node(&self, form: TimedModelForm, body: CheckedTerm) -> CheckedSemanticNodeV2 {
         CheckedSemanticNodeV2 {
             owner_model: None,
             check_mode: None,
             node_id: self.node_id.clone(),
             schema_version: self.schema_version.as_ref().into(),
-            node_tag: "timed_model".into(),
-            semantic_form: form.into(),
+            node_tag: CheckedNodeTag::TimedModel.as_wire().into(),
+            semantic_form: form.as_wire().into(),
             semantic_type: self.semantic_type.clone(),
             dependencies: self.dependencies.clone(),
             occurrences: self.occurrences.clone(),
@@ -616,7 +616,9 @@ fn write_source(source: &CheckedTimeSource, types: &TimedLiteralTypes) -> Checke
             ),
         ]);
     }
-    source.metadata.node("time_source", aggregate_term(fields))
+    source
+        .metadata
+        .node(TimedModelForm::Source, aggregate_term(fields))
 }
 
 fn write_place(
@@ -687,7 +689,7 @@ fn write_place(
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(place.metadata.node(
-        "clock_place",
+        TimedModelForm::Place,
         aggregate_term(vec![
             binding_term("model", reference_term(&place.model)),
             binding_term("path", aggregate_term(path)),
@@ -732,7 +734,9 @@ fn write_reset(reset: &ClockResetNode, types: &TimedLiteralTypes) -> CheckedSema
         .chain(point_anchor_term(reset.point_anchor.as_ref()))
         .collect(),
     };
-    reset.metadata.node("clock_reset", aggregate_term(members))
+    reset
+        .metadata
+        .node(TimedModelForm::Reset, aggregate_term(members))
 }
 
 fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
@@ -759,7 +763,7 @@ fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSema
         })
         .collect();
     guard.metadata.node(
-        "clock_guard",
+        TimedModelForm::Guard,
         aggregate_term(
             [
                 binding_term("operation", reference_term(&guard.operation)),
@@ -782,7 +786,7 @@ fn write_invariant(invariant: &TimeInvariantNode) -> CheckedSemanticNodeV2 {
     let binders = (!invariant.binders.is_empty())
         .then(|| binding_term("binders", reference_terms(&invariant.binders)));
     invariant.metadata.node(
-        "time_invariant",
+        TimedModelForm::Invariant,
         aggregate_term(
             std::iter::once(binding_term(
                 "predicate",
@@ -804,7 +808,7 @@ fn write_urgency(urgency: &UrgencyNode, types: &TimedLiteralTypes) -> CheckedSem
             metadata,
             predicate,
         } => metadata.node(
-            "urgency",
+            TimedModelForm::Urgency,
             aggregate_term(vec![
                 binding_term("kind", text_literal(&types.text, "when")),
                 binding_term("predicate", reference_term(predicate)),
@@ -815,7 +819,7 @@ fn write_urgency(urgency: &UrgencyNode, types: &TimedLiteralTypes) -> CheckedSem
             model,
             operation_name,
         } => metadata.node(
-            "urgency",
+            TimedModelForm::Urgency,
             aggregate_term(vec![
                 binding_term("kind", text_literal(&types.text, "operation")),
                 binding_term("model", reference_term(model)),
@@ -860,7 +864,7 @@ fn write_constraint(
         ],
     };
     constraint.metadata.node(
-        "clock_constraint",
+        TimedModelForm::Constraint,
         aggregate_term(head.into_iter().chain(tail).collect()),
     )
 }
@@ -869,7 +873,7 @@ fn write_root(model: &TimedModelNodes) -> CheckedSemanticNodeV2 {
     let references =
         |ids: Vec<&CheckedNodeId>| aggregate_term(ids.into_iter().map(reference_term).collect());
     model.metadata.node(
-        "timed_model",
+        TimedModelForm::Model,
         aggregate_term(vec![
             binding_term("model", reference_term(&model.model)),
             binding_term("time_dimension", reference_term(&model.time_dimension)),

@@ -441,7 +441,7 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let request: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let (_, package) = crate::analyze_cli_support::package_selection(&ws, &request["request"]);
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(
         &serde_json::from_slice(&package).expect("the actual emitted package"),
     )
     .expect("its own native graph");

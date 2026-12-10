@@ -1059,7 +1059,7 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(*cause),
         TemporalOutcome::FamilyIncompleteShared(cause) => {
             TemporalVerdict::SharedFamilyIncomplete(cause)
         }
@@ -1136,7 +1136,7 @@ impl TraceSubjectLetters<'_> {
                 evaluation.location.as_ref(),
             );
             if outcome.allocation_stop().is_some() {
-                return Err(LetterStop::NativeConstruction(outcome));
+                return Err(LetterStop::NativeConstruction(Box::new(outcome)));
             }
         }
         if matches!(
@@ -1157,9 +1157,11 @@ impl TraceSubjectLetters<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
-            ),
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(LetterStop::FamilyIncomplete(Box::new(
+                    fsl_eval::semantic_incomplete::snapshot(cause),
+                )))
+            }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(
@@ -1462,7 +1464,7 @@ impl SubjectWindowSource<'_> {
                 evaluation.location.as_ref(),
             );
             if outcome.allocation_stop().is_some() {
-                return Err(LetterStop::NativeConstruction(outcome));
+                return Err(LetterStop::NativeConstruction(Box::new(outcome)));
             }
         }
         match evaluation.outcome {
@@ -1476,9 +1478,11 @@ impl SubjectWindowSource<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
-            ),
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(LetterStop::FamilyIncomplete(Box::new(
+                    fsl_eval::semantic_incomplete::snapshot(cause),
+                )))
+            }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             #[cfg(seam_probe_eval_downstream)]

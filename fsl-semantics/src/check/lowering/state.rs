@@ -31,7 +31,7 @@ use filament_checked::model::semantic_graph::Operator;
 use crate::check::refusal::{CheckCause, ExecutionPointRefusal, KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
-use crate::value::member::{AcceptedPoint, Member};
+use crate::value::member::{AcceptedPoint, Member, PointView};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::population::PopulationDomain;
@@ -148,33 +148,28 @@ pub(crate) fn check_execution_point(
     operation: Option<&str>,
     point: &AcceptedPoint,
 ) -> Result<(), ExecutionPointRefusal> {
-    use filament_contract_model::ExecutionPoint;
-    let named = |named: &filament_contract_model::ExecutionPointName| match operation {
-        Some(operation) if operation == named.as_str() => Ok(()),
+    let named = |named: &str| match operation {
+        Some(operation) if operation == named => Ok(()),
         Some(_) | None => Err(ExecutionPointRefusal::OperationMismatch),
     };
-    match (kind, point.point()) {
+    match (kind, point.view()) {
         (
             StateClauseKind::Invariant | StateClauseKind::Constraint,
-            ExecutionPoint::Initialization { .. } | ExecutionPoint::Handler { .. },
+            PointView::Initialization(_) | PointView::Handler(_),
         ) => Ok(()),
-        (StateClauseKind::Precondition, ExecutionPoint::Pre { operation })
-        | (StateClauseKind::Postcondition, ExecutionPoint::Post { operation }) => named(operation),
+        (StateClauseKind::Precondition, PointView::Pre(operation))
+        | (StateClauseKind::Postcondition, PointView::Post(operation)) => named(operation),
         (
             StateClauseKind::Invariant | StateClauseKind::Constraint,
-            ExecutionPoint::Pre { .. } | ExecutionPoint::Post { .. },
+            PointView::Pre(_) | PointView::Post(_),
         )
         | (
             StateClauseKind::Precondition,
-            ExecutionPoint::Initialization { .. }
-            | ExecutionPoint::Handler { .. }
-            | ExecutionPoint::Post { .. },
+            PointView::Initialization(_) | PointView::Handler(_) | PointView::Post(_),
         )
         | (
             StateClauseKind::Postcondition,
-            ExecutionPoint::Initialization { .. }
-            | ExecutionPoint::Handler { .. }
-            | ExecutionPoint::Pre { .. },
+            PointView::Initialization(_) | PointView::Handler(_) | PointView::Pre(_),
         ) => Err(ExecutionPointRefusal::InapplicableVariant),
     }
 }
@@ -704,32 +699,21 @@ impl Lowering<'_> {
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod execution_point_tests {
     use super::*;
-    use filament_contract_model::{AnchorName, ExecutionPoint, ExecutionPointName};
-
-    fn name(text: &str) -> ExecutionPointName {
-        AnchorName::new(text)
-            .expect("test anchor name is valid")
-            .into()
-    }
 
     fn init(text: &str) -> AcceptedPoint {
-        AcceptedPoint::new(ExecutionPoint::Initialization { name: name(text) })
+        AcceptedPoint::from_view(PointView::Initialization(text)).expect("an anchor name")
     }
 
     fn handler(text: &str) -> AcceptedPoint {
-        AcceptedPoint::new(ExecutionPoint::Handler { name: name(text) })
+        AcceptedPoint::from_view(PointView::Handler(text)).expect("an anchor name")
     }
 
     fn pre(text: &str) -> AcceptedPoint {
-        AcceptedPoint::new(ExecutionPoint::Pre {
-            operation: name(text),
-        })
+        AcceptedPoint::from_view(PointView::Pre(text)).expect("an anchor name")
     }
 
     fn post(text: &str) -> AcceptedPoint {
-        AcceptedPoint::new(ExecutionPoint::Post {
-            operation: name(text),
-        })
+        AcceptedPoint::from_view(PointView::Post(text)).expect("an anchor name")
     }
 
     type Outcome = Result<(), ExecutionPointRefusal>;

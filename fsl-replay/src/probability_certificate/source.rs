@@ -531,7 +531,7 @@ impl HeldCertificate {
         package: &[u8],
         item: &ObligationIdentity,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(package)
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(package)
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         let mut structural = graph
             .structural_value(&self.document)

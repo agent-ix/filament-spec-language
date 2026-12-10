@@ -294,7 +294,7 @@ fn run_with_accounting(
     ) {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(
-            crate::model_check::ModelCheckRefusal::GraphStopRetention { original, failure },
+            crate::model_check::refusal::ModelCheckRefusal::GraphStopRetention { original, failure },
         )) => {
             return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
         }
@@ -1443,7 +1443,7 @@ fn run_timed(
     let bounds = super::timed_item::zone_bounds(read.form, read.limits.engines);
     let limits = super::timed_item::zone_limits(&bounds);
     accounting::update(accounting, |record| {
-        accounting::zone_limits(record, limits)?;
+        crate::analyze::settlement::accounting::zone_limits(record, limits)?;
         record.set_limit(
             fsl_replay::ModelCheckLimit::MaxCandidates.as_str(),
             read.form.max_candidates,
@@ -1967,7 +1967,7 @@ fn resolved_constraint(
 ) -> Option<fsl_package::CheckedNodeId> {
     let name = read.form.reductions.constraint.as_deref()?;
     let key = system.constraint_node(name)?;
-    Some(fsl_semantics::check::wire_id::structural_id(&key))
+    Some(fsl_package::wire_id::structural_id(&key))
 }
 
 /// The FSpec FR-393 document of `evidence`: the one writer both the record and

@@ -8,9 +8,7 @@ use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, ScalarLimits, Value,
-};
+use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -18,7 +16,7 @@ use filament_semantic_value::stop::{outcome_from_stop, Stop};
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
-    PrepareMeter, PreparedEntries,
+    PrepareMeter, PreparedCall, PreparedEntries,
 };
 use fsl_eval::value::admit_arguments;
 use fsl_foundation::QualifiedName;
@@ -422,16 +420,16 @@ impl PreparedEntries for PreparedJit<'_> {
         &self.unsupported
     }
 
-    fn call(
-        &self,
-        function: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
+            entry: function,
+            arguments,
+            environment,
+            limits: _,
+            meter,
+            run,
+            cancel,
+        } = request;
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }

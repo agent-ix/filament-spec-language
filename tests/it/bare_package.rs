@@ -408,7 +408,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
     )
     .unwrap();
     let asked = fsl_command::checked_handoff::CheckedHandoffRequest {
-        emit: fsl_command::emit_checked_v2::Request {
+        emit: fsl_command::package_inputs::Request {
             source,
             package_name: "record-handoff".into(),
             models: vec![model],
@@ -466,7 +466,7 @@ fn a_public_record_projection_requires_its_original_carried_native_witness() {
         );
     }
     let equality = fsl_package::ReadEqualityRows::read(&files["equality.json"], &package).unwrap();
-    let graph = fsl_semantics::check::wire_id::WireGraph::new(
+    let graph = fsl_package::wire_id::WireGraph::new(
         package
             .resolved_graph()
             .nodes
@@ -1606,8 +1606,8 @@ fn record_rows(
     let graph = read.source().graph();
     let rows = ReadIdentityRows::of_rows(
         read.admitted(),
-        graph.selected_exact_declaration_rows().to_vec(),
-        graph.selected_exact_field_rows().to_vec(),
+        graph.selected_rows().declarations().to_vec(),
+        graph.selected_rows().fields().to_vec(),
         Vec::new(),
         Vec::new(),
     );
@@ -1761,15 +1761,16 @@ fn witness_defects_stay_deferred_and_a_denial_is_not_an_unknown_witness() {
     // Unknown: the declaration rows written twice, which IR refuses as
     // competing claims on one declaration.
     let doubled: Vec<_> = graph
-        .selected_exact_declaration_rows()
+        .selected_rows()
+        .declarations()
         .iter()
-        .chain(graph.selected_exact_declaration_rows())
+        .chain(graph.selected_rows().declarations())
         .cloned()
         .collect();
     let unknown = ReadIdentityRows::of_rows(
         read.admitted(),
         doubled,
-        graph.selected_exact_field_rows().to_vec(),
+        graph.selected_rows().fields().to_vec(),
         Vec::new(),
         Vec::new(),
     );
@@ -2038,7 +2039,7 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
     let mut same_request = request("event_position", Corpus::None);
     same_request.emit.package_name = package_name.clone();
     assert_eq!(
-        fsl_command::emit_checked_v2::emit(&same_request.emit)
+        fsl_command::package_inputs::emit(&same_request.emit)
             .expect("actual public writer emission"),
         built.emission.package().bytes(),
         "the budget oracle and writer must use exactly the same producer package",
@@ -2357,7 +2358,7 @@ fn a_guard_and_a_holds_term_project_their_ieee_operand_binders_at_the_checkers_l
     )
     .unwrap();
     let asked = fsl_command::checked_handoff::CheckedHandoffRequest {
-        emit: fsl_command::emit_checked_v2::Request {
+        emit: fsl_command::package_inputs::Request {
             source,
             package_name: "guard-handoff".into(),
             models: Vec::new(),

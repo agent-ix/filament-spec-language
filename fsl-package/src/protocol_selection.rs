@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The single FR-390 protocol-slot selector owned by the admitted package view.
-use crate::wire_form::{is_expression_role, WireForm};
 use crate::CheckedPackage;
 use alloc::{borrow::ToOwned, string::String, vec, vec::Vec};
 use filament_checked::model::protocol::{
@@ -8,6 +7,7 @@ use filament_checked::model::protocol::{
     CheckedRetry, CheckedSlots, CheckedTerminalMember, ProtocolNodeId,
 };
 use filament_checked::CheckedBody;
+use filament_contract_model::{CheckedOccurrenceRole, ExpressionForm};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{protocol_site, ProtocolSite, RelatedSide};
@@ -778,7 +778,7 @@ pub(crate) fn select<'a>(
 pub(crate) fn root_node(package: &CheckedPackage, body: &CheckedBody) -> Option<NodeKey> {
     let root_location = body.root().location();
     let required_form = match body.root().kind() {
-        filament_checked::node::NodeKind::Attribute { .. } => Some(WireForm::Query),
+        filament_checked::node::NodeKind::Attribute { .. } => Some(ExpressionForm::Query),
         _ => None,
     };
     package
@@ -790,9 +790,10 @@ pub(crate) fn root_node(package: &CheckedPackage, body: &CheckedBody) -> Option<
                     .checker_record()
                     .semantic_graph()
                     .node(key.clone())
-                    .is_some_and(|node| WireForm::from_wire(node.semantic_form()) == Some(required))
+                    .is_some_and(|node| node.semantic_form() == required.as_wire())
             });
-            (is_expression_role(origin.role().as_str())
+            (CheckedOccurrenceRole::from_wire(origin.role().as_str())
+                == Some(CheckedOccurrenceRole::Expression)
                 && location == root_location
                 && form_matches)
                 .then(|| key.clone())

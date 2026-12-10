@@ -24,10 +24,10 @@ fn activation_rows(
     lowered: &Lowered,
 ) -> Vec<filament_contract_model::CheckedProtocolActivationRow> {
     use filament_contract_model::{CheckedProtocolActivation, CheckedProtocolActivationRow};
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&lowered.wire)
-        .expect("the emitted graph");
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&lowered.wire).expect("the emitted graph");
     let structural = |id: &CheckedNodeId| {
-        fsl_semantics::check::wire_id::structural_id(&graph.key(id).expect("an emitted node"))
+        crate::wire_id::structural_id(&graph.key(id).expect("an emitted node"))
     };
     let read_back: Vec<CheckedProtocolActivationRow> = lowered
         .ir
@@ -56,11 +56,11 @@ fn activation_rows(
 
 /// The structural id of the node the wire id `id` names in `wire`'s graph.
 fn structural(wire: &Value, id: &Value) -> CheckedNodeId {
-    let key = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let key = crate::wire_id::WireGraph::of_package_value(wire)
         .expect("the emitted graph")
         .key_of_value(id)
         .expect("an id of the emitted graph");
-    fsl_semantics::check::wire_id::structural_id(&key)
+    crate::wire_id::structural_id(&key)
 }
 
 #[trace(
@@ -157,7 +157,7 @@ fn requirements_members(clause: &mut Value) -> &mut Vec<Value> {
         .unwrap()
 }
 
-fn sort_dependencies(graph: &fsl_semantics::check::wire_id::WireGraph, clause: &mut Value) {
+fn sort_dependencies(graph: &crate::wire_id::WireGraph, clause: &mut Value) {
     clause["dependencies"]
         .as_array_mut()
         .unwrap()
@@ -211,7 +211,7 @@ fn requirement_wire_mutations_refuse() {
         })
         .expect("a non-temporal node")["node_id"]
         .clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&valid.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&valid.wire).unwrap();
     let retarget = |replacement: Value| {
         let original = original_target.clone();
         let graph = graph.clone();
@@ -290,7 +290,7 @@ fn requirement_order_does_not_change_the_emitted_set() {
     let requirements = clause_argument(clause, "requirements")["members"]
         .as_array()
         .unwrap();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&first.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&first.wire).unwrap();
     let keys: Vec<_> = requirements
         .iter()
         .map(|reference| graph.key_of_value(&reference["target"]).unwrap())
@@ -648,7 +648,7 @@ fn activation_relation_is_derived_and_each_invalid_node_or_envelope_refuses_at_r
         );
     }
 
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&valid.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&valid.wire).unwrap();
     let foreign = valid.wire["semantic_graph"]["nodes"]
         .as_array()
         .unwrap()
@@ -770,7 +770,7 @@ fn assert_activation_target_refusals(valid: &Lowered, document: &[u8]) {
     assert_eq!(activation_rows(valid).len(), 1);
     let index = protocol_clause_index(&valid.wire);
     let base = format!("/semantic_graph/nodes/{index}");
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&valid.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&valid.wire).unwrap();
     for (target_path, missing_path) in [
         ("/body/arguments/7/value/members/0/target", "requirements"),
         ("/body/arguments/1/value/members/1/value/target", "trigger"),

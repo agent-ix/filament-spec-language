@@ -8,7 +8,10 @@
 //! The mutations edit package bytes as JSON values; no verdict on a package is
 //! made here, only by the reader and [`super::CheckedHandoffSelection::check`].
 
-use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageEvidence};
+use filament_contract_model::{
+    CheckedNodeTag, CheckedPackageDispatchResult, CheckedPackageEvidence, ProtocolForm,
+    TemporalForm,
+};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -119,16 +122,18 @@ fn clause_ids(v: &Value) -> Vec<Value> {
     nodes(v)
         .into_iter()
         .flatten()
-        .filter(|node| node.get("semantic_form") == Some(&json!("temporal_clause")))
+        .filter(|node| {
+            node.get("semantic_form") == Some(&json!(TemporalForm::TemporalClause.as_wire()))
+        })
         .filter_map(|node| node.get("node_id").cloned())
         .collect()
 }
 
 /// The position of the first `temporal_clause` node.
 fn first_clause_node(v: &Value) -> Option<usize> {
-    nodes(v)?
-        .iter()
-        .position(|node| node.get("semantic_form") == Some(&json!("temporal_clause")))
+    nodes(v)?.iter().position(|node| {
+        node.get("semantic_form") == Some(&json!(TemporalForm::TemporalClause.as_wire()))
+    })
 }
 
 fn row_mut(v: &mut Value, row: usize) -> Option<&mut Value> {
@@ -245,7 +250,9 @@ fn declaration_index(v: &Value) -> Option<Made> {
     let mut w = clone(v);
     let other = nodes(v)?
         .iter()
-        .find(|node| node.get("semantic_form") != Some(&json!("temporal_clause")))?
+        .find(|node| {
+            node.get("semantic_form") != Some(&json!(TemporalForm::TemporalClause.as_wire()))
+        })?
         .get("node_id")?
         .clone();
     *row_mut(&mut w, 0)?.get_mut("declaration")? = other;
@@ -257,7 +264,7 @@ fn definition_index(v: &Value) -> Option<Made> {
     selection_mut(&mut w, "profile_selections")?
         .retain(|selection| selection.get("role") != Some(&json!("temporal_profile")));
     let node = nodes(v)?.iter().position(|node| {
-        node.get("node_tag") == Some(&json!("protocol"))
+        node.get("node_tag") == Some(&json!(CheckedNodeTag::Protocol.as_wire()))
             && matches!(
                 node.pointer("/body/operation/member/operator")
                     .and_then(Value::as_str),
@@ -294,9 +301,9 @@ fn declaration_name(v: &Value) -> Option<Made> {
 
 fn declaration_requirement(v: &Value) -> Option<Made> {
     let mut w = clone(v);
-    let index = nodes(v)?
-        .iter()
-        .position(|node| node.get("semantic_form") == Some(&json!("protocol_clause")))?;
+    let index = nodes(v)?.iter().position(|node| {
+        node.get("semantic_form") == Some(&json!(ProtocolForm::ProtocolClause.as_wire()))
+    })?;
     let protocol = nodes(v)?.get(index)?.to_string();
     let ids = clause_ids(v);
     let from = ids
@@ -348,9 +355,12 @@ fn carries_profile_law(node: &Value) -> bool {
         .pointer("/body/operation/laws/0/role")
         .is_some_and(|role| role == "temporal_profile");
     temporal_law
-        && ["temporal_clause", "compensation"]
-            .iter()
-            .any(|form| node.get("semantic_form") == Some(&json!(form)))
+        && [
+            TemporalForm::TemporalClause.as_wire(),
+            ProtocolForm::Compensation.as_wire(),
+        ]
+        .iter()
+        .any(|form| node.get("semantic_form") == Some(&json!(form)))
 }
 
 /// Set the identity, revision or authority of the profile law of every
@@ -380,7 +390,9 @@ fn profile_law(v: &Value, value: &str, axis: SelectionAxis) -> Option<Made> {
         // before the law is classified, so the compensation rows go too.
         let compensations: Vec<Value> = nodes(&w)?
             .iter()
-            .filter(|node| node.get("semantic_form") == Some(&json!("compensation")))
+            .filter(|node| {
+                node.get("semantic_form") == Some(&json!(ProtocolForm::Compensation.as_wire()))
+            })
             .filter_map(|node| node.get("node_id").cloned())
             .collect();
         w.get_mut("temporal_bindings")?
@@ -435,7 +447,7 @@ fn definition_identity(v: &Value) -> Option<Made> {
         .get_mut("nodes")?
         .as_array_mut()?
     {
-        if node.get("semantic_form") == Some(&json!("temporal_clause")) {
+        if node.get("semantic_form") == Some(&json!(TemporalForm::TemporalClause.as_wire())) {
             *node
                 .get_mut("body")?
                 .get_mut("operation")?
@@ -887,7 +899,7 @@ fn build_cases(
     // FR-322 "Operand index segments": the cases are authored against the
     // resolved form, whose node ids name graph positions, and written back
     // with operand slots and rows.
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
+    fsl_package::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
         Error::ReadBackDiffers {
             detail: detail.to_string(),
         }
@@ -897,7 +909,7 @@ fn build_cases(
     for case in cases.into_iter().filter(|case| case.home == home) {
         let made = (case.make)(&value).ok_or_else(|| mismatch(case.identity))?;
         let mut slotted = made.value.clone();
-        fsl_semantics::check::wire_id::write_operand_rows(&mut slotted);
+        fsl_package::wire_id::write_operand_rows(&mut slotted);
         let bytes = serde_json::to_vec(&slotted).map_err(|source| Error::Encode {
             what: "mutations case",
             source,

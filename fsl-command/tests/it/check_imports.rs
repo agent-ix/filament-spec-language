@@ -44,7 +44,7 @@ fn check_outcome_admits_model_and_retains_source() {
         .as_slice()
         .iter()
         .any(|source| source.path() == path.to_string_lossy()));
-    let rendered_sources = fsl_command::render_sources(outcome.sources());
+    let rendered_sources = crate::render_sources(outcome.sources());
     assert!(format!("{rendered_sources:?}").contains("source_count: 2"));
 }
 
@@ -234,7 +234,7 @@ fn text_of(outcome: &command::CheckOutcome) -> String {
     fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
-        &fsl_command::render_sources(outcome.sources()),
+        &crate::render_sources(outcome.sources()),
         fsl_replay::RenderLimits::default(),
         &filament_exact::Cancel::new(),
     )
@@ -346,7 +346,7 @@ fn missing_model_refusal_carries_its_selection_hint_and_text() {
     let text = fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
-        &fsl_command::render_sources(outcome.sources()),
+        &crate::render_sources(outcome.sources()),
         fsl_replay::RenderLimits::default(),
         &filament_exact::Cancel::new(),
     )

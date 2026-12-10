@@ -7,8 +7,8 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::string_edge;
 
+use crate::wire_id::structural_id;
 use crate::CheckedPackage;
-use fsl_semantics::check::wire_id::structural_id;
 
 impl CheckedPackage {
     /// Derives the local protocols' control-to-temporal activation map (FR-449).

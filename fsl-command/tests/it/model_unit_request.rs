@@ -1104,7 +1104,7 @@ fn analyze_package_request_honors_model_format_without_content_sniffing() {
             "native-analyze/1",
             request,
         );
-        let error = command::prepare_analyze(&path, command::CommandRunLimits::default())
+        let error = command::prepare_analyze(&path, command::RunLimits::default())
             .err()
             .expect("the selected format must be enforced");
         assert_selected_model_format_refusal(&error, Operation::Analyze, &file, reason);
@@ -1132,7 +1132,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
             request,
         );
         let error = command::prepare_run(&fsl_command::command::RunRequest {
-            limits: command::CommandRunLimits::default(),
+            limits: command::RunLimits::default(),
             ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
         })
         .err()
@@ -1168,7 +1168,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         "native-analyze/1",
         request,
     );
-    let error = command::prepare_analyze(&path, command::CommandRunLimits::default())
+    let error = command::prepare_analyze(&path, command::RunLimits::default())
         .err()
         .expect("duplicate selected package identities refuse");
     let outcome: Value = serde_json::from_slice(

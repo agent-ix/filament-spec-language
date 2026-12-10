@@ -130,7 +130,7 @@ impl From<ArenaError> for RealizabilityRefusal {
     #[implements("FSpec-FR-331-AC-87")]
     fn from(error: ArenaError) -> Self {
         match error {
-            ArenaError::WitnessComparison(refusal) => Self::Comparison(refusal),
+            ArenaError::WitnessComparison(refusal) => Self::Comparison(*refusal),
             ArenaError::WitnessCodec(error) => {
                 Self::Comparison(fsl_replay::ReplayRefusal::WitnessCodec(error))
             }

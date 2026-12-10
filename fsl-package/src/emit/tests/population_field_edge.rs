@@ -263,7 +263,7 @@ fn an_unbounded_field_edge_keeps_its_member_and_node_identity() {
     let lowered = lower(&Populations::R, &loop_over("trail"));
     let wire = &lowered.wire;
     let id = &applications(wire, "filament.op.model.reaches_field")[0]["node_id"];
-    let key = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let key = crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .key_of_value(id)
         .unwrap();
@@ -278,7 +278,7 @@ fn reaches_over_two_fields_are_two_nodes() {
     let key_over = |field: &str| {
         let lowered = lower(&Populations::R, &loop_over(field));
         let id = &field_application(&lowered)["node_id"];
-        let key = fsl_semantics::check::wire_id::WireGraph::of_package_value(&lowered.wire)
+        let key = crate::wire_id::WireGraph::of_package_value(&lowered.wire)
             .unwrap()
             .key_of_value(id)
             .unwrap();

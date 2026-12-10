@@ -6,8 +6,8 @@ use filament_contract_model::{
     NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use filament_exact::{NodeKey, PathSegmentView};
+use fsl_package::wire_id::{try_structural_id, StructuralIdMaterializationError};
 use fsl_replay::MonitorSubject;
-use fsl_semantics::check::wire_id::{try_structural_id, StructuralIdMaterializationError};
 
 use super::PlanAuthorityRefusal;
 

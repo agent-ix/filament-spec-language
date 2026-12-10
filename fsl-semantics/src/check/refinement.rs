@@ -29,7 +29,7 @@ use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::model::refinement::{
     CheckedChannelStepKind, CheckedMemoryStepKind, CheckedPopulationRow, CheckedProtocolStepKind,
-    CheckedRoleStepKind, CheckedStepClass, PopulationValue,
+    CheckedRoleStepKind, CheckedStepClass, PopulationValue, RefinementEmissionFailure,
 };
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 mod catalog;
@@ -43,7 +43,7 @@ mod step_label;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::check::wire_id::structural_id;
+use crate::check::node_key::{LeafTerm, LiteralValue};
 
 pub use catalog::{
     KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, RefinementCatalogClass,
@@ -78,7 +78,7 @@ pub(crate) use internal_list::{ImportedProtocolClasses, NodeClass, ParsedLists, 
 pub(crate) use protocol::MemoryStep;
 mod publish;
 pub(crate) use protocol::{ProtocolClause, ProtocolRefinement, SelectedProtocol};
-pub(crate) use rows::{
+pub use rows::{
     KeyedFairnessRow, KeyedHistoryRow, KeyedObjectRow, KeyedPopulationRow, KeyedRefinementRows,
     KeyedStepRow, KeyedStepTarget,
 };
@@ -596,263 +596,6 @@ impl UseDraft {
 }
 
 impl RefinementDraft {
-    /// The typed V2 body and key of this refinement (FSpec FR-375): its
-    /// `abstract` root, a protocol subject's `protocol` clause and internal
-    /// list, its keyed rows and its lowered class catalog. `steps` holds the
-    /// authored step rows in declaration order, so the emission's
-    /// `step_sources` names entry `i`'s own position, `i`.
-    /// Construction remains in the check core; the package writer can
-    /// serialize the checked body without depending on JSON or minting a
-    /// semantic identity.
-    pub(crate) fn v2_emission(&self) -> Result<RefinementV2Emission, RefinementV2EncodingError> {
-        use filament_contract_model::{
-            RefinementAssume, RefinementEnsure, RefinementField, RefinementKey, RefinementObject,
-            RefinementOpen, RefinementPackageNodeKey, RefinementPopulation, RefinementStep,
-            RefinementStepArgument, RefinementStepTarget,
-        };
-        let abstract_subject = self
-            .abstract_subject_node
-            .as_ref()
-            .ok_or(RefinementV2EncodingError::MissingSubject)?;
-        let concrete_subject = self
-            .concrete_subject_node
-            .as_ref()
-            .ok_or(RefinementV2EncodingError::MissingSubject)?;
-        let rows = self
-            .row_keys
-            .as_ref()
-            .ok_or(RefinementV2EncodingError::MissingRows)?;
-        let local = |key: &NodeKey| RefinementKey::Local(structural_id(key));
-        let selected = |key: &NodeKey, package: Option<&String>| match package {
-            Some(package) => RefinementKey::External(RefinementPackageNodeKey {
-                package: package.clone().into_boxed_str(),
-                node: structural_id(key),
-            }),
-            None => local(key),
-        };
-        let protocol_package = match &self.abstract_side {
-            AbstractSide::Protocol {
-                dependency: Some(dependency),
-                ..
-            } => Some(dependency.as_str().to_owned()),
-            _ => None,
-        };
-        let abstract_key = self
-            .abstract_external_subject_node
-            .as_ref()
-            .map(|node| selected(node, protocol_package.as_ref()))
-            .unwrap_or_else(|| local(abstract_subject));
-        let term = leaf_checked_term;
-        let arguments = |arguments: &[Option<crate::check::node_key::LeafTerm>]| {
-            arguments
-                .iter()
-                .map(|argument| match argument {
-                    Some(leaf) => Ok(RefinementStepArgument::Term(Box::new(term(leaf)?))),
-                    None => Ok(RefinementStepArgument::Open(RefinementOpen {
-                        term: "open".into(),
-                    })),
-                })
-                .collect::<Result<Vec<_>, RefinementV2EncodingError>>()
-        };
-        let mut keyed_populations: Vec<&KeyedPopulationRow> = rows.populations.iter().collect();
-        keyed_populations
-            .sort_by(|left, right| left.abstract_population.cmp(&right.abstract_population));
-        let populations = keyed_populations
-            .into_iter()
-            .map(|row| RefinementPopulation {
-                r#abstract: local(&row.abstract_population),
-                concrete: structural_id(&row.concrete_population),
-            })
-            .collect();
-        let mut keyed_objects: Vec<&KeyedObjectRow> = rows.objects.iter().collect();
-        keyed_objects.sort_by(|left, right| left.abstract_type.cmp(&right.abstract_type));
-        let objects = keyed_objects
-            .into_iter()
-            .map(|row| {
-                let mut fields = row
-                    .fields
-                    .iter()
-                    .map(|(name, expression)| {
-                        Ok(RefinementField {
-                            name: name.as_str().into(),
-                            expression: term(expression)?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, RefinementV2EncodingError>>()?;
-                fields.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
-                Ok(RefinementObject {
-                    abstract_type: local(&row.abstract_type),
-                    concrete_type: structural_id(&row.concrete_type),
-                    fields,
-                })
-            })
-            .collect::<Result<Vec<_>, RefinementV2EncodingError>>()?;
-        let mut keyed_histories: Vec<&KeyedHistoryRow> = rows.histories.iter().collect();
-        keyed_histories.sort_by(|left, right| {
-            left.concrete_type
-                .cmp(&right.concrete_type)
-                .then_with(|| left.name.as_bytes().cmp(right.name.as_bytes()))
-        });
-        let histories = keyed_histories
-            .into_iter()
-            .map(|row| {
-                let mut updates = row
-                    .updates
-                    .iter()
-                    .map(|(operation, expression)| {
-                        Ok(filament_contract_model::RefinementHistoryUpdate {
-                            operation: structural_id(operation),
-                            expression: term(expression)?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, RefinementV2EncodingError>>()?;
-                updates.sort_by(|left, right| left.operation.cmp(&right.operation));
-                Ok(filament_contract_model::RefinementHistory {
-                    concrete_type: structural_id(&row.concrete_type),
-                    name: row.name.as_str().into(),
-                    type_id: structural_id(&row.type_node),
-                    initial: term(&row.initial)?,
-                    updates,
-                })
-            })
-            .collect::<Result<Vec<_>, RefinementV2EncodingError>>()?;
-        let mut steps = Vec::with_capacity(rows.steps.len());
-        let mut step_sources = Vec::with_capacity(rows.steps.len());
-        for row in &rows.steps {
-            let target = match &row.target {
-                KeyedStepTarget::Operation {
-                    operation,
-                    target_type,
-                    receiver,
-                    arguments: written,
-                } => RefinementStepTarget::Operation {
-                    operation: local(operation),
-                    target_type: local(target_type),
-                    receiver: Box::new(term(receiver)?),
-                    arguments: arguments(written)?,
-                },
-                KeyedStepTarget::ProtocolStep {
-                    class,
-                    node,
-                    arguments: written,
-                } => RefinementStepTarget::ProtocolStep {
-                    class: class.as_str().into(),
-                    node: node.as_ref().map(local),
-                    arguments: arguments(written)?,
-                },
-                KeyedStepTarget::Stutter => RefinementStepTarget::Stutter,
-                KeyedStepTarget::Any => RefinementStepTarget::Any,
-            };
-            steps.push(RefinementStep {
-                source_class: row.source_class.as_str().into(),
-                source_node: row.source_node.as_ref().map(structural_id),
-                target,
-            });
-            step_sources.push(row.source);
-        }
-        fn fairness(
-            rows: &[KeyedFairnessRow],
-        ) -> Vec<(
-            &NodeKey,
-            filament_contract_model::RefinementFairnessKind,
-            filament_contract_model::RefinementGranularity,
-        )> {
-            let mut rows: Vec<_> = rows
-                .iter()
-                .map(|row| {
-                    (
-                        &row.operation,
-                        v2_fairness_kind(row.kind),
-                        v2_granularity(row.granularity),
-                    )
-                })
-                .collect();
-            rows.sort_by(|left, right| {
-                (left.0, fairness_label(left.1), granularity_label(left.2)).cmp(&(
-                    right.0,
-                    fairness_label(right.1),
-                    granularity_label(right.2),
-                ))
-            });
-            rows
-        }
-        let assume = fairness(&rows.assume)
-            .into_iter()
-            .map(|(operation, kind, granularity)| RefinementAssume {
-                operation: structural_id(operation),
-                kind,
-                granularity,
-            })
-            .collect();
-        let ensure = fairness(&rows.ensure)
-            .into_iter()
-            .map(|(operation, kind, granularity)| RefinementEnsure {
-                operation: local(operation),
-                kind,
-                granularity,
-            })
-            .collect();
-        let body = filament_contract_model::CheckedTerm::Refinement {
-            name: self.name.as_str().into(),
-            abstract_key: Box::new(abstract_key),
-            profile: filament_contract_model::CheckedArtifactRef {
-                authority: "agent-ix".into(),
-                identity: self.profile.selection.identity.as_str().into(),
-            },
-            populations,
-            objects,
-            steps,
-            histories,
-            assume,
-            ensure,
-            protocol: self
-                .abstract_protocol
-                .as_ref()
-                .map(|clause| Box::new(selected(clause, protocol_package.as_ref()))),
-            abstract_internal: (!self.abstract_internal.is_empty()).then(|| {
-                self.abstract_internal
-                    .iter()
-                    .map(|class| class.spelling().into())
-                    .collect()
-            }),
-            class_catalog: self.class_catalog_keys.as_ref().map(v2_class_catalog),
-        };
-        let identity = self.v2_identity(concrete_subject)?;
-        let protocol_is_external = matches!(
-            self.abstract_side,
-            AbstractSide::Protocol {
-                dependency: Some(_),
-                ..
-            }
-        );
-        let mut dependencies: Vec<&NodeKey> = self
-            .abstract_external_subject_node
-            .is_none()
-            .then_some(abstract_subject)
-            .into_iter()
-            .chain(
-                self.abstract_protocol
-                    .as_ref()
-                    .filter(|_| !protocol_is_external),
-            )
-            .chain(
-                self.class_catalog_keys
-                    .iter()
-                    .flat_map(KeyedClassCatalog::node_keys),
-            )
-            .chain(rows.node_keys())
-            .collect();
-        dependencies.sort();
-        dependencies.dedup();
-        Ok(RefinementV2Emission {
-            identity,
-            body,
-            dependencies: dependencies.into_iter().cloned().collect(),
-            step_sources,
-            proof_eligible: self.proof_eligible(),
-        })
-    }
-
     /// FR-375: the class catalog of a model-abstract refinement, rebuilt
     /// once the unit's protocol clauses are checked, so the protocol clauses
     /// over the concrete model contribute their classes even when no step
@@ -896,12 +639,27 @@ impl RefinementDraft {
     /// declaring unit's package, which need not own the concrete subject,
     /// and the derived path `["relation", "refinement", name]` over the
     /// refinement's authored name. A declaration has one node, so its
-    /// ordinal is zero.
+    /// ordinal is zero. A refinement has the id only when its V2 body can
+    /// be written: both subjects are selected, its rows are keyed and every
+    /// row term has a V2 spelling.
+    ///
+    /// # Errors
+    ///
+    /// The reason the refinement has no V2 node.
     #[implements("FSpec-FR-322-AC-200")]
-    fn v2_identity(
-        &self,
-        concrete_subject: &NodeKey,
-    ) -> Result<NodeKey, RefinementV2EncodingError> {
+    pub(crate) fn v2_identity(&self) -> Result<NodeKey, RefinementEmissionFailure> {
+        let (Some(_), Some(concrete_subject)) =
+            (&self.abstract_subject_node, &self.concrete_subject_node)
+        else {
+            return Err(RefinementEmissionFailure::MissingSubject);
+        };
+        let rows = self
+            .row_keys
+            .as_ref()
+            .ok_or(RefinementEmissionFailure::MissingRows)?;
+        if !rows.leaves().all(has_v2_spelling) {
+            return Err(RefinementEmissionFailure::Encoding);
+        }
         crate::check::derived_node_key(
             self.package_name
                 .as_deref()
@@ -911,7 +669,7 @@ impl RefinementDraft {
             vec![filament_exact::PathSegment::Text(self.name.clone())],
             0,
         )
-        .map_err(RefinementV2EncodingError::Identity)
+        .map_err(|_| RefinementEmissionFailure::Encoding)
     }
 
     /// Whether this declaration is in the current V2 emission slice: its
@@ -943,235 +701,50 @@ impl RefinementDraft {
     }
 }
 
-/// A refinement's typed V2 node: its key, its body, its dependencies, the
-/// source row of each step and whether it is proof-eligible.
-#[derive(Debug)]
-pub struct RefinementV2Emission {
-    /// The refinement's structural node key.
-    pub identity: NodeKey,
-    /// The FR-375 body.
-    pub body: filament_contract_model::CheckedTerm,
-    /// Every local node the body names, ascending by structural id.
-    pub dependencies: Vec<NodeKey>,
-    /// For each `steps` entry in body order, its source row's position among
-    /// the authored step rows.
-    pub step_sources: Vec<usize>,
-    /// See [`RefinementDraft::proof_eligible`].
-    pub proof_eligible: bool,
-}
+/// The digits of the largest `u64`, the longest a count is spelled.
+const COUNT_SPELLING_BYTES: u64 = 20;
 
-/// A refinement's checked V2 body could not be constructed.
-#[derive(Debug)]
-pub enum RefinementV2EncodingError {
-    /// The checked declaration has no selected model subject.
-    MissingSubject,
-    /// The authored rows are not lowered to node keys.
-    MissingRows,
-    /// A row term's canonical bytes did not read back as a V2 term.
-    Body(serde_json::Error),
-    /// A row literal's value could not be built as a checked JSON value.
-    Literal(filament_contract_model::CheckedJsonError),
-    /// A row term could not be canonically encoded.
-    Term(filament_canonical::Error),
-    /// The refinement's structural node id is not a valid node key.
-    Identity(filament_exact::InvalidNodeKey),
-}
-
-/// FSpec FR-375's `class_catalog` member: each declared class's node and
-/// binder types as local node references, or a selected-package reference
-/// for a dependency-owned abstract class node, and each memory class as its
-/// closed memory entry.
-fn v2_class_catalog(
-    catalog: &KeyedClassCatalog,
-) -> filament_contract_model::RefinementClassCatalog {
-    use filament_contract_model::{
-        RefinementAbstractClass, RefinementConcreteClass, RefinementDrain, RefinementKey,
-        RefinementMemoryClass, RefinementMemoryModel, RefinementPackageNodeKey, RefinementTsoModel,
-    };
-    let memory = |class: KeyedMemoryClass| match class {
-        KeyedMemoryClass::Drain(model) => RefinementMemoryClass::Drain {
-            memory_model: match model {
-                filament_semantic_value::memory::MemoryModelName::Sc => RefinementMemoryModel::Sc,
-                filament_semantic_value::memory::MemoryModelName::Tso => RefinementMemoryModel::Tso,
-                filament_semantic_value::memory::MemoryModelName::Ra => RefinementMemoryModel::Ra,
-            },
-            drain: RefinementDrain::StoreBufferFlush,
-        },
-        KeyedMemoryClass::Flush => RefinementMemoryClass::Flush {
-            memory_model: RefinementTsoModel::Tso,
-        },
-    };
-    let selected = |node: &NodeKey, dependency: Option<&String>| match dependency {
-        Some(package) => RefinementKey::External(RefinementPackageNodeKey {
-            package: package.clone().into_boxed_str(),
-            node: structural_id(node),
-        }),
-        None => RefinementKey::Local(structural_id(node)),
-    };
-    filament_contract_model::RefinementClassCatalog {
-        concrete: catalog
-            .concrete()
-            .iter()
-            .map(|class| match class {
-                KeyedCatalogClass::Declared {
-                    class,
-                    node,
-                    binder_types,
-                    ..
-                } => RefinementConcreteClass::Declared {
-                    class: class.as_str().into(),
-                    node: structural_id(node),
-                    binder_types: binder_types.iter().map(structural_id).collect(),
-                },
-                KeyedCatalogClass::Memory(class) => RefinementConcreteClass::Memory(memory(*class)),
-            })
-            .collect(),
-        r#abstract: catalog
-            .abstract_side()
-            .iter()
-            .map(|class| match class {
-                KeyedCatalogClass::Declared {
-                    class,
-                    node,
-                    binder_types,
-                    dependency,
-                } => RefinementAbstractClass::Declared {
-                    class: class.as_str().into(),
-                    node: selected(node, dependency.as_ref()),
-                    binder_types: binder_types
-                        .iter()
-                        .map(|key| selected(key, dependency.as_ref()))
-                        .collect(),
-                },
-                KeyedCatalogClass::Memory(class) => RefinementAbstractClass::Memory(memory(*class)),
-            })
-            .collect(),
-    }
-}
-
-fn v2_fairness_kind(kind: FairnessKind) -> filament_contract_model::RefinementFairnessKind {
-    match kind {
-        FairnessKind::Weak => filament_contract_model::RefinementFairnessKind::Weak,
-        FairnessKind::Strong => filament_contract_model::RefinementFairnessKind::Strong,
-    }
-}
-
-fn v2_granularity(
-    granularity: FairnessGranularity,
-) -> filament_contract_model::RefinementGranularity {
-    match granularity {
-        FairnessGranularity::Each => filament_contract_model::RefinementGranularity::Each,
-        FairnessGranularity::Whole => filament_contract_model::RefinementGranularity::Whole,
-    }
-}
-
-/// The wire spelling a fairness row orders by after its operation.
-fn fairness_label(kind: filament_contract_model::RefinementFairnessKind) -> &'static str {
-    match kind {
-        filament_contract_model::RefinementFairnessKind::Weak => "weak",
-        filament_contract_model::RefinementFairnessKind::Strong => "strong",
-    }
-}
-
-/// The wire spelling a fairness row orders by after its kind.
-fn granularity_label(granularity: filament_contract_model::RefinementGranularity) -> &'static str {
-    match granularity {
-        filament_contract_model::RefinementGranularity::Each => "each",
-        filament_contract_model::RefinementGranularity::Whole => "whole",
-    }
-}
-
-/// A leaf's typed V2 term, built from its structural node references and
-/// literal spelling (FSpec FR-322 "Scalar literal values").
+/// Whether a row's leaf term can be written as a V2 term (FSpec FR-322
+/// "Scalar literal values", "Dependency references"): every node it names is
+/// admitted, a dependency reference names a declared node, which has no node
+/// segment, and a literal number is one the canonical JSON encoding holds.
 #[implements("FSpec-FR-322-AC-36")]
-fn leaf_checked_term(
-    leaf: &crate::check::node_key::LeafTerm,
-) -> Result<filament_contract_model::CheckedTerm, RefinementV2EncodingError> {
-    use crate::check::node_key::{LeafTerm, LiteralValue, NodeRef};
-    use filament_contract_model::CheckedTerm;
-    use serde::de::Error as _;
-    use serde_json::{json, Value};
-    let admitted = |node: &NodeRef| {
-        node.admitted().map(structural_id).ok_or_else(|| {
-            RefinementV2EncodingError::Body(serde_json::Error::custom(
-                "a refinement row term names a pending node",
-            ))
-        })
-    };
-    let spelled = |value: &filament_exact::Rational| {
-        if value.is_integer() {
-            value.numerator().to_string()
-        } else {
-            format!("{}/{}", value.numerator(), value.denominator())
-        }
-    };
-    let term = match leaf {
+fn has_v2_spelling(leaf: &LeafTerm) -> bool {
+    match leaf {
         LeafTerm::Literal { ty, value } => {
-            let (kind, value): (&str, Value) = match value {
-                LiteralValue::Boolean(value) => ("boolean", json!(value)),
-                LiteralValue::Integer(value) => ("integer", json!(value.to_string())),
-                LiteralValue::Count(value) => ("integer", json!(value)),
-                LiteralValue::Rational(value) => ("rational", json!(spelled(value))),
-                LiteralValue::Decimal(value) => ("decimal", json!(value)),
-                LiteralValue::Float32Bits(value) => ("float32_bits", json!(format!("{value:08x}"))),
-                LiteralValue::Float64Bits(value) => {
-                    ("float64_bits", json!(format!("{value:016x}")))
+            ty.admitted().is_some()
+                && match value {
+                    LiteralValue::Count(count) => filament_canonical::to_vec(
+                        &serde_json::Value::from(*count),
+                        filament_canonical::Limits::new(COUNT_SPELLING_BYTES),
+                    )
+                    .is_ok(),
+                    LiteralValue::Boolean(_)
+                    | LiteralValue::Integer(_)
+                    | LiteralValue::Rational(_)
+                    | LiteralValue::Decimal(_)
+                    | LiteralValue::Float32Bits(_)
+                    | LiteralValue::Float64Bits(_)
+                    | LiteralValue::Quantity(_)
+                    | LiteralValue::ClockBound(_)
+                    | LiteralValue::Text(_)
+                    | LiteralValue::String(_)
+                    | LiteralValue::Reference(_)
+                    | LiteralValue::Uuid(_)
+                    | LiteralValue::Timestamp(_)
+                    | LiteralValue::Bytes(_)
+                    | LiteralValue::JsonObject(_)
+                    | LiteralValue::None
+                    | LiteralValue::Enum(_) => true,
                 }
-                LiteralValue::Quantity(value) => ("quantity", json!(spelled(value))),
-                LiteralValue::ClockBound(value) => {
-                    ("quantity", json!(super::node_key::quantity_spelling(value)))
-                }
-                LiteralValue::Text(value) => ("text", json!(value)),
-                LiteralValue::String(value) => ("string", json!(value)),
-                LiteralValue::Reference(value) => ("reference", json!(value)),
-                LiteralValue::Uuid(value) => ("uuid", json!(value.to_string())),
-                LiteralValue::Timestamp(value) => ("timestamp", json!(value.to_string())),
-                LiteralValue::Bytes(value) => ("bytes", json!(value)),
-                LiteralValue::JsonObject(value) => ("json_object", json!(value)),
-                LiteralValue::None => ("none", Value::Null),
-                LiteralValue::Enum(case) => ("enum", json!(case)),
-            };
-            let type_id = admitted(ty)?;
-            let value_kind =
-                filament_contract_model::LiteralKind::from_wire(kind).ok_or_else(|| {
-                    RefinementV2EncodingError::Body(serde_json::Error::custom(
-                        "a refinement row literal names no wire kind",
-                    ))
-                })?;
-            let value = filament_contract_model::CheckedJson::from_serializable(&value)
-                .map_err(RefinementV2EncodingError::Literal)?;
-            CheckedTerm::Literal {
-                type_id,
-                value_kind,
-                value,
-            }
         }
-        LeafTerm::Reference { target } => CheckedTerm::Reference {
-            target: admitted(target)?,
-        },
-        LeafTerm::DependencyReference { node } => {
-            // FR-322 "Dependency references": a declared node, string path.
-            let node = node
-                .admitted()
-                .ok_or_else(|| {
-                    RefinementV2EncodingError::Body(serde_json::Error::custom(
-                        "a refinement row term names a pending node",
-                    ))
-                })
-                .and_then(|key| {
-                    crate::check::wire_id::declared_id(key).map_err(|error| {
-                        RefinementV2EncodingError::Body(serde_json::Error::custom(error))
-                    })
-                })?;
-            CheckedTerm::DependencyReference {
-                package: node.package.as_ref().into(),
-                node,
-            }
-        }
-    };
-    // The terms are built directly: `CheckedNodeId` reads its raw JSON text,
-    // which the derived `CheckedTerm` reader cannot buffer.
-    Ok(term)
+        LeafTerm::Reference { target } => target.admitted().is_some(),
+        LeafTerm::DependencyReference { node } => node.admitted().is_some_and(|key| {
+            key.view()
+                .path()
+                .all(|segment| matches!(segment, filament_exact::PathSegmentView::Text(_)))
+        }),
+    }
 }
 
 /// `field = e` of an object row, resolved against an object type or a
@@ -4700,25 +4273,42 @@ mod tests {
         )
     }
 
-    /// Dependency-reference terms retain the dependency identity in the V2 leaf.
+    /// A refinement has no V2 identity where a row term has no V2 spelling:
+    /// a node still pending, a `dependency_reference` whose key holds a node
+    /// segment, and a number outside the exact JSON range. A `json_object`
+    /// literal is written as a JSON string of its text, which no text makes
+    /// unwritable.
     #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-36")]
     #[test]
-    fn dependency_reference_term_preserves_declared_identity() {
-        let key = node(7);
-        let term = leaf_checked_term(&crate::check::node_key::LeafTerm::DependencyReference {
-            node: crate::check::node_key::NodeRef::Admitted(key.clone()),
-        })
-        .expect("an admitted dependency node has a checked wire term");
-
-        let filament_contract_model::CheckedTerm::DependencyReference { package, node } = term
-        else {
-            panic!("dependency references must retain their wire variant");
-        };
-        assert_eq!(package.as_ref(), key.package());
-        assert_eq!(
-            node,
-            crate::check::wire_id::declared_id(&key).expect("declared key")
-        );
+    fn only_a_row_term_with_a_v2_spelling_gives_an_identity() {
+        use crate::check::node_key::{LeafTerm, LiteralValue, NodeRef, PlaceholderId};
+        let pending = NodeRef::Pending(PlaceholderId::new(0));
+        let nested = NodeKey::new("test", vec![PathSegment::Node(node(7))], 0)
+            .expect("a valid structural key");
+        for refused in [
+            LeafTerm::reference_node(pending.clone()),
+            LeafTerm::literal_node(pending.clone(), LiteralValue::Boolean(true)),
+            LeafTerm::DependencyReference { node: pending },
+            LeafTerm::DependencyReference {
+                node: NodeRef::Admitted(nested),
+            },
+            LeafTerm::literal(node(1), LiteralValue::Count((1 << 53) + 1)),
+        ] {
+            assert!(!has_v2_spelling(&refused), "{refused:?}");
+        }
+        for written in [
+            LeafTerm::reference(node(1)),
+            LeafTerm::DependencyReference {
+                node: NodeRef::Admitted(node(7)),
+            },
+            LeafTerm::literal(node(1), LiteralValue::Count(1 << 53)),
+            LeafTerm::literal(
+                node(1),
+                LiteralValue::JsonObject("{\"a\":1e400}".to_owned()),
+            ),
+        ] {
+            assert!(has_v2_spelling(&written), "{written:?}");
+        }
     }
 
     /// FR-359: a record conforms to the record it specializes and to no

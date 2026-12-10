@@ -55,11 +55,6 @@ impl Form {
     }
 }
 
-/// Whether the `semantic_form` word names a component composition.
-pub(crate) fn is_component_composition(word: &str) -> bool {
-    Form::from_wire(word) == Form::ComponentComposition
-}
-
 /// The occurrence roles the reader selects by, decoded once at
 /// [`Role::from_wire`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,12 +189,9 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
     if let Some(node) = graph.semantic_graph().node(key.clone()) {
         return Some((node.node_tag(), Form::from_wire(node.semantic_form())));
     }
-    let refinement = graph.refinements_with_facts()
-        .any(|(_, facts)| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *key)
-        })
+    let refinement = graph
+        .refinement_emitting(key)
+        .is_some()
         .then_some((NodeTag::Relation, Form::Refinement));
     refinement
         .or_else(|| {

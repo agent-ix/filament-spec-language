@@ -2,7 +2,7 @@
 //! FR-651: read several independent selections through the public run command.
 
 use super::{
-    output::NativeResult, prepare_run_bytes, CommandRunLimits, RequestOverrides, Result, RunCause,
+    output::NativeResult, prepare_run_bytes, RunLimits, RequestOverrides, Result, RunCause,
     RunError, RunResult,
 };
 use ix_trace_rs::implements;
@@ -65,7 +65,7 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
 ) -> Result<Option<RunResult>> {
@@ -1021,7 +1021,7 @@ fn value_invariant_items(
                         "invariant": {"package": result.clause.package, "node": result.clause.node},
                         "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut())
                             .map_err(fsl_replay::spine::NativeRunResultError::Witness)
-                            .map_err(RunCause::ClauseOutput)?,
+                            .map_err(RunCause::clause_output)?,
                         "result": item_document(
                             &fsl_replay::spine::ItemRunOutcome::Settled(result.holds()),
                             &outcome.admission_usage,

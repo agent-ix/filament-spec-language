@@ -53,6 +53,10 @@ pub mod source_map;
 pub mod tally;
 pub mod walk;
 pub mod wire_format;
+
+/// Unique-key JSON reader for strict request and document intake.
+#[cfg(feature = "std")]
+pub mod unique_json;
 pub mod witness;
 
 pub use backend::{BackendId, EmptyBackendIdentity};

@@ -22,6 +22,7 @@ mod output;
 pub(crate) mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
+    TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
 mod values;
 
@@ -449,7 +450,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
             ("type", "task-transition-template"),
             (
                 "action",
-                crate::certificate::task_product::action_name(template.action),
+                crate::task_transition::action_name(template.action),
             ),
             ("taskset", template.task_set.as_str()),
             ("task", template.task.as_str()),
@@ -530,7 +531,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
         })?;
         let action = self.scope.member("action", |s| {
             let text = s.string(&map["action"])?;
-            for (name, action) in crate::certificate::task_product::ACTIONS {
+            for (name, action) in crate::task_transition::ACTIONS {
                 if s.equal_text(text, name)? {
                     return Ok(action);
                 }

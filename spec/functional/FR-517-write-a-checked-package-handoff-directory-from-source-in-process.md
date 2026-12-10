@@ -64,17 +64,17 @@ from the source before any bytes were emitted.
 behind the Cargo feature `checked-handoff` and adding no dependency:
 
 - `source`: one complete-V1 (`1-draft`) unit, its library sources, and its
-  domain package documents, as the bytes `emit_checked_v2::Request` takes (the
-  `emit_checked_v2::emit` entry, not its command line);
+  domain package documents, as the bytes `package_inputs::Request` takes (the
+  `package_inputs::emit` entry, not its command line);
 - `package_name`, `execution_points` and `temporal_selections` as
-  `emit_checked_v2` and `fsl_package::emit`
+  `package_inputs` and `fsl_package::emit`
   take them (`temporal_selections` is a new optional member of the request and
   also selects a `compensate` template by its template name and an `await`
   by the selector defined in "Await clock selections");
 - `corpus`: `None` or `Standard` (FR-518).
 - `native_join`: the finite work and logical-storage ceilings of the identity file's native joins (FR-531 "The native join budget"); its work and storage are `i2.work_units` and `i2.native_join_storage`. The writer has no default for it; one budget of it serves the write, and a denied charge returns `Error::NativeJoinExhausted` with Contract IR's refusal and writes no directory.
 
-The `emit_checked_v2` command line carries `temporal_selections` as
+The `package_inputs` command line carries `temporal_selections` as
 `--clock-selections <json-file>`: a JSON object from the exact authored name of
 a `temporal` clause, `compensate` template, or `await` selector to its clock configuration in the
 `TemporalBinding` `clock` wire form, for example `{"Due": {"kind":
@@ -90,7 +90,7 @@ A new directory containing exactly:
 
 | Path | Content |
 | --- | --- |
-| `checked-package.json` | the exact bytes `emit_checked_v2::emit` returns |
+| `checked-package.json` | the exact bytes `package_inputs::emit` returns |
 | `dependencies.json` | the required dependency artifact manifest, `filament.checked-handoff.dependencies/1`, as "The dependency artifact closure" states; present with an empty list when the root imports no library |
 | `dependencies/<n>/checked-package.json`, `dependencies/<n>/identities.json`, `dependencies/<n>/equality.json` | one checked package and its own FR-531 witness files per manifest row; no source is needed to admit these artifacts |
 | `sources/<label>` | the unit and library sources, exact bytes; `<label>` is the `source:<path>` label the package embeds |
@@ -352,7 +352,7 @@ unknown or repeated member is a refusal), UTF-8, ending in one newline,
 byte-identical for equal inputs. The writer builds every row from the outcome
 `fsl_inventory` returns for the in-process unit. The emitted package bytes are
 used for one join only: a requirement row holds a structural `CheckedNodeId`
-(`fsl_semantics::check::wire_id::structural_id` of the occurrence's node key),
+(`fsl_package::wire_id::structural_id` of the occurrence's node key),
 and its `node` member is the wire value of that node's `CheckedNodeId` in the package (an object
 with `package`, `path` and `ordinal`, as `selection.json` and `identities.json` spell node ids), which the writer
 reads from `WireGraph::read_package_bytes` over the emitted bytes, as
@@ -570,7 +570,7 @@ the three directories. The packages hold:
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-517-AC-1 | `write(&request_for_R, dir)` creates exactly the paths of the Outputs table, `inventory.json` included (with no `mutations/` for `corpus = None`), and `checked-package.json` equals the bytes `emit_checked_v2::emit` returns for the same request. | Test (TC-1312) |
+| FR-517-AC-1 | `write(&request_for_R, dir)` creates exactly the paths of the Outputs table, `inventory.json` included (with no `mutations/` for `corpus = None`), and `checked-package.json` equals the bytes `package_inputs::emit` returns for the same request. | Test (TC-1312) |
 | FR-517-AC-2 | The package read from `checked-package.json` with `read_checked_package` and evidence assembled from the written files is admitted, and `Selection::check` passes; the sidecar's clause ids, names, requirement entries, activation forms, profile selections, definition authority and `TemporalBinding` rows, those of clauses and those of compensation templates, equal the values read from the checked unit held in memory by the writer. | Test (TC-1312) |
 | FR-517-AC-3 | The event-position package of **R** emits one `protocol_clause`, a `Full` and a `Partial` compensation node with different keys paired with the one `Main::Applied` effect, two temporal clauses and four `temporal_bindings` rows in ascending `NodeRef` order; the fixed-sample and timestamped-event packages each emit one temporal clause and one row; the rows cover the clock kinds `EventPosition`, `FixedSample` and `TimestampedEvent`. | Test (TC-1312) |
 | FR-517-AC-4 | **R** carries the extrema `-9223372036854775808` and `9223372036854775807` as `Wide` values of the emitted package, and no declared bound is widened to admit them. | Test (TC-1312) |
@@ -584,7 +584,7 @@ the three directories. The packages hold:
 | FR-517-AC-12 | **R**'s model declares the Rational value types `Ratio` and `Exact` with no unit, the compiled source reaches both, and the emitted package of **R** carries the rationals `9223372036854775807/9223372036854775806` and `-9223372036854775808/9223372036854775807` as `Exact` values, with no declared bound widened to admit them. | Test (TC-1312) |
 | FR-517-AC-13 | **R**'s model declares `Amount` and `Total` as aliases of the unit `ix://filament/unit/U`, each keeping its `min` and `max` naming the alias (`Amount` 1 and 20, `Total` 0 and 100), and each of the three **R** sources declares `U`. The emitted package of **R** holds the node of `U`, types the `targetFull` and `targetPartial` captures by it, and lowers **R**'s receipt sums to `filament.op.collection.sum.quantity`. | Test (TC-1312) |
 | FR-517-AC-14 | With a `sum` query binder admitted inside `recover`, the `recover` condition of `Full` is that the receipt sum equals the captured target, and that of `Partial` is that the receipt sum is positive and below the captured target. | Test (TC-1312) |
-| FR-517-AC-15 | `emit_checked_v2` run with `--clock-selections` naming a file that holds the clock configuration of each temporal clause and compensation template of an **R** package emits the bytes `emit_checked_v2::emit` returns for the equal `Request`; an empty object, a repeated name, an unknown `kind`, a member the configuration does not define and a member it requires that is missing are each a refusal naming the file that writes no bytes, and a name matching no clause or template is the `UnknownClause` refusal that writes no bytes. | Test (TC-1312) |
+| FR-517-AC-15 | `package_inputs` run with `--clock-selections` naming a file that holds the clock configuration of each temporal clause and compensation template of an **R** package emits the bytes `package_inputs::emit` returns for the equal `Request`; an empty object, a repeated name, an unknown `kind`, a member the configuration does not define and a member it requires that is missing are each a refusal naming the file that writes no bytes, and a name matching no clause or template is the `UnknownClause` refusal that writes no bytes. | Test (TC-1312) |
 | FR-517-AC-16 | Over **R**'s model with `Amount` and `Total` as aliases of `ix://filament/unit/U`, a source whose `pre` compares the `Amount` parameter with `1 U` is written and admitted. `sum<Cash>` over the receipts, with `type Cash = Quantity<U>;`, is written and admitted (FR-517-AC-20). | Test (TC-1312) |
 | FR-517-AC-17 | `Inventory::read` over the bytes `write` produced for **R** returns rows equal to those of the in-process outcome, and over each refusal vector of "The inventory file" returns the stated `InventoryReadError` and no value; two reads of equal bytes return equal results. | Test (TC-1312) |
 | FR-517-AC-18 | A measurement unit that the selected model's types name is part of the emitted package even when no expression of the compiled source reaches it: the package holds its `dimension` and `unit` nodes, and Contract IR's reader admits a package whose model `typeRef` names it. Over **R**'s model with `Amount` and `Total` as aliases of `ix://filament/unit/U`, a source that reads no unit-typed member is written and admitted. | Test (TC-1312) |
@@ -607,5 +607,5 @@ the three directories. The packages hold:
 ## Dependencies
 
 - **Upstream:** the inventory writer (FR-517-AC-11, AC-17) runs the replay spine over the unit and calls `fsl_inventory` over it (FR-514). FR-517-AC-12 needs no spine change: FR-505 admits a Rational value type without a unit, and the criterion fixes only what **R**'s model declares and the source reaches. FR-517-AC-13 is gated on the three spine capabilities of FR-517-AC-18 to AC-20 (the unit a model type names is emitted, a model alias is a source type name, `sum` over a quantity), all delivered. FR-517-AC-14 holds: the reader admits a binder that a protocol slot introduces itself, such as the `sum` query binder inside `recover`. FR-042-AC-10 and AC-15 (retired), FR-337, FR-383, FR-480,
-  FR-505, FR-514, FR-515, `emit_checked_v2`, `fsl_package::emit`.
+  FR-505, FR-514, FR-515, `package_inputs`, `fsl_package::emit`.
 - **Downstream:** filament-protocol IT-001 (QSL-1549).

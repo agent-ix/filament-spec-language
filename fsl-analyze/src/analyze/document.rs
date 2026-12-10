@@ -34,10 +34,13 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
-use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
+use fsl_semantics::model::observation::{DocumentProvision};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+
+pub use crate::engine_kernel::document_selection::DocumentSelection;
+pub use crate::protocol_analysis::recording_request::{ActivatedRoleMember, ActivatedRolePopulation};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -66,60 +69,6 @@ fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<Value>, D::Error> {
     Value::deserialize(decoder).map(Some)
-}
-
-/// A `{authority, identity}` reference to a provisioned document.
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentSelection {
-    /// The document's declared authority.
-    pub authority: String,
-    /// The document's declared identity.
-    pub identity: String,
-}
-
-/// One activated protocol role population supplied with a recording request.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct ActivatedRolePopulation {
-    /// The checked protocol role whose activated members are listed.
-    pub role: String,
-    /// The protocol activation instance, when the protocol is `on each`.
-    #[serde(default, deserialize_with = "present_json_value")]
-    pub instance: Option<Value>,
-    /// The activated role members.
-    pub members: Vec<ActivatedRoleMember>,
-}
-
-/// One authority-scoped identity in an activated role population.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub struct ActivatedRoleMember {
-    /// The member reference authority.
-    pub authority: String,
-    /// The member reference identity.
-    pub identity: String,
-}
-
-impl DocumentSelection {
-    /// The document reference this selection names.
-    pub fn reference(&self) -> DocumentRef {
-        DocumentRef {
-            authority: self.authority.clone(),
-            identity: self.identity.clone(),
-        }
-    }
-
-    fn of(reference: &DocumentRef) -> Self {
-        Self {
-            authority: reference.authority.clone(),
-            identity: reference.identity.clone(),
-        }
-    }
-
-    fn wire(&self) -> Value {
-        json!({"authority": self.authority, "identity": self.identity})
-    }
 }
 
 /// FSpec FR-520's model subject `{initial_states, universes, proof_bounds}`:
@@ -2502,7 +2451,7 @@ mod package_run;
 pub use package_run::simulation_extents;
 pub use package_run::OperationContractFact;
 mod quire_assignment;
-pub use quire_assignment::QuireAssignmentError;
+pub(crate) use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;
 pub use package_value::{clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim};
 
@@ -3112,11 +3061,7 @@ fn resolve_one_at_occurrence(
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
     let refinement_operation_contract = kind == Capability::OperationContract
-        && package.graph().refinement_facts().iter().any(|facts| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
-        });
+        && package.graph().refinement_emitting(claim.node()).is_some();
     let hybrid_limits = match selection.hybrid.as_ref().filter(|_| hybrid_claim) {
         Some(member) => match fsl_replay::SolverBudget::read_hybrid(member) {
             Ok(limits) => limits,
@@ -5116,7 +5061,7 @@ pub struct AnalyzeRun<'a> {
 #[derive(Debug)]
 pub struct RecordingPreparationFailure {
     request_index: RequestIndex,
-    source: RecordingPreparationSource,
+    source: Box<RecordingPreparationSource>,
     records: Vec<TerminalRecord>,
     recording_settlements: Vec<super::RecordingSettlement>,
 }
@@ -5129,7 +5074,7 @@ enum RecordingPreparationSource {
 }
 impl std::fmt::Display for RecordingPreparationFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::Accounting => {
                 formatter.write_str("original recording accounting projection was refused")
             }
@@ -5149,7 +5094,7 @@ impl std::fmt::Display for RecordingPreparationFailure {
 }
 impl std::error::Error for RecordingPreparationFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => return Some(source),
             RecordingPreparationSource::Recording(source) => return Some(source),
             RecordingPreparationSource::RecordingOwner => {
@@ -5191,7 +5136,7 @@ impl RecordingPreparationFailure {
     /// Original owned read-preparation denial; accounting errors keep their
     /// independently retained original Err in the corresponding actual slot.
     pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
-        match &self.source {
+        match &*self.source {
             RecordingPreparationSource::NativePrefix(source) => Some(source),
             RecordingPreparationSource::Recording(source) => source.native_prefix(),
             RecordingPreparationSource::RecordingOwner => {
@@ -6874,7 +6819,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::Recording(source),
+                source: Box::new(RecordingPreparationSource::Recording(source)),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6889,7 +6834,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::RecordingOwner,
+                source: Box::new(RecordingPreparationSource::RecordingOwner),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6905,7 +6850,7 @@ fn write_run(
         return Err(AnalyzeDocumentError::RecordingPreparation(
             RecordingPreparationFailure {
                 request_index,
-                source: RecordingPreparationSource::Accounting,
+                source: Box::new(RecordingPreparationSource::Accounting),
                 records,
                 recording_settlements: outcome.recording_settlements,
             },
@@ -6943,7 +6888,7 @@ fn write_run(
             return Err(AnalyzeDocumentError::RecordingPreparation(
                 RecordingPreparationFailure {
                     request_index,
-                    source: RecordingPreparationSource::NativePrefix(source),
+                    source: Box::new(RecordingPreparationSource::NativePrefix(source)),
                     records,
                     recording_settlements: outcome.recording_settlements,
                 },

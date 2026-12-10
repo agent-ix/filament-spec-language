@@ -78,7 +78,7 @@ pub(super) fn native_family(
     // Move the actual VM result through the existing native preparation-stop
     // carrier. No warning prefix or H completion oracle is supplied here.
     Err((
-        SetupStop::Native(native::Stop::Evaluation(original)),
+        Box::new(SetupStop::native(native::Stop::evaluation(original))),
         None,
         point,
     ))

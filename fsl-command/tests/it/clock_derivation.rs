@@ -422,7 +422,7 @@ fn a_clause_under_a_value_profile_alias_names_the_alias_and_its_selection() {
 
 /// `package` with each operand slot replaced by the node index it names.
 fn resolved(mut package: Value) -> Value {
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut package)
+    fsl_package::wire_id::resolve_operand_slots(&mut package)
         .expect("every operand slot names a row entry");
     package
 }

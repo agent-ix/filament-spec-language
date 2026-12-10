@@ -12,6 +12,7 @@ mod certificate_rejection_support;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod dense_route_support;
 mod derived_request_support;
@@ -20,6 +21,7 @@ mod fixture_ids;
 mod flag_world;
 mod graph_world;
 mod hyper_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod model_intake_support;
@@ -32,6 +34,7 @@ mod provider_schema_support;
 mod refinement_protocol_support;
 mod relation_claims_support;
 mod source_value_support;
+#[path = "../support/units.rs"]
 mod units;
 mod weak_memory_support;
 

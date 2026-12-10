@@ -657,7 +657,7 @@ fn a_trigger_nested_runs_roles_and_scheduling_emit_what_the_reader_admits() {
     let digests: Vec<filament_exact::NodeKey> = roles
         .iter()
         .map(|role| {
-            fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire)
+            crate::wire_id::WireGraph::of_package_value(&wire)
                 .unwrap()
                 .key_of_value(&role["target"])
                 .expect("a node id")

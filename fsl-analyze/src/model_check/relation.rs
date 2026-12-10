@@ -26,11 +26,12 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use super::check::{not_simulated, ModelCheckRefusal, BOUND_POSITIONS};
+use super::check::{not_simulated, BOUND_POSITIONS};
 use super::graph::{
     retain_reduced_admitting_with_accounting, RetainConfig, RetainedEdge, RetainedGraph,
     RetainedTransitionSystem, StateRebuildError,
 };
+use crate::model_check::refusal::ModelCheckRefusal;
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
 

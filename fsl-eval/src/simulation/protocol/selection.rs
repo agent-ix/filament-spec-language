@@ -11,14 +11,13 @@
 //! `parallel` alike carry one [`ResolvedMemory`] whether the models came
 //! from source or from the request.
 
-use filament_checked::model::protocol::{CheckedProtocol};
+use filament_checked::model::protocol::CheckedProtocol;
 use std::collections::BTreeMap;
 
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::diagnostic::Code;
 use fsl_package::protocol_view::{ControlOperation, ProtocolExecutionView};
-
 
 use crate::simulation::model::ProtocolDefinition;
 

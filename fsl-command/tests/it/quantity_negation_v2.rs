@@ -9,7 +9,7 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
-use crate::emit_checked_v2::{producer_bytes, read_back};
+use crate::package_inputs_helpers::{producer_bytes, read_back};
 
 const UNITS: &str = "\
     dimension Time;\n\
@@ -49,7 +49,7 @@ fn applications_of(function: &str, identity: &str) -> Vec<Value> {
     let bytes = producer_bytes(Path::new("quantity-negation.native"), &source, &[]);
     read_back(&bytes, &[]);
     let mut wire: Value = serde_json::from_slice(&bytes).expect("JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     let mut found = Vec::new();
     applications(&wire, identity, &mut found);

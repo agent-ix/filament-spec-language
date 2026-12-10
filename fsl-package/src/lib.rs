@@ -67,6 +67,10 @@ pub use composition_context::{CompositionModelContext, CompositionModelContextRe
 #[cfg(feature = "std")]
 mod composition_view;
 #[cfg(feature = "std")]
+mod operation_rows;
+#[cfg(feature = "std")]
+mod refinement_body;
+#[cfg(feature = "std")]
 mod refinement_view;
 #[cfg(feature = "std")]
 pub use composition_view::{
@@ -177,7 +181,8 @@ pub mod protocol_view;
 mod reader_protocol_projection;
 #[cfg(feature = "std")]
 pub mod verification_plan;
-mod wire_form;
+#[cfg(feature = "std")]
+pub mod wire_id;
 
 #[cfg(feature = "std")]
 pub use bare::{
@@ -209,17 +214,17 @@ pub use checked::{CheckedPackage, ResolvedDependency};
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
 #[cfg(feature = "std")]
 pub use checked_v2::{
-    checked_package_refusal_code, clause_roots, hyper_roots, occurrence_role,
-    read_evaluation_emission, read_evaluation_package, read_hybrids, read_import_view,
-    read_terminal, read_terminals, resolve_clause_root, resolve_hyper_root,
-    resolve_schedulability_root, resolve_state_graph_root, resolve_terminals, schedulability_roots,
-    state_graph_roots, supply_closure, AdmittedPackageRead, AdmittedPackages, CheckedClockPlace,
-    CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget,
-    CheckedTimeSource, CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved, ClockComparison,
-    ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, EvaluationWitnessSupplier,
-    EvaluationWitnesses, HybridRead, HybridReadError, HyperRoot, HyperRootUnresolved,
-    ImportViewRefusal, NativeJoinLimits, PackageTerminal, PackageTerminalDeclaration,
-    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
+    checked_package_refusal_code, clause_roots, hyper_roots, read_evaluation_emission,
+    read_evaluation_package, read_hybrids, read_import_view, read_terminal, read_terminals,
+    resolve_clause_root, resolve_hyper_root, resolve_schedulability_root, resolve_state_graph_root,
+    resolve_terminals, schedulability_roots, state_graph_roots, supply_closure,
+    AdmittedPackageRead, AdmittedPackages, CheckedClockPlace, CheckedConstraintTarget,
+    CheckedGuardPart, CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource,
+    CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved, ClockComparison, ClockConstraintNode,
+    ClockGuardNode, ClockPathStep, ClockResetNode, EvaluationWitnessSupplier, EvaluationWitnesses,
+    HybridRead, HybridReadError, HyperRoot, HyperRootUnresolved, ImportViewRefusal,
+    NativeJoinLimits, PackageTerminal, PackageTerminalDeclaration, ReadHybridClaim,
+    ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
     SchedulabilityRoot, SourceMapDefect, SourceRead, SourceWitnessSupplier, StateGraphKind,
     StateGraphRoot, TerminalResolveRefusal, TimeInvariantNode, TimedLiteralTypes, TimedModelError,
     TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadLimits, V2ReadRefusal,

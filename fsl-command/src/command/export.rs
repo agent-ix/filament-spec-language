@@ -6,115 +6,44 @@
 //! package was assembled, the target file.
 
 mod evidence;
-mod lower;
-mod map;
 mod request;
-mod tools;
 
 use super::{
-    check_sources, intake_with_bytes, output::NativeResult, output_file, wire, CommandRunLimits,
-    ExportSelection, FileCounts, RequestOverrides, Result, RunCause, RunResult,
+    check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
+    FileCounts, RequestOverrides, Result, RunCause, RunLimits, RunResult,
 };
 use filament_semantic_value::catalog::Category;
+use fsl_export::evidence::{Assembled, InitialSnapshot, ReplayDerivation};
+#[cfg(test)]
+use fsl_export::Unlowered;
+use fsl_export::{MapSelection, Mapped};
 use fsl_replay::{OutcomeDocument, OutcomeStage};
 use ix_trace_rs::implements;
 use request::Request;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// FSpec FR-298's disposition of one record, as FR-269 names it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Disposition {
-    Preserved,
-    Conditional,
-    Unrepresented,
-    Refused,
-}
-
-impl Disposition {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Preserved => "preserved",
-            Self::Conditional => "conditional",
-            Self::Unrepresented => "unrepresented",
-            Self::Refused => "refused",
-        }
-    }
-}
-
-/// One FSpec FR-298 record: the obligation's disposition, its conditions and
-/// causes, and the half-open byte regions of the text that represent it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Record {
-    pub(super) obligation: String,
-    pub(super) disposition: Disposition,
-    pub(super) conditions: Vec<Value>,
-    pub(super) causes: Vec<Value>,
-    pub(super) regions: Vec<(usize, usize)>,
-}
-
-impl Record {
-    fn value(&self) -> Value {
-        json!({
-            "obligation": self.obligation,
-            "disposition": self.disposition.name(),
-            "conditions": self.conditions,
-            "causes": self.causes,
-            "regions": self.regions.iter().map(|(start, end)| json!([start, end])).collect::<Vec<_>>(),
-        })
-    }
-
-    /// Whether this record fails `floor` (FSpec FR-811 "The fidelity floor").
-    fn fails(&self, floor: request::Floor) -> bool {
-        match floor {
-            request::Floor::Any => false,
-            request::Floor::Conditional => matches!(
-                self.disposition,
-                Disposition::Unrepresented | Disposition::Refused
-            ),
-            request::Floor::Preserved => self.disposition != Disposition::Preserved,
-        }
-    }
-}
-
-/// What the mapper made of the request.
-pub(super) enum Mapped {
-    /// Text, its name map and one record per obligation.
-    Assembled {
-        text: String,
-        name_map: Vec<Value>,
-        records: Vec<Record>,
-        /// The first obligation the target can state and this build does
-        /// not lower.
-        unlowered: Option<Unlowered>,
-        /// The `export.work_units` the node charges spent.
-        work: u64,
-        /// The output regions the text writes, one `export.work_units` each.
-        regions_written: u64,
-    },
-    /// A denied export charge: the setting that stopped it and its bound.
-    Incomplete { setting: &'static str, bound: u64 },
-}
-
-/// An obligation the mapper met and does not lower (FSpec FR-811: a mapper
-/// failure, never a record).
-pub(super) struct Unlowered {
-    pub(super) obligation: String,
-    pub(super) construct: String,
-    /// What the build does not lower; empty when the whole construct is not.
-    pub(super) detail: String,
-    /// The node the construct is at, and its FR-203 region.
-    pub(super) node: String,
-    pub(super) locus: Value,
-    /// Whether the mapper broke its own invariant, a defect and not a
-    /// construct it does not lower yet.
-    pub(super) fault: bool,
-}
-
 /// The facts of the compiled program the outcome's `package` member names.
 struct Program {
     identity: String,
     version: String,
+}
+
+fn producer_error(error: fsl_export::ExportError) -> RunCause {
+    match error {
+        fsl_export::ExportError::Mapper { construct, reason } => {
+            RunCause::ExportMapper { construct, reason }
+        }
+        fsl_export::ExportError::Request {
+            path,
+            cause,
+            reason,
+        } => RunCause::ExportRequest {
+            path,
+            cause,
+            reason,
+        },
+    }
 }
 
 /// Run the request at `directory`/`bytes` when it carries an `export` member.
@@ -125,7 +54,7 @@ struct Program {
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Option<RunResult>> {
     let document = admitted_document(bytes)?;
@@ -137,7 +66,7 @@ pub(super) fn run_selected_bytes(
     directory: &Path,
     bytes: &[u8],
     selection: ExportSelection,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult> {
     let document = admitted_document(bytes)?;
@@ -174,8 +103,8 @@ pub(super) fn run_selected_bytes(
 fn run_document(
     directory: &Path,
     bytes: &[u8],
-    document: crate::unique_json::Deep,
-    limits: CommandRunLimits,
+    document: fsl_foundation::unique_json::Deep,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Option<RunResult>> {
     if document.get("format").and_then(Value::as_str)
@@ -252,7 +181,7 @@ fn run_document(
             request.initial.as_deref(),
             &overrides.spine_limits(),
         )?;
-        let clauses = map::package_clauses(&admitted.package)?;
+        let clauses = fsl_export::package_clauses(&admitted.package).map_err(producer_error)?;
         let models = admitted
             .models
             .iter()
@@ -278,15 +207,21 @@ fn run_document(
                 Ok(document)
             })
             .transpose()?;
-        let mapped = map::run(
+        let mapped = fsl_export::map_package(
             &admitted.package,
             &program.identity,
             &clauses,
             &models,
             initial.as_ref(),
-            &request,
+            &MapSelection::new(
+                request.target,
+                &request.obligations,
+                &request.protocols,
+                !request.universes.is_empty(),
+            ),
             &request.limits.effective(),
-        )?;
+        )
+        .map_err(producer_error)?;
         return finish(&request, &mapped, &program, output.as_deref());
     }
     let compile = request_without_export(
@@ -374,11 +309,12 @@ pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result
 /// Admit the raw tree before any selection or dependent file is inspected.
 /// The shared reader preserves duplicate names until it can refuse them;
 /// the typed envelope rejects additional top-level members.
-pub(super) fn admitted_document(bytes: &[u8]) -> Result<crate::unique_json::Deep> {
-    let document = crate::unique_json::read(bytes).map_err(|error| RunCause::ClauseRequest {
-        member: "request".to_owned(),
-        reason: error.to_string(),
-    })?;
+pub(super) fn admitted_document(bytes: &[u8]) -> Result<fsl_foundation::unique_json::Deep> {
+    let document =
+        fsl_foundation::unique_json::read(bytes).map_err(|error| RunCause::ClauseRequest {
+            member: "request".to_owned(),
+            reason: error.to_string(),
+        })?;
     if document.get("format").and_then(Value::as_str)
         == Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
     {
@@ -462,178 +398,6 @@ fn source_package(value: &Value) -> Result<Program> {
     })
 }
 
-/// A valid `observer` this build cannot run (FSpec FR-817): `unsupported`,
-/// raised after the request is read and its output path admitted, and before
-/// any stage, so `last_stage` is null and no limit, floor or file applies.
-fn unsupported_observer(request: &Request, observer: &str, output: Option<&Path>) -> RunResult {
-    let path = "/request/export/observer";
-    let reason = format!("observer `{observer}` is not run by this build");
-    let mut export = json!({
-        "format": "filament.export-outcome/v1",
-        "mapping_profile_id": request.target.profile(),
-        "target_family": request.target.family(),
-        "status": "refused",
-        "records": [],
-        "refusal": {
-            "code": "unsupported_projection",
-            "cause": "unsupported-requested-capability",
-            "capability": "observer",
-            "observer": observer,
-            "reason": reason,
-            "details": {"path": path},
-        },
-    });
-    if let Some(named) = output_name(request, output) {
-        export["output"] = json!({"path": named, "bytes_written": 0});
-    }
-    let document = OutcomeDocument::new(fsl_replay::Operation::Export, None, Category::Unsupported)
-        .with_export(export.clone())
-        .with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
-            Some("unsupported-requested-capability"),
-            "unsupported_projection",
-            None,
-            reason,
-        )
-        .with_details(Some(serde_json::Map::from_iter([(
-            "path".to_owned(),
-            Value::String(path.to_owned()),
-        )])))]);
-    RunResult {
-        exit_code: Category::Unsupported.exit_code(),
-        value: NativeResult::export_document(json!({"export": export})),
-        outcome: Some(document),
-        requirements: None,
-        sources: crate::Sources::default(),
-    }
-}
-
-/// Run TLC as an optional observer of a successfully mapped TLA+ module.
-/// Absence is data (`tool-not-found`), not an FSL result or an error.
-#[implements("FR-1018-AC-2")]
-fn tlc_observer(text: &str, obligations: &[String]) -> Value {
-    let Some(module_line) = text.lines().next() else {
-        return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
-    };
-    let Some(module) = module_line
-        .strip_prefix("---- MODULE ")
-        .and_then(|line| line.strip_suffix(" ----"))
-        .filter(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-    else {
-        return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
-    };
-    let host = tools::HostTools::from_env();
-    let probed = match tools::probe(tools::Tool::Tlc, &host) {
-        Ok(probed) => probed,
-        Err(unavailable) => {
-            let outcome = if unavailable.missing {
-                "tool-not-found"
-            } else {
-                "tool-unavailable"
-            };
-            return json!({"outcome": outcome, "tool": unavailable.tool, "reason": unavailable.reason});
-        }
-    };
-    let Ok(sandbox) = tools::Sandbox::new() else {
-        return json!({"outcome": "tool-error", "reason": "could not create an observer sandbox"});
-    };
-    let module_path = sandbox.path().join(format!("{module}.tla"));
-    let config_path = sandbox.path().join(format!("{module}.cfg"));
-    let invariants = obligations
-        .iter()
-        .map(|name| format!("INVARIANT {}", map::mangle("c_", name)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let config = if invariants.is_empty() {
-        "SPECIFICATION Spec\n".to_owned()
-    } else {
-        format!("SPECIFICATION Spec\n{invariants}\n")
-    };
-    if std::fs::write(&module_path, text).is_err() || std::fs::write(&config_path, config).is_err()
-    {
-        return json!({"outcome": "tool-error", "reason": "could not write the TLC inputs"});
-    }
-    let args = [
-        std::ffi::OsString::from("-workers"),
-        std::ffi::OsString::from("1"),
-        std::ffi::OsString::from("-config"),
-        config_path.file_name().unwrap_or_default().to_os_string(),
-        module_path.file_name().unwrap_or_default().to_os_string(),
-    ];
-    let output = tools::run(
-        &probed,
-        &args,
-        &sandbox,
-        tools::RunBounds {
-            wall: std::time::Duration::from_secs(120),
-            rss_bytes: 2 * 1024 * 1024 * 1024,
-            output_bytes: 4 * 1024 * 1024,
-        },
-    );
-    let (code, stdout, stderr) = match output {
-        tools::RunEnd::Exited {
-            code,
-            stdout,
-            stderr,
-        } => (code, stdout, stderr),
-        tools::RunEnd::WallExceeded => {
-            return json!({"outcome": "tool-error", "reason": "TLC wall-time limit exceeded"});
-        }
-        tools::RunEnd::MemoryExceeded => {
-            return json!({"outcome": "tool-error", "reason": "TLC RSS limit exceeded"});
-        }
-        tools::RunEnd::OutputExceeded => {
-            return json!({"outcome": "tool-error", "reason": "TLC output limit exceeded"});
-        }
-    };
-    let stdout = String::from_utf8_lossy(&stdout);
-    let stderr = String::from_utf8_lossy(&stderr);
-    let report = format!("{stdout}\n{stderr}");
-    let states = tlc_distinct_states(&report);
-    let invariant_violation = report.lines().any(|line| {
-        let line = line.trim();
-        (line.starts_with("Error: Invariant ") || line.starts_with("Error: The invariant "))
-            && line.ends_with(" is violated.")
-    });
-    if invariant_violation {
-        if let Some(states) = states {
-            return json!({"outcome": "completed", "reachable_states": states, "verdict": "violated",
-                "tool_version": probed.version});
-        }
-        return json!({"outcome": "tool-error", "reason": report.trim()});
-    }
-    if code == Some(0) && !report.contains("Error:") {
-        if let Some(states) = states {
-            json!({"outcome": "completed", "reachable_states": states, "verdict": "holds",
-                "tool_version": probed.version})
-        } else {
-            json!({"outcome": "tool-error", "reason": "TLC output has no recognized state-count summary"})
-        }
-    } else {
-        json!({"outcome": "tool-error", "reason": report.trim()})
-    }
-}
-
-/// Parse TLC's standard generated/distinct state summary, retaining support
-/// for the older line spelling used by the test runner.
-#[implements("FR-1018-AC-2")]
-fn tlc_distinct_states(report: &str) -> Option<u64> {
-    report.lines().find_map(|line| {
-        let line = line.trim();
-        if let Some((_, suffix)) = line.split_once(" states generated, ") {
-            if let Some((count, _)) = suffix.split_once(" distinct states found") {
-                return count.trim().parse().ok();
-            }
-        }
-        line.split_once("Distinct states:")
-            .and_then(|(_, count)| count.trim().parse().ok())
-    })
-}
-
 /// The path the outcome's `output` member names: the member's spelling, else
 /// the caller's path.
 fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
@@ -641,31 +405,6 @@ fn output_name(request: &Request, output: Option<&Path>) -> Option<String> {
         .output
         .clone()
         .or_else(|| output.map(|path| path.display().to_string()))
-}
-
-/// Recover the checked bound's token region for the emitted `fsl:` map. The
-/// maximum and population themselves come from the checked graph; source text
-/// is consulted only to retain the authored token's byte span.
-#[implements("FR-1035-AC-4")]
-fn population_bound_region(
-    source: &str,
-    authority: &str,
-    identity: &str,
-    label: &str,
-) -> Option<String> {
-    let declaration = format!("bound {label} on ");
-    let start_line = source
-        .split_inclusive('\n')
-        .scan(0usize, |offset, line| {
-            let start = *offset;
-            *offset += line.len();
-            Some((start, line))
-        })
-        .find(|(_, line)| line.trim_start().starts_with(&declaration))?;
-    let (line_start, line) = start_line;
-    let start = line_start + line.find('[')?;
-    let end = line_start + line.find(']')? + 1;
-    Some(format!("{authority}/{identity}:{start}-{end}"))
 }
 
 /// The file the export writes: the member's, the caller's, or none. A path
@@ -694,7 +433,7 @@ fn compile_and_map(
     directory: &Path,
     compile: &wire::CompileRequest,
     request: &Request,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<(Mapped, Program, ReplayDerivation)> {
     if compile.program.extraction {
@@ -717,7 +456,14 @@ fn compile_and_map(
         extensions: compile.extensions.len(),
     };
     let mut intake = intake_with_bytes(directory, counts, limits.dependent_bytes)?;
-    let selection = &compile.program.sources[0];
+    let selection = compile
+        .program
+        .sources
+        .first()
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: "program".to_owned(),
+            reason: "an export names one program source".to_owned(),
+        })?;
     let source = intake.source(selection, "program.sources[0].source")?;
     super::require_native_header(source.source())?;
     let program = Program {
@@ -751,243 +497,85 @@ fn compile_and_map(
                 supplied.reference.clone(),
                 supplied.bytes,
             )]);
-            Ok(InitialSnapshot {
+            Ok(InitialSnapshot::new(
                 document,
-                reference: supplied.reference,
+                supplied.reference,
                 snapshots,
-            })
+            ))
         })
         .transpose()?;
     let spine_limits = overrides.spine_limits();
     let effective = request.limits.effective();
-    let mapped =
-        check_sources(
-            compile,
-            None,
-            &mut intake,
-            std::slice::from_ref(&source),
-            false,
-            spine_limits,
-            None,
-            None,
-            super::SourceClockSelections::Complete,
-            |_intake,
-             checked,
-             selections,
-             _points,
-             packages,
-             _,
-             _libraries,
-             models,
-             _inventory,
-             definition_catalog,
-             failure| {
-                let cancel = filament_exact::Cancel::new();
-                let result = fsl_replay::spine::package_with_temporal_selections(
-                    &checked,
-                    selections,
-                    spine_limits.package,
-                    &cancel,
-                );
-                let emitted = result.map_err(failure)?.into_value();
-                let mut evidence = fsl_package::checked_package_evidence(
-                    &packages,
-                    &std::collections::BTreeMap::new(),
-                )
-                .map_err(admission_cause)?;
-                super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
-                    .map_err(super::handoff::AdmissionFailure::for_run)?;
-                let mut budget = spine_limits.imports.native_join_budget();
-                let admitted = fsl_package::admit_checked_package_with_catalog(
-                    emitted.package().bytes(),
-                    &evidence,
-                    definition_catalog,
-                    overrides.spine_limits().imports,
-                    &mut budget,
-                )
-                .map_err(admission_cause)?;
-                let graph = checked.package().checker_record();
-                let clauses: Vec<map::ClauseFact> =
-                    graph
-                        .checked()
-                        .state_clauses()
-                        .iter()
-                        .map(|clause| map::ClauseFact {
-                            name: clause.name().to_owned(),
-                            obligation: (clause.kind()
-                                == filament_semantic_value::temporal::StateClauseKind::Invariant)
-                                .then(|| clause.identity().clone()),
-                            construct: "state/state_clause",
-                            bounded: !clause.population_bounds().is_empty(),
-                            population_bounds: clause
-                                .population_bounds()
-                                .iter()
-                                .map(|bound| map::PopulationBound {
-                                    label: bound.label.clone(),
-                                    population: bound.population.node.clone(),
-                                    maximum: bound.maximum,
-                                    source_region: population_bound_region(
-                                        source.source().text(),
-                                        &source.source().identity().authority,
-                                        &source.source().identity().identity,
-                                        &bound.label,
-                                    ),
-                                })
-                                .collect(),
-                        })
-                        .chain(graph.checked().temporal_clauses().iter().map(|node| {
-                            map::ClauseFact {
-                                name: node.clause().name().to_owned(),
-                                obligation: Some(node.identity().clone()),
-                                construct: "temporal/temporal_clause",
-                                bounded: false,
-                                population_bounds: Vec::new(),
-                            }
-                        }))
-                        .chain(
-                            graph
-                                .hybrid_claim_sites()
-                                .iter()
-                                .map(|site| map::ClauseFact {
-                                    name: site.name.clone(),
-                                    obligation: Some(site.identity.clone()),
-                                    construct: "temporal/temporal_clause",
-                                    bounded: false,
-                                    population_bounds: Vec::new(),
-                                }),
-                        )
-                        .collect();
-                let mapped = map::run(
-                    &admitted,
-                    &program.identity,
-                    &clauses,
-                    &models,
-                    initial.as_ref().map(|snapshot| &snapshot.document),
-                    request,
-                    &effective,
-                )?;
-                Ok(ReplayDerivation {
-                    checked,
-                    cancel,
-                    packages,
-                    initial,
-                    limits: spine_limits,
-                    package_identity: program.identity.clone(),
-                })
-                .map(|derivation| (mapped, derivation))
-            },
-        )?;
+    let mapped = check_sources(
+        compile,
+        None,
+        &mut intake,
+        std::slice::from_ref(&source),
+        false,
+        spine_limits,
+        None,
+        None,
+        super::SourceClockSelections::Complete,
+        |_intake,
+         checked,
+         selections,
+         _points,
+         packages,
+         _,
+         _libraries,
+         models,
+         _inventory,
+         definition_catalog,
+         failure| {
+            let cancel = filament_exact::Cancel::new();
+            let result = fsl_replay::spine::package_with_temporal_selections(
+                &checked,
+                selections,
+                spine_limits.package,
+                &cancel,
+            );
+            let emitted = result.map_err(failure)?.into_value();
+            let mut evidence = fsl_package::checked_package_evidence(
+                &packages,
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(admission_cause)?;
+            super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
+                .map_err(super::handoff::AdmissionFailure::for_run)?;
+            let mut budget = spine_limits.imports.native_join_budget();
+            let admitted = fsl_package::admit_checked_package_with_catalog(
+                emitted.package().bytes(),
+                &evidence,
+                definition_catalog,
+                overrides.spine_limits().imports,
+                &mut budget,
+            )
+            .map_err(admission_cause)?;
+            let selection = MapSelection::new(
+                request.target,
+                &request.obligations,
+                &request.protocols,
+                !request.universes.is_empty(),
+            );
+            fsl_export::produce_compiled_source_export(
+                cancel,
+                checked,
+                packages,
+                initial,
+                spine_limits,
+                program.identity.clone(),
+                &admitted,
+                source.source().text(),
+                &source.source().identity().authority,
+                &models,
+                &selection,
+                &effective,
+            )
+            .map_err(producer_error)
+        },
+    )?;
     let (mapped, derivation) = mapped;
     Ok((mapped, program, derivation))
-}
-
-/// The initial snapshot admitted during the one export re-derivation.
-struct InitialSnapshot {
-    document: Value,
-    reference: fsl_semantics::model::observation::DocumentRef,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-}
-
-/// Native replay inputs retained from the export's existing compile pass.
-struct ReplayDerivation {
-    cancel: filament_exact::Cancel,
-    checked: fsl_replay::spine::CheckedUnit,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
-    initial: Option<InitialSnapshot>,
-    limits: fsl_replay::spine::SpineLimits,
-    package_identity: String,
-}
-
-impl ReplayDerivation {
-    /// Rebuild the native model runtime from the checked package and
-    /// observation bytes retained by the same re-derivation pass.
-    #[implements("FR-1022-AC-18")]
-    fn model_system(&self) -> Option<fsl_eval::simulation::model::ModelSystem<'_>> {
-        let initial = self.initial.as_ref()?;
-        self.model_system_for(&initial.reference, &initial.snapshots)
-    }
-
-    /// Construct the same checked model system over one admitted trace state.
-    /// The checked unit and selected source packages remain those retained by
-    /// the original re-derivation; only its initial observation changes.
-    #[implements("FR-1022-AC-18")]
-    fn simulation_for<'a>(
-        &'a self,
-        reference: &fsl_semantics::model::observation::DocumentRef,
-        snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    ) -> Option<fsl_eval::simulation::model::ModelSimulationRequest<'a>> {
-        use fsl_analyze::analyze::document::DocumentSelection;
-        use fsl_eval::simulation::model::{
-            ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
-        };
-        use fsl_replay::spine::DEFAULT_MODEL_MAX_CANDIDATES;
-
-        let selected = fsl_analyze::analyze::document::SubjectSelection {
-            initial_states: vec![DocumentSelection {
-                authority: reference.authority.clone(),
-                identity: reference.identity.clone(),
-            }],
-            universes: vec![DocumentSelection {
-                authority: reference.authority.clone(),
-                identity: reference.identity.clone(),
-            }],
-            ..Default::default()
-        };
-        let package = self.checked.package();
-        let binding = selected
-            .binding_with_source_packages(
-                &self.packages,
-                snapshots,
-                package.checker_record().source_packages(),
-            )
-            .ok()?;
-        Some(ModelSimulationRequest {
-            input: ModelCheckInput::source(package),
-            packages: binding.packages,
-            normalization: self.limits.model,
-            snapshots: binding.snapshots,
-            initial: binding.initial,
-            universes: binding.universes,
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: DEFAULT_MODEL_MAX_CANDIDATES,
-            },
-            meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
-            emit: self.limits.package.emit(),
-        })
-    }
-    #[implements("FR-1022-AC-18", "FR-128-AC-20")]
-    fn model_system_for<'a>(
-        &'a self,
-        reference: &fsl_semantics::model::observation::DocumentRef,
-        snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    ) -> Option<fsl_eval::simulation::model::ModelSystem<'a>> {
-        fsl_eval::simulation::model::ModelSystem::new_with_cancel(
-            self.simulation_for(reference, snapshots)?,
-            &self.cancel,
-        )
-        .ok()
-    }
-
-    #[implements("FR-1022-AC-18")]
-    fn checked_subject(&self) -> Option<fsl_replay::CheckedSubject<'_>> {
-        let initial = self.initial.as_ref()?;
-        fsl_replay::checked_subject(
-            &self.simulation_for(&initial.reference, &initial.snapshots)?,
-            Vec::new(),
-        )
-    }
-}
-
-/// An export that assembled when an evidence request re-derived it.
-struct Assembled {
-    /// The `export` member of the outcome `finish` wrote: the package, the
-    /// records, the text and the name map, as the ordinary export writes them.
-    export: Value,
-    /// One record per obligation, as the mapper made them.
-    records: Vec<Record>,
-    /// Typed package/model inputs retained by the same pass for native replay.
-    replay: ReplayDerivation,
 }
 
 /// What re-deriving the export of an evidence request made of it.
@@ -1012,7 +600,7 @@ fn assemble_for_evidence(
     directory: &Path,
     bytes: &[u8],
     request: &Request,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> Result<Rederived> {
     let compile = request_without_export(
@@ -1030,11 +618,11 @@ fn assemble_for_evidence(
     };
     match &mapped {
         Mapped::Assembled { records, .. } if result.exit_code == Category::Success.exit_code() => {
-            Ok(Rederived::Assembled(Box::new(Assembled {
-                export: result.value.as_value()["export"].clone(),
-                records: records.clone(),
+            Ok(Rederived::Assembled(Box::new(Assembled::new(
+                result.value.as_value()["export"].clone(),
+                records.clone(),
                 replay,
-            })))
+            ))))
         }
         _ => Ok(Rederived::Outcome(Box::new(result))),
     }
@@ -1047,88 +635,48 @@ fn finish(
     program: &Program,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
-    if let Some(observer) = request.observer.as_deref() {
-        let can_observe = matches!(
+    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    let (mut export, category, output_bytes, unsupported_observer, diagnostic) =
+        fsl_export::outcome::compose(
             mapped,
-            Mapped::Assembled {
-                unlowered: None,
-                records,
-                ..
-            } if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
-        );
-        if !can_observe || observer != "tlc" || request.target != request::Target::Tla {
-            return Ok(Some(unsupported_observer(request, observer, output)));
-        }
-    }
-    let mut export = json!({
-        "format": "filament.export-outcome/v1",
-        "mapping_profile_id": request.target.profile(),
-        "target_family": request.target.family(),
-    });
-    let category = match mapped {
-        Mapped::Assembled {
-            text,
-            name_map,
-            records,
-            unlowered,
-            work,
-            regions_written,
-        } => assembled(
-            &mut export,
-            request,
-            program,
-            records,
-            (text, name_map),
-            unlowered.as_ref(),
-            work.saturating_add(*regions_written),
-        )?,
-        Mapped::Incomplete { setting, bound } => {
-            incomplete(&mut export, setting, *bound);
-            Category::Incomplete
-        }
-    };
-    let written = match (mapped, category) {
-        (Mapped::Assembled { text, .. }, Category::Success) => {
-            if let Some(path) = output {
-                output_file::write_new_file(path, text.as_bytes()).map_err(
-                    |cause| match cause {
-                        RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
-                        other => other,
-                    },
-                )?;
-            }
-            text.len()
-        }
-        _ => 0,
-    };
-    if category == Category::Success {
-        if let (Some("tlc"), Mapped::Assembled { text, .. }) = (request.observer.as_deref(), mapped)
-        {
-            export["observer"] = tlc_observer(text, &request.obligations);
+            &fsl_export::outcome::OutcomeMetadata::new(
+                request.target,
+                request.floor,
+                request.limits.effective(),
+                &program.identity,
+                &program.version,
+                &application.name,
+                &application.version,
+            ),
+            request.observer.as_deref(),
+            &request.obligations,
+        )
+        .map_err(producer_error)?
+        .into_parts();
+    if let (Mapped::Assembled { text, .. }, Category::Success) = (mapped, category) {
+        if let Some(path) = output {
+            output_file::write_new_file(path, text.as_bytes()).map_err(|cause| match cause {
+                RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
+                other => other,
+            })?;
         }
     }
     if let Some(named) = output_name(request, output) {
-        export["output"] = json!({"path": named, "bytes_written": written});
+        export["output"] = json!({"path": named, "bytes_written": output_bytes});
     }
     let mut document = OutcomeDocument::new(
         fsl_replay::Operation::Export,
-        Some(OutcomeStage::S4),
+        (!unsupported_observer).then_some(OutcomeStage::S4),
         category,
     )
     .with_export(export.clone());
-    if export["refusal"]["code"] == "unimplemented_capability" {
-        let refusal = &export["refusal"];
-        let text = |member: &str| refusal[member].as_str().unwrap_or_default().to_owned();
+    if let Some(diagnostic) = diagnostic {
+        let (cause, category, message, details) = diagnostic.into_parts();
+        let details = details.and_then(|details| details.as_object().cloned());
         document = document.with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
-            Some("unimplemented-meaning"),
-            "unimplemented_capability",
-            None,
-            format!("the export does not lower {}", text("construct")),
+            cause, category, None, message,
         )
-        .with_details(Some(serde_json::Map::from_iter([(
-            "capability".to_owned(),
-            Value::String(text("capability")),
-        )])))]);
+        .with_details(details)]);
     }
     Ok(Some(RunResult {
         exit_code: category.exit_code(),
@@ -1137,106 +685,6 @@ fn finish(
         requirements: None,
         sources: crate::Sources::default(),
     }))
-}
-
-/// A denied charge: the limit reached (FSpec FR-817 `limit-reached`), and no
-/// records, text or package.
-fn incomplete(export: &mut Value, setting: &str, bound: u64) {
-    export["status"] = json!("incomplete");
-    export["cause"] = json!({
-        "type": "limit-reached",
-        "limit": setting.strip_prefix("export.").unwrap_or(setting),
-        "value": bound,
-        "setting": setting,
-    });
-    export["records"] = json!([]);
-}
-
-/// Fill `export` for an assembled mapping. The stop order is admission,
-/// classification, the floor, then the text (FR-1015): below the floor the
-/// request is `refused` with no package and no text; a representable
-/// obligation this build does not lower is `unimplemented_capability` (the
-/// classification stops at its node, before the floor); a text over
-/// `export.output_bytes` is `incomplete`.
-fn assembled(
-    export: &mut Value,
-    request: &Request,
-    program: &Program,
-    records: &[Record],
-    (text, name_map): (&str, &[Value]),
-    unlowered: Option<&Unlowered>,
-    work: u64,
-) -> Result<Category> {
-    let effective = request.limits.effective();
-    if let Some(unlowered) = unlowered {
-        if unlowered.fault {
-            return Err(RunCause::ExportMapper {
-                construct: unlowered.construct.clone(),
-                reason: format!(
-                    "obligation `{}` is representable in {} and the mapper broke its own invariant{}",
-                    unlowered.obligation,
-                    request.target.profile(),
-                    if unlowered.detail.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", unlowered.detail)
-                    }
-                ),
-            });
-        }
-        let family = request.target.family();
-        export["status"] = json!("refused");
-        export["refusal"] = json!({
-            "code": "unimplemented_capability",
-            "cause": "unimplemented-meaning",
-            "capability": format!("export:{family}:{}", unlowered.construct),
-            "target": family,
-            "construct": unlowered.construct,
-            "node": unlowered.node,
-            "locus": unlowered.locus,
-        });
-        return Ok(Category::Unsupported);
-    }
-    export["records"] = json!(records.iter().map(Record::value).collect::<Vec<_>>());
-    let failing: Vec<Value> = records
-        .iter()
-        .filter(|record| record.fails(request.floor))
-        .map(Record::value)
-        .collect();
-    if !failing.is_empty() {
-        export["status"] = json!("refused");
-        export["refusal"] = json!({
-            "code": "unsupported_projection",
-            "cause": "below-fidelity-floor",
-            "failing": failing,
-        });
-        return Ok(Category::Unsupported);
-    }
-    if work > effective.work_units {
-        incomplete(export, "export.work_units", effective.work_units);
-        return Ok(Category::Incomplete);
-    }
-    if u64::try_from(text.len()).map_or(true, |length| length > effective.output_bytes) {
-        incomplete(export, "export.output_bytes", effective.output_bytes);
-        return Ok(Category::Incomplete);
-    }
-    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
-    export["status"] = json!("assembled");
-    export["package"] = json!({
-        "source_package": {"identity": program.identity, "version": program.version},
-        "target_profile": request.target.profile(),
-        "generator": {"identity": application.name, "version": application.version},
-        "limits": {
-            "export.output_bytes": effective.output_bytes,
-            "export.nodes": effective.nodes,
-            "export.work_units": effective.work_units,
-        },
-    });
-    export["module"] = json!(map::module_name(&program.identity));
-    export["target_text"] = json!(text);
-    export["name_map"] = json!(name_map);
-    export["observer"] = Value::Null;
-    Ok(Category::Success)
 }
 
 /// The cause of an admission refusal of the compiled package: the refusal's
@@ -1323,7 +771,7 @@ mod tests {
             let cause = run_bytes(
                 directory.path(),
                 bytes,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &RequestOverrides::default(),
             )
             .expect_err("the repeated key must be refused");
@@ -1368,14 +816,14 @@ mod tests {
                 text: String::new(),
                 name_map: Vec::new(),
                 records: Vec::new(),
-                unlowered: Some(Unlowered {
-                    obligation: "Low".to_owned(),
-                    construct: "temporal/formula".to_owned(),
-                    detail: String::new(),
-                    node: "fixture-node".to_owned(),
-                    locus: Value::Null,
-                    fault: false,
-                }),
+                unlowered: Some(Unlowered::new(
+                    "Low".to_owned(),
+                    "temporal/formula".to_owned(),
+                    String::new(),
+                    "fixture-node".to_owned(),
+                    Value::Null,
+                    false,
+                )),
                 work: 0,
                 regions_written: 0,
             };

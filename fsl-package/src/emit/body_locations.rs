@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedBodyLocation, CheckedBodyLocationOrigin,
-    CheckedBodySemanticLocation, CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedBodySemanticLocation, CheckedNodeId, CheckedNodeKind, CheckedNodeTag,
+    CheckedSemanticNodeV2, CheckedTerm, ExpressionForm, ValueForm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -17,7 +18,6 @@ use ix_trace_rs::implements;
 use super::location_paths::Paths;
 use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow};
 use super::EmitRefusal;
-use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 #[cfg(test)]
 use filament_contract_model::CheckedKeyOrdinal;
 
@@ -33,21 +33,44 @@ fn body(node: &CheckedSemanticNodeV2) -> Option<&CheckedTerm> {
     })
 }
 
+/// The kind a node this emitter wrote spells, decoded by Contract IR's
+/// vocabulary. An emitted node is not yet an admitted one, so the producer
+/// cannot ask a package for it.
+pub(super) fn written_kind(node: &CheckedSemanticNodeV2) -> Option<CheckedNodeKind> {
+    CheckedNodeKind::decode(
+        CheckedNodeTag::from_wire(&node.node_tag)?,
+        &node.semantic_form,
+    )
+}
+
 fn is_term(node: &CheckedSemanticNodeV2) -> bool {
-    has_tag(node, WireTag::Expression)
-        && !has_form(node, WireTag::Expression, WireForm::Reference)
+    matches!(written_kind(node), Some(CheckedNodeKind::Expression(form))
+        if form != ExpressionForm::Reference)
         && !matches!(&node.body, CheckedTerm::Application { operation, .. }
             if operation.identity().is_some_and(|identity| matches!(identity,
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
 }
 
-/// The local nodes followed by FSpec FR-322's function-body location walk.
-#[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540")]
-pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
-    has_tag(node, WireTag::Expression)
-        || has_form(node, WireTag::Value, WireForm::RecordValue)
-        || has_form(node, WireTag::Value, WireForm::TupleValue)
-        || has_form(node, WireTag::Value, WireForm::OptionValue)
+/// FSpec FR-322-AC-659's named producer correction: map entries participate
+/// in the body walk, matching Contract IR's cursor.
+fn is_map_value_walk_node(node: &CheckedSemanticNodeV2) -> bool {
+    written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::MapValue))
+}
+
+/// The local nodes followed by FSpec FR-322's function-body location walk:
+/// the producer's own copy of the rule, which Contract IR's reader checks.
+#[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540", "FSpec-FR-322-AC-659")]
+fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
+    is_map_value_walk_node(node)
+        || matches!(
+            written_kind(node),
+            Some(
+                CheckedNodeKind::Expression(_)
+                    | CheckedNodeKind::Value(
+                        ValueForm::RecordValue | ValueForm::TupleValue | ValueForm::OptionValue
+                    )
+            )
+        )
 }
 
 /// References encountered in stored member / ascending tuple order. Atomic
@@ -402,7 +425,9 @@ mod tests {
                 .resolved_graph()
                 .nodes
                 .iter()
-                .filter(|node| has_form(node, WireTag::Value, WireForm::RecordValue))
+                .filter(|node| {
+                    written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
+                })
                 .count(),
             2,
             "different tags keep two genuine record-value parents"
@@ -412,7 +437,9 @@ mod tests {
                 .resolved_graph()
                 .nodes
                 .iter()
-                .filter(|node| has_form(node, WireTag::Value, WireForm::TupleValue))
+                .filter(|node| {
+                    written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::TupleValue))
+                })
                 .count(),
             1
         );
@@ -471,7 +498,7 @@ mod tests {
                 .find(|node| node.node_id == *target)
                 .expect("the body root is local");
             assert!(
-                has_form(root, WireTag::Value, WireForm::OptionValue),
+                written_kind(root) == Some(CheckedNodeKind::Value(ValueForm::OptionValue)),
                 "{root:?}"
             );
         }

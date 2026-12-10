@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use fsl_command::command::{
-    self, ExportSelection, MonitorProviders, RequestExampleError, RequestOverrides, CommandRunLimits,
+    self, ExportSelection, MonitorProviders, RequestExampleError, RequestOverrides, RunLimits,
 };
 use fsl_replay::Operation;
 use ix_trace_rs::trace;
@@ -31,7 +31,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
     let cancel = filament_exact::Cancel::new();
     let error = match entry {
         Entry::RunReader => command::prepare_run(&fsl_command::command::RunRequest {
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
         })
         .err(),
@@ -52,7 +52,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
                 providers: Vec::new(),
                 options: &options,
             },
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &command::CommandLimits::monitor(command::MonitorPreparationLimits {
                 work: 16_777_216,
                 storage: 268_435_456,
@@ -67,7 +67,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
         .err(),
         Entry::Analyze => command::analyze_with_providers_and_limits(
             path,
-            CommandRunLimits::default(),
+            RunLimits::default(),
             &command::CommandLimits::analyze(),
             &Fr290,
             Vec::new(),
@@ -77,7 +77,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
         .err(),
         Entry::Export(selection) => command::run(&fsl_command::command::RunRequest {
             export: Some(selection),
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
             ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
         })
@@ -701,7 +701,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 );
                 let result = command::run(&fsl_command::command::RunRequest {
                     export: Some(ExportSelection::Evidence),
-                    limits: CommandRunLimits::default(),
+                    limits: RunLimits::default(),
                     overrides: RequestOverrides::default(),
                     ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
                 })
@@ -1058,9 +1058,9 @@ fn size_and_decode_refusals_precede_the_no_run_member_refusal() {
         let path = directory.path().join("request.json");
         let text = document.to_string();
         std::fs::write(&path, &text).unwrap();
-        let limits = CommandRunLimits {
+        let limits = RunLimits {
             request_bytes: text.len() - 1,
-            ..CommandRunLimits::default()
+            ..RunLimits::default()
         };
         let error = command::prepare_run(&fsl_command::command::RunRequest {
             limits,
@@ -1091,7 +1091,7 @@ fn size_and_decode_refusals_precede_the_no_run_member_refusal() {
         )
         .unwrap();
         let error = command::prepare_run(&fsl_command::command::RunRequest {
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             overrides: RequestOverrides {
                 clocks: Some(&supplied),
                 ..RequestOverrides::default()

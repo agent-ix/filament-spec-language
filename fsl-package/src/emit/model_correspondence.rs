@@ -2,6 +2,7 @@
 //! FR-400-AC-14: carry the admitted FR-081 effective declaration preimages
 //! through the checked-package/v2 correspondence node.
 
+use crate::wire_id::StructuralIds;
 use filament_canonical::{CanonicalValue, Encode, Sink, Writer};
 use filament_contract_model::{
     CheckedCompactModelCorrespondenceMember, CheckedNodeId, CheckedOccurrence,
@@ -10,7 +11,6 @@ use filament_contract_model::{
 };
 use filament_exact::EffectiveId;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
 use ix_trace_rs::implements;

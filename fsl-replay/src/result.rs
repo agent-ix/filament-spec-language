@@ -35,6 +35,7 @@ mod wire;
 use crate::identity::TracePosition;
 pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
@@ -262,7 +263,8 @@ pub(crate) fn keep_incomplete_fields_json(
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
-    wire::expression_location_json(location)
+    serde_json::to_value(ExpressionLocationWire::of(location))
+        .expect("expression location wire form is serializable")
 }
 
 /// The verdict a proved or replayed outcome settles to, taken from the
@@ -1879,7 +1881,7 @@ mod tests {
         for shared in [false, true] {
             let fields = Some(projected_test_fields());
             let replay = || {
-                let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
                     fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
@@ -1888,7 +1890,7 @@ mod tests {
                     occurrence_index: Some(2),
                     value_path: None,
                     source: None,
-                });
+                }));
                 let outcome = if shared {
                     outcome
                         .try_share_family(&mut OutputAdmission::new(
@@ -1916,14 +1918,14 @@ mod tests {
             let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
                 ObservedTemporalKind::Formula,
                 TemporalPosition::new(0),
-                TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
                     fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                     occurrence_index: Some(2),
                     value_path: None,
                     source: None,
-                }),
+                })),
                 None,
                 charges(),
             ));

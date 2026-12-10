@@ -59,7 +59,7 @@ pub struct Package<'a> {
     /// Places each occurrence, for a package built from forms that carry no
     /// spans. `None` places them at the regions of the checked unit
     /// (`SourceCheckedGraph::region`, FR-096).
-    pub regions: Option<&'a RegionResolver<'a>>,
+    pub(crate) regions: Option<&'a RegionResolver<'a>>,
 }
 
 /// A library unit a request compiles with its program (FR-099): emitted under
@@ -78,7 +78,7 @@ pub struct Dependency;
 #[derive(Clone, Copy, Debug)]
 pub struct Linked<'a> {
     /// The linked library's name.
-    pub identity: &'a fsl_semantics::library::LibraryName,
+    pub(crate) identity: &'a fsl_semantics::library::LibraryName,
 }
 
 /// An analysis emission, which retains a complete canonical node graph when

@@ -8,7 +8,7 @@ use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{read_hybrids, HybridRead, ReadHybridClaim};
@@ -216,7 +216,13 @@ pub enum HybridProcessRequestRefusal {
     ResultCause(#[from] PluginResultRefusal),
     /// The typed plugin cause was refused, retaining its exact original native source.
     #[error("the plugin result cause was refused: {0}")]
-    ResultInconclusive(#[from] PluginInconclusiveRefused),
+    ResultInconclusive(Box<PluginInconclusiveRefused>),
+}
+
+impl From<PluginInconclusiveRefused> for HybridProcessRequestRefusal {
+    fn from(refusal: PluginInconclusiveRefused) -> Self {
+        Self::ResultInconclusive(Box::new(refusal))
+    }
 }
 
 /// The serialized FR-331 request body for a process hybrid provider.
@@ -389,7 +395,7 @@ impl HybridProcessRequest {
         let package = admit_package(&package_bytes, context)?;
         let hybrids = read_hybrids(&package, context.limits.nodes)
             .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?;
-        let graph = fsl_semantics::check::wire_id::WireGraph::new(
+        let graph = fsl_package::wire_id::WireGraph::new(
             package
                 .resolved_graph()
                 .nodes
@@ -548,7 +554,9 @@ impl AdmittedHybridProcessRequest {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(HybridProcessRequestRefusal::ResultInconclusive)
+            .map_err(|refusal| {
+                HybridProcessRequestRefusal::ResultInconclusive(Box::new(refusal))
+            })
     }
 }
 
@@ -671,7 +679,7 @@ mod host_allocation_tests {
 /// Member and form names are wire vocabulary, so this is a string edge.
 #[ix_trace_rs::string_edge]
 fn claim_position(
-    graph: &fsl_semantics::check::wire_id::WireGraph,
+    graph: &fsl_package::wire_id::WireGraph,
     nodes: &Value,
     claim_node: &Value,
     claim_occurrence: &Value,
@@ -689,7 +697,7 @@ fn claim_position(
         .as_array()
         .and_then(|nodes| nodes.get(position))
         .ok_or(HybridProcessRequestRefusal::ClaimMismatch)?;
-    if node["semantic_form"] != "temporal_clause"
+    if node["semantic_form"] != TemporalForm::TemporalClause.as_wire()
         || graph
             .wire_value(&key)
             .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?
@@ -722,7 +730,7 @@ mod deep_package_tests {
 #[cfg(test)]
 mod claim_position_tests {
     use super::*;
-    use fsl_semantics::check::wire_id::WireGraph;
+    use fsl_package::wire_id::WireGraph;
     use serde_json::json;
 
     fn fixture() -> (Value, WireGraph) {

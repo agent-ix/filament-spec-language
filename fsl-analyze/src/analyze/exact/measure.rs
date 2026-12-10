@@ -54,7 +54,7 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     };
     let claims = probabilistic.claims();
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
@@ -64,7 +64,8 @@ pub(super) fn run(
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let timed_product =
-        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()).is_ok() {
+        if fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject()).is_ok()
+        {
             let timed_request = ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(),
@@ -537,7 +538,7 @@ pub(super) fn run(
                 return broken();
             };
             fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(
-                Rational::from_integer(1_i64.into()).sub(q),
+                Rational::from_integer(1_i64.into()).sub(&q),
             ))
         } else {
             fsl_replay::ExactBound::Finite(fsl_replay::ExactRational::new(Rational::from_integer(
@@ -1133,7 +1134,7 @@ fn refute_mean(
     work: &filament_exact::WorkScope,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(_) => return broken(),
     };

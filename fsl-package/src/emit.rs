@@ -35,8 +35,8 @@ use filament_contract_model::{
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody, OperationBody,
-    OperationBodyRow, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
+    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
+    ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
     ScalarTypeForm, StateForm, ValueForm,
 };
 
@@ -57,13 +57,13 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
-use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
+use crate::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
-    FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
-    MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner, SemanticNode, SuppliesEntry,
-    TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
+    FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
+    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw,
+    Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
 use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -75,6 +75,8 @@ use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
+use crate::operation_rows::{operation_body_rows, operation_effect_rows};
+use crate::refinement_body::refinement_body;
 use crate::checked_v2::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPlaces, ClockResetNode,
@@ -87,7 +89,6 @@ use crate::source_operation::{
 use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
-use crate::wire_form::{OperationSuffix, WireForm};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -2085,7 +2086,7 @@ fn admitted(reference: &NodeRef) -> Result<NodeKey, EmitRefusal> {
 /// The structural kernel key of an id this emitter built, which holds no
 /// index segment, read through the task's key memo. An id read from a
 /// package resolves against that package's graph instead
-/// ([`fsl_semantics::check::wire_id::WireGraph::key`]).
+/// ([`crate::wire_id::WireGraph::key`]).
 fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
     keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
@@ -2094,9 +2095,13 @@ fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey
 /// on a node. `None` for a role FR-322 does not name.
 pub fn checked_occurrence(origin: &Origin) -> Option<CheckedOccurrence> {
     Some(CheckedOccurrence {
-        role: crate::checked_v2::occurrence_role(origin.role().as_str())?,
+        role: producer_occurrence_role(origin)?,
         ordinal: origin.ordinal(),
     })
+}
+
+pub(super) fn occurrence_has_role(origin: &Origin, role: CheckedOccurrenceRole) -> bool {
+    origin.role().as_str() == role.as_wire()
 }
 
 /// What one node body names: the FR-093 rule 1 and 2 dependencies, the
@@ -3395,66 +3400,6 @@ fn member_value(
     Ok((typed, point))
 }
 
-/// FR-576: the `operation_bodies` rows of `graph`, sourced from the checked
-/// body function of each operation. A body node or declaring node the package
-/// does not carry makes the whole member unavailable, as for
-/// [`operation_effects_are_carried`]; the rows are never partial.
-fn operation_body_rows(
-    graph: &SourceCheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[CheckedSemanticNodeV2],
-) -> Option<Vec<OperationBodyRow>> {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    graph
-        .operation_bodies()?
-        .iter()
-        .map(|row| {
-            let body = match row.body {
-                None => OperationBody::NoBody,
-                Some(index) => {
-                    let identity = graph.function_identity_at(index)?;
-                    OperationBody::Function {
-                        node: emitted_node_ids.get(&identity)?.clone(),
-                    }
-                }
-            };
-            let named = match &body {
-                OperationBody::Function { node } => carried.contains(node),
-                OperationBody::NoBody => true,
-            };
-            (named && carried.contains(&row.declaring)).then(|| OperationBodyRow {
-                document: row.document.as_str().into(),
-                declaring: row.declaring.clone(),
-                operation: row.operation.as_str().into(),
-                body,
-            })
-        })
-        .collect()
-}
-
-/// Whether every node an `operation_effects` row names is a node of the
-/// package. An omitted node (an unsupported form, or a node naming one) makes
-/// the effect unavailable, and a present member must cover every operation, so
-/// the whole member is then left out rather than refused by the reader
-/// (FR-496).
-fn operation_effects_are_carried(
-    rows: &[filament_contract_model::CheckedOperationEffectRow],
-    nodes: &[CheckedSemanticNodeV2],
-) -> bool {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    rows.iter().all(|row| {
-        let modified = row.effect.modifies.iter().map(|entry| match entry {
-            CheckedFrameModification::Field { declaration, .. }
-            | CheckedFrameModification::Relationship { declaration } => declaration,
-        });
-        std::iter::once(&row.declaring)
-            .chain(modified)
-            .chain(&row.effect.creates)
-            .chain(&row.effect.deletes)
-            .all(|id| carried.contains(id))
-    })
-}
-
 fn frame_term(ids: &StructuralIds, frame: &FrameTerm) -> Result<CheckedTerm, EmitRefusal> {
     let modifies = frame
         .modifies
@@ -4044,7 +3989,7 @@ fn recorded_occurrences(
     let mut by_node: HashMap<NodeKey, Recorded<'_>> = HashMap::new();
     for (key, origin, location) in graph.occurrences() {
         let occurrence = CheckedOccurrence {
-            role: occurrence_role(&key, &origin)?,
+            role: checked_occurrence_role(&key, &origin)?,
             ordinal: origin.ordinal(),
         };
         let location = if graph.parameter_span(key.clone(), &origin).is_some() {
@@ -4542,8 +4487,7 @@ fn equality_fact_witness_rows(
                     }
                     filament_semantic_value::quantity::QuantityUnit::Compound(_) => {
                         graph_nodes.get(quantity_key).is_some_and(|node| {
-                            WireForm::from_wire(node.semantic_form())
-                                == Some(WireForm::CompoundUnit)
+                            node.semantic_form() == ScalarTypeForm::CompoundUnit.as_wire()
                         })
                     }
                 };
@@ -4798,10 +4742,10 @@ fn checked_equality_term_data(
                 operation == "filament.op.ieee.numeric_equal"
             }
             (_, filament_semantic_value::declaration::EqualityOperator::Equal) => {
-                OperationSuffix::of(operation) == Some(OperationSuffix::Eq)
+                operation.ends_with(".eq")
             }
             (_, filament_semantic_value::declaration::EqualityOperator::NotEqual) => {
-                OperationSuffix::of(operation) == Some(OperationSuffix::Ne)
+                operation.ends_with(".ne")
             }
         };
         if !operator_matches || application_body.arguments.len() != 2 {
@@ -4897,9 +4841,7 @@ fn checked_equality_term_data(
                     if let fsl_semantics::check::BodyTerm::Application(convert) =
                         operand_node.body()
                     {
-                        if OperationSuffix::of(convert.operation.identity())
-                            == Some(OperationSuffix::Convert)
-                        {
+                        if convert.operation.identity().ends_with(".convert") {
                             let Some(fsl_semantics::check::MemberTerm::Leaf(
                                 fsl_semantics::check::LeafTerm::Reference { target },
                             )) = convert.arguments.first()
@@ -5950,7 +5892,7 @@ fn equality_enum_members(
         .map(|(_, declaration, member, case, ordinal, ordered)| {
             let member_id = if let Some(member_node) = graph_nodes.get(member) {
                 if member_node.semantic_type().as_ref() != Some(declaration)
-                    || WireForm::from_wire(member_node.semantic_form()) != Some(WireForm::EnumValue)
+                    || member_node.semantic_form() != ValueForm::EnumValue.as_wire()
                     || !matches!(
                         member_node.body(),
                         fsl_semantics::check::BodyTerm::Leaf(
@@ -6040,7 +5982,7 @@ fn equality_units(
                 unit.key() == quantity_type
             }
             filament_semantic_value::quantity::QuantityUnit::Compound(_) => {
-                WireForm::from_wire(quantity_node.semantic_form()) == Some(WireForm::CompoundUnit)
+                quantity_node.semantic_form() == ScalarTypeForm::CompoundUnit.as_wire()
             }
         };
         if !exact_unit_type {
@@ -6328,10 +6270,7 @@ fn inspection_source_map(
         }
         let key = OccurrenceKey::new(
             node,
-            Origin::new(
-                Role::new(crate::checked_v2::role_spelling(&entry.role)),
-                entry.ordinal,
-            ),
+            Origin::new(Role::new(entry.role.as_wire()), entry.ordinal),
         );
         let mut regions = Vec::with_capacity(entry.regions.len());
         for region in &entry.regions {
@@ -6367,18 +6306,7 @@ fn refinement_node(
     ),
     EmitRefusal,
 > {
-    let emission = facts.v2_emission().map_err(|error| match error {
-        fsl_semantics::check::RefinementV2EncodingError::MissingSubject
-        | fsl_semantics::check::RefinementV2EncodingError::MissingRows => {
-            EmitRefusal::RefinementSubjectNotEmitted
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Body(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Term(_)
-        | fsl_semantics::check::RefinementV2EncodingError::Identity(_) => {
-            EmitRefusal::RefinementIdentityEncoding
-        }
-        fsl_semantics::check::RefinementV2EncodingError::Literal(_) => EmitRefusal::LiteralEncoding,
-    })?;
+    let emission = refinement_body(refinement, facts)?;
     let concrete_node = node_id(
         ids,
         refinement
@@ -6522,13 +6450,29 @@ fn write_external_keys(
 }
 
 /// `origin`'s role as FR-322 spells it.
-fn occurrence_role(node: &NodeKey, origin: &Origin) -> Result<CheckedOccurrenceRole, EmitRefusal> {
-    crate::checked_v2::occurrence_role(origin.role().as_str()).ok_or_else(|| {
-        EmitRefusal::UnknownOccurrenceRole {
-            node: node.clone(),
-            role: origin.role().to_string(),
-        }
+fn checked_occurrence_role(
+    node: &NodeKey,
+    origin: &Origin,
+) -> Result<CheckedOccurrenceRole, EmitRefusal> {
+    producer_occurrence_role(origin).ok_or_else(|| EmitRefusal::UnknownOccurrenceRole {
+        node: node.clone(),
+        role: origin.role().to_string(),
     })
+}
+
+/// The producer's own mapping from an origin role to the wire role (ADR-044:
+/// the producer calls no `from_wire`).
+#[ix_trace_rs::string_edge]
+fn producer_occurrence_role(origin: &Origin) -> Option<CheckedOccurrenceRole> {
+    match origin.role().as_str() {
+        "declaration" => Some(CheckedOccurrenceRole::Declaration),
+        "type" => Some(CheckedOccurrenceRole::Type),
+        "expression" => Some(CheckedOccurrenceRole::Expression),
+        "anchor" => Some(CheckedOccurrenceRole::Anchor),
+        "claim" => Some(CheckedOccurrenceRole::Claim),
+        "generated" => Some(CheckedOccurrenceRole::Generated),
+        _ => None,
+    }
 }
 
 /// `package`'s FR-322 direct `dependency_selections`, in ascending
@@ -7932,7 +7876,7 @@ fn order_dependencies(
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| invariant("the writer's graph ids resolve"))?;
     for node in nodes.iter_mut() {
         let Ok(mut keyed) = node
@@ -8721,7 +8665,7 @@ fn emit_package_decoding(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn checked_node_id_of(key: &NodeKey) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key)
+    crate::wire_id::structural_id(key)
 }
 
 /// Whether IR's v2 vocabulary has the form `semantic_form` under `tag`.
@@ -9255,7 +9199,12 @@ fn emit_package_nodes(
     let order = graph_order(&kept);
     let emitted_keys: HashSet<NodeKey> =
         kept.iter().map(|candidate| candidate.key.clone()).collect();
-    let selected_row_drafts = SelectedRowDrafts::of(ids, graph, &emitted_keys);
+    let selected_row_drafts = SelectedRowDrafts::of(
+        ids,
+        graph,
+        package.selected_rows().tuples(),
+        &emitted_keys,
+    );
     let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
@@ -9669,7 +9618,7 @@ fn emit_package_nodes(
     let selected_source_collection_rows = source_collection_rows(graph, &emitted_node_ids)?;
     let operation_effects = graph
         .operation_effects()
-        .filter(|rows| operation_effects_are_carried(rows, &nodes));
+        .and_then(|frames| operation_effect_rows(frames, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
     let streaming_views = nodes
@@ -9696,8 +9645,8 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
-    let selected_exact_declaration_rows = package.selected_exact_declaration_rows().to_vec();
-    let selected_exact_field_rows = package.selected_exact_field_rows().to_vec();
+    let selected_exact_declaration_rows = package.selected_rows().declarations().to_vec();
+    let selected_exact_field_rows = package.selected_rows().fields().to_vec();
     let TypedGraph {
         semantic_graph,
         document_node_graph,
@@ -9758,7 +9707,7 @@ fn emit_package_nodes(
                 temporal_clause_names: (!temporal_clause_names.is_empty())
                     .then_some(temporal_clause_names.as_slice()),
                 claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects,
+                operation_effects: operation_effects.as_deref(),
                 operation_bodies: operation_body_rows.as_deref(),
                 schedulability_claims: (!schedulability_claim_rows.is_empty())
                     .then_some(schedulability_claim_rows.as_slice()),
@@ -9958,7 +9907,7 @@ fn retain_refused_graph(
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
+    let wire = crate::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
         .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let mut final_unavailable = BTreeMap::new();
     for (key, cause) in std::mem::take(&mut retained.unavailable) {
@@ -10539,6 +10488,7 @@ impl SelectedRowDrafts {
     fn of(
         ids: &StructuralIds,
         graph: &SourceCheckedGraph,
+        tuples: &[filament_contract_model::SelectedTupleDeclarationRow],
         emitted_keys: &HashSet<NodeKey>,
     ) -> Self {
         let operation_members: Vec<(NodeKey, filament_contract_model::SelectedOperationMemberRow)> =
@@ -10552,16 +10502,24 @@ impl SelectedRowDrafts {
                         filament_contract_model::SelectedOperationMemberRow {
                             anchor: node_id(ids, anchor),
                             selected_document: member.selected_document.clone(),
-                            declaring_form: member.declaring_form,
+                            declaring_form: match member.declaring_form {
+                                DeclaringForm::ObjectType => ModelForm::ObjectType,
+                                DeclaringForm::SystemsInterface => ModelForm::SystemsInterface,
+                                DeclaringForm::StateMachine => ModelForm::StateMachine,
+                                DeclaringForm::Process => ModelForm::Process,
+                            },
                             original_model_identity: member.original_model_identity.clone(),
                             original_operation_identity: member.original_operation_identity.clone(),
-                            selected_operation_identity: member.selected_operation_identity.clone(),
+                            selected_operation_identity:
+                                filament_contract_model::SelectedOperationIdentity::new(
+                                    member.declaring.clone(),
+                                    member.operation.clone(),
+                                ),
                         },
                     )
                 })
                 .collect();
-        let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = graph
-            .selected_tuple_declaration_rows()
+        let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = tuples
             .iter()
             .filter(|row| emitted_keys.contains(&row.node_key))
             .cloned()
@@ -12514,7 +12472,7 @@ fn claim_name_rows(
             continue;
         };
         let occurrence = CheckedOccurrence {
-            role: occurrence_role(occurrence.node(), occurrence.origin())?,
+            role: checked_occurrence_role(occurrence.node(), occurrence.origin())?,
             ordinal: occurrence.origin().ordinal(),
         };
         named.insert((declaration.clone(), occurrence.clone()));
@@ -12526,8 +12484,9 @@ fn claim_name_rows(
         };
         for occurrence in &node.occurrences {
             let role = match occurrence.role {
-                CheckedOccurrenceRole::Declaration => "declaration",
-                CheckedOccurrenceRole::Claim => "claim",
+                CheckedOccurrenceRole::Declaration | CheckedOccurrenceRole::Claim => {
+                    occurrence.role.as_wire()
+                }
                 _ => continue,
             };
             if named.contains(&(node.node_id.clone(), occurrence.clone())) {
@@ -13392,7 +13351,7 @@ fn operand_entries(
     bytes: &[u8],
     limits: EmitLimits,
 ) -> Result<Vec<CheckedOperandEntry>, EmitRefusal> {
-    fsl_semantics::check::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
+    crate::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
         .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
@@ -13594,7 +13553,7 @@ const MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Default)]
 struct ForeignNodes {
     positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
-    graphs: BTreeMap<fsl_semantics::library::LibraryName, fsl_semantics::check::wire_id::WireGraph>,
+    graphs: BTreeMap<fsl_semantics::library::LibraryName, crate::wire_id::WireGraph>,
     graph_source_bytes: u64,
     graph_cache_limit: u64,
 }
@@ -13605,7 +13564,7 @@ impl ForeignNodes {
     fn retain_graph(
         &mut self,
         identity: fsl_semantics::library::LibraryName,
-        graph: fsl_semantics::check::wire_id::WireGraph,
+        graph: crate::wire_id::WireGraph,
         graph_source_bytes: u64,
     ) -> bool {
         if graph_source_bytes
@@ -13639,7 +13598,7 @@ impl ForeignNodes {
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
             // Retain only the positions needed by composition operands.
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
+            let graph = crate::wire_id::WireGraph::read_package_bytes(
                 emission.package().bytes(),
             )
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
@@ -13706,7 +13665,7 @@ impl ForeignNodes {
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
                 u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(graph_bytes)
+            let graph = crate::wire_id::WireGraph::read_package_bytes(graph_bytes)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let wire_id = graph
                 .wire_id(key)
@@ -14041,7 +14000,7 @@ struct IndexSegmentInput<'a> {
 /// id written by a composition node.
 #[implements("FSpec-FR-322-AC-137")]
 fn component_target_packages(
-    ids: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    ids: &mut crate::wire_id::StructuralKeys,
     node: &CheckedSemanticNodeV2,
 ) -> Result<HashMap<NodeKey, Box<str>>, EmitRefusal> {
     let CheckedTerm::ComponentComposition {
@@ -14098,7 +14057,7 @@ fn component_target_packages(
 /// substituted by one pass over the typed node. Original-root guards inspect
 /// direct fields only; no comparison walks two shared operand chains.
 ///
-/// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
+/// [`StructuralKeys`]: crate::wire_id::StructuralKeys
 #[implements(
     "FSpec-FR-322-AC-278",
     "FR-869-AC-11",
@@ -14165,7 +14124,7 @@ fn write_index_segments(
         .enumerate()
         .map(|(at, key)| (key, at as u64))
         .collect();
-    let wire_of = |keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    let wire_of = |keys: &mut crate::wire_id::StructuralKeys,
                    holder: &CheckedNodeId,
                    id: &CheckedNodeId,
                    preferred_package: Option<&str>,
@@ -14409,7 +14368,7 @@ fn read_index_segments(
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_index = |segment: &Segment| matches!(segment, Segment::Index(_));
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let structural = |id: &CheckedNodeId| {
         graph
@@ -14484,7 +14443,7 @@ fn supply_extension_definitions(
     for (selection, definition) in graph
         .extension_selections()
         .iter()
-        .zip(graph.extension_definitions())
+        .zip(graph.extension_definitions().checked())
     {
         let named = order.iter().any(|candidate| {
             matches!(
@@ -14643,9 +14602,7 @@ pub(crate) fn merge_equal_timed_nodes(
         let mut next: BTreeMap<&'static str, u64> = BTreeMap::new();
         let mut occurrences = Vec::with_capacity(entries.len());
         for entry in entries {
-            let counter = next
-                .entry(crate::checked_v2::role_spelling(&entry.role))
-                .or_default();
+            let counter = next.entry(entry.role.as_wire()).or_default();
             entry.ordinal = *counter;
             *counter += 1;
             occurrences.push(CheckedOccurrence {

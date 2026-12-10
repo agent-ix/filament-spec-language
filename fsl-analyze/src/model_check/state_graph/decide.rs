@@ -36,8 +36,9 @@ use fsl_semantics::check::{PredicateRole};
 
 use super::explore::StateReplay;
 use super::{ExploredStateGraph, GraphNode, InstanceView, NodeIndex};
-use crate::model_check::check::fault;
-use crate::model_check::{component_visits, ModelCheckRefusal};
+use crate::model_check::refusal::fault;
+use crate::model_check::component_visits;
+use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_eval::simulation::model::ModelSystem;
 
 /// Decide `form` for `view` over `graph`, with `sampled`, phase 0's witness

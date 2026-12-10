@@ -311,13 +311,11 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
                 assert!(run(retained, 1_000_000, false).0.is_ok());
             }
             for retained in [0, measured.retained_bytes - 1] {
-                assert!(matches!(
-                    run(retained, 1_000_000, false).0,
-                    Err(Stop::Projection(ProjectionStop::Owned(_)))
-                        | Err(Stop::Native(super::super::native::Stop::Projection(
-                            ProjectionStop::Owned(_)
-                        )))
-                ));
+                let result = run(retained, 1_000_000, false).0;
+                assert!(
+                    matches!(&result, Err(Stop::Projection(ProjectionStop::Owned(_))))
+                        || matches!(&result, Err(Stop::Native(native)) if matches!(native.as_ref(), super::super::native::Stop::Projection(ProjectionStop::Owned(_))))
+                );
             }
             for work in [measured.work_units, measured.work_units + 1] {
                 assert!(run(100_000_000, work, false).0.is_ok());

@@ -149,10 +149,11 @@ fn an_exact_sqrt_refusal_reaches_the_hyper_atom_boundary() {
     let outcome = read(&world, atom(&world, 1), &[state, state], &mut meter);
     assert!(
         matches!(
-            outcome,
-            Err(AtomStop::Refused(ClauseOutcome::KernelRefused(
-                Refusal::IeeeNotExact { .. }
-            )))
+            &outcome,
+            Err(AtomStop::Refused(refusal))
+                if matches!(refusal.as_ref(), ClauseOutcome::KernelRefused(
+                    Refusal::IeeeNotExact { .. }
+                ))
         ),
         "{outcome:?}"
     );

@@ -883,7 +883,9 @@ mod tests {
         assert_eq!(replay.code().as_str(), "resource_exhausted");
         assert_eq!(replay.cause(), Some("allocation-failed"));
         let refusal = super::super::super::items::model_refusal(
-            crate::model_check::ModelCheckRefusal::Admission(Box::new(allocation_failure(422))),
+            crate::model_check::refusal::ModelCheckRefusal::Admission(Box::new(
+                allocation_failure(422),
+            )),
         );
         assert!(matches!(
             refusal,

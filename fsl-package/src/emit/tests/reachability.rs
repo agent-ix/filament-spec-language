@@ -270,8 +270,8 @@ pub(super) fn lower_package(
         .collect::<Vec<_>>();
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
-    let selected_exact_declarations = package.selected_exact_declaration_rows().to_vec();
-    let selected_exact_fields = package.selected_exact_field_rows().to_vec();
+    let selected_exact_declarations = package.selected_rows().declarations().to_vec();
+    let selected_exact_fields = package.selected_rows().fields().to_vec();
     let activation_rows = package.protocol_activation_relation();
     let emission = super::temporal_clause::emit_selected(
         &package,
@@ -297,7 +297,8 @@ pub(super) fn lower_package(
     };
     let selected_exact_identities = ir.as_ref().map_err(Clone::clone).and_then(|admitted| {
         package
-            .selected_exact_identities(
+            .selected_rows()
+            .exact_identities(
                 admitted,
                 &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
             )

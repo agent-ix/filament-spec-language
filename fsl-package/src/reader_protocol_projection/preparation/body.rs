@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One native body-location pairing policy for ordinary and paid readers.
 
+use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
     CheckedBodyLocations, CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId,
     CheckedOccurrence, CheckedPackageV2, CheckedTraversalBudget, CheckedTraversalCharge,
 };
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 use ix_trace_rs::implements;
 
 use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};
@@ -357,7 +357,7 @@ pub(in crate::reader_protocol_projection) fn locate(
                             .map_err(|_| BuildError::Preparation)?,
                         None => original_key.clone(),
                     };
-                    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
+                    let role = row.occurrence.role.as_wire();
                     let role = admission.text(role)?;
                     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                         key,

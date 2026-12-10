@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::wire_id::StructuralIds;
 use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CapabilityKind, CheckedNodeId, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
@@ -13,7 +14,6 @@ use filament_contract_model::{
 };
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
@@ -216,17 +216,6 @@ fn count(integer: &CheckedNodeId, value: u64) -> Result<CheckedTerm, EmitRefusal
     })
 }
 
-fn occurrence_role_wire(role: &CheckedOccurrenceRole) -> &'static str {
-    match role {
-        CheckedOccurrenceRole::Declaration => "declaration",
-        CheckedOccurrenceRole::Type => "type",
-        CheckedOccurrenceRole::Expression => "expression",
-        CheckedOccurrenceRole::Anchor => "anchor",
-        CheckedOccurrenceRole::Claim => "claim",
-        CheckedOccurrenceRole::Generated => "generated",
-    }
-}
-
 struct OperationContractKey<'a> {
     renamed: &'a [(NodeKey, NodeKey)],
     claim: &'a OccurrenceKey,
@@ -255,7 +244,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
     // `derived_node_key` writes the `claim`/`operation_contract` prefix.
     let mut operands = vec![
         PathSegment::Node(super::current_key(renamed, claim.node()).clone()),
-        PathSegment::Text(occurrence_role_wire(&occurrence.role).to_owned()),
+        PathSegment::Text(occurrence.role.as_wire().to_owned()),
         PathSegment::Text(occurrence.ordinal.to_string()),
         PathSegment::Text("bound".to_owned()),
         PathSegment::Node(super::current_key(renamed, result_bound).clone()),
@@ -497,7 +486,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
                     claim_literal(
                         text_type,
                         LiteralKind::String,
-                        occurrence_role_wire(&checked_occurrence.role).to_owned(),
+                        checked_occurrence.role.as_wire().to_owned(),
                     )?,
                 ),
                 claim_binding("ordinal", count(integer, checked_occurrence.ordinal)?),
@@ -1404,11 +1393,8 @@ pub(super) fn carry_rows(
     // A rename changes the structural key of every node holding the renamed
     // node as an operand (a call of a rekeyed entry), so the rows are put in
     // package order again by their final claim keys.
-    let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .map_err(|_| {
-                EmitRefusal::RequirementRowCarry("the writer's graph ids do not resolve")
-            })?;
+    let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .map_err(|_| EmitRefusal::RequirementRowCarry("the writer's graph ids do not resolve"))?;
     let keyed = rows
         .into_iter()
         .map(|row| {
@@ -1630,8 +1616,10 @@ pub(super) fn package_order(
         left_key
             .cmp(right_key)
             .then_with(|| {
-                crate::checked_v2::role_spelling(&left.occurrence.role)
-                    .cmp(crate::checked_v2::role_spelling(&right.occurrence.role))
+                left.occurrence
+                    .role
+                    .as_wire()
+                    .cmp(right.occurrence.role.as_wire())
             })
             .then_with(|| left.occurrence.ordinal.cmp(&right.occurrence.ordinal))
             .then_with(|| capability_wire(left.kind).cmp(capability_wire(right.kind)))

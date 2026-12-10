@@ -14,6 +14,7 @@ const CLASSES: Classes = Classes {
         "probability_certificate.rs",
         "probability_certificate/**",
         "probability_certificate_wire.rs",
+        "shared_wire/key_scope.rs",
         "certificate.rs",
         "certificate/**",
         "smt/independent_query/**",
@@ -78,7 +79,11 @@ const CLASSES: Classes = Classes {
         "settle.rs",
         "settle/**",
     ],
-    out_of_scope_files: &["statistical/**", "protocol_analysis/**"],
+    out_of_scope_files: &[
+        "statistical/**",
+        "protocol_analysis/**",
+        "plan_certificate_transport.rs",
+    ],
     producer_files: &[
         "admitted.rs",
         "application.rs",
@@ -118,6 +123,7 @@ const CLASSES: Classes = Classes {
         "instance_records.rs",
         "lib.rs",
         "limits.rs",
+        "limits/spine_limits.rs",
         "limits/statistical_limits.rs",
         "model_check/counterexample.rs",
         "model_check/digital_state_graph.rs",
@@ -148,6 +154,8 @@ const CLASSES: Classes = Classes {
         "outcome/hint.rs",
         "outcome.rs",
         "outcome/schema.rs",
+        "outcome/front_end_values.rs",
+        "outcome/spine_stage.rs",
         "outcome/unspelled.rs",
         "plan_certificate.rs",
         "plan_certificate/**",
@@ -202,6 +210,7 @@ const CLASSES: Classes = Classes {
         "shared_wire/diagnostic_measure.rs",
         "shared_wire/graph_evidence.rs",
         "shared_wire/located_reason.rs",
+        "shared_wire/model_step.rs",
         "shared_wire/rational.rs",
         "shared_wire/state.rs",
         "shared_wire/transition.rs",
@@ -261,6 +270,7 @@ const CLASSES: Classes = Classes {
         "spine/run_value/references.rs",
         "spine/run_value.rs",
         "spine/subject.rs",
+        "test_support.rs",
         "supplied_limits.rs",
         "target.rs",
         "task_transition.rs",
@@ -282,6 +292,7 @@ const CLASSES: Classes = Classes {
         "fsl-cst",
         "fsl-source",
         "fsl-forms",
+        "fsl-semantics-value",
         "fsl-semantics",
         "fsl-package",
         "fsl-route",
@@ -289,11 +300,15 @@ const CLASSES: Classes = Classes {
     ],
     producer_crates: &[
         "fsl-analyze",
+        "fsl-engine-plan",
         "fsl-hybrid-reference",
         "fsl-command",
+        "fsl-export",
+        "fsl-qualification",
         "fsl-inspect",
         "fsl-conformance",
         "fsl-jit",
+        "fsl-eval-kernel",
         "tools/fsl-hybrid-test-provider",
         "filament-spec-language",
         "fsl-model-intake",
@@ -350,6 +365,7 @@ const BASE: &[BaseRow] = &[
             "fsl_source",
             "fsl_forms",
             "fsl_semantics",
+            "fsl_semantics_value",
             "fsl_package",
             "filament_checked",
             "filament_contract_model",
@@ -463,7 +479,21 @@ const BASE: &[BaseRow] = &[
         extent: Extent::TypeItems,
         except: &[],
         recorded: lists::B12,
-        type_items: lists::B12_NATIVE_INTERFACE,
+        type_items: lists::B12_TYPE_ITEMS,
+    },
+    BaseRow {
+        id: "B-13",
+        modules: &[
+            "fsl_eval::automaton::policy",
+            "fsl_eval::semantic_incomplete",
+            "fsl_eval::value::collections",
+            "fsl_eval::value::expression",
+        ],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: lists::B13,
+        type_items: lists::B13_TYPE_ITEMS,
     },
 ];
 
@@ -556,6 +586,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         Rule::ProducerCall,
         &[("hybrid_replay/**", &["fsl-replay/src/hybrid_replay/**"])],
     ),
+    row(
+        "P-12",
+        Rule::ProducerCall,
+        &[(
+            "with_native_protocol_prefix",
+            &["fsl-replay/src/model_check/replay/native_wire.rs"],
+        )],
+    ),
 ];
 
 const ROUTES: &[&str] = &[
@@ -564,7 +602,7 @@ const ROUTES: &[&str] = &[
     "R-26", "R-27", "R-28", "R-29", "R-30", "R-31", "R-32", "R-33", "R-34", "R-35", "R-36", "R-37",
     "R-38", "R-39", "R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-46", "R-47", "R-48", "R-49",
     "R-50", "R-51", "R-52", "R-53", "R-54", "R-55", "R-56", "R-57", "R-58", "R-59", "R-60", "R-61",
-    "R-62", "R-63",
+    "R-62", "R-63", "R-64",
 ];
 
 /// The check's data for this repository.

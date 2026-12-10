@@ -259,9 +259,15 @@ fn source_owner<'p>(
 ) -> Result<Option<(&'p str, &'p str)>, ReferenceCatalogError> {
     for node in &package.resolved_graph().nodes {
         work(budget, 1)?;
-        if !text_equal(&node.node_tag, "model", budget)?
-            || !text_equal(&node.semantic_form, "object_type", budget)?
-            || !object_node_equal(key, &node.node_id, budget)?
+        if !text_equal(
+            &node.node_tag,
+            filament_contract_model::CheckedNodeTag::Model.as_wire(),
+            budget,
+        )? || !text_equal(
+            &node.semantic_form,
+            filament_contract_model::ModelForm::ObjectType.as_wire(),
+            budget,
+        )? || !object_node_equal(key, &node.node_id, budget)?
         {
             continue;
         }
@@ -326,9 +332,15 @@ fn admitted_source_row(
             let mut declares_objects = false;
             for node in &package.resolved_graph().nodes {
                 work(owner, 1)?;
-                if !text_equal(&node.node_tag, "model", owner)?
-                    || !text_equal(&node.semantic_form, "object_type", owner)?
-                {
+                if !text_equal(
+                    &node.node_tag,
+                    filament_contract_model::CheckedNodeTag::Model.as_wire(),
+                    owner,
+                )? || !text_equal(
+                    &node.semantic_form,
+                    filament_contract_model::ModelForm::ObjectType.as_wire(),
+                    owner,
+                )? {
                     continue;
                 }
                 if let Some(CheckedNodeOwner::Source {
@@ -402,8 +414,16 @@ fn insert_declaration<'a>(
         return Err(ReferenceCatalogError::ForeignModel);
     };
     if node.ordinal != 0
-        || !text_equal(tag, "model", budget)?
-        || !text_equal(form, "object_type", budget)?
+        || !text_equal(
+            tag,
+            filament_contract_model::CheckedNodeTag::Model.as_wire(),
+            budget,
+        )?
+        || !text_equal(
+            form,
+            filament_contract_model::ModelForm::ObjectType.as_wire(),
+            budget,
+        )?
         || !text_equal(&node.package, &key.package, budget)?
         || !text_equal(original, &key.node, budget)?
         || !text_equal(&row.selected_document, &key.package, budget)?
@@ -492,7 +512,7 @@ impl<'a> ReferenceCatalog<'a> {
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
         let mut declarations = Vec::new();
-        for row in source.selected_exact_declaration_rows() {
+        for row in source.selected_rows().declarations() {
             work(budget, 1)?;
             if row.form != SelectedExactDeclarationForm::ObjectType {
                 continue;
@@ -706,7 +726,7 @@ impl<'a> ReferenceCatalog<'a> {
     ) -> Result<Self, ReferenceCatalogError> {
         let mut declarations = Vec::new();
         Self::join_call_rows(
-            source.selected_exact_declaration_rows(),
+            source.selected_rows().declarations(),
             CallModels::Unit(models),
             &mut declarations,
             &mut CoreCatalogBudget(budget),
@@ -892,7 +912,9 @@ impl<'a> ReferenceCatalog<'a> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, ReferenceCatalogError> {
         let source = read.source();
-        source.selected_exact_identities(read.admitted(), budget)?;
+        source
+            .selected_rows()
+            .exact_identities(read.admitted(), budget)?;
         if model.normalized_models().is_some() {
             let mut catalog = Self::from_checked_model(read.source(), model, budget)?;
             catalog.package = Some(read.admitted());
@@ -902,7 +924,7 @@ impl<'a> ReferenceCatalog<'a> {
             read.admitted(),
             Some(read.source()),
             model,
-            source.selected_exact_declaration_rows(),
+            source.selected_rows().declarations(),
             budget,
         )
     }
@@ -949,9 +971,15 @@ impl<'a> ReferenceCatalog<'a> {
             let mut admitted = false;
             for node in &package.resolved_graph().nodes {
                 work(budget, 1)?;
-                if text_equal(&node.node_tag, "model", budget)?
-                    && text_equal(&node.semantic_form, "object_type", budget)?
-                    && object_node_equal(&row.structural_node, &node.node_id, budget)?
+                if text_equal(
+                    &node.node_tag,
+                    filament_contract_model::CheckedNodeTag::Model.as_wire(),
+                    budget,
+                )? && text_equal(
+                    &node.semantic_form,
+                    filament_contract_model::ModelForm::ObjectType.as_wire(),
+                    budget,
+                )? && object_node_equal(&row.structural_node, &node.node_id, budget)?
                 {
                     admitted = true;
                     break;

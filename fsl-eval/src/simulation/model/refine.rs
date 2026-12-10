@@ -953,9 +953,11 @@ fn reading(
             FamilyResult::Undefined(cause) => {
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
             }
-            FamilyResult::Incomplete(cause) => RowReading::Undetermined(
-                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
-            ),
+            FamilyResult::Incomplete(cause) => {
+                RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(Box::new(
+                    crate::semantic_incomplete::snapshot(cause),
+                )))
+            }
         }),
         #[cfg(seam_probe)]
         FamilyOutcome::__SeamProbe => Err(stop(BROKEN)),

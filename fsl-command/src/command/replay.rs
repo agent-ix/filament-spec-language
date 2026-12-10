@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::limits::CommandLimits;
 use super::{
-    check_file_count, intake_with_bytes, wire, CommandRunLimits, FileCounts, NativeResult, Result,
+    check_file_count, intake_with_bytes, wire, RunLimits, FileCounts, NativeResult, Result,
     RunCause, RunError, RunResult,
 };
 use crate::replay_request::RequestDefect;
@@ -56,7 +56,7 @@ pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
 /// format, and the replay request reader's and replay's own refusals.
 pub fn replay_with_limits(
     path: &Path,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     caller: &CommandLimits,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     caller
@@ -165,7 +165,7 @@ pub(super) fn run_bytes(
                     outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                         0, &error,
                     )),
-                    error,
+                    error: Box::pin(error),
                 })?;
             let row: Value = serde_json::from_str(&row).map_err(RunCause::Output)?;
             let outcome = fsl_replay::OutcomeDocument::from_replay_with_row(&result, row.clone());

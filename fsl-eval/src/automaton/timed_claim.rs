@@ -337,12 +337,22 @@ impl Lowering<'_> {
         occurrences: OccurrenceCount,
         depth: NestingDepth,
     ) -> Result<usize, AutomatonError> {
+        #[cfg(any(test, feature = "test-support"))]
+        let positive = matches!(polarity, Polarity::Positive);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let positive = false;
+        #[cfg(any(test, feature = "test-support"))]
+        let many = matches!(occurrences, OccurrenceCount::Many);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let many = false;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let _ = (polarity, occurrences);
         fold(
             &mut Lower(self),
             LowerNode {
                 id,
-                positive: matches!(polarity, Polarity::Positive),
-                many: matches!(occurrences, OccurrenceCount::Many),
+                positive,
+                many,
                 deep: matches!(depth, NestingDepth::Deep),
             },
         )
@@ -401,6 +411,7 @@ struct LowerNode {
 
 #[derive(Clone, Copy)]
 enum Polarity {
+    #[cfg(any(test, feature = "test-support"))]
     Positive,
     Negative,
 }
@@ -408,6 +419,7 @@ enum Polarity {
 #[derive(Clone, Copy)]
 enum OccurrenceCount {
     One,
+    #[cfg(any(test, feature = "test-support"))]
     Many,
 }
 
@@ -2314,8 +2326,9 @@ impl PositionAutomaton {
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, feature = "test-support"))]
+/// Test-support access to checked-formula lowering differential assertions.
+pub mod test_support {
     use super::*;
     use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
@@ -2767,13 +2780,9 @@ mod tests {
         )
     }
 
-    /// The lowering walks build the same nodes, node ids, trackers and
-    /// shapes in the same order, and raise the same refusal, as the
-    /// recursive bodies on random formulas over every operator and
-    /// interval kind.
-    #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
-    fn lowering_walks_match_the_recursive_bodies() {
+    /// Run the checked-formula differential corpus against the original
+    /// recursive oracle, retaining the private-lowering assertions.
+    pub fn lowering_walks_match_the_recursive_bodies() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
         let (mut lowered, mut refused) = (0, 0);
         for _ in 0..4000 {
@@ -2874,7 +2883,7 @@ mod tests {
     /// refusal there is not raised. The hand `Debug` writes the derived
     /// form.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn past_value_and_debug_match_the_recursive_and_derived_forms() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
         let (mut valued, mut refused) = (0, 0);
@@ -2900,7 +2909,7 @@ mod tests {
     /// A 1,000,000-deep past expression, through every connective, drops on
     /// a 512 KiB stack.
     #[trace("FR-356-AC-8", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_past_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = PastExpr::Lit(0);
@@ -2919,7 +2928,7 @@ mod tests {
     /// stack; every `and` level reads its right operand, every `or` level
     /// skips it.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
+    #[cfg_attr(test, test)]
     fn a_deep_past_expression_is_valued_and_written_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = PastExpr::Lit(0);

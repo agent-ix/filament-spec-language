@@ -1190,7 +1190,7 @@ mod simulation {
         assert!(
             matches!(
                 outcome,
-                Ok(fsl_replay::outcome::engine::ContractOutcome::Refuted(..))
+                Ok(fsl_analyze::contract_check::ContractOutcome::Refuted(..))
             ),
             "native simulation handoff: {outcome:?}",
         );
@@ -1721,10 +1721,8 @@ fn assert_no_per_step_reading(
     assert!(!refinement.facts().proof_eligible());
     assert!(refinement.facts().step_simulations().is_empty());
     let node = refinement
-        .facts()
-        .v2_emission()
+        .identity()
         .expect("emits")
-        .identity
         .clone();
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));

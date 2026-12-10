@@ -7,13 +7,12 @@ use filament_checked::construct;
 use filament_checked::model::refinement::{
     CheckedFieldRow, CheckedHistoryRow, CheckedHistoryUpdate, CheckedObjectRow,
     CheckedPopulationUse, CheckedRefinement, CheckedRow, CheckedStepRow, CheckedStepTarget,
-    RefinementEmissionFailure,
 };
 use fsl_foundation::Span;
 
 use super::{
-    HistoryRowDraft, ObjectRowDraft, RefinementDraft, RefinementV2EncodingError, RowDraft,
-    StepRowDraft, StepTargetDraft, UseDraft,
+    HistoryRowDraft, ObjectRowDraft, RefinementDraft, RowDraft, StepRowDraft, StepTargetDraft,
+    UseDraft,
 };
 use crate::check::source_facts::{RefinementFacts, RowFacts, StepFacts};
 
@@ -155,7 +154,7 @@ impl RefinementDraft {
     /// The provider refinement and its facts. Every stage that builds a
     /// refinement has run: the draft is consumed.
     pub(crate) fn publish(self) -> (CheckedRefinement, RefinementFacts) {
-        let v2_emission = self.v2_emission();
+        let v2_identity = self.v2_identity();
         let v2_emittable = self.v2_emittable();
         let proof_eligible = self.proof_eligible();
         let Self {
@@ -212,27 +211,9 @@ impl RefinementDraft {
             })
             .collect::<Vec<CheckedStepRow>>();
         let history = history.into_iter().map(|row| rows.history(row)).collect();
-        let (identity, emission_proof, failure) = match &v2_emission {
-            Ok(emission) => (
-                Some(emission.identity.clone()),
-                emission.proof_eligible,
-                None,
-            ),
-            Err(RefinementV2EncodingError::MissingSubject) => (
-                None,
-                proof_eligible,
-                Some(RefinementEmissionFailure::MissingSubject),
-            ),
-            Err(RefinementV2EncodingError::MissingRows) => (
-                None,
-                proof_eligible,
-                Some(RefinementEmissionFailure::MissingRows),
-            ),
-            Err(_) => (
-                None,
-                proof_eligible,
-                Some(RefinementEmissionFailure::Encoding),
-            ),
+        let (identity, failure) = match v2_identity {
+            Ok(identity) => (Some(identity), None),
+            Err(failure) => (None, Some(failure)),
         };
         let refinement = construct::checked_refinement(
             name,
@@ -247,7 +228,7 @@ impl RefinementDraft {
             concrete_protocol,
             abstract_subject_node,
             concrete_subject_node,
-            emission_proof,
+            proof_eligible,
             failure,
             concrete_object_types,
         );
@@ -273,7 +254,6 @@ impl RefinementDraft {
             simulations,
             rows: rows.facts,
             steps: step_facts,
-            v2_emission,
             v2_emittable,
             proof_eligible,
         };

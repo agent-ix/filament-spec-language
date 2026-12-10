@@ -6,7 +6,7 @@
 use crate::config_version_spine::{spine, Case};
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
-use fsl_command::command::{self, CommandRunLimits};
+use fsl_command::command::{self, RunLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self as workflow, DependencyInput, ParseRequest, SpineLimits};
 use fsl_semantics::check::{BodyTerm, LeafTerm, MemberTerm};
@@ -445,7 +445,7 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(b"   \n");
     std::fs::write(&path, &bytes).unwrap();
-    let exact = CommandRunLimits {
+    let exact = RunLimits {
         request_bytes: bytes.len(),
         dependent_bytes: text.len(),
     };
@@ -459,7 +459,7 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
         (
             "request_bytes",
             "--request-bytes",
-            CommandRunLimits {
+            RunLimits {
                 request_bytes: bytes.len() - 1,
                 ..exact
             },
@@ -468,7 +468,7 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
         (
             "dependent_bytes",
             "--dependent-bytes",
-            CommandRunLimits {
+            RunLimits {
                 dependent_bytes: text.len() - 1,
                 ..exact
             },

@@ -2328,7 +2328,7 @@ fn lookups_of_what_is_no_hyper_clause_are_unresolved() {
         .iter()
         .position(|node| node["node_id"] == slot_node["node_id"])
         .expect("the slot is a node of the wire");
-    let slot = fsl_semantics::check::wire_id::WireGraph::of_package_value(&built.wire)
+    let slot = crate::wire_id::WireGraph::of_package_value(&built.wire)
         .unwrap()
         .key_in_row(
             holder,

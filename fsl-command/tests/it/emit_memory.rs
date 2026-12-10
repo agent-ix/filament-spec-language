@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, RequestOverrides, RunLimits};
 use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -367,7 +367,7 @@ fn measure_redefinition(links: usize) {
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
     let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits::default()),
+        limits: Some(RunLimits::default()),
         overrides,
         probe: Some(&std::cell::RefCell::new(probe)),
         ..fsl_command::command::CompileRequest::new(&path)

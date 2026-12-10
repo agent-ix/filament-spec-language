@@ -201,7 +201,10 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
         drop(model);
         owner.cancel(CancelCause::Deadline);
         assert_eq!(owner.usage(), prefix);
-        let Err(super::super::native::Stop::Evaluation(DiagnosticEvaluation::Stopped {
+        let Err(super::super::native::Stop::Evaluation(evaluation)) = result else {
+            panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
+        };
+        let DiagnosticEvaluation::Stopped {
             cause:
                 DiagnosticStop::KernelAccounting {
                     record,
@@ -209,7 +212,7 @@ fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
                 },
             location: None,
             locus: None,
-        })) = result
+        } = *evaluation
         else {
             panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
         };

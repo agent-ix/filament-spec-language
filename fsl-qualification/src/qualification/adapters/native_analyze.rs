@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Listed native analysis inputs and their complete typed outcome.
 
-use fsl_command::command::{CommandLimits, CommandRunLimits};
+use fsl_command::command::{CommandLimits, RunLimits};
 use ix_trace_rs::implements;
 
 use super::{Execution, Failure, InputFile, Inputs};
@@ -40,7 +40,7 @@ fn execute_selected(
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
     package_allowed: bool,
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     let request = super::object(&document["request"], "/request")?;
     let source = request.contains_key("program");
@@ -73,7 +73,7 @@ fn execute_selected(
         analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
     let result = analysis.analyze(
         &directory.path().join(&file.path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &limits,
         &cancel,
     );
@@ -87,8 +87,8 @@ fn execute_selected(
             .to_bytes()
             .map_err(|error| Failure::decode("", error.to_string())),
     }?;
-    let actual =
-        fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    let actual = fsl_foundation::unique_json::read(&bytes)
+        .map_err(|message| Failure::decode("", message))?;
     let category_name = actual.get("category").and_then(serde_json::Value::as_str);
     let category = filament_semantic_value::catalog::Category::ALL
         .into_iter()
@@ -161,7 +161,7 @@ mod tests {
         fn analyze(
             &self,
             path: &Path,
-            limits: CommandRunLimits,
+            limits: RunLimits,
             caller: &CommandLimits,
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -184,7 +184,7 @@ mod tests {
         fn run_specialized(
             &self,
             _path: &Path,
-            _limits: CommandRunLimits,
+            _limits: RunLimits,
             _overrides: &fsl_command::command::RequestOverrides<'_>,
             _cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {

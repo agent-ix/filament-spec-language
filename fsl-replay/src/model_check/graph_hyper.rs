@@ -919,9 +919,12 @@ fn product_halt_result(
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
     let reached = match halt {
-        HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(
-            outcome @ fsl_eval::simulation::model::ClauseOutcome::Allocation { .. },
-        )) => {
+        HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome))
+            if matches!(
+                outcome.as_ref(),
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. }
+            ) =>
+        {
             return Err(ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
             ))

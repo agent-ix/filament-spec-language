@@ -159,9 +159,6 @@ enum Task<'value> {
     KnownStateInputs(&'value fsl_semantics::model::state::ModelState),
     ConstructedState(&'value fsl_semantics::model::state::ModelState),
     MarkState(&'value fsl_semantics::model::state::ModelState),
-    StatePopulation(&'value Arc<fsl_semantics::model::state::StateObjects>),
-    StateObject(&'value Arc<fsl_semantics::model::state::StateObject>),
-    StateObjectKey(&'value Arc<str>),
     KnownStateValue(&'value Value),
     KnownNode(&'value NodeKey),
     ConstructedType(&'value ValueType),
@@ -733,9 +730,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                     self.state_storage(state, state_storage::Pass::Constructed)?
                 }
                 Task::MarkState(state) => self.state_storage(state, state_storage::Pass::Mark)?,
-                Task::StatePopulation(objects) => self.state_population(objects)?,
-                Task::StateObject(object) => self.state_object(object)?,
-                Task::StateObjectKey(key) => self.state_object_key(key)?,
                 Task::KnownStateValue(value) => {
                     self.borrowed_value_parts_using(value, &mut pending, InputStorage::Known)?
                 }
@@ -1264,14 +1258,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                 Task::BorrowedNode(variant.owner())
             },
         )
-    }
-
-    fn borrowed_unit<'value>(
-        &mut self,
-        value: &'value UnitId,
-        pending: &mut Vec<Task<'value>>,
-    ) -> Result<(), ProjectionStop> {
-        self.borrowed_unit_using(value, pending, InputStorage::Retain)
     }
 
     fn borrowed_unit_using<'value>(

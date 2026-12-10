@@ -21,9 +21,9 @@
 use fsl_eval::hyper::{copy_population, ComponentStep, HyperState, HyperTransition};
 use fsl_eval::simulation::{Permutation, TransitionSystem};
 
-use crate::model_check::check::fault;
 use crate::model_check::graph::{ProductStateId, RetainedEdge};
-use crate::model_check::ModelCheckRefusal;
+use crate::model_check::refusal::fault;
+use crate::model_check::refusal::ModelCheckRefusal;
 
 use super::{Explored, Run};
 

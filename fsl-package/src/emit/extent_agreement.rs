@@ -218,7 +218,7 @@ fn wire_id(id: &Value) -> CheckedNodeId {
 
 /// The structural key of `id`, a wire id `wire` holds.
 fn wire_key(wire: &Value, id: &Value) -> NodeKey {
-    fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .key_of_value(id)
         .expect("a structural node id")
@@ -336,7 +336,7 @@ fn tc_440_fsl_extent_agrees_with_ir_requires_bound() {
 
 /// The written node whose wire id is `node`.
 fn wire_node<'w>(wire: &'w Value, node: &NodeKey) -> &'w Value {
-    let wanted = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let wanted = crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .wire_value(node)
         .unwrap_or_else(|_| panic!("{node} is written"));

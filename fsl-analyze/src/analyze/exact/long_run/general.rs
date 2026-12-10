@@ -10,10 +10,10 @@ use crate::exact_probabilistic::{
     UnboundedObjective,
 };
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
+use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubsystemCertificate};
-use filament_checked::model::probabilistic::ClaimActivation;
 use ix_trace_rs::implements;
 
 #[path = "general/conditional.rs"]
@@ -218,7 +218,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     if bindings.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInstance));
     }
-    let identity = match claim_subject::claim_identity(claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -365,7 +365,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 else {
                     return None;
                 };
-                (!holds(bound, value)).then_some((part, *state))
+                (!holds(&bound, value)).then_some((part, *state))
             })
     });
     let checker = match check_subject(&simulation, cancel) {

@@ -198,7 +198,7 @@ impl Compiled {
     /// The structural key of `id`, a wire id this package holds (FR-322:
     /// across packages only keys compare).
     fn key(&self, id: &Value) -> NodeKey {
-        fsl_semantics::check::wire_id::WireGraph::of_package_value(&self.wire)
+        crate::wire_id::WireGraph::of_package_value(&self.wire)
             .unwrap()
             .key_of_value(id)
             .unwrap()
@@ -745,7 +745,7 @@ fn a_fault_on_the_transition_or_a_derived_node_refuses_the_compile() {
         .expect("the derived postcondition")["node_id"]
         .clone();
     let (package, _) = check(&source, true);
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&compiled.wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&compiled.wire).unwrap();
     for (label, id) in [("transition", transition), ("derived", derived)] {
         let reason = format!("fault injection (test): {label}");
         // The fault sees the emitter's structural id of the wire's node.
@@ -948,7 +948,10 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
             Default::default(),
             fsl_semantics::check::AssemblyRun {
                 cancel: &filament_exact::Cancel::new(),
-                execution_points: BTreeMap::from([(clause.to_owned(), point)]),
+                execution_points: BTreeMap::from([(
+                    clause.to_owned(),
+                    fsl_semantics::value::AcceptedPoint::new(point),
+                )]),
             },
         )
         .expect("the unit assembles")

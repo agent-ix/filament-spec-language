@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use crate::limits::spine_limits::default_accounting;
 use crate::spine::{compose, DependencyInput};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{

@@ -3,9 +3,9 @@
 //! term nested to any depth without a native stack frame per level, and
 //! agrees with the recursive form it replaced on ordinary terms.
 
+use crate::wire_id::{StructuralIds, StructuralKeys};
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::{NodeKey, PathSegment};
-use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AggregateTerm, Binding, BindingValue, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeRef,
     TupleMember, TupleTerm,

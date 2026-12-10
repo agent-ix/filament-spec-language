@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed probability document profiles and strict JCS codec.
 
+pub(crate) use crate::model_check::limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ix_trace_rs::implements;
@@ -104,6 +105,7 @@ pub use reset_long_run::{
 };
 mod partial;
 pub(super) mod refutation;
+pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
 #[cfg(feature = "test-support")]
 pub use long_run::LongRunProbabilityPhase;
 #[cfg(feature = "test-support")]
@@ -117,7 +119,6 @@ pub use long_run::{
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
 };
-pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
@@ -150,9 +151,9 @@ pub fn write_elapsed_quantile_subsystem(
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     writer::write_elapsed_quantile_subsystem(document, limits, cancel)
 }
+pub(crate) use crate::shared_wire::key_scope::ModelKeyScope;
 pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
-pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
     model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
@@ -174,25 +175,6 @@ const BOUNDED_FAIR_PROFILE: &str = "filament.probability-objective/bounded-fair-
 const FAIR_MDP_PROFILE: &str = "filament.probability-objective/cyclic-mdp-fair-eventual/v1";
 const TIMED_PROFILE: &str = "filament.probability-objective/timed-product/v1";
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
-
-/// Caller-owned byte and working-storage ceilings for certificate transport.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProbabilityDocumentIoLimits {
-    /// Maximum canonical certificate document bytes.
-    pub bytes: u64,
-    /// Maximum working bytes admitted by the canonical writer or reader.
-    pub storage_bytes: u64,
-}
-
-impl Default for ProbabilityDocumentIoLimits {
-    fn default() -> Self {
-        let bytes = crate::CertificateCheckLimits::default().max_certificate_bytes;
-        Self {
-            bytes,
-            storage_bytes: bytes,
-        }
-    }
-}
 
 /// A distinct exhausted ceiling in the closed certificate profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -998,108 +980,12 @@ struct WireDocument {
     policy: Option<Vec<WirePolicy>>,
 }
 
-/// The shared closed conditioning payload. Each enclosing certificate family
-/// still admits only the roles its original checked claim establishes.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "mode", deny_unknown_fields)]
-pub enum ProbabilityConditional<D = Box<serde_json::value::RawValue>> {
-    /// A conditional quotient with exact numerator and denominator parts.
-    #[serde(rename = "ratio")]
-    Ratio {
-        /// Evidence for the joint activated numerator.
-        numerator: D,
-        /// Evidence for activation probability.
-        denominator: D,
-    },
-    /// An exact post-activation envelope and original reset/activation proof.
-    #[serde(rename = "optimum")]
-    Optimum {
-        /// Evidence rebuilt in the original first-activation role.
-        post: D,
-        /// Evidence establishing the original activation premise.
-        reset: D,
-    },
-    /// Independent enumeration established that activation is unreachable.
-    #[serde(rename = "vacuous")]
-    Vacuous,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, bound(deserialize = "D: Deserialize<'de>"))]
-struct ConditionalParts<D> {
-    mode: String,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    numerator: Option<D>,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    denominator: Option<D>,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    post: Option<D>,
-    #[serde(default, deserialize_with = "present_conditional_part")]
-    reset: Option<D>,
-}
-
-#[implements("FR-920-AC-12")]
-fn present_conditional_part<'de, D: Deserialize<'de>, De: serde::Deserializer<'de>>(
-    deserializer: De,
-) -> Result<Option<D>, De::Error> {
-    D::deserialize(deserializer).map(Some)
-}
-
-impl<'de, D: Deserialize<'de>> Deserialize<'de> for ProbabilityConditional<D> {
-    #[implements("FR-920-AC-12")]
-    fn deserialize<De: serde::Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
-        // An internally tagged enum buffers its payload, losing RawValue's
-        // original octets. Read typed parts directly from the JSON stream.
-        let parts = ConditionalParts::<D>::deserialize(deserializer)?;
-        match (
-            parts.mode.as_str(),
-            parts.numerator,
-            parts.denominator,
-            parts.post,
-            parts.reset,
-        ) {
-            ("ratio", Some(numerator), Some(denominator), None, None) => Ok(Self::Ratio {
-                numerator,
-                denominator,
-            }),
-            ("optimum", None, None, Some(post), Some(reset)) => Ok(Self::Optimum { post, reset }),
-            ("vacuous", None, None, None, None) => Ok(Self::Vacuous),
-            _ => Err(<De::Error as serde::de::Error>::custom(
-                "closed conditional member set",
-            )),
-        }
-    }
-}
-
+mod conditional_wire;
+pub use conditional_wire::ProbabilityConditional;
+pub(super) use conditional_wire::present_conditional_part;
 #[cfg(test)]
-mod conditional_wire_tests {
-    use super::ProbabilityConditional;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-920-AC-12")]
-    #[test]
-    fn shared_conditional_payload_preserves_raw_parts_and_rejects_mixed_or_null_members() {
-        let bytes = br#"{"mode":"ratio","numerator":{"value" : 1},"denominator":{"value":2}}"#;
-        let ProbabilityConditional::Ratio {
-            numerator,
-            denominator,
-        } = serde_json::from_slice::<ProbabilityConditional>(bytes).expect("typed raw parts")
-        else {
-            panic!("ratio role");
-        };
-        assert_eq!(numerator.get(), r#"{"value" : 1}"#);
-        assert_eq!(denominator.get(), r#"{"value":2}"#);
-        for bytes in [
-            br#"{"mode":"vacuous","post":null}"#.as_slice(),
-            br#"{"mode":"ratio","numerator":{},"denominator":{},"post":{}}"#,
-            br#"{"mode":"ratio","numerator":{}}"#,
-            br#"{"mode":"optimum","post":{},"reset":{},"extra":true}"#,
-        ] {
-            assert!(serde_json::from_slice::<ProbabilityConditional>(bytes).is_err());
-        }
-    }
-}
-
+#[path = "document/conditional_wire/tests.rs"]
+mod conditional_wire_tests;
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
     poll_cancel(cancel).map_err(Into::into)
 }
@@ -2878,7 +2764,10 @@ fn check_document_bytes(
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, cancel)?)? {
+    if let Some(outcome) = instancing_outcome(
+        system,
+        bind_claim(claims, item, cancel)?,
+    )? {
         return Ok(outcome);
     }
     match dispatch {

@@ -66,7 +66,7 @@ pub enum TemporalOutcome {
     /// The work budget ran out; no truth value (ADR-014 TR-5).
     Incomplete(Incomplete),
     /// A semantic family result was incomplete independently of the kernel meter.
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The same original family cause retained under the request's output owner.
     /// This storage form has the native meaning of [`Self::FamilyIncomplete`].
     FamilyIncompleteShared(Arc<crate::semantic_incomplete::SemanticIncomplete>),
@@ -116,7 +116,7 @@ impl TemporalOutcome {
         if let Err(failure) = owner.admit_output_materialization(Self::shared_family_bytes()) {
             return Err((Self::FamilyIncomplete(cause), failure));
         }
-        Ok(Self::FamilyIncompleteShared(Arc::new(cause)))
+        Ok(Self::FamilyIncompleteShared(Arc::from(cause)))
     }
 
     fn shared_family_bytes() -> usize {
@@ -154,7 +154,7 @@ impl TemporalOutcome {
 pub enum TemporalRefusal {
     /// Native construction failed before the requested reading completed.
     #[error("native construction failed: {0:?} ")]
-    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// A source identity read stopped with its original canonical cause.
     #[error(transparent)]
     Encoding(crate::simulation::EncodingRefusal),
@@ -374,7 +374,7 @@ mod retained_family_tests {
             work_units: 0,
             output_bytes: u64::try_from(bytes).expect("the fixed initialized allocation fits u64"),
         });
-        let outcome = TemporalOutcome::FamilyIncomplete(cause)
+        let outcome = TemporalOutcome::FamilyIncomplete(Box::new(cause))
             .try_share_family(&mut owner)
             .expect("the actual initialized allocation is funded");
         assert_eq!(outcome.category(), Category::Incomplete);
@@ -420,7 +420,7 @@ mod retained_family_tests {
             work_units: 0,
             output_bytes: 0,
         });
-        let (outcome, failure) = TemporalOutcome::FamilyIncomplete(cause)
+        let (outcome, failure) = TemporalOutcome::FamilyIncomplete(Box::new(cause))
             .try_share_family(&mut owner)
             .expect_err("no initialized allocation is admitted");
         assert_eq!(

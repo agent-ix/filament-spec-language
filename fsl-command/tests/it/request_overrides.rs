@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, RequestOverrides, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -156,7 +156,7 @@ fn run_entries_take_the_override_as_the_member() {
         })
         .unwrap_err(),
         command::run(&fsl_command::command::RunRequest {
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             overrides,
             ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
         })
@@ -167,14 +167,14 @@ fn run_entries_take_the_override_as_the_member() {
     // Preparation reads the override without executing: a well-formed one is
     // admitted, a malformed one refuses at stage `request`.
     assert!(command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         overrides,
         ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
     })
     .is_ok());
     let malformed = raw(&json!({"spare": {"kind": "wall_clock"}}));
     let refused = command::prepare_run(&fsl_command::command::RunRequest {
-        limits: CommandRunLimits::default(),
+        limits: RunLimits::default(),
         overrides: RequestOverrides {
             clocks: Some(&malformed),
             ..Default::default()
@@ -238,7 +238,7 @@ fn a_member_and_an_override_together_refuse() {
         })
         .unwrap_err(),
         command::prepare_run(&fsl_command::command::RunRequest {
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             overrides,
             ..fsl_command::command::RunRequest::new(&run, &crate::negotiation::Fr290)
         })
@@ -325,7 +325,7 @@ fn a_call_and_a_clause_run_refuse_an_output_override() {
             })
             .unwrap_err(),
             command::prepare_run(&fsl_command::command::RunRequest {
-                limits: CommandRunLimits::default(),
+                limits: RunLimits::default(),
                 overrides,
                 ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
             })

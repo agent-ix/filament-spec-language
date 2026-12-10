@@ -179,7 +179,8 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     .unwrap_or_else(|failure| panic!("the I2 read admits the emitted timed model: {failure:?}"));
     let admitted = read.into_value().admitted;
     let identities = checked
-        .selected_exact_identities(
+        .selected_rows()
+        .exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
         )

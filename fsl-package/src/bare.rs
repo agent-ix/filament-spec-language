@@ -14,10 +14,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, ExactTypeProjection, ExactTypeProjectionError,
-    NativeJoinBudget, RequirementItemRow, SelectedExactDeclarationForm,
-    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedExactIdentities,
-    SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceObjects,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ExactTypeProjection,
+    ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow, ScalarTypeForm,
+    SelectedExactDeclarationForm, SelectedExactDeclarationRow, SelectedExactFieldRow,
+    SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceObjects,
     SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
     SelectedSourceUnionRow,
 };
@@ -232,8 +232,8 @@ impl<'p> BarePackage<'p> {
     #[ix_trace_rs::string_edge]
     pub fn declares_unit(&self, unit: &str) -> bool {
         self.package.resolved_graph().nodes.iter().any(|node| {
-            node.node_tag.as_ref() == "scalar_type"
-                && node.semantic_form.as_ref() == "unit"
+            self.package.node_kind(&node.node_id)
+                == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit))
                 && node.declaration.as_ref().is_some_and(|declaration| {
                     declaration
                         .qualified_name
@@ -812,7 +812,10 @@ impl<'p> BarePackage<'p> {
             .resolved_graph()
             .nodes
             .iter()
-            .filter(|node| node.semantic_form.as_ref() == "pure_function")
+            .filter(|node| {
+                self.package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+            })
             .filter(|node| {
                 node.declaration.as_ref().is_some_and(|declaration| {
                     declaration
@@ -850,7 +853,7 @@ impl<'p> BarePackage<'p> {
             })
             .filter_map(|(index, row)| {
                 let node = self.node_key(&row.claim)?;
-                let role = checked_occurrence_role(&row.occurrence.role)?;
+                let role = row.occurrence.role.as_wire();
                 Some(BareCallRequirement {
                     occurrence: OccurrenceKey::new(
                         node,
@@ -907,20 +910,6 @@ impl BareCallRequirement {
     pub fn item(&self) -> &RequirementItemRow {
         &self.item
     }
-}
-
-fn checked_occurrence_role(
-    role: &filament_contract_model::CheckedOccurrenceRole,
-) -> Option<&'static str> {
-    use filament_contract_model::CheckedOccurrenceRole;
-    Some(match role {
-        CheckedOccurrenceRole::Declaration => "declaration",
-        CheckedOccurrenceRole::Type => "type",
-        CheckedOccurrenceRole::Expression => "expression",
-        CheckedOccurrenceRole::Anchor => "anchor",
-        CheckedOccurrenceRole::Claim => "claim",
-        CheckedOccurrenceRole::Generated => "generated",
-    })
 }
 
 /// The selected model identity rows of one package, read from its

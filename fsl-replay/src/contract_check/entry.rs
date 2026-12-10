@@ -140,7 +140,8 @@ fn with_target<R>(
                     .iter()
                     .enumerate()
                     .map(|(index, _)| {
-                        let (declaring, name) = refinement_facts.step(index)?.concrete_operation()?;
+                        let (declaring, name) =
+                            refinement_facts.step(index)?.concrete_operation()?;
                         let anchor = package
                             .checker_record()
                             .operation_anchor_of(declaring.clone(), name)?;
@@ -151,7 +152,8 @@ fn with_target<R>(
                         })
                     })
                     .collect();
-                let refinement = crate::refinement::SourceRefinement::new(refinement, refinement_facts);
+                let refinement =
+                    fsl_semantics::source::SourceRefinement::new(refinement, refinement_facts);
                 let simulation = Simulation {
                     refinement: &refinement,
                     world: package,
@@ -186,8 +188,9 @@ fn with_package<R>(
     read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let package = owner.package();
-    if fsl_package::occurrence_role(request.claim.origin().role().as_str())
-        != Some(CheckedOccurrenceRole::Generated)
+    if filament_contract_model::CheckedOccurrenceRole::from_wire(
+        request.claim.origin().role().as_str(),
+    ) != Some(CheckedOccurrenceRole::Generated)
     {
         return Err(fault("package-simulation-claim-is-generated"));
     }

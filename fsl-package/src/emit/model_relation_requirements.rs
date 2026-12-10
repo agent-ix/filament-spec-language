@@ -7,8 +7,7 @@ use super::{checked_occurrence, EmitRefusal};
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_contract_model::{
-    CapabilityKind, CheckedOccurrenceRole, DomainKey, DomainKind, RequirementExtent,
-    RequirementItemRow,
+    CapabilityKind, DomainKey, DomainKind, RequirementExtent, RequirementItemRow,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -48,7 +47,12 @@ pub(super) fn rows(
     rows.sort_by(|left, right| {
         left.claim
             .cmp(&right.claim)
-            .then(role_wire(&left.occurrence.role).cmp(role_wire(&right.occurrence.role)))
+            .then(
+                left.occurrence
+                    .role
+                    .as_wire()
+                    .cmp(right.occurrence.role.as_wire()),
+            )
             .then(left.occurrence.ordinal.cmp(&right.occurrence.ordinal))
     });
     Ok(rows)
@@ -94,15 +98,4 @@ fn push_row(
         record: None,
     });
     Ok(())
-}
-
-fn role_wire(role: &CheckedOccurrenceRole) -> &'static str {
-    match role {
-        CheckedOccurrenceRole::Declaration => "declaration",
-        CheckedOccurrenceRole::Type => "type",
-        CheckedOccurrenceRole::Expression => "expression",
-        CheckedOccurrenceRole::Anchor => "anchor",
-        CheckedOccurrenceRole::Claim => "claim",
-        CheckedOccurrenceRole::Generated => "generated",
-    }
 }

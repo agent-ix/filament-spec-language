@@ -88,6 +88,12 @@ macro_rules! probe_package_with_dispatch_tables {
 
 type SourceCheckedBody = CheckedBody;
 
+fn seed_value<'a, 'm, N: NodeSource<'a>>(machine: &mut Machine<'a, 'm, N>, value: Value) {
+    machine
+        .push_value(value, false)
+        .unwrap_or_else(|_| panic!("the probe fixture admits its seed value"));
+}
+
 fn evaluator_body(
     operands: Vec<ValueType>,
     kind: impl FnOnce(&[filament_checked::node::NodeId]) -> NodeKind<filament_checked::node::NodeId>,
@@ -415,7 +421,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         ObjectEnvironment::default(),
         [],
         {
-            m.push_value(Value::Reference(reference()), false);
+            seed_value(m, Value::Reference(reference()));
             m.apply(node.root())
         }
     );
@@ -437,7 +443,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         ObjectEnvironment::default(),
         [ChargePoint::DispatchSelect],
         {
-            m.push_value(Value::Reference(foreign.clone()), false);
+            seed_value(m, Value::Reference(foreign.clone()));
             m.apply(node.root())
         }
     );
@@ -447,7 +453,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         &ObjectEnvironment::default(),
         ChargePoint::DispatchSelect,
         |m| {
-            m.push_value(Value::Reference(foreign.clone()), false);
+            seed_value(m, Value::Reference(foreign.clone()));
             m.apply(node.root())
         },
     );
@@ -471,7 +477,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
             [ChargePoint::DispatchSelect],
             dispatch_tables.as_slice(),
             {
-                m.push_value(Value::Reference(reference()), false);
+                seed_value(m, Value::Reference(reference()));
                 m.apply(node.root())
             }
         );
@@ -481,7 +487,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
             ChargePoint::DispatchSelect,
             &dispatch_tables,
             |m| {
-                m.push_value(Value::Reference(reference()), false);
+                seed_value(m, Value::Reference(reference()));
                 m.apply(node.root())
             },
         );
@@ -495,7 +501,7 @@ fn dispatch_table_candidate_and_each_callable_consumer_fault_at_its_own_site() {
         {
             m.push_frame(vec![], vec![], None)
                 .unwrap_or_else(|_| panic!("the empty fixture frame admits"));
-            m.push_value(Value::Boolean(true), false);
+            seed_value(m, Value::Boolean(true));
             m.step(Task::DispatchGuard(Box::new(DispatchGuard {
                 body_function: usize::MAX,
                 arguments: vec![Value::Reference(reference())],
@@ -545,7 +551,7 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
             &mut meter,
             graph.dispatch_tables(),
         );
-        machine.push_value(Value::Reference(receiver.clone()), false);
+        seed_value(&mut machine, Value::Reference(receiver.clone()));
         machine
             .apply(node.root())
             .unwrap_or_else(|_| panic!("linked dispatch"));
@@ -573,7 +579,7 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
     machine
         .push_frame(vec![Some(Value::Reference(receiver.clone()))], vec![], None)
         .unwrap_or_else(|_| panic!("the receiver fixture frame admits"));
-    machine.push_value(Value::Boolean(true), false);
+    seed_value(&mut machine, Value::Boolean(true));
     machine
         .step(Task::DispatchGuard(Box::new(DispatchGuard {
             body_function: 0,
@@ -609,7 +615,7 @@ fn resolved_dispatch_and_callable_consumers_keep_the_matching_valid_prefixes() {
         &mut meter,
         graph.dispatch_tables(),
     );
-    machine.push_value(Value::Reference(receiver), false);
+    seed_value(&mut machine, Value::Reference(receiver));
     machine
         .apply(node.root())
         .unwrap_or_else(|_| panic!("local callable"));
@@ -1002,7 +1008,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
 fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
     let literal = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     probe!("evaluation-result-stack-invalid", m, [], {
-        m.push_value(Value::Boolean(false), false);
+        seed_value(m, Value::Boolean(false));
         m.drive(literal.root()).map(|_| ()).map_err(Halt::Fault)
     });
     let field = FieldRef::new(reference().object_type().clone(), "missing");
@@ -1027,11 +1033,11 @@ fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
         derefed: false,
     });
     probe!("attribute-reference-value-expected", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.apply(attribute.root())
     });
     probe!("attribute-slot-unresolved", m, [], {
-        m.push_value(Value::Reference(reference()), false);
+        seed_value(m, Value::Reference(reference()));
         m.apply(attribute.root())
     });
     let dispatch = body(|ids| NodeKind::Dispatch {
@@ -1041,7 +1047,7 @@ fn result_stack_reference_and_import_shapes_reach_their_actual_producers() {
         arguments: vec![],
     });
     probe!("dispatch-operation-unresolved", m, [], {
-        m.push_value(Value::Reference(reference()), false);
+        seed_value(m, Value::Reference(reference()));
         m.apply(dispatch.root())
     });
     // A node of a package no import supplies.
@@ -1072,7 +1078,7 @@ fn query_type_consumers_are_exercised_individually_after_population_resolution()
         ValueType::Boolean,
     );
     probe!("all-instances-collection-result-expected", m, [], {
-        m.push_value(population.clone(), false);
+        seed_value(m, population.clone());
         m.apply(all.root())
     });
     let lookup = body(|ids| NodeKind::Lookup {
@@ -1161,11 +1167,11 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
     .unwrap();
     let convert = body(|ids| NodeKind::IeeeToRational(ids[0], domain));
     probe!("ieee-conversion-float-value-expected", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.apply(convert.root())
     });
     probe!("ieee-profile-unresolved", m, [], {
-        m.push_value(Value::Float(filament_exact::IeeeValue::binary32(0)), false);
+        seed_value(m, Value::Float(filament_exact::IeeeValue::binary32(0)));
         m.apply(convert.root())
     });
     let profile = fsl_semantics::value::admit_ieee_profile(
@@ -1230,12 +1236,12 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
         optional: false,
     });
     probe!("field-slot-unresolved", m, [], {
-        m.push_value(
+        seed_value(
+            m,
             filament_exact::from_admitted_slots(
                 key.clone(),
                 vec![FieldValue::Present(Value::Boolean(true))].into_boxed_slice(),
             ),
-            false,
         );
         m.apply(field.root())
     });
@@ -1352,7 +1358,7 @@ fn the_reader_and_edge_reads_refuse_a_stored_value_of_another_type() {
         optional: false,
         derefed: false,
     });
-    machine.push_value(Value::Reference(reference()), false);
+    seed_value(&mut machine, Value::Reference(reference()));
     assert!(matches!(
         machine.apply(attribute.root()),
         Err(Halt::Family(FamilyResult::Refused(_)))
@@ -1603,7 +1609,7 @@ fn real_required_reference_and_sequence_edges_have_the_uncharged_valid_prefix() 
             },
             value_type,
         );
-        machine.push_value(Value::Reference(receiver.clone()), false);
+        seed_value(&mut machine, Value::Reference(receiver.clone()));
         machine
             .apply(attribute.root())
             .unwrap_or_else(|_| panic!("admitted attribute read"));
@@ -1905,23 +1911,23 @@ fn stack_extraction_and_frame_producers_report_their_own_invariants() {
         m.pop_many(2).map(|_| ())
     });
     probe!("integer-value-expected", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.pop_integer().map(|_| ())
     });
     probe!("boolean-value-expected", m, [], {
-        m.push_value(Value::Integer(Integer::one()), false);
+        seed_value(m, Value::Integer(Integer::one()));
         m.pop_boolean().map(|_| ())
     });
     probe!("collection-value-expected", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.pop_collection().map(|_| ())
     });
     probe!("rational-value-expected", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.pop_rational().map(|_| ())
     });
     probe!("decimal-value-expected", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.pop_decimal().map(|_| ())
     });
     for frame in [vec![], vec![vec![]]] {
@@ -1941,7 +1947,7 @@ fn stack_extraction_and_frame_producers_report_their_own_invariants() {
     });
     let root = body(|_| NodeKind::Literal(CheckedLiteral(Value::Boolean(true))));
     probe!("evaluation-return-frame-missing", m, [], {
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.step(Task::DispatchGuard(Box::new(DispatchGuard {
             body_function: 0,
             arguments: vec![],
@@ -2005,7 +2011,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         &mut meter,
         graph.dispatch_tables(),
     );
-    machine.push_value(Value::Boolean(true), false);
+    seed_value(&mut machine, Value::Boolean(true));
     assert!(matches!(
         machine.pop().unwrap_or_else(|_| panic!("pop")),
         Value::Boolean(true)
@@ -2026,7 +2032,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
     assert!(!machine
         .pop_boolean()
         .unwrap_or_else(|_| panic!("Boolean extraction")));
-    machine.push_value(Value::Integer(Integer::one()), false);
+    seed_value(&mut machine, Value::Integer(Integer::one()));
     assert_eq!(
         machine
             .pop_integer()
@@ -2034,7 +2040,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         Integer::one()
     );
     let rational = Rational::new(Integer::one(), Integer::from(2_i64)).unwrap();
-    machine.push_value(Value::Rational(rational.clone()), false);
+    seed_value(&mut machine, Value::Rational(rational.clone()));
     assert_eq!(
         machine
             .pop_rational()
@@ -2042,7 +2048,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
         rational
     );
     let decimal = Decimal::new(Integer::from(125_i64), 2);
-    machine.push_value(Value::Decimal(decimal.clone()), false);
+    seed_value(&mut machine, Value::Decimal(decimal.clone()));
     let extracted = machine
         .pop_decimal()
         .unwrap_or_else(|_| panic!("Decimal extraction"));
@@ -2052,7 +2058,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
     );
     assert_eq!(extracted.normalized().scale(), 2);
     let source = collection(vec![Value::Boolean(true)]);
-    machine.push_value(Value::Collection(source.clone()), false);
+    seed_value(&mut machine, Value::Collection(source.clone()));
     assert!(ValueArc::ptr_eq(
         &machine
             .pop_collection()
@@ -2093,7 +2099,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
             filament_semantic_value::checking::CheckingLimits::default(),
         )
         .unwrap_or_else(|_| panic!("typed branch fixture"));
-    machine.push_value(Value::Boolean(false), false);
+    seed_value(&mut machine, Value::Boolean(false));
     machine
         .step(Task::Branch(branch.term().body().root()))
         .unwrap_or_else(|_| panic!("checked branch"));
@@ -2273,10 +2279,7 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
         m,
         [ChargePoint::CollectionVisit],
         {
-            m.push_value(
-                Value::Collection(collection(vec![Value::Boolean(true)])),
-                false,
-            );
+            seed_value(m, Value::Collection(collection(vec![Value::Boolean(true)])));
             m.apply(root.root())
         }
     );
@@ -2286,10 +2289,7 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
         &ObjectEnvironment::default(),
         ChargePoint::CollectionVisit,
         |m| {
-            m.push_value(
-                Value::Collection(collection(vec![Value::Boolean(true)])),
-                false,
-            );
+            seed_value(m, Value::Collection(collection(vec![Value::Boolean(true)])));
             m.apply(root.root())
         },
     );
@@ -2297,7 +2297,7 @@ fn application_shapes_and_constructor_rejections_reach_their_detecting_sites() {
     probe!("query-population-type-expected", m, [], {
         // Use a genuine binding identity; failure precedes population resolution.
         let binding = super::tests::population_binding(Some(3));
-        m.push_value(Value::Population(binding.population_id()), false);
+        seed_value(m, Value::Population(binding.population_id()));
         m.apply(root.root())
     });
 }
@@ -2430,7 +2430,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
         let mut i = iteration(literal.root());
         i.state.awaiting = true;
         i.state.next = 1;
-        m.push_value(Value::Boolean(true), false);
+        seed_value(m, Value::Boolean(true));
         m.iterate(i)
     });
     probe!(
@@ -2466,7 +2466,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
             let mut i = iteration(root.root());
             i.state.awaiting = true;
             i.state.next = 1;
-            m.push_value(wrong, false);
+            seed_value(m, wrong);
             m.iterate(i)
         });
     }
@@ -2482,7 +2482,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
         i.state.awaiting = true;
         i.state.next = 1;
         i.state.accumulator = Some(Value::Boolean(true));
-        m.push_value(Value::Integer(Integer::one()), false);
+        seed_value(m, Value::Integer(Integer::one()));
         m.iterate(i)
     });
     let fold = body(|ids| NodeKind::Fold {
@@ -2521,7 +2521,7 @@ fn iteration_resume_finish_and_stop_reporting_reach_distinct_producers() {
             let mut i = iteration(query.root());
             i.state.awaiting = true;
             i.state.next = next;
-            m.push_value(Value::Boolean(true), false);
+            seed_value(m, Value::Boolean(true));
             m.iterate(i)
         });
         probe!("query-stop-position-invalid", m, [], {
@@ -2595,7 +2595,7 @@ fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
         pending.state.awaiting = true;
         pending.state.next = 1;
         machine.iterations = 1;
-        machine.push_value(result.clone(), false);
+        seed_value(&mut machine, result.clone());
         machine
             .iterate(pending)
             .unwrap_or_else(|_| panic!("valid scalar query resume"));
@@ -2622,7 +2622,7 @@ fn scalar_query_resume_retains_the_valid_result_and_preserves_earlier_stops() {
                 pending.state.awaiting = true;
                 pending.state.next = 1;
                 machine.iterations = 1;
-                machine.push_value(result.clone(), false);
+                seed_value(machine, result.clone());
                 machine.iterate(pending)
             },
         );
@@ -2643,7 +2643,7 @@ fn fold_resume_and_finish_retain_the_real_accumulator_and_earlier_stop() {
         machine.iterations = 1;
         if resume {
             pending.state.awaiting = true;
-            machine.push_value(Value::Boolean(true), false);
+            seed_value(machine, Value::Boolean(true));
             machine.iterate(pending)
         } else {
             machine.finish(*pending)
@@ -2854,7 +2854,7 @@ fn push_other_binders_result<'a, N: NodeSource<'a>>(m: &mut Machine<'a, '_, N>, 
     if let Some(owners) = m.owners.as_mut() {
         owners.absorb(Owner::Binder(9));
     }
-    m.push_value(result, false);
+    seed_value(m, result);
     if let Some(owners) = m.owners.as_mut() {
         owners.begin_step();
     }
@@ -2976,7 +2976,7 @@ fn a_dispatched_call_binds_the_receivers_owner_to_its_callee_frames() {
             owners.begin_step();
             owners.absorb(Owner::Binder(3));
         }
-        machine.push_value(Value::Reference(receiver.clone()), false);
+        seed_value(&mut machine, Value::Reference(receiver.clone()));
         if let Some(owners) = machine.owners.as_mut() {
             owners.begin_step();
         }

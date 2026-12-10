@@ -348,15 +348,15 @@ impl ModelSystem<'_> {
                     .package_predicate_node()
                     .ok_or_else(|| stop(BROKEN))?;
                 self.evaluator()
-                    .evaluate_probability_predicate(
+                    .evaluate_probability_predicate(super::ProbabilityPredicateInput {
                         claim,
-                        node,
-                        self.input().types,
-                        &walk.observation.environment,
-                        bound,
-                        further.clone(),
-                        &mut meter,
-                    )
+                        predicate: node,
+                        types: self.input().types,
+                        objects: &walk.observation.environment,
+                        over: bound,
+                        further: further.clone(),
+                        meter: &mut meter,
+                    })
                     .map_err(|_| stop(BROKEN))?
             } else {
                 self.evaluator()

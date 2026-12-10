@@ -16,7 +16,7 @@ use crate::hybrid_replay::{
 };
 use crate::proof_result::plugin_refusal::PluginResultRefusal;
 use crate::proof_result::InconclusiveCause;
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 

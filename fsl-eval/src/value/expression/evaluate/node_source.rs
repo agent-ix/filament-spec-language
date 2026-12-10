@@ -2,12 +2,9 @@
 //! The checked nodes the S6a [`super::Machine`] walks (FR-390 "One admitted
 //! checked-term view"): one machine over any source of checked nodes.
 
-use filament_checked::node::CheckedChildren;
 use filament_checked::node::NodeChildIds;
-use filament_checked::node::NodeId;
 use filament_checked::node::{CheckedLiteral, CheckedNode as EvaluatorCheckedNode, NodeKind};
 use filament_checked::CheckedGraph;
-use filament_checked::CheckedNode;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;

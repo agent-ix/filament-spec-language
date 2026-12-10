@@ -642,7 +642,7 @@ impl<'a> ClauseState<'a> {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
-                            NativeConstructionFailure::from_outcome(outcome),
+                            NativeConstructionFailure::from_outcome(*outcome),
                         ))
                     }
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
@@ -662,7 +662,7 @@ impl<'a> ClauseState<'a> {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
                         return Err(ClauseRefusal::NativeConstruction(
-                            NativeConstructionFailure::from_outcome(outcome),
+                            NativeConstructionFailure::from_outcome(*outcome),
                         ))
                     }
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
@@ -1051,7 +1051,7 @@ impl<'a> ClauseState<'a> {
                 }
                 Err(StreamStop::NativeConstruction(outcome)) => {
                     return Err(ClauseRefusal::NativeConstruction(
-                        NativeConstructionFailure::from_outcome(outcome),
+                        NativeConstructionFailure::from_outcome(*outcome),
                     ))
                 }
                 Err(StreamStop::Incomplete(incomplete)) => {
@@ -1328,7 +1328,7 @@ impl<'a> ClauseState<'a> {
             }
             Err(StreamStop::NativeConstruction(outcome)) => {
                 return Err(ClauseRefusal::NativeConstruction(
-                    NativeConstructionFailure::from_outcome(outcome),
+                    NativeConstructionFailure::from_outcome(*outcome),
                 ))
             }
             Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
@@ -1774,7 +1774,7 @@ impl<'a> ClauseState<'a> {
             Err(StreamStop::Incomplete(incomplete)) => Err(incomplete),
             Err(StreamStop::NativeConstruction(outcome)) => {
                 return Err(ClauseRefusal::NativeConstruction(
-                    NativeConstructionFailure::from_outcome(outcome),
+                    NativeConstructionFailure::from_outcome(*outcome),
                 ));
             }
         };

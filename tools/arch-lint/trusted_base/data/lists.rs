@@ -61,6 +61,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::execute::request_limits",
     "fsl_replay::identity::DefinitionSourceRef::from_wire",
     "fsl_replay::limits::AccountingLimits::setting_of",
+    "fsl_replay::limits::AccountingLimits::setting_name",
     "fsl_replay::limits::CallerLimits::from_operands",
     "fsl_replay::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay::model_check::limits::meter_bound",
@@ -71,9 +72,9 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::request::ReplayRequest::decode",
     "fsl_replay::request::ReplayRequest::decode_package_route",
     "fsl_replay::request::ReplayRequest::decode_model_subject",
-    "fsl_replay::spine::call::default_accounting",
+    "fsl_replay::limits::spine_limits::default_accounting",
     "fsl_replay::spine::native_result::temporal::undefined_cause",
-    "fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT",
+    "fsl_replay::limits::spine_limits::I2_NATIVE_JOIN_STORAGE_DEFAULT",
     "fsl_replay::spine::identity_form::is_effective_form",
     "fsl_replay::spine::lifecycle::check",
     "fsl_replay::spine::lifecycle::package",
@@ -81,7 +82,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
 ];
-pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
+pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::automaton::capture_vector::CaptureBound",
     "fsl_eval::automaton::capture_vector::CaptureVector",
     "fsl_eval::automaton::capture_vector::CapturedLane",
@@ -213,6 +214,15 @@ pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_eval::value::expression::causes::HistoryUnresolved",
     "fsl_eval::value::expression::causes::NavigationRefusal",
     "fsl_eval::value::expression::causes::ClockOriginUnavailable",
+    "fsl_replay::plan_certificate_transport::CertificateKind",
+    "fsl_replay::plan_certificate_transport::CertificateObjective",
+    "fsl_replay::plan_certificate_transport::CertificateNodeKey",
+    "fsl_replay::plan_certificate_transport::CertificateStep",
+    "fsl_replay::plan_certificate_transport::CertificateOutcomeState",
+    "fsl_replay::plan_certificate_transport::CertificateScenario",
+    "fsl_replay::plan_certificate_transport::PlanCertificateEntry",
+    "fsl_replay::plan_certificate_transport::PlanCertificateCheckConfig",
+    "fsl_replay::plan_certificate_transport::PlanCertificateTransport",
 ];
 
 pub(super) const B12: &[&str] = &[
@@ -255,6 +265,24 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay::written_operation::WrittenOperation::from_wire",
     "fsl_replay::written_operation::OperationIdentities::from_identity_texts",
+];
+
+pub(super) const B13: &[&str] = &[
+    "fsl_eval::automaton::policy::StepPolicy::new",
+    "fsl_eval::automaton::policy::StepPolicy::compare_states",
+    "fsl_eval::automaton::policy::StepPolicy::copy_states",
+    "fsl_eval::semantic_incomplete::snapshot",
+    "fsl_eval::value::collections::ValueCollectionHalt::from",
+    "fsl_eval::value::collections::retain_accumulator",
+    "fsl_eval::value::collections::sum_exact",
+    "fsl_eval::value::expression::evaluate_plan_node",
+];
+
+pub(super) const B13_TYPE_ITEMS: &[&str] = &[
+    "fsl_eval::automaton::policy::PolicyContext",
+    "fsl_eval::automaton::policy::PolicyState",
+    "fsl_eval::automaton::policy::PolicyStateError",
+    "fsl_eval::automaton::policy::StepPolicy",
 ];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
@@ -319,6 +347,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
         "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
         &["R-30"],
+    ),
+    (
+        "fsl_replay::certificate::plan::checker::check_plan_certificate",
+        &["R-64"],
     ),
     (
         "fsl_replay::certificate::state_graph::check_state_graph",
@@ -591,7 +623,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::write_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::reset::read_general_long_run_reset_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::reset::write_general_long_run_reset_probability_certificate", "C-1"),
-    ("fsl_replay::probability_certificate::document::key::ModelKeyScope::new", "C-4"),
+    ("fsl_replay::shared_wire::key_scope::ModelKeyScope::new", "C-4"),
     ("fsl_replay::product_action::Schedule::from_node_with_scope", "C-1"),
     ("fsl_replay::product_action::Schedule::read_canonical", "C-1"),
     ("fsl_replay::product_action::Schedule::read_canonical_with_budget", "C-1"),
@@ -676,7 +708,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
     ("fsl_replay::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentError::from", "C-4"),
-    ("fsl_replay::probability_certificate::document::ProbabilityDocumentIoLimits::default", "C-4"),
+    ("fsl_replay::model_check::limits::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),
@@ -684,10 +716,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::witness::ProbabilityWitnessError::from", "C-4"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire", "C-1"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire_with_source", "C-1"),
-    ("fsl_replay::certificate::zone_certificate::CertificateCheckLimits::default", "C-4"),
+    ("fsl_replay::limits::CertificateCheckLimits::default", "C-4"),
     ("fsl_replay::certificate::zone_certificate::UNDEFINED_POSITION_STATE", "C-1"),
-    ("fsl_replay::certificate::task_product::wire::ACTIONS", "C-1"),
-    ("fsl_replay::certificate::task_product::wire::action_name", "C-1"),
+    ("fsl_replay::task_transition::ACTIONS", "C-1"),
+    ("fsl_replay::task_transition::action_name", "C-1"),
     ("fsl_replay::certificate::task_product::wire::rational", "C-1"),
     ("fsl_replay::hybrid_replay::certificate::wire::read_certificate", "C-1"),
     ("fsl_replay::hybrid_replay::trace::ExactInterval::new", "C-2"),

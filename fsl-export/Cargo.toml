@@ -1,0 +1,38 @@
+[package]
+name = "fsl-export"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-043 producer-side TLA+ and Lean export lowering"
+
+[dependencies]
+filament-checked = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-exact = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-walk = { workspace = true }
+fsl-analyze = { path = "../fsl-analyze" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-replay = { path = "../fsl-replay" }
+fsl-semantics = { path = "../fsl-semantics" }
+nix = { version = "0.31.3", features = ["signal", "process", "fs"] }
+olean-export = "0.9.0"
+tempfile = "3.27.0"
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+sha2 = "0.10.9"
+thiserror = "2.0.20"
+
+[features]
+test-support = []
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

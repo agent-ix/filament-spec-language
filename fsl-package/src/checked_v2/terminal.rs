@@ -11,13 +11,13 @@
 use filament_checked::model::terminal::TerminalDeclaration;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::wire_id::WireGraph;
 use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
     LiteralKind, TemporalForm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::wire_id::WireGraph;
 
 /// A model's intended terminal states as the package carries them.
 #[derive(Clone, Debug, Eq, PartialEq)]

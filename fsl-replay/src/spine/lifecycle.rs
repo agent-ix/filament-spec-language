@@ -87,6 +87,8 @@
 //! }
 //! ```
 
+pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
+pub(crate) use crate::outcome::front_end_values::ParseReport;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,7 +110,11 @@ use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
 use filament_checked::model::correspondence::CorrespondenceConflict;
-use fsl_semantics::check::{resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault, Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{
+    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
+    KeyFault, Obligation, OperandText, PackageDeclarations,
+    SemanticCheckRefusal,
+};
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -136,39 +142,6 @@ pub struct FrontEndFailurePayload {
     pub protocol_results: Vec<super::ProtocolResult>,
     /// Parse report retained when S1 and S2 completed before an S2 refusal.
     pub parsed: Option<Box<ParseReport>>,
-}
-
-/// FR-663's report of a completed S1 parse, including a later S2 refusal.
-#[derive(Clone, Debug)]
-pub struct ParseReport {
-    /// The source identity labels.
-    pub source: fsl_foundation::source::provenance::RawSourceRef,
-    /// The display path supplied to the parse operation.
-    pub path: String,
-    /// Source byte count.
-    pub bytes: usize,
-    /// Effective limits under which S1 ran.
-    pub limits: fsl_cst::SyntaxLimits,
-    /// S1 token count.
-    pub tokens: usize,
-    /// S1 CST node count.
-    pub nodes: usize,
-    /// S1 work units charged.
-    pub work_units: u64,
-}
-
-impl ParseReport {
-    fn from_parsed(parsed: &fsl_cst::ParsedSource, work_units: u64) -> Self {
-        Self {
-            source: parsed.source().reference().clone(),
-            path: parsed.source().path().to_owned(),
-            bytes: parsed.source().text().len(),
-            limits: parsed.effective_limits(),
-            tokens: parsed.cst().tokens().len(),
-            nodes: parsed.cst().nodes().len(),
-            work_units,
-        }
-    }
 }
 
 /// A profile-aware check failure. Profile closure outcomes are retained even
@@ -2384,63 +2357,6 @@ pub(crate) fn check_controlled(
     })
 }
 
-/// The limits value [`package`] takes (FR-275, FR-277): E4's ceiling on the
-/// canonical bytes one emission writes, `emit.output_bytes` (FR-264
-/// Behavior 5). This outer configuration states the published default.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct PackageEmissionLimits {
-    /// Inclusive canonical bytes of one emitted package, set by
-    /// `emit.output_bytes`. Defaults to 16777216.
-    pub output_bytes: u64,
-    /// Cumulative work of one consuming-use metadata producer.
-    pub use_location_work_units: u64,
-    /// Cumulative logical ownership of its rows and scratch state.
-    pub use_location_storage: u64,
-}
-
-impl Default for PackageEmissionLimits {
-    fn default() -> Self {
-        Self {
-            output_bytes: super::EMIT_OUTPUT_BYTES_DEFAULT,
-            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
-            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
-        }
-    }
-}
-
-impl PackageEmissionLimits {
-    /// These limits with `emit.output_bytes` set to `bound`, including zero.
-    #[must_use]
-    pub const fn with_output_bytes(mut self, bound: u64) -> Self {
-        self.output_bytes = bound;
-        self
-    }
-
-    /// The emit entries' ceiling for these limits.
-    #[must_use]
-    pub const fn emit(self) -> fsl_package::EmitLimits {
-        fsl_package::EmitLimits::new(self.output_bytes)
-            .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
-    }
-}
-
-/// FR-255: the `emit.output_bytes` setting, mapped through the emit limits.
-impl fsl_foundation::SettingLimits for PackageEmissionLimits {
-    fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
-        self.emit().bounds()
-    }
-
-    fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
-        let mut emit = self.emit();
-        let changed = emit.set_bound(setting, bound);
-        self.output_bytes = emit.output_bytes;
-        self.use_location_work_units = emit.use_location_work_units;
-        self.use_location_storage = emit.use_location_storage;
-        changed
-    }
-}
-
 /// E4: emit `checked` as `filament.checked-package/v2` bytes with its source
 /// provision (FR-278). It runs no stage up to S4.
 pub fn package(
@@ -3503,7 +3419,7 @@ fn clock_units(
         .iter()
         .map(|selection| fsl_semantics::check::ClockUnitSelection {
             declaration_span: selection.declaration_span,
-            clock: selection.clock.clone(),
+            clock: (&selection.clock).into(),
         })
         .collect()
 }
@@ -4136,7 +4052,16 @@ impl<'a> Resolution<'a> {
             })
         })?;
         let cancel = self.cancel;
-        let execution_points = frame.execution_points.clone();
+        let execution_points = frame
+            .execution_points
+            .iter()
+            .map(|(name, point)| {
+                (
+                    name.clone(),
+                    fsl_semantics::value::AcceptedPoint::new(point.clone()),
+                )
+            })
+            .collect();
         let mut declarations = charged(cancel, &mut self.work.s3, || {
             if source_units.len() > 1 {
                 PackageDeclarations::assemble_units(

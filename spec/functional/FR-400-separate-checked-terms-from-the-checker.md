@@ -386,6 +386,28 @@ package-admission items that
 SHALL name no `fsl_forms` item. `#[cfg(test)]` code may still build checked terms through
 `fsl-semantics`' checker.
 
+The import-direction check that enforces this paragraph SHALL judge a path by
+the module that defines the item it reaches, not by the path's spelling. It
+SHALL follow `pub use` re-exports (with renames, nested groups and globs),
+`type` aliases that name a path, the module's own `use` aliases, `extern crate`
+renames and `package =` dependency renames, across the FSL crates, to that
+module. A glob import is judged by every item it brings in. The check
+reads the modules reachable from each crate's `lib.rs`, including files
+brought in by `include!`, and leaves out `#[cfg(test)]` and `test-support`
+items.
+
+The check reads written source paths, so the requirement above does not reach:
+an item or re-export that a macro generates; a method call, field access or
+inferred type that reaches a checker item without writing its path; a checker
+type that appears only in the type arguments of a `type` alias or in the
+signature of an item defined outside the checker; a file included by a computed
+path or in expression position; and a module file named through `cfg_attr`.
+
+A checker item still reached from the evaluator is allowed only by an entry
+that names its defining path, the ticket that removes it, the exact number of
+references to it and an expiry date. An entry that has expired, or whose number
+of references differs in either direction, SHALL fail the check.
+
 ### Source locations
 
 A checked term SHALL carry its source position as the SV
@@ -623,6 +645,8 @@ fields with no key.
 | FR-400-AC-76 | For each time unit, the graph returns the scale it was constructed with, or which of unknown, no time dimension and unreadable holds. | Test |
 | FR-400-AC-77 | The wire name and semantic form of every `Operator` variant are unchanged: the canonical-label test passes with an unedited expected file. | Test |
 | FR-400-AC-78 | S3 passes the reward evaluator a `filament_checked::CheckedGraph` whose identity is the one the returned checker-side record's `checked()` graph carries; `fsl_semantics::model::reward::RewardEvaluator` resolves from another crate and no `fsl_semantics::check` path to it does. | Test |
+| FR-400-AC-79 | Over a fixture tree in which `fsl-semantics` defines items in `check`, the import-direction check reports, each with its file, line and defining path, a shipped `fsl-eval` reference to one of them through a `pub use` re-export in another module, through a renamed re-export, through a `type` alias, through a glob re-export, through a glob import of a module that re-exports it, and through an `fsl-eval` `use ... as` alias of the crate or of a module, including one inside a nested `use` group. The same holds for a reference through an `extern crate ... as` rename at the `fsl-eval` crate root and through a `package =` dependency rename. A re-export of an item defined outside `check`, and the same references in `#[cfg(test)]` code, give none. | Test |
+| FR-400-AC-80 | An allowance for a defining path covers the references to that item and what is under it, and no other, and records their number. With exactly that many it suppresses them. With more or with fewer, including none, or past its expiry date, the check fails; with more, the references are reported. Two references on one line count as two. | Test |
 
 ## Dependencies
 

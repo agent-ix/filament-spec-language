@@ -79,7 +79,7 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
         )
         .expect("emitted package passes strict I2 admission");
         for identity in [&callee_id, &caller_id, &unrelated_id] {
-            let structural = fsl_semantics::check::wire_id::structural_id(identity);
+            let structural = fsl_package::wire_id::structural_id(identity);
             let node = read
                 .admitted()
                 .resolved_graph()
@@ -88,7 +88,7 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
                 .find(|node| node.node_id == structural)
                 .expect("strict read retains each actual checked function identity");
             assert_eq!(
-                fsl_semantics::check::wire_id::structural_key(&node.node_id)
+                fsl_package::wire_id::structural_key(&node.node_id)
                     .expect("declared identity resolves"),
                 *identity
             );

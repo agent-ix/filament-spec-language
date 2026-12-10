@@ -100,7 +100,7 @@ pub(super) fn verdict(lowered: &Lowered, envelope: &Value) -> String {
 /// targets plus `owner`, once each in ascending structural-key order (FSpec FR-464
 /// "dependencies").
 pub(super) fn depend_on(envelope: &mut Value, position: usize, owner: &Value) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(envelope).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(envelope).unwrap();
     let node = &mut envelope["semantic_graph"]["nodes"][position];
     let mut found = vec![owner.clone()];
     targets(&node["body"], &mut found);
@@ -127,7 +127,7 @@ fn a_clause_names_the_object_type_its_over_input_references() {
 
     let mut expected = vec![owner["node_id"].clone()];
     targets(&clause["body"], &mut expected);
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(wire).unwrap();
     expected.sort_by_key(|id| graph.key_of_value(id).expect("a structural dependency"));
     expected.dedup();
     assert_eq!(clause["dependencies"], Value::Array(expected));
@@ -250,7 +250,7 @@ fn clauses_over_different_object_types_have_distinct_owner_edges() {
         clause(&person)["owner_model"]
     );
     let key = |lowered: &Lowered| {
-        fsl_semantics::check::wire_id::WireGraph::of_package_value(&lowered.wire)
+        crate::wire_id::WireGraph::of_package_value(&lowered.wire)
             .unwrap()
             .key_of_value(&clause(lowered)["node_id"])
             .expect("the clause key")

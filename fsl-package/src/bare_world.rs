@@ -10,6 +10,8 @@
 //! profile is the lock's selection of the profile law. Source unions retain
 //! the original producer's sealed members and positional payload types.
 
+use crate::term_scan::step_identity_field;
+use fsl_semantics::source::step_identity_declaration;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::SourceEnumCatalog;
@@ -647,7 +649,7 @@ impl BarePackage<'_> {
                 continue;
             };
             let declaration =
-                fsl_semantics::source::step_identity_declaration(kind, &node.node_id.package)
+                step_identity_declaration(step_identity_field(kind), &node.node_id.package)
                     .ok_or_else(|| fault("canonical-step-identity-declaration-is-available"))?;
             composites.insert(declaration.key(), declaration);
         }

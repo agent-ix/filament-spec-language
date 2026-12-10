@@ -404,7 +404,7 @@ fn division_package(
     operator: &str,
     role: fsl_semantics::value::DefinitionRole,
 ) -> (CheckedPackage, Vec<(DomainKey, DomainKind)>) {
-    use fsl_semantics::value::admit_integer_division;
+    use fsl_semantics::check::admit_integer_division;
     let text = format!(
         "{HEADER}function q using v(a: Integer, b: Integer): Integer pure \
          {{ if b != 0 then a {operator} b else 0 }}\n"

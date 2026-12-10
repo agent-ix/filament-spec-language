@@ -204,12 +204,7 @@ pub struct PackageDeclarations {
     )>,
     /// Exact identity rows minted by model intake, kept alongside this
     /// package's checked declarations for IR projection after admission.
-    pub selected_exact_identity_rows: (
-        Vec<filament_contract_model::SelectedExactDeclarationRow>,
-        Vec<filament_contract_model::SelectedExactFieldRow>,
-    ),
-    /// Selected tuple declaration rows retained from model intake.
-    pub selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    pub selected_rows: crate::model::intake::SelectedExactRows,
     /// The declaring source unit's `RawSourceRef` (FR-001), the reference
     /// its caller named and S0 minted. Its authority and identity are the
     /// unit's owner (ADR-013 O-04, FR-091), carried by every declared
@@ -581,10 +576,10 @@ impl PackageDeclarations {
     /// in-process caller passes the configurations the request path takes, so
     /// a role-clock timed clause has the same binding unit either way (FR-933).
     #[must_use]
-    pub fn with_clock_configurations(
-        self,
-        clocks: &BTreeMap<String, filament_contract_model::ClockConfiguration>,
-    ) -> Self {
+    pub fn with_clock_configurations<C>(self, clocks: &BTreeMap<String, C>) -> Self
+    where
+        for<'a> crate::model::carried::ClockFact: From<&'a C>,
+    {
         let units = self
             .temporal_clauses
             .iter()
@@ -592,7 +587,7 @@ impl PackageDeclarations {
                 let clock = clocks.get(&clause.form.clock.as_ref()?.text)?;
                 Some(super::temporal_clause::ClockUnitSelection {
                     declaration_span: clause.span,
-                    clock: clock.clone(),
+                    clock: clock.into(),
                 })
             })
             .collect();
@@ -627,9 +622,7 @@ impl PackageDeclarations {
             entries,
             versions,
             meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         } = selected.into_parts();
         let mut declarations = Self::new(source, package_name, identity);
         declarations.models = entries
@@ -637,8 +630,7 @@ impl PackageDeclarations {
             .map(|entry| super::AdmittedModel::from_view(&entry.view))
             .collect();
         declarations.model_inputs = Some((entries, versions, meter));
-        declarations.selected_exact_identity_rows = (exact_declarations, exact_fields);
-        declarations.selected_tuple_declaration_rows = tuple_declarations;
+        declarations.selected_rows = rows;
         declarations
     }
 
@@ -652,8 +644,7 @@ impl PackageDeclarations {
     ) -> Self {
         Self {
             model_inputs: None,
-            selected_exact_identity_rows: (Vec::new(), Vec::new()),
-            selected_tuple_declaration_rows: Vec::new(),
+            selected_rows: Default::default(),
             pending_types: None,
             source: source.clone(),
             sources: vec![source],
@@ -1345,10 +1336,13 @@ impl Scope {
     /// Their reserved types do not add authored name lookup entries.
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
     pub(crate) fn with_step_identity_types(&self, package: &str) -> Option<Self> {
-        use filament_contract_model::StepIdentityKind;
-        let declarations = StepIdentityKind::ALL
-            .iter()
-            .copied()
+        use filament_checked::node::StepIdentityField;
+        let declarations = [
+            StepIdentityField::Message,
+            StepIdentityField::Delivery,
+            StepIdentityField::Effect,
+        ]
+            .into_iter()
             .map(|kind| crate::check::step_read::identity_declaration(kind, package))
             .collect::<Option<Vec<_>>>()?;
         let mut scope = self.clone();
@@ -6331,7 +6325,7 @@ impl<'a> Typer<'a> {
         };
         if let Some(kind) = super::step_read::identity_of_key(key) {
             use filament_checked::node::StepIdentityMember;
-            if kind != filament_contract_model::StepIdentityKind::Delivery {
+            if kind != filament_checked::node::StepIdentityField::Delivery {
                 return Err(ineligible(location));
             }
             let (member, value_type) = match field {
@@ -6339,7 +6333,7 @@ impl<'a> Typer<'a> {
                 "message" => (
                     StepIdentityMember::Message,
                     super::step_read::identity_value_type(
-                        filament_contract_model::StepIdentityKind::Message,
+                        filament_checked::node::StepIdentityField::Message,
                         key.package(),
                     )
                     .ok_or_else(|| mismatch(location))?,
@@ -7372,7 +7366,7 @@ pub(crate) fn reserved_slot_refusal(
 
 /// [`reserved_slot_refusal`]'s cause, for a site that reports a bare cause.
 pub(crate) fn reserved_slot_cause(name: &str, span: Option<Span>) -> Option<CheckCause> {
-    if !filament_contract_model::is_slot_parameter_name(name) {
+    if !crate::value::member::is_slot_parameter_name(name) {
         return None;
     }
     Some(CheckCause::ReservedSlotName(Box::new(ReservedSlotName {

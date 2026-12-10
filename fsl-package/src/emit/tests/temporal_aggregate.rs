@@ -371,7 +371,7 @@ fn package_unit(unit: &str) -> String {
 /// `s` and `ms`) as `Config`, whose timestamped-event clause `Window` over
 /// `e: Sample` has `count over {window} >= 1` under `always[0,3]`, after
 /// `declarations`.
-fn package_window(declarations: &str, window: &str) -> String {
+pub(super) fn package_window(declarations: &str, window: &str) -> String {
     unit(
         TIMESTAMPED,
         &format!(
@@ -384,7 +384,7 @@ fn package_window(declarations: &str, window: &str) -> String {
 
 /// `text` checked with its one clause's clock in `timestamp_unit`, given to
 /// S3 as the spine gives it, then emitted with that clock selected.
-fn emit_with_clock(
+pub(super) fn emit_with_clock(
     text: &str,
     timestamp_unit: &str,
 ) -> Result<Result<Value, EmitRefusal>, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
@@ -406,7 +406,7 @@ fn emit_with_clock(
     let declarations =
         assembled().with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,
-            clock: clock_in(timestamp_unit),
+            clock: (&clock_in(timestamp_unit)).into(),
         }]);
     let mut owner =
         crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());

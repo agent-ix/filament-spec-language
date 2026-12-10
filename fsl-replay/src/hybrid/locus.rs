@@ -3,7 +3,7 @@
 //! names in the checked package, the locus an `unsupported` construct and an
 //! `undefined-evaluation` counterexample cite.
 
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use fsl_semantics::check::HybridTermHome;
 use fsl_semantics::check::SourceCheckedGraph;
 use serde_json::Value;

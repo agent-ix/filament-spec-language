@@ -266,13 +266,13 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
 #[test]
 fn small_admitted_root_family_completes_exact_handoff() {
     let compiled = compile("producer-unit-small".to_owned(), ROOTS, true);
-    let admitted = crate::emit_checked_v2::read_back(compiled.package().bytes(), &[]);
+    let admitted = crate::package_inputs_helpers::read_back(compiled.package().bytes(), &[]);
     for root in compiled.context().units().filter(|unit| {
         unit.qualified_name()
             .last()
             .is_some_and(|name| name.as_str().starts_with('r'))
     }) {
-        let id = fsl_semantics::check::wire_id::structural_id(root.node());
+        let id = fsl_package::wire_id::structural_id(root.node());
         assert!(
             admitted
                 .resolved_graph()

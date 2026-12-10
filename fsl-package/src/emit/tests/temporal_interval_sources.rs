@@ -237,7 +237,10 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                 let mut retained = Vec::new();
                 for (visit, pair) in form.temporal_intervals.iter().enumerate() {
                     let Some(pair) = pair else { continue };
+                    let carried = pair;
+                    let pair = carried.checked();
                     let expected = fixture.written[clause_index].iter().find(|(ordinal, _, _)| *ordinal == pair.source_ordinal).unwrap();
+                    assert_eq!((carried.source_ordinal(), carried.region()), (pair.source_ordinal, (pair.region.start, pair.region.end)));
                     assert_eq!((pair.region.start, pair.region.end), (expected.1.start as u64, expected.1.end as u64));
                     assert_eq!((pair.operator_region.start, pair.operator_region.end), (expected.2.start as u64, expected.2.end as u64));
                     assert_eq!(pair.region.source.authority.as_ref(), fixture.source.authority());

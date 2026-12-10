@@ -629,7 +629,7 @@ fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let baseline = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290)).unwrap();
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
-    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let mut structural = held.clone();
     structural["node"] = graph.structural_value(&held["node"]).unwrap();
     assert_ne!(structural, held, "the fixture must exercise a held operand");
@@ -814,7 +814,7 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
         "the malformed-call controls begin with no provider work"
     );
     let held = entries(&documents(&source_run).0)[0]["request"]["claim"].clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let mut structural = held.clone();
     structural["node"] = graph.structural_value(&held["node"]).unwrap();
     assert_ne!(held, structural);
@@ -1272,7 +1272,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let dependent_bytes = std::fs::metadata(directory.path().join("unit.native"))
         .unwrap()
         .len() as usize;
-    let limits = command::CommandRunLimits {
+    let limits = command::RunLimits {
         request_bytes,
         dependent_bytes,
     };
@@ -1302,7 +1302,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     );
     assert_eq!(seen.lock().unwrap().settle_calls, 1);
 
-    let below_request_size = command::CommandRunLimits {
+    let below_request_size = command::RunLimits {
         request_bytes: request_bytes - 1,
         dependent_bytes,
     };
@@ -1325,7 +1325,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
         "refusal sends no request"
     );
 
-    let below_dependent_size = command::CommandRunLimits {
+    let below_dependent_size = command::RunLimits {
         request_bytes,
         dependent_bytes: dependent_bytes - 1,
     };
@@ -1405,7 +1405,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
         limits: Some(&stage_limits),
         ..command::RequestOverrides::default()
     };
-    let limits = command::CommandRunLimits::default();
+    let limits = command::RunLimits::default();
 
     let plain_error = command::run(&fsl_command::command::RunRequest {
         limits,
@@ -1754,7 +1754,7 @@ fn structural(directory: &Path, held: &Value) -> Value {
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect("the unit compiles");
     let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
-    let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let mut claim = held.clone();
     claim["node"] = graph.structural_value(&held["node"]).unwrap();
     assert!(

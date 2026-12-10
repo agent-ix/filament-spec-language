@@ -33,8 +33,11 @@ use ix_trace_rs::implements;
 
 mod model_read;
 mod native_owned;
+pub(crate) use crate::shared_wire::model_step::ModelStepRead;
+pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
+pub(crate) use crate::shared_wire::model_step::StepTag;
 use crate::shared_wire::StateLocus;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
+pub use model_read::ModelBindingRead;
 pub(super) use native_owned::decode_native;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
@@ -2626,7 +2629,7 @@ mod shared_family_projection_tests {
     fn owned_temporal_disposition_moves_the_shared_source_and_preserves_denial() {
         let owned = source(&Arc::new(AtomicUsize::new(0)), true);
         let owned = crate::spine::temporal_disposition_json(
-            Ok(TemporalOutcome::FamilyIncomplete(owned)),
+            Ok(TemporalOutcome::FamilyIncomplete(Box::new(owned))),
             None,
             &mut owner(1_000_000),
         )

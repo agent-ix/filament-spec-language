@@ -5,6 +5,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::plan::{PlanDecision, PlanResult, PlanStatus};
+use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -221,7 +222,7 @@ impl PlanRunOutcome {
             "failed_steps": self.failed_steps(),
         });
         document["document"] = self.document.as_ref().map_or(Value::Null, |value| {
-            crate::unique_json::Deep::copy(value).into_inner()
+            fsl_foundation::unique_json::Deep::copy(value).into_inner()
         });
         document["dispositions"] = dispositions.map_or(Value::Null, Value::Object);
         document
@@ -238,7 +239,7 @@ fn step_value(step: &StepDisposition) -> Value {
         "result": null,
     });
     value["result"] = step.result.as_ref().map_or(Value::Null, |result| {
-        crate::unique_json::Deep::copy(result).into_inner()
+        fsl_foundation::unique_json::Deep::copy(result).into_inner()
     });
     value
 }
@@ -254,7 +255,7 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
-) -> Result<Vec<StepDisposition>, fsl_replay::spine::NativeRunResultError> {
+) -> Result<Vec<StepDisposition>, Box<NativeRunResultError>> {
     let mut output_owner = outcome.output_admission;
     outcome
         .dispositions
@@ -306,11 +307,11 @@ fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Value, fsl_replay::spine::NativeRunResultError> {
+) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
         PlanResult::Analysis(record) => {
-            let mut entry =
-                fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)?;
+            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
+                .map_err(NativeRunResultError::from)?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -324,10 +325,15 @@ fn result_value(
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
-        PlanResult::NativeEvaluation(original) => native_evaluation_value(original)?,
-        PlanResult::NativeEvaluationShared(original) => native_evaluation_value(original.as_ref())?,
+        PlanResult::NativeEvaluation(original) => {
+            native_evaluation_value(original).map_err(NativeRunResultError::from)?
+        }
+        PlanResult::NativeEvaluationShared(original) => {
+            native_evaluation_value(original.as_ref()).map_err(NativeRunResultError::from)?
+        }
         PlanResult::AnalyzeRefused(refusal) => {
-            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Analyze))?
+            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Analyze))
+                .map_err(NativeRunResultError::from)?
         }
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
@@ -335,10 +341,15 @@ fn result_value(
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package).map_err(|_| {
-                <serde_json::Error as serde::ser::Error>::custom("the run selected no clause node")
-            })?,
-        )?,
+            super::super::model_based_test::result_record(record, package)
+                .map_err(|_| {
+                    <serde_json::Error as serde::ser::Error>::custom(
+                        "the run selected no clause node",
+                    )
+                })
+                .map_err(NativeRunResultError::from)?,
+        )
+        .map_err(NativeRunResultError::from)?,
         PlanResult::NotRun {
             code,
             cause,
@@ -407,7 +418,7 @@ mod tests {
                     result,
                 )]));
                 run.document = Some(document);
-                let copied = crate::unique_json::Deep::new(run.document());
+                let copied = fsl_foundation::unique_json::Deep::new(run.document());
                 let value: &Value = &copied;
                 assert_eq!(value["status"], "passed");
                 for (mut value, leaf) in [

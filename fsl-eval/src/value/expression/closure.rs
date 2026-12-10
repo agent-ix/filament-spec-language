@@ -382,7 +382,7 @@ where
                 )
                 .with_session_limits(self.session_limits)
                 .with_live_context(context.clone())
-                .with_formed_units(&evaluator_formed_units);
+                .with_formed_units(evaluator_formed_units);
                 if let Some(peak) = self.peak_live_occurrences.as_ref() {
                     machine = machine.with_peak_live_occurrences_sink(Arc::clone(peak));
                 }

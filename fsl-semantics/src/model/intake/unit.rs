@@ -64,18 +64,14 @@ pub struct SelectedModels {
     entries: Vec<SelectedModel>,
     versions: BTreeMap<String, String>,
     meter: NormalizationOwner,
-    exact_declarations: Vec<SelectedExactDeclarationRow>,
-    exact_fields: Vec<SelectedExactFieldRow>,
-    tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    rows: SelectedExactRows,
 }
 
 pub(crate) struct SelectedModelsParts {
     pub(crate) entries: Vec<SelectedModel>,
     pub(crate) versions: BTreeMap<String, String>,
     pub(crate) meter: NormalizationMeter,
-    pub(crate) exact_declarations: Vec<SelectedExactDeclarationRow>,
-    pub(crate) exact_fields: Vec<SelectedExactFieldRow>,
-    pub(crate) tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    pub(crate) rows: SelectedExactRows,
 }
 
 impl Default for SelectedModels {
@@ -86,9 +82,7 @@ impl Default for SelectedModels {
             meter: NormalizationOwner::new(NormalizationMeter::new(
                 ModelNormalizationLimits::default(),
             )),
-            exact_declarations: Vec::new(),
-            exact_fields: Vec::new(),
-            tuple_declarations: Vec::new(),
+            rows: SelectedExactRows::default(),
         }
     }
 }
@@ -236,9 +230,7 @@ impl SelectedModels {
             entries: self.entries,
             versions: self.versions,
             meter: self.meter.into_meter(),
-            exact_declarations: self.exact_declarations,
-            exact_fields: self.exact_fields,
-            tuple_declarations: self.tuple_declarations,
+            rows: self.rows,
         }
     }
 
@@ -250,31 +242,26 @@ impl SelectedModels {
         package: &filament_contract_model::CheckedPackageV2,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<SelectedExactIdentities, filament_contract_model::ExactTypeProjectionError> {
-        super::selected_exact_identities_from_rows(
-            package,
-            &self.exact_declarations,
-            &self.exact_fields,
-            budget,
-        )
+        self.rows.exact_identities(package, budget)
     }
 
     /// The declaration identity rows minted while the selected domain
     /// documents were admitted and normalized.
     pub fn exact_declaration_rows(&self) -> &[SelectedExactDeclarationRow] {
-        &self.exact_declarations
+        self.rows.declarations()
     }
 
     /// The field identity rows minted while the selected domain documents
     /// were admitted and normalized.
     pub fn exact_field_rows(&self) -> &[SelectedExactFieldRow] {
-        &self.exact_fields
+        self.rows.fields()
     }
 
     /// The selected tuple declaration identities minted during model intake.
     pub fn tuple_declaration_rows(
         &self,
     ) -> &[filament_contract_model::SelectedTupleDeclarationRow] {
-        &self.tuple_declarations
+        self.rows.tuples()
     }
 
     /// Each selected model parsed by `parse` (see
@@ -288,9 +275,7 @@ impl SelectedModels {
             entries,
             versions,
             meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         } = self;
         let entries = entries
             .into_iter()
@@ -300,9 +285,7 @@ impl SelectedModels {
             entries,
             versions,
             meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         })
     }
 
@@ -316,9 +299,7 @@ impl SelectedModels {
             entries,
             versions,
             meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         } = self;
         let entries = entries
             .into_iter()
@@ -328,9 +309,7 @@ impl SelectedModels {
             entries,
             versions,
             meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         })
     }
 
@@ -370,9 +349,7 @@ impl SelectedModels {
             meter: NormalizationOwner::new(NormalizationMeter::new(
                 ModelNormalizationLimits::UNLIMITED,
             )),
-            exact_declarations: Vec::new(),
-            exact_fields: Vec::new(),
-            tuple_declarations: Vec::new(),
+            rows: SelectedExactRows::default(),
         }
     }
 
@@ -415,9 +392,7 @@ impl SelectedModels {
                 type_invariants: Vec::new(),
             }],
             meter: NormalizationOwner::new(meter),
-            exact_declarations: Vec::new(),
-            exact_fields: Vec::new(),
-            tuple_declarations: Vec::new(),
+            rows: SelectedExactRows::default(),
         })
     }
 }
@@ -623,11 +598,51 @@ pub struct UnitIntakeRefusal {
 /// Produce IR's selected-identity rows from the exact admitted document and
 /// normalization that `SelectedModel` retains. The row payloads are minted
 /// here; consumers only validate and carry these rows with the package.
-#[derive(Debug)]
-struct SelectedExactRows {
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SelectedExactRows {
     declarations: Vec<SelectedExactDeclarationRow>,
     fields: Vec<SelectedExactFieldRow>,
     tuples: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+}
+
+impl SelectedExactRows {
+    /// The declaration identity rows minted while the selected domain
+    /// documents were admitted and normalized.
+    pub fn declarations(&self) -> &[SelectedExactDeclarationRow] {
+        &self.declarations
+    }
+
+    /// The record-field identity rows minted by the same admission.
+    pub fn fields(&self) -> &[SelectedExactFieldRow] {
+        &self.fields
+    }
+
+    /// The tuple declaration identities minted by the same admission.
+    pub fn tuples(&self) -> &[filament_contract_model::SelectedTupleDeclarationRow] {
+        &self.tuples
+    }
+
+    /// The declaration and field rows, validated against the package IR
+    /// admission that retained the same selected declarations, charged to
+    /// the caller's `budget`.
+    pub fn exact_identities(
+        &self,
+        package: &filament_contract_model::CheckedPackageV2,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<SelectedExactIdentities, filament_contract_model::ExactTypeProjectionError> {
+        super::selected_exact_identities_from_rows(
+            package,
+            &self.declarations,
+            &self.fields,
+            budget,
+        )
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.declarations.extend(other.declarations);
+        self.fields.extend(other.fields);
+        self.tuples.extend(other.tuples);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -908,27 +923,16 @@ pub fn admit_unit_with_cancel(
     let mut meter = NormalizationMeter::new(limits).with_cancel(cancel.clone());
     let mut normalized = BTreeMap::new();
     let mut versions = BTreeMap::new();
-    let mut exact_declarations = Vec::new();
-    let mut exact_fields = Vec::new();
-    let mut tuple_declarations = Vec::new();
+    let mut rows = SelectedExactRows::default();
     for (selection, package_ref, document) in admitted {
         let package = read_domain_package(package_ref, &document).map_err(|refusals| {
             let cause = Refusals::try_from(refusals)
                 .map_or(UnitIntakeCause::Invariant, UnitIntakeCause::Refused);
             refuse(selection, cause)
         })?;
-        let (
-            view,
-            SelectedExactRows {
-                declarations,
-                fields,
-                tuples,
-            },
-        ) = normalize_with_exact_rows(&package, &mut meter)
+        let (view, normalized_rows) = normalize_with_exact_rows(&package, &mut meter)
             .map_err(|cause| refuse(selection, cause))?;
-        exact_declarations.extend(declarations);
-        exact_fields.extend(fields);
-        tuple_declarations.extend(tuples);
+        rows.extend(normalized_rows);
         if let Some(version) = document
             .tree()
             .get("package")
@@ -964,9 +968,7 @@ pub fn admit_unit_with_cancel(
         entries,
         versions,
         meter: NormalizationOwner::new(meter),
-        exact_declarations,
-        exact_fields,
-        tuple_declarations,
+        rows,
     })
 }
 
@@ -1016,9 +1018,7 @@ pub fn admit_units_with_cancel(
         entries,
         versions,
         meter: admitted.meter,
-        exact_declarations: admitted.exact_declarations,
-        exact_fields: admitted.exact_fields,
-        tuple_declarations: admitted.tuple_declarations,
+        rows: admitted.rows,
     })
 }
 

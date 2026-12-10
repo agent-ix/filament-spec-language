@@ -228,9 +228,9 @@ fn validate_certificate_shape(
     for state in &certificate.closure {
         poll(cancel)?;
         let encoded = is_model_state_key(state.as_bytes()).map_err(|_| {
-            Halt::Check(TemporalCertificateCheck::Stopped(
+            Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
                 IncompleteCause::ResourceExhausted,
-            ))
+            )))
         })?;
         let ordered = previous.is_none_or(|before| before < state);
         if !encoded || !ordered {
@@ -261,12 +261,12 @@ fn validate_certificate_shape(
             let in_range = usize::try_from(index).is_ok_and(|at| at < certificate.closure.len());
             let ordered = previous.is_none_or(|before| before < index);
             if list != carried || !in_range || !ordered || over {
-                return Err(Halt::Check(TemporalCertificateCheck::Rejected(
+                return Err(Halt::Check(Box::new(TemporalCertificateCheck::Rejected(
                     CertificateRejection {
                         rule: CertificateRule::Malformed,
                         at: entry(index),
                     },
-                )));
+                ))));
             }
             previous = Some(index);
         }
@@ -275,10 +275,10 @@ fn validate_certificate_shape(
 }
 
 fn reject(rule: CertificateRule, at: StateKey) -> Halt {
-    Halt::Check(TemporalCertificateCheck::Rejected(CertificateRejection {
+    Halt::Check(Box::new(TemporalCertificateCheck::Rejected(CertificateRejection {
         rule,
         at: CertificateLocus::ModelKey(at),
-    }))
+    })))
 }
 
 /// A reached closure state: the successor of each of its edges, in

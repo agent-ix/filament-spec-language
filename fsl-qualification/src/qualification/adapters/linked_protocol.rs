@@ -4,8 +4,8 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use fsl_command::command::{self, RequestOverrides, RunCause, CommandRunLimits};
-use fsl_command::unique_json::Deep;
+use fsl_command::command::{self, RunLimits, RequestOverrides, RunCause};
+use fsl_foundation::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_semantics::check::{CheckCause, ProtocolAnchorCause};
 use serde::Serialize;
@@ -98,7 +98,7 @@ fn execute_inner(
         ..RequestOverrides::default()
     };
     let outcome = match command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(CommandRunLimits::default()),
+        limits: Some(RunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&directory.path().join(&file.path))
     }) {
@@ -164,7 +164,7 @@ fn execute_inner(
         .map(|node| node.node_id.clone())
         .collect();
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
+        fsl_package::wire_id::WireGraph::with_operand_rows(&ids, &checked.operand_rows)
             .map_err(|error| Failure::decode("/package", error.to_string()))?;
     let mut roles = Vec::new();
     for occurrence in occurrences {
@@ -212,7 +212,7 @@ fn require_distinct_model_packages(
     request_file: &super::InputFile,
     request_bytes: &[u8],
 ) -> Result<(), Failure> {
-    let document = fsl_command::unique_json::read(request_bytes)
+    let document = fsl_foundation::unique_json::read(request_bytes)
         .map_err(|message| Failure::decode(&request_file.path, message))?;
     let models = document
         .get("request")
@@ -320,13 +320,13 @@ mod tests {
                     .collect(),
             },
             expected: Expected::Value {
-                value: fsl_command::unique_json::Deep::new(expected),
+                value: fsl_foundation::unique_json::Deep::new(expected),
             },
         };
         let (report, _) = crate::qualification::settle_execution(
             &vector,
             Ok(super::Execution {
-                actual: fsl_command::unique_json::Deep::new(actual),
+                actual: fsl_foundation::unique_json::Deep::new(actual),
                 bytes: None,
                 partition: super::Partition::Result,
             }),

@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::protocol::CheckedControlTree;
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::CheckedBody;
 use filament_exact::NodeKey;
 use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{
@@ -16,10 +18,8 @@ use fsl_semantics::source::{
     package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
     PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts,
 };
-use filament_checked::model::protocol::CheckedControlTree;
-use filament_checked::CheckedBody;
 
-use super::obligation_order::{Member, NodeSubject};
+use super::obligation_order::{NodeMember, NodeSubject};
 use super::recording::RecordingRefusal;
 use ix_trace_rs::implements;
 
@@ -308,7 +308,7 @@ impl ProtocolOrderKeys {
                 .ok_or_else(missing_key)?;
             let member = match control.kind() {
                 ProtocolNodeKind::Case | ProtocolNodeKind::Branch => {
-                    Member::Label(control.name().to_owned())
+                    NodeMember::Label(control.name().to_owned())
                 }
                 _ if parent.kind() == ProtocolNodeKind::Await => {
                     let edge = source
@@ -316,16 +316,22 @@ impl ProtocolOrderKeys {
                         .iter()
                         .find(|edge| {
                             edge.to().node() == control.node()
-                                && edge.to().port() == filament_checked::model::protocol::Port::Enter
+                                && edge.to().port()
+                                    == filament_checked::model::protocol::Port::Enter
                                 && matches!(
                                     edge.kind(),
-                                    filament_checked::model::protocol::EdgeKind::AwaitSuccess | filament_checked::model::protocol::EdgeKind::AwaitTimeout
+                                    filament_checked::model::protocol::EdgeKind::AwaitSuccess
+                                        | filament_checked::model::protocol::EdgeKind::AwaitTimeout
                                 )
                         })
                         .ok_or_else(missing_key)?;
                     match edge.kind() {
-                        filament_checked::model::protocol::EdgeKind::AwaitSuccess => Member::Then,
-                        filament_checked::model::protocol::EdgeKind::AwaitTimeout => Member::Timeout,
+                        filament_checked::model::protocol::EdgeKind::AwaitSuccess => {
+                            NodeMember::Then
+                        }
+                        filament_checked::model::protocol::EdgeKind::AwaitTimeout => {
+                            NodeMember::Timeout
+                        }
                         _ => return Err(missing_key()),
                     }
                 }
@@ -493,7 +499,12 @@ impl<'a> Protocol<'a> {
                             .collect(),
                     })
                     .collect(),
-                repeats: source.slots().repeats().iter().map(Repeat::Source).collect(),
+                repeats: source
+                    .slots()
+                    .repeats()
+                    .iter()
+                    .map(Repeat::Source)
+                    .collect(),
                 binders: source.slots().scopes().binders().to_vec(),
                 package_binders: Vec::new(),
             },
@@ -503,11 +514,15 @@ impl<'a> Protocol<'a> {
                 .map(|channel| Channel {
                     name: channel.name().to_owned(),
                     ordering: match &channel.ordering() {
-                        filament_checked::model::protocol::CheckedOrdering::Unordered => Ordering::Unordered,
-                        filament_checked::model::protocol::CheckedOrdering::Fifo(fifo) => Ordering::Fifo {
-                            binder: recording_fifo_binder(fifo),
-                            key: Body::Source(fifo.key()),
-                        },
+                        filament_checked::model::protocol::CheckedOrdering::Unordered => {
+                            Ordering::Unordered
+                        }
+                        filament_checked::model::protocol::CheckedOrdering::Fifo(fifo) => {
+                            Ordering::Fifo {
+                                binder: recording_fifo_binder(fifo),
+                                key: Body::Source(fifo.key()),
+                            }
+                        }
                     },
                     delivery: channel.delivery(),
                     capacity: channel.capacity().clone(),
@@ -769,7 +784,7 @@ impl<'a> Protocol<'a> {
                                 path,
                                 subject: NodeSubject {
                                     anchor: anchor.clone(),
-                                    member: Some(Member::Label(label.clone())),
+                                    member: Some(NodeMember::Label(label.clone())),
                                 },
                             }),
                         ));
@@ -854,7 +869,10 @@ impl<'a> Protocol<'a> {
                 let node = *ids.get(&control.id)?;
                 if control.operation == ControlOperation::Repeat {
                     let owner = protocol_view::repeat_owner(control.node).ok()?;
-                    owners.push((node, program.roles.iter().position(|role| &role.node == owner)?));
+                    owners.push((
+                        node,
+                        program.roles.iter().position(|role| &role.node == owner)?,
+                    ));
                 }
                 match &control.body {
                     ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
@@ -870,7 +888,10 @@ impl<'a> Protocol<'a> {
                         } else {
                             endpoints.receiver
                         };
-                        owners.push((node, program.roles.iter().position(|role| &role.node == owner)?));
+                        owners.push((
+                            node,
+                            program.roles.iter().position(|role| &role.node == owner)?,
+                        ));
                     }
                     _ => {
                         if let Some(role) = program.controls.get(&control.id)?.role.as_ref() {
@@ -906,7 +927,9 @@ impl<'a> Protocol<'a> {
                 order_keys.compensations.insert(index, identity.clone());
                 let effect = *ids.get(&program.recording_template_effect(index)?)?;
                 let commit = match program.recording_template_commit(index)? {
-                    Some(node) => filament_checked::model::protocol::CheckedCommit::Node(*ids.get(&node)?),
+                    Some(node) => {
+                        filament_checked::model::protocol::CheckedCommit::Node(*ids.get(&node)?)
+                    }
                     None => filament_checked::model::protocol::CheckedCommit::Never,
                 };
                 let (lower, upper) = protocol_view::within(declaration).ok()?;

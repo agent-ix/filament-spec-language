@@ -17,7 +17,12 @@ use std::sync::Arc;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
+use filament_checked::model::operation_clause::CheckedOperationClause;
+use filament_checked::model::state_clause::CheckedStateClause;
+use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{
     FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator, Value,
     ValueType,
@@ -25,16 +30,11 @@ use filament_exact::{
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::model_transition::ModelTransition;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, AdmittedValueOrigins, Observation, SelfKind,
 };
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StateObjects};
-use filament_checked::model::operation_clause::CheckedOperationClause;
-use filament_checked::model::state_clause::CheckedStateClause;
-use filament_checked::model::state_graph::StatePredicate;
-use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 
 pub(super) mod judge;
@@ -49,17 +49,20 @@ use super::walk::{
     stop, Applied, CandidateCount, ContractFinding, FindingCase, Row, Selected, Walk,
 };
 use super::{
-    handler_anchor, identity_limits, state_document, Application, ClauseInfo, ClauseOutcome,
-    FieldChange, ModelFinding, ModelSystem, StepEffect, WrittenSlots, BROKEN, EXHAUSTED,
+    handler_anchor, identity_limits, state_document, Application, ClauseInfo, FieldChange,
+    ModelFinding, ModelSystem, StepEffect, WrittenSlots, BROKEN, EXHAUSTED,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
 use crate::value::PostTarget;
 use crate::value::{Provenance, WrittenCollection};
+use filament_checked::model::timed::CheckedClockCollectionWrite;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
-use filament_checked::model::timed::CheckedClockCollectionWrite;
+
+type DiagnosticArguments = (Vec<(String, Value)>, Vec<ReferenceOrigins>);
+type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 
 /// The most values a result domain may hold and still be put in canonical
 /// order; a larger one stops the expansion.
@@ -69,7 +72,7 @@ const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 /// retain the source domain and only its charged ordering indices.
 enum OrderedResults {
     Ordinary(Vec<Value>),
-    Diagnostic(Domain, Vec<u128>),
+    Diagnostic(Box<Domain>, Vec<u128>),
 }
 
 #[implements("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
@@ -488,7 +491,7 @@ fn diagnostic_arguments_of(
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
-) -> Result<(Vec<(String, Value)>, Vec<ReferenceOrigins>), ExpansionStop> {
+) -> Result<DiagnosticArguments, ExpansionStop> {
     let count = domains.len();
     let bytes = count
         .checked_mul(std::mem::size_of::<(String, Value)>())
@@ -839,13 +842,7 @@ fn apply_argument(
     }
 
     if let Some(visitor) = walk.diagnostic_recommendation_visitor {
-        let argument_origins = argument_origins.ok_or_else(|| stop(BROKEN))?;
-        visitor(super::walk::DiagnosticRecommendation {
-            population: &row.population,
-            receiver: &row.reference,
-            arguments: &args,
-            argument_origins,
-        })?;
+        visitor(super::walk::DiagnosticRecommendation)?;
         return Ok(());
     }
 
@@ -3030,7 +3027,7 @@ impl Run<'_, '_, '_> {
             }
             let count = usize::try_from(count).map_err(|_| stop(EXHAUSTED))?;
             let order = self.walk.diagnostic_result_order(&domain, count)?;
-            return Ok(Some(OrderedResults::Diagnostic(domain, order)));
+            return Ok(Some(OrderedResults::Diagnostic(Box::new(domain), order)));
         }
         if domain.len() > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
@@ -3440,7 +3437,7 @@ impl Run<'_, '_, '_> {
         info: &ClauseInfo,
         write: &CheckedClockCollectionWrite,
         field_origins: Option<&[ChosenFieldOrigins<'_>]>,
-    ) -> Result<(Value, ReferenceOrigins, Vec<(Value, Provenance)>), ExpansionStop> {
+    ) -> Result<ComputedCollection, ExpansionStop> {
         let system = self.walk.system;
         let observations = self.post_observations(candidate, delta, info, field_origins)?;
         match system.evaluator().evaluate_collection_write(
@@ -3575,16 +3572,12 @@ impl Run<'_, '_, '_> {
                 Conjunction::True => {
                     if let Some(visitor) = self.walk.diagnostic_outcome_visitor {
                         visitor(super::walk::DiagnosticOutcome {
-                            population: &self.row.population,
                             receiver: &self.row.reference,
                             arguments: self.args,
-                            argument_origins: self.argument_origins.ok_or_else(|| stop(BROKEN))?,
                             state: &candidate,
-                            post_observation: evidence.as_ref().ok_or_else(|| stop(BROKEN))?,
                             result: result.as_ref(),
                             result_origins: result_origins.as_ref(),
                             transition: self.transition,
-                            effect: &effect,
                         })?;
                         continue;
                     }

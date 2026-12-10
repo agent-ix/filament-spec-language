@@ -12,7 +12,8 @@ use fsl_semantics::check::{
     CheckCause, MeasureObligation, Obligation, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::check::admit_integer_division;
+use fsl_semantics::value::DefinitionRole;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 

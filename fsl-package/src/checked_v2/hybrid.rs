@@ -219,7 +219,7 @@ struct Scope<'s> {
 struct Reader<'p> {
     package: &'p CheckedPackageV2,
     /// The package's graph, against which each id's index segments resolve.
-    graph: fsl_semantics::check::wire_id::WireGraph,
+    graph: crate::wire_id::WireGraph,
     positions: BTreeMap<&'p CheckedNodeId, usize>,
     functions: Vec<&'p CheckedNodeId>,
     limit: u64,

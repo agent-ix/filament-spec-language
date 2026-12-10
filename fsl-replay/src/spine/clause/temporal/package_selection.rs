@@ -410,14 +410,18 @@ fn evaluate_snapshots(
         let evaluator_clause = clause;
         match context.native_join_budget.as_ref() {
             Some(shared) => evaluate_package_positions_decisive_for_use(
-                input.evaluator,
-                &evaluator_clause,
-                key,
-                positions,
-                shape,
-                &mut meter,
-                &context.claim,
-                shared,
+                fsl_eval::temporal::PackagePositionsInput {
+                    evaluator: input.evaluator,
+                    clause: &evaluator_clause,
+                    key,
+                    positions,
+                    trace: shape,
+                    meter: &mut meter,
+                },
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &context.claim,
+                    budget: shared,
+                },
             ),
             None => fsl_eval::temporal::evaluate_package_positions_decisive(
                 input.evaluator,

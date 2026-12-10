@@ -30,25 +30,6 @@ impl LogicalValueRetention<'_> {
     ) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::StateInputs(state))
     }
-    pub(in crate::simulation::protocol::history) fn retain_state_population_input(
-        &mut self,
-        objects: &Arc<StateObjects>,
-    ) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::StatePopulation(objects))
-    }
-    pub(in crate::simulation::protocol::history) fn retain_state_object_input(
-        &mut self,
-        object: &Arc<StateObject>,
-    ) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::StateObject(object))
-    }
-    pub(in crate::simulation::protocol::history) fn retain_state_object_key_input(
-        &mut self,
-        key: &Arc<str>,
-    ) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::StateObjectKey(key))
-    }
-
     /// Only the immediate ORIGINAL first-generator return reaches this edge.
     /// All mutable construction is finished before any returned parent is pinned.
     pub(in crate::simulation::protocol::history) fn adopt_constructed_state(

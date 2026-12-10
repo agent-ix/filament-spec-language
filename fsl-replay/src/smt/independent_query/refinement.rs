@@ -81,6 +81,7 @@ fn out_of_fragment(clause: &str, form: &'static str) -> SmtEncodingRefusal {
 fn refinement_of<'p>(
     request: &RefinementCertificateRequest<'p>,
 ) -> Result<&'p CheckedRefinement, SmtEncodingRefusal> {
+    use filament_checked::model::refinement::RefinementEmissionFailure;
     let mut failure = None;
     for refinement in request.package.checked().refinements() {
         match refinement.emission() {

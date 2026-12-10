@@ -242,7 +242,7 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         )
         .expect("the clause emits");
         let mut wire = document(&emission);
-        fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+        fsl_package::wire_id::resolve_operand_slots(&mut wire)
             .expect("every operand slot names its emitted node");
         let node = wire["semantic_graph"]["nodes"]
             .as_array()
@@ -407,7 +407,7 @@ temporal Window using t over (e: M::Tick) clock "events" on origin {
     let graph = declarations_named(source, &model, "acme/orders")
         .with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,
-            clock: clock.clone(),
+            clock: (&clock).into(),
         }])
         .check(
             CheckMode::Linked,

@@ -23,9 +23,17 @@ use super::ModelSimState;
 
 /// The identity-bearing part of one checked reference literal.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct ReferenceLiteralKey {
+pub struct ReferenceLiteralKey {
     pub(crate) object_type: EffectiveId,
     pub(crate) identity: Vec<u8>,
+}
+
+pub(super) struct ReferenceLiteralContext<'a> {
+    pub(super) model: &'a StateModel,
+    pub(super) types: &'a TypeEnvironment,
+    pub(super) populations: &'a [StatePopulation],
+    pub(super) universes: &'a BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
+    pub(super) initial: &'a [ModelSimState],
 }
 
 /// The subject's resolution of one reference literal.
@@ -196,15 +204,12 @@ impl ReferenceBindings {
 
     /// Extend the model's decisions with the admitted literals of one package clause.
     #[implements("FR-487-AC-13", "FR-1000-AC-10")]
+
     pub(super) fn with_literals(
         &self,
         literals: Vec<(EffectiveId, Vec<u8>)>,
         barred: BTreeSet<ReferenceLiteralKey>,
-        model: &StateModel,
-        types: &TypeEnvironment,
-        populations: &[StatePopulation],
-        universes: &BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
-        initial: &[ModelSimState],
+        context: ReferenceLiteralContext<'_>,
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let literals = literals
             .into_iter()
@@ -217,11 +222,11 @@ impl ReferenceBindings {
         extended.extend(resolve_literals(
             literals,
             &barred,
-            model,
-            types,
-            populations,
-            universes,
-            initial,
+            context.model,
+            context.types,
+            context.populations,
+            context.universes,
+            context.initial,
         )?);
         Ok(Self::of_map(extended))
     }
@@ -245,7 +250,7 @@ impl ReferenceBindings {
         }
         for clause in graph.temporal_clauses() {
             for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
-                if matches!(formula_node, FormulaNode::Holds { .. }) {
+                if matches!(formula_node, FormulaNode::Holds) {
                     if let Some((condition, _)) = clause
                         .conditions()
                         .get(&index)
@@ -254,7 +259,7 @@ impl ReferenceBindings {
                         collect_literals(graph, condition, &mut literals);
                     }
                 }
-                if matches!(formula_node, FormulaNode::Aggregate { .. }) {
+                if matches!(formula_node, FormulaNode::Aggregate) {
                     if let Some(aggregate) = clause
                         .aggregates()
                         .get(&index)
@@ -291,7 +296,7 @@ impl ReferenceBindings {
         // created-object lookup without that component is barred.
         for clause in graph.hyper_clauses() {
             for (index, formula_node) in clause.formula().nodes().iter().enumerate() {
-                if !matches!(formula_node, FormulaNode::Holds { .. }) {
+                if !matches!(formula_node, FormulaNode::Holds) {
                     continue;
                 }
                 let atom = FormulaNodeId::from_arena_index(index);
@@ -639,7 +644,7 @@ fn temporal_roots<'a, E>(
 ) -> Result<(), E> {
     for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
         work()?;
-        if matches!(formula_node, FormulaNode::Holds { .. }) {
+        if matches!(formula_node, FormulaNode::Holds) {
             if let Some((condition, _)) = clause
                 .conditions()
                 .get(&index)
@@ -648,7 +653,7 @@ fn temporal_roots<'a, E>(
                 root(condition)?;
             }
         }
-        if matches!(formula_node, FormulaNode::Aggregate { .. }) {
+        if matches!(formula_node, FormulaNode::Aggregate) {
             if let Some(aggregate) = clause
                 .aggregates()
                 .get(&index)

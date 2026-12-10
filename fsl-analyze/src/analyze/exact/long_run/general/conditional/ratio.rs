@@ -138,7 +138,7 @@ pub(super) fn prepare(
     candidate: &mut CandidateBudget<'_>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
-    let identity = claim_subject::claim_identity(claim)
+    let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let objective = match &claim.form() {
         ProbForm::LongRunFraction {

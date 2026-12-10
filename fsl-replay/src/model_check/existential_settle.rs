@@ -31,7 +31,7 @@ pub enum ExistentialSettlementRefusal {
     #[error("hyper certificate input does not admit: HP-5-instance")]
     InvalidInstance {
         /// The untouched producer result, including its certificate and counts.
-        instance: ExistentialInstanceOutcome,
+        instance: Box<ExistentialInstanceOutcome>,
     },
 }
 
@@ -180,7 +180,9 @@ fn bind_instance(
     ExistentialSettlementRefusal,
 > {
     if parameters.len() != instance.instance.len() {
-        return Err(ExistentialSettlementRefusal::InvalidInstance { instance });
+        return Err(ExistentialSettlementRefusal::InvalidInstance {
+            instance: Box::new(instance),
+        });
     }
     let over = parameters
         .iter()
@@ -200,7 +202,9 @@ fn bind_instance(
     match over {
         Ok(over) => Ok((instance, over)),
         Err(ProductClosureRefusal::Input("HP-5-instance")) => {
-            Err(ExistentialSettlementRefusal::InvalidInstance { instance })
+            Err(ExistentialSettlementRefusal::InvalidInstance {
+                instance: Box::new(instance),
+            })
         }
         Err(refusal) => Err(refusal.into()),
     }
@@ -600,16 +604,21 @@ fn settle_closed(
                         ClosedVerdict::UniversalUnmatched
                         | ClosedVerdict::ExistentialUnmatched
                         | ClosedVerdict::Violated { .. } => {}
-                        ClosedVerdict::NativeConstruction(
+                        ClosedVerdict::NativeConstruction(outcome) => match *outcome {
                             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                                 requested,
                                 ..
-                            },
-                        ) => {
-                            return Err(ProductClosureRefusal::NativeConstruction(
-                                fsl_eval::simulation::ExpansionStop::allocation(requested),
-                            ));
-                        }
+                            } => {
+                                return Err(ProductClosureRefusal::NativeConstruction(
+                                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                                ));
+                            }
+                            _ => {
+                                return Err(ProductClosureRefusal::Recompute(
+                                    "HP-5-closed-judgement",
+                                ));
+                            }
+                        },
                         _ => return Err(ProductClosureRefusal::Recompute("HP-5-closed-judgement")),
                     }
                 }

@@ -22,11 +22,11 @@ use filament_contract_model::{
     CheckedSemanticNodeV2, CheckedTerm, ClaimForm,
 };
 
+use crate::wire_id::{WireGraph, WireIdError};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 
 use super::ClauseRootUnresolved;
 
@@ -175,10 +175,7 @@ fn root_reading(
     Ok(StateGraphRoot {
         occurrence: OccurrenceKey::new(
             id.clone(),
-            Origin::new(
-                Role::new(super::role_spelling(&CheckedOccurrenceRole::Claim)),
-                ordinal,
-            ),
+            Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
         ),
         kind: kind_of(node).ok_or(BODY_FAULT)?,
         over: reference(node, "over", resolve)?,
@@ -264,7 +261,8 @@ pub fn resolve_state_graph_root(
     else {
         return Ok(Err(unresolved()));
     };
-    if super::occurrence_role(triple.origin().role().as_str()) != Some(CheckedOccurrenceRole::Claim)
+    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+        != Some(CheckedOccurrenceRole::Claim)
     {
         return Ok(Err(unresolved()));
     }

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use filament_exact::{Cancel, Integer, NodeKey, Rational};
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex, VariableIndex};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;

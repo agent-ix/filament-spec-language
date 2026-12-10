@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The checked-package handoff writer (FR-517, FR-518): [`write()`] compiles a
-//! complete-V1 unit in process through [`crate::emit_checked_v2`], reads the
+//! complete-V1 unit in process through [`crate::package_inputs`], reads the
 //! emitted package back through Contract IR's reader, and writes a new
 //! directory holding the package, the exact input bytes, the selection
 //! sidecar ([`CheckedHandoffSelection`]) and, on request, the adverse mutation corpus.
@@ -23,7 +23,7 @@
 //! use fsl_command::checked_handoff::{
 //!     write, CheckedHandoffRequest, Corpus, CheckedHandoffSelection,
 //! };
-//! use fsl_command::emit_checked_v2::Request;
+//! use fsl_command::package_inputs::Request;
 //! use fsl_package::NativeJoinLimits;
 //!
 //! fn handoff(emit: Request, directory: &std::path::Path) {
@@ -60,7 +60,7 @@ use filament_contract_model::{
 };
 use ix_trace_rs::implements;
 
-use crate::emit_checked_v2::{self, EmittedCheckedV2};
+use crate::package_inputs::{self, EmittedPackageInputs};
 
 pub use corpus::{Expected, ReaderRefusal, Stage};
 pub use inventory::{Inventory, InventoryReadError, InventoryRow, InventorySource};
@@ -119,9 +119,9 @@ pub enum Corpus {
 pub struct CheckedHandoffRequest {
     /// The unit, its libraries, its domain package documents, the package
     /// name, the accepted execution points and the clock configuration of
-    /// each temporal clause, as [`emit_checked_v2::emit`] takes them. Its
+    /// each temporal clause, as [`package_inputs::emit`] takes them. Its
     /// `out` member is not used.
-    pub emit: emit_checked_v2::Request,
+    pub emit: package_inputs::Request,
     /// The corpus to add.
     pub corpus: Corpus,
     /// The finite work and logical-storage ceilings of the identity file's
@@ -174,7 +174,7 @@ pub enum Error {
     },
     /// The compiler refused the request or an input could not be read.
     #[error("{0}")]
-    Compile(#[from] emit_checked_v2::Error),
+    Compile(#[from] package_inputs::Error),
     /// Contract IR's reader refused the emitted package.
     #[error("the reader refused the emitted package: {0}")]
     ReaderRefused(Box<CheckedPackageRefusal>),
@@ -265,7 +265,7 @@ pub enum Error {
 impl Error {
     /// The emitted package's wire graph does not read, so nothing in it has
     /// a name.
-    fn unreadable_graph(error: fsl_semantics::check::wire_id::WireGraphError) -> Self {
+    fn unreadable_graph(error: fsl_package::wire_id::WireGraphError) -> Self {
         Self::Unnameable {
             what: error.to_string(),
         }
@@ -393,7 +393,7 @@ pub fn write_with(
             path: directory.display().to_string(),
         });
     }
-    let compiled = emit_checked_v2::compile(parser, &request.emit)?;
+    let compiled = package_inputs::compile(parser, &request.emit)?;
     write_compiled(request, directory, environment, compiled, None)
 }
 
@@ -403,7 +403,7 @@ pub fn write_with(
 pub(crate) fn write_compiled_from_command(
     request: &CheckedHandoffRequest,
     directory: &Path,
-    compiled: EmittedCheckedV2,
+    compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
 ) -> Result<(), Error> {
@@ -431,7 +431,7 @@ fn write_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,
     environment: &dyn Environment,
-    compiled: EmittedCheckedV2,
+    compiled: EmittedPackageInputs,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let bytes = compiled.emitted.package().bytes().to_vec();
@@ -539,7 +539,7 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
 /// recompiled bytes equal the file.
 #[derive(Debug)]
 pub struct CompiledHandoff {
-    compiled: EmittedCheckedV2,
+    compiled: EmittedPackageInputs,
     admitted: Box<CheckedPackageV2>,
     sources: fsl_analyze::analyze::SourceProvision,
 }
@@ -598,7 +598,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
     let named_selections = inputs.temporal_selections.clone();
-    let compiled = emit_checked_v2::compile_inputs(&parser, inputs)?;
+    let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     if compiled.emitted.package().bytes() != bytes.as_slice() {
         return Err(Error::ReadBackDiffers {
             detail: "the sources compile to bytes other than checked-package.json".to_owned(),
@@ -610,21 +610,25 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
     let mut sources = fsl_analyze::analyze::SourceProvision::default().with_temporal_selections(
-        emit_checked_v2::clock_selections(&compiled.checked, &named_selections)?,
+        package_inputs::clock_selections(&compiled.checked, &named_selections)?,
     );
     let unit_source = compiled.checked.source().identity();
     let unit_ref = fsl_foundation::source::provenance::RawSourceRef::new(
         unit_source.authority.clone(),
         unit_source.identity.clone(),
     )
-    .expect("a checked source identity is valid");
+    .map_err(|_| Error::ReadBackDiffers {
+        detail: "the checked source identity is invalid".to_owned(),
+    })?;
     sources.insert(&unit_ref, compiled.source.clone());
     for library in &compiled.libraries {
         let source = fsl_foundation::source::provenance::RawSourceRef::new(
             library.source.authority.clone(),
             library.source.identity.clone(),
         )
-        .expect("a checked library source identity is valid");
+        .map_err(|_| Error::ReadBackDiffers {
+            detail: "a checked library source identity is invalid".to_owned(),
+        })?;
         sources.insert(&source, library.bytes.clone());
     }
     Ok(CompiledHandoff {
@@ -656,7 +660,7 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
-    let compiled = emit_checked_v2::compile_inputs(&parser, inputs)?;
+    let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
     let admitted = read_catalog_bound(&bytes, &evidence)?;
     selection
@@ -700,7 +704,7 @@ fn read_catalog_bound(
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the
 /// in-process unit, joined to the wire node ids of the emitted `bytes`.
-fn inventory_file(compiled: &EmittedCheckedV2, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn inventory_file(compiled: &EmittedPackageInputs, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let outcome = compiled
         .inventory
         .as_ref()
@@ -714,7 +718,7 @@ fn inventory_file(compiled: &EmittedCheckedV2, bytes: &[u8]) -> Result<Vec<u8>, 
 /// rows of the in-process unit that join the admitted `package`, in the order
 /// the emitter holds them.
 fn identity_file(
-    compiled: &EmittedCheckedV2,
+    compiled: &EmittedPackageInputs,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
     limits: fsl_package::NativeJoinLimits,
@@ -754,7 +758,7 @@ fn emission_identity_file(
 /// witness rows of the in-process unit, written empty when the unit holds no
 /// equality application, in the order the emitter holds them.
 fn equality_file(
-    compiled: &EmittedCheckedV2,
+    compiled: &EmittedPackageInputs,
     _request: &CheckedHandoffRequest,
     package: &filament_contract_model::CheckedPackageV2,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -783,7 +787,7 @@ fn emission_equality_file(
 /// The exact input bytes under `sources/` and `models/`.
 fn insert_inputs(
     files: &mut tree::Files,
-    compiled: &EmittedCheckedV2,
+    compiled: &EmittedPackageInputs,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let unit_file = command_source_file.map_or_else(
@@ -808,18 +812,18 @@ fn insert_inputs(
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidence, Error> {
     let parser = fsl_cst::ParserContext::new();
-    read_evidence(&emit_checked_v2::compile(&parser, &request.emit)?)
+    read_evidence(&package_inputs::compile(&parser, &request.emit)?)
 }
 
 /// The compiler's evidence, the domain package documents the writer holds,
 /// and the admitted package of every library the unit imports.
-fn read_evidence(compiled: &EmittedCheckedV2) -> Result<CheckedPackageEvidence, Error> {
+fn read_evidence(compiled: &EmittedPackageInputs) -> Result<CheckedPackageEvidence, Error> {
     acquire_evidence(compiled).map(|(evidence, _)| evidence)
 }
 
 #[implements("FR-640-AC-17")]
 fn acquire_evidence(
-    compiled: &EmittedCheckedV2,
+    compiled: &EmittedPackageInputs,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
     let (documents, original_bytes) = fsl_model_intake::package_input_with_original_bytes(
         compiled.models.iter().map(Vec::as_slice),
@@ -906,7 +910,7 @@ mod dependency_projection_tests {
     #[trace("FR-517-AC-2", "FR-850-AC-12", "TC-1312", "TC-2410")]
     fn source_protocol_projection_uses_each_imported_librarys_retained_witnesses() {
         use super as checked_handoff;
-        use super::emit_checked_v2;
+        use super::package_inputs;
         use std::path::Path;
         let directory = tempfile::tempdir().unwrap();
         let model = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -939,7 +943,7 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
         )
         .unwrap();
         let request = checked_handoff::CheckedHandoffRequest {
-            emit: emit_checked_v2::Request {
+            emit: package_inputs::Request {
                 source,
                 package_name: "ready-protocol".to_owned(),
                 models: vec![model],

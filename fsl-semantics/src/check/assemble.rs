@@ -110,9 +110,6 @@ use crate::value::semantic_node::{identity_limit, NominalRefusal, OwnerSelection
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
-use filament_contract_model::{
-    ExecutionPoint, SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
-};
 use filament_exact::UnitId;
 use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::declaration::{
@@ -133,7 +130,7 @@ pub struct AssemblyRun<'a> {
     /// The caller's cancel handle, polled at every type-environment charge.
     pub cancel: &'a Cancel,
     /// Accepted execution points by state-clause name.
-    pub execution_points: BTreeMap<String, filament_contract_model::ExecutionPoint>,
+    pub execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
 }
 
 /// The sources an assembly reads: the primary source that owns the package,
@@ -3941,7 +3938,7 @@ struct AssemblyStage0<'a> {
     source_owners: BTreeMap<String, RawSourceRef>,
     source_order: Vec<SourceOwner>,
     cancel: &'a Cancel,
-    execution_points: BTreeMap<String, ExecutionPoint>,
+    execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
     model_selection_units: Vec<usize>,
     repeated_model_selection_units: Vec<(usize, usize)>,
     import_selection_units: Vec<usize>,
@@ -3950,9 +3947,7 @@ struct AssemblyStage0<'a> {
     models: Vec<SelectedModel>,
     model_versions: BTreeMap<String, String>,
     model_meter: NormalizationMeter,
-    exact_declarations: Vec<SelectedExactDeclarationRow>,
-    exact_fields: Vec<SelectedExactFieldRow>,
-    tuple_declarations: Vec<SelectedTupleDeclarationRow>,
+    rows: crate::model::intake::SelectedExactRows,
     unit: Unit,
     owner: SourceOwner,
     source_node_owners: BTreeMap<String, SourceOwner>,
@@ -5125,9 +5120,7 @@ impl PackageDeclarations {
             entries: mut models,
             versions: model_versions,
             meter: mut model_meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
         } = models.into().into_parts();
         // FR-230 "Clock-typed positions": a package record type that holds a
         // clock is clock-bearing where the unit's own source writes it.
@@ -5266,9 +5259,7 @@ impl PackageDeclarations {
             models,
             model_versions,
             model_meter,
-            exact_declarations,
-            exact_fields,
-            tuple_declarations,
+            rows,
             unit,
             owner,
             source_node_owners,
@@ -6700,20 +6691,18 @@ impl PackageDeclarations {
         stage_4: AssemblyStage4,
     ) -> Result<Self, AssemblyRefusal> {
         let AssemblyStage0 {
-            exact_declarations,
-            exact_fields,
             execution_points,
             limits,
             model_meter,
             model_versions,
             models,
             package_name,
+            rows,
             selections,
             source,
             source_object_identity_fields,
             source_owners,
             sources,
-            tuple_declarations,
             unit,
             ..
         } = stage_0;
@@ -6788,8 +6777,7 @@ impl PackageDeclarations {
         package.models = admitted;
         package.model_spellings = model_spellings;
         package.model_inputs = Some((models, model_versions, model_meter));
-        package.selected_exact_identity_rows = (exact_declarations, exact_fields);
-        package.selected_tuple_declaration_rows = tuple_declarations;
+        package.selected_rows = rows;
         package.pending_types = pending.map(super::check::StagedTypes);
         package.model_type_aliases = model_aliases.into_iter().collect();
         package.unit_alias_names = unit
@@ -7271,7 +7259,7 @@ fn state_clauses(
     resolve: &Resolve<'_>,
     models: &[AdmittedModel],
     predicates: &BTreeSet<&str>,
-    execution_points: &BTreeMap<String, filament_contract_model::ExecutionPoint>,
+    execution_points: &BTreeMap<String, crate::value::member::AcceptedPoint>,
 ) -> Result<Vec<StateClauseDeclaration>, AssemblyRefusal> {
     let Resolve {
         source,
@@ -7406,10 +7394,7 @@ fn state_clauses(
             .cloned()
             .unwrap_or_else(|| source.clone());
         let name = form.name.name;
-        let execution_point = execution_points
-            .get(&name)
-            .cloned()
-            .map(crate::value::member::AcceptedPoint::new);
+        let execution_point = execution_points.get(&name).cloned();
         clauses.push(StateClauseDeclaration {
             kind: form.kind,
             authored_operation: form

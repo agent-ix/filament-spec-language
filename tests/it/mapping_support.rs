@@ -6,7 +6,7 @@
 
 use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedPackageV2, TemporalForm};
 use fsl_command::checked_handoff::{evidence, write, Corpus};
-use fsl_command::emit_checked_v2;
+use fsl_command::package_inputs;
 use fsl_package::checked_views::{
     mapping_support, temporal_subject, Classification, Closure, Support, Target, Unmatched,
 };
@@ -59,7 +59,7 @@ fn the_in_process_and_the_read_back_package_classify_alike() {
             files["models/0.json"].as_slice(),
         )
         .expect("the evidence holds the same document");
-        let bytes = emit_checked_v2::emit(&handoff.emit).expect("the unit emits in process");
+        let bytes = package_inputs::emit(&handoff.emit).expect("the unit emits in process");
         let in_process = admitted(&bytes, &held);
         let read_back = admitted(&files["checked-package.json"], &held);
 

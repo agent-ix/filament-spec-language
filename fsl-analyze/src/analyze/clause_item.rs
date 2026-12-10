@@ -1290,7 +1290,7 @@ impl<'a> PackageClauseSubject<'a> {
     }
 
     /// The FSL-only facts the checker keeps beside the clause.
-    pub fn facts(&self) -> &fsl_semantics::source::TemporalClauseFacts {
+    pub(crate) fn facts(&self) -> &fsl_semantics::source::TemporalClauseFacts {
         &self.facts
     }
 
@@ -2526,7 +2526,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             fsl_package::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
             .expect("the replay package identities");
         let node = graph
             .wire_id(

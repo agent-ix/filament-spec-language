@@ -67,12 +67,10 @@ pub use prove::{
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
-pub use tl::{record as tl_record, AtomMapping, TlLoweringError, TlRecord};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
-    read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,
-    ModelBasedTestDocument, ModelBasedTestResultRecord, RefinementTransferDocument,
-    RefinementTransferRecord, TlLoweringDocument, TlLoweringRecord,
+    refinement_transfer_result, ModelBasedTestDocument, ModelBasedTestResultRecord,
+    RefinementTransferDocument, RefinementTransferRecord,
 };
 
 use crate::formal_source::FormalSource;
@@ -157,14 +155,14 @@ fn request_call_site(
 
 /// Caller byte ceilings for one command invocation (FR-312, FR-869).
 #[derive(Clone, Copy, Debug)]
-pub struct CommandRunLimits {
+pub struct RunLimits {
     /// Maximum bytes in the request file.
     pub request_bytes: usize,
     /// Maximum aggregate bytes in selected dependent files.
     pub dependent_bytes: usize,
 }
 
-impl Default for CommandRunLimits {
+impl Default for RunLimits {
     fn default() -> Self {
         Self {
             request_bytes: REQUEST_BYTES,
@@ -305,8 +303,8 @@ pub struct RequirementResults {
 pub struct CompileOutcome {
     artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
-    handoff_compiled: Option<crate::emit_checked_v2::EmittedCheckedV2>,
-    handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
+    handoff_compiled: Option<crate::package_inputs::EmittedPackageInputs>,
+    handoff_temporal_selections: Vec<crate::package_inputs::ClockSelection>,
     sources: crate::Sources,
 }
 
@@ -1036,7 +1034,7 @@ pub enum RunCause {
     Output(#[source] serde_json::Error),
     /// A typed clause report failed canonical wire production.
     #[error("cannot serialize clause-run result: {0}")]
-    ClauseOutput(#[source] fsl_replay::spine::NativeRunResultError),
+    ClauseOutput(#[source] std::pin::Pin<Box<fsl_replay::spine::NativeRunResultError>>),
     /// FR-1047: required request members the document lacks, all at once.
     #[error("{message}")]
     MissingMembers {
@@ -1060,7 +1058,7 @@ pub enum RunCause {
     #[error("{message}")]
     Identifier {
         /// The shared diagnostic retained in the structured JSON details.
-        diagnostic: ir::Diagnostic,
+        diagnostic: Box<ir::Diagnostic>,
         /// Plain request-facing sentence, without Rust's `Debug` rendering.
         message: String,
     },
@@ -1351,7 +1349,7 @@ pub enum RunCause {
     ReplayOutput {
         /// The codec failure.
         #[source]
-        error: fsl_replay::CauseCodecError,
+        error: std::pin::Pin<Box<fsl_replay::CauseCodecError>>,
         /// The all-or-nothing outcome document for this failed row.
         outcome: Box<fsl_replay::OutcomeDocument>,
     },
@@ -1463,12 +1461,30 @@ impl From<ir::Diagnostic> for RunCause {
         };
         Self::Identifier {
             message,
-            diagnostic: value,
+            diagnostic: Box::new(value),
         }
     }
 }
 
 impl RunCause {
+    // The boxed `#[source]` payloads are `Pin<Box<T>>`, not `Box<T>`: `Box<T>`
+    // is itself an `Error`, so `source()` would yield the box. `Pin<Box<T>>`
+    // is not, so `source()` yields the `T` that callers downcast to.
+    fn clause_output(error: impl Into<Box<fsl_replay::spine::NativeRunResultError>>) -> Self {
+        Self::ClauseOutput(Box::into_pin(error.into()))
+    }
+
+    /// The codec failure a clause-output cause retains, when that is its source.
+    fn codec_failure(&self) -> Option<&fsl_replay::CauseCodecError> {
+        match self {
+            Self::ClauseOutput(source) => match &**source {
+                fsl_replay::spine::NativeRunResultError::Witness(original) => Some(original),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// FR-1047: the `details` of a missing-members or format refusal.
     fn request_details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
@@ -1504,7 +1520,7 @@ impl RunCause {
                 }
                 _ => Code::RuntimeInvariant,
             },
-            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0
             }
             Self::Io { .. } => Code::IoError,
@@ -1636,7 +1652,7 @@ impl RunCause {
     #[implements("FR-286-AC-21")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
-            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }
             Self::Output(_)
@@ -1689,26 +1705,7 @@ fn recording_read_native_prefix(
     match error {
         AnalyzeReadError::NativePrefix(source) => Some(source),
         AnalyzeReadError::RecordingPreparation(failure) => failure.native_prefix(),
-        AnalyzeReadError::Cancelled(_)
-        | AnalyzeReadError::Limit { .. }
-        | AnalyzeReadError::NativeJoin(_)
-        | AnalyzeReadError::ReplayLimit
-        | AnalyzeReadError::Context(_)
-        | AnalyzeReadError::Unsupported(_)
-        | AnalyzeReadError::Json(_)
-        | AnalyzeReadError::Outcome(_)
-        | AnalyzeReadError::Record(_)
-        | AnalyzeReadError::Item(_)
-        | AnalyzeReadError::Assignments(_)
-        | AnalyzeReadError::Request(_)
-        | AnalyzeReadError::Canonical(_)
-        | AnalyzeReadError::CanonicalRead(_)
-        | AnalyzeReadError::Meaning(_)
-        | AnalyzeReadError::Output(_)
-        | AnalyzeReadError::Identity(_)
-        | AnalyzeReadError::SourceTarget(_)
-        | AnalyzeReadError::PackageTarget(_)
-        | AnalyzeReadError::Evaluation(_) => None,
+        _ => None,
     }
 }
 
@@ -1901,10 +1898,8 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             details.insert("pointer".to_owned(), json!(pointer));
             details.insert("locus".to_owned(), json!(locus));
         }
-        Read::Outcome(fsl_replay::OutcomeReadError::Schema(
-            fsl_replay::shared_wire::LocatedReason { at: pointer, .. },
-        )) => {
-            details.insert("pointer".to_owned(), json!(pointer));
+        Read::Outcome(fsl_replay::OutcomeReadError::Schema(reason)) => {
+            details.insert("pointer".to_owned(), json!(reason.at));
         }
         Read::Context(pointer) => {
             details.insert("pointer".to_owned(), json!(pointer));
@@ -1971,18 +1966,7 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             details.insert("pointer".to_owned(), json!(pointer));
             details.insert("value".to_owned(), Value::String(value.clone()));
         }
-        Read::Outcome(
-            fsl_replay::OutcomeReadError::Encoding(_)
-            | fsl_replay::OutcomeReadError::SchemaDefinition(_)
-            | fsl_replay::OutcomeReadError::Diagnostics(_),
-        )
-        | Read::Item(_)
-        | Read::Canonical(_)
-        | Read::Meaning(_)
-        | Read::Output(_)
-        | Read::Identity(_)
-        | Read::SourceTarget(_)
-        | Read::PackageTarget(_) => {}
+        _ => {}
     }
     details
 }
@@ -2251,9 +2235,9 @@ fn finish_recording_acquisition_headers(
                 valid &= header.set_str("pointer", pointer);
                 valid &= header.set_str("locus", locus);
             }
-            Read::Outcome(fsl_replay::OutcomeReadError::Schema(
-                fsl_replay::shared_wire::LocatedReason { at: pointer, .. },
-            )) if attributed => valid &= header.set_str("pointer", pointer),
+            Read::Outcome(fsl_replay::OutcomeReadError::Schema(reason)) if attributed => {
+                valid &= header.set_str("pointer", &reason.at)
+            }
             Read::Record(refusal) if attributed => {
                 valid &= header.set_str("pointer", &refusal.pointer);
                 valid &= header.set_numeric("item_index", refusal.item_index as u128);
@@ -2266,31 +2250,7 @@ fn finish_recording_acquisition_headers(
             Read::RecordingPreparation(failure) => {
                 valid &= header.set_numeric("item_index", failure.request_index().get() as u128)
             }
-            Read::NativePrefix(_)
-            | Read::Outcome(
-                fsl_replay::OutcomeReadError::Recording { .. }
-                | fsl_replay::OutcomeReadError::Schema(_)
-                | fsl_replay::OutcomeReadError::Canonical(_)
-                | fsl_replay::OutcomeReadError::Encoding(_)
-                | fsl_replay::OutcomeReadError::SchemaDefinition(_)
-                | fsl_replay::OutcomeReadError::Member { .. }
-                | fsl_replay::OutcomeReadError::Diagnostics(_),
-            )
-            | Read::Record(_)
-            | Read::Context(_)
-            | Read::Unsupported(_)
-            | Read::Json(_)
-            | Read::Item(_)
-            | Read::Assignments(_)
-            | Read::Request(_)
-            | Read::Canonical(_)
-            | Read::CanonicalRead(_)
-            | Read::Meaning(_)
-            | Read::Output(_)
-            | Read::Identity(_)
-            | Read::SourceTarget(_)
-            | Read::PackageTarget(_)
-            | Read::Evaluation(_) => {}
+            _ => {}
         }
         if let Read::RecordingPreparation(failure) = error {
             valid &= header.set_numeric("item_index", failure.request_index().get() as u128);
@@ -2418,7 +2378,7 @@ impl RunError {
                     self.cause.to_string(),
                 )]),
             },
-            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+            RunCause::ClauseOutput(_) if let Some(original) = self.cause.codec_failure() => {
                 let code = original.catalog().0;
                 OutcomeDocument::new(operation, None, code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(original)])
@@ -3098,7 +3058,9 @@ fn reject_current_parameters_before_sources(
     else {
         return Ok(());
     };
-    let clause = clause.expect("the selection comes from the clause");
+    let Some(clause) = clause else {
+        return Err(RunCause::AnalyzeFault);
+    };
     let _observation_limits =
         fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
             .map_err(|error| RunCause::ClauseRequest {
@@ -3142,11 +3104,11 @@ pub enum ExportSelection {
 
 /// A caller-selected execution backend and the implementations supplied to it.
 #[derive(Clone, Copy)]
-pub(crate) struct RunExecution<'a> {
+pub struct RunExecution<'a> {
     /// Backend selected for the checked call.
-    pub(crate) backend: fsl_replay::ExecutionBackendChoice,
+    pub backend: fsl_replay::ExecutionBackendChoice,
     /// Implementations available to the selected backend.
-    pub(crate) implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
+    pub implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
 }
 
 /// One `native-run/1` job: the request file, what the caller supplies beside
@@ -3166,7 +3128,7 @@ pub struct RunRequest<'a> {
     /// every entry.
     pub path: &'a Path,
     /// The request and dependent-file byte ceilings. Read by every entry.
-    pub limits: CommandRunLimits,
+    pub limits: RunLimits,
     /// Request members supplied beside the request file (FR-640). Read by
     /// every entry.
     pub overrides: RequestOverrides<'a>,
@@ -3201,7 +3163,7 @@ impl<'a> RunRequest<'a> {
     pub fn new(path: &'a Path, negotiate: &'a dyn Negotiate) -> Self {
         Self {
             path,
-            limits: CommandRunLimits::default(),
+            limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
             negotiate,
             providers: Vec::new(),
@@ -3298,7 +3260,7 @@ struct Settlement<'a> {
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 fn run_configured(
     path: &Path,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     settlement: Settlement<'_>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
@@ -3481,13 +3443,17 @@ fn version_argv(bytes: &[u8], overrides: &RequestOverrides<'_>) -> Result<Option
     let mut kind = None;
     let mut index = 1;
     while index < arguments.len() {
-        match arguments[index] {
-            "--format" if format.is_none() && index + 1 < arguments.len() => {
-                format = Some(arguments[index + 1]);
+        let Some(member) = arguments.get(index).copied() else {
+            break;
+        };
+        let next = arguments.get(index + 1).copied();
+        match member {
+            "--format" if format.is_none() && next.is_some() => {
+                format = next;
                 index += 2;
             }
-            "--kind" if kind.is_none() && index + 1 < arguments.len() => {
-                kind = Some(arguments[index + 1]);
+            "--kind" if kind.is_none() && next.is_some() => {
+                kind = next;
                 index += 2;
             }
             member => {
@@ -3521,9 +3487,7 @@ fn version_argv(bytes: &[u8], overrides: &RequestOverrides<'_>) -> Result<Option
     let inventory = fsl_replay::build_inventory(&fsl_route::Registry::new());
     let mut document = serde_json::to_value(inventory).map_err(RunCause::Output)?;
     if let Some(kind) = kind {
-        let object = document
-            .as_object_mut()
-            .expect("inventory serializes as object");
+        let object = document.as_object_mut().ok_or(RunCause::AnalyzeFault)?;
         object.retain(|name, _| name == "application" || name == "format" || name == kind);
     }
     Ok(Some(RunResult {
@@ -3597,18 +3561,18 @@ fn check_argv(
     let mut positionals = Vec::new();
     let mut index = 1;
     let mut options_enabled = true;
-    while index < arguments.len() {
-        if options_enabled && arguments[index] == "--" {
+    while let Some(argument) = arguments.get(index).copied() {
+        if options_enabled && argument == "--" {
             options_enabled = false;
             index += 1;
             continue;
         }
         if !options_enabled {
-            positionals.push(arguments[index]);
+            positionals.push(argument);
             index += 1;
             continue;
         }
-        match arguments[index] {
+        match argument {
             "--markdown" => {
                 if markdown {
                     return Err(check_option_refusal(
@@ -3735,7 +3699,7 @@ fn check_argv(
         None => Vec::new(),
     };
     if markdown {
-        let (authority, name) = identity.expect("markdown requires the document labels");
+        let (authority, name) = identity.ok_or_else(check_argv_refusal)?;
         return check_markdown_argv(directory, authority, name, source, extensions).map(Some);
     }
     let source_path = Path::new(source);
@@ -4187,7 +4151,7 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
 
 fn prepare_selected(
     path: &Path,
-    limits: CommandRunLimits,
+    limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<PreparedRun, Box<RunError>> {
     let mut sources = crate::Sources::default();
@@ -4509,7 +4473,7 @@ pub struct CompileRequest<'a> {
     pub path: &'a Path,
     /// The caller's request and dependent-file byte ceilings (FR-869);
     /// `None` uses the defaults.
-    pub limits: Option<CommandRunLimits>,
+    pub limits: Option<RunLimits>,
     /// Request members supplied beside the request file, including stage
     /// limits (FR-640, FR-869).
     pub overrides: RequestOverrides<'a>,
@@ -4577,7 +4541,7 @@ fn extension_missing_member_locus(
 
 fn compile_outcome_inner(
     path: &Path,
-    run_limits: CommandRunLimits,
+    run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
     #[cfg(feature = "test-support")] mut probe: Option<
@@ -4884,8 +4848,8 @@ fn write_compile_handoff(
     request: &wire::CompileRequest,
     handoff: &wire::Handoff,
     package_bytes: &[u8],
-    compiled: crate::emit_checked_v2::EmittedCheckedV2,
-    temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
+    compiled: crate::package_inputs::EmittedPackageInputs,
+    temporal_selections: Vec<crate::package_inputs::ClockSelection>,
 ) -> Result<()> {
     let Some(native_join) = handoff.native_join.as_ref() else {
         return Err(RunCause::ClauseRequest {
@@ -4913,7 +4877,7 @@ fn write_compile_handoff(
             )
         })
         .collect();
-    let emit = crate::emit_checked_v2::Request {
+    let emit = crate::package_inputs::Request {
         source: source_path,
         package_name: handoff.package_name.clone(),
         models,
@@ -5331,22 +5295,21 @@ fn complete_sources(
             } else {
                 Vec::new()
             };
-            let handoff_compiled =
-                request
-                    .handoff
-                    .as_ref()
-                    .map(|_| crate::emit_checked_v2::EmittedCheckedV2 {
-                        source: sources[0].source().text().as_bytes().to_vec(),
-                        models,
-                        libraries,
-                        packages,
-                        points,
-                        checked,
-                        inventory: inventory
-                            .expect("handoff inventory is captured for this request"),
-                        emit: limits.package.emit(),
-                        emitted,
-                    });
+            let handoff_compiled = if request.handoff.is_some() {
+                Some(crate::package_inputs::EmittedPackageInputs {
+                    source: sources[0].source().text().as_bytes().to_vec(),
+                    models,
+                    libraries,
+                    packages,
+                    points,
+                    checked,
+                    inventory: inventory.ok_or(RunCause::AnalyzeFault)?,
+                    emit: limits.package.emit(),
+                    emitted,
+                })
+            } else {
+                None
+            };
             Ok(CompileOutcome {
                 artifact,
                 document,
@@ -5363,13 +5326,13 @@ fn complete_sources(
 fn handoff_clock_selections(
     checked: &fsl_replay::spine::CheckedUnit,
     selections: &[fsl_package::TemporalClockSelection],
-) -> Vec<crate::emit_checked_v2::ClockSelection> {
+) -> Vec<crate::package_inputs::ClockSelection> {
     let graph = checked.package().checker_record();
     // A selection the model derives is derived again on read, so it is not
     // written (FR-640): a hyper clause over two models has one for each trace.
     let derived =
         fsl_replay::spine::RequestClocks::model_selections(checked.package()).unwrap_or_default();
-    let mut named: Vec<crate::emit_checked_v2::ClockSelection> = Vec::new();
+    let mut named: Vec<crate::package_inputs::ClockSelection> = Vec::new();
     for selection in selections {
         if selection.trace.is_some()
             && derived.iter().any(|held| {
@@ -5384,53 +5347,65 @@ fn handoff_clock_selections(
             .checked()
             .temporal_clauses()
             .iter()
-            .zip(graph.temporal_clause_facts())
-            .find(|(_, facts)| facts.span() == selection.declaration_span)
-            .map(|(node, _)| node.clause().name().to_owned())
+            .find(|node| {
+                graph
+                    .temporal_clause_facts_of(node)
+                    .is_some_and(|facts| facts.span() == selection.declaration_span)
+            })
+            .map(|node| node.clause().name().to_owned())
             .or_else(|| {
                 graph
                     .checked()
                     .protocols()
                     .iter()
-                    .zip(graph.protocol_facts())
-                    .flat_map(|(protocol, facts)| {
+                    .flat_map(|protocol| {
+                        let facts = graph.protocol_facts_of(protocol);
                         protocol
                             .obligations()
                             .compensations()
                             .iter()
                             .enumerate()
-                            .map(move |(index, template)| {
-                                (template, facts.compensation_span(index))
-                            })
+                            .map(move |(index, template)| (template, facts, index))
                     })
-                    .find(|(_, span)| *span == Some(selection.declaration_span))
-                    .map(|(template, _)| template.name().to_owned())
+                    .find(|(_, facts, index)| {
+                        facts
+                            .and_then(|facts| facts.compensation_span(*index))
+                            .is_some_and(|span| span == selection.declaration_span)
+                    })
+                    .map(|(template, _, _)| template.name().to_owned())
             })
             .or_else(|| {
                 graph
                     .checked()
                     .hyper_clauses()
                     .iter()
-                    .zip(graph.hyper_clause_facts())
-                    .find(|(_, facts)| facts.span() == selection.declaration_span)
-                    .map(|(hyper, _)| hyper.name().to_owned())
+                    .find(|hyper| {
+                        graph
+                            .hyper_clause_facts_of(hyper)
+                            .is_some_and(|facts| facts.span() == selection.declaration_span)
+                    })
+                    .map(|hyper| hyper.name().to_owned())
             });
         let Some(name) = name else {
             let awaited = graph
                 .checked()
                 .protocols()
                 .iter()
-                .zip(graph.protocol_facts())
-                .flat_map(|(protocol, facts)| {
+                .flat_map(|protocol| {
+                    let facts = graph.protocol_facts_of(protocol);
                     protocol
                         .awaits()
                         .iter()
                         .enumerate()
-                        .map(move |(index, awaited)| (protocol, awaited, facts.await_span(index)))
+                        .map(move |(index, awaited)| (protocol, awaited, facts, index))
                 })
-                .find(|(_, _, span)| *span == Some(selection.declaration_span));
-            if let Some((protocol, awaited, _)) = awaited {
-                let found = crate::emit_checked_v2::ClockSelection {
+                .find(|(_, _, facts, index)| {
+                    facts
+                        .and_then(|facts| facts.await_span(*index))
+                        .is_some_and(|span| span == selection.declaration_span)
+                });
+            if let Some((protocol, awaited, _, _)) = awaited {
+                let found = crate::package_inputs::ClockSelection {
                     clause: format!("await {}::{}", protocol.name(), awaited.name()),
                     clock: selection.clock.clone(),
                 };
@@ -5440,7 +5415,7 @@ fn handoff_clock_selections(
             }
             continue;
         };
-        let found = crate::emit_checked_v2::ClockSelection {
+        let found = crate::package_inputs::ClockSelection {
             clause: name,
             clock: selection.clock.clone(),
         };
@@ -5487,7 +5462,7 @@ fn check_sources<T>(
         Option<
             std::result::Result<
                 filament_contract_model::source_obligation::SourceInventoryOutcome,
-                crate::emit_checked_v2::InventoryError,
+                crate::package_inputs::InventoryError,
             >,
         >,
         &fsl_semantics::library::bundle::DefinitionCatalog,
@@ -5541,7 +5516,10 @@ fn check_sources<T>(
         .transpose()?
         .unwrap_or_default();
     let program_sources = sources.iter().map(FormalSource::source).collect::<Vec<_>>();
-    let first_source = program_sources[0];
+    let first_source = program_sources
+        .first()
+        .copied()
+        .ok_or(RunCause::EmptyCompileProgram)?;
     let spine_failure = |refusal: fsl_replay::spine::CompileRefusal| {
         let located = refusal
             .region()
@@ -5651,7 +5629,12 @@ fn check_sources<T>(
                 check_mode: Some(request.check_mode),
                 integer_division,
                 ..fsl_replay::spine::UnitCheckOptions::new(
-                    package_name(canonical_unit_source(sources).source().identity()),
+                    package_name(
+                        canonical_unit_source(sources)
+                            .ok_or(RunCause::EmptyCompileProgram)?
+                            .source()
+                            .identity(),
+                    ),
                     &models,
                     &dependencies,
                     limits,
@@ -5712,7 +5695,7 @@ fn check_sources<T>(
                     &checked_result,
                     sources[0].identity(),
                 )
-                .map_err(crate::emit_checked_v2::InventoryError::Refused),
+                .map_err(crate::package_inputs::InventoryError::Refused),
             );
         }
         let checked = checked_result.map_err(failure)?.into_value();
@@ -7206,37 +7189,34 @@ fn package_name(identity: &fsl_foundation::source::SourceIdentity) -> String {
         .to_owned()
 }
 
-fn canonical_unit_source(sources: &[FormalSource]) -> &FormalSource {
-    sources
-        .iter()
-        .min_by(|left, right| {
-            use fsl_foundation::source::SourceLabel;
-            left.source()
-                .identity()
-                .label(SourceLabel::Authority)
-                .as_bytes()
-                .cmp(
-                    right
-                        .source()
-                        .identity()
-                        .label(SourceLabel::Authority)
-                        .as_bytes(),
-                )
-                .then_with(|| {
-                    left.source()
-                        .identity()
-                        .label(SourceLabel::Identity)
-                        .as_bytes()
-                        .cmp(
-                            right
-                                .source()
-                                .identity()
-                                .label(SourceLabel::Identity)
-                                .as_bytes(),
-                        )
-                })
-        })
-        .expect("the compile program has at least one source")
+fn canonical_unit_source(sources: &[FormalSource]) -> Option<&FormalSource> {
+    sources.iter().min_by(|left, right| {
+        use fsl_foundation::source::SourceLabel;
+        left.source()
+            .identity()
+            .label(SourceLabel::Authority)
+            .as_bytes()
+            .cmp(
+                right
+                    .source()
+                    .identity()
+                    .label(SourceLabel::Authority)
+                    .as_bytes(),
+            )
+            .then_with(|| {
+                left.source()
+                    .identity()
+                    .label(SourceLabel::Identity)
+                    .as_bytes()
+                    .cmp(
+                        right
+                            .source()
+                            .identity()
+                            .label(SourceLabel::Identity)
+                            .as_bytes(),
+                    )
+            })
+    })
 }
 
 /// The call's accounting limits (FR-100): each named counter uses the
@@ -7280,6 +7260,39 @@ mod tests {
     use super::*;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
+
+    /// A boxed error payload is a size choice only: `source()` still yields
+    /// the payload's own type, so a caller's downcast finds it.
+    #[trace("FR-621-AC-42")]
+    #[test]
+    fn boxed_error_payloads_stay_downcastable_through_source() {
+        use std::error::Error as _;
+
+        let join = AnalyzeReadError::from(fsl_package::NativeJoinFailure::UnitDefinitions {
+            setting: fsl_foundation::Setting::EmitOutputBytes,
+        });
+        assert!(join
+            .source()
+            .is_some_and(|source| source.is::<fsl_package::NativeJoinFailure>()));
+
+        let clause = RunCause::clause_output(fsl_replay::spine::NativeRunResultError::Witness(
+            fsl_replay::CauseCodecError::Shape("record"),
+        ));
+        assert!(clause
+            .source()
+            .is_some_and(|source| source.is::<fsl_replay::spine::NativeRunResultError>()));
+
+        let codec = fsl_replay::CauseCodecError::Empty("result row");
+        let replay = RunCause::ReplayOutput {
+            outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
+                0, &codec,
+            )),
+            error: Box::pin(codec),
+        };
+        assert!(replay
+            .source()
+            .is_some_and(|source| source.is::<fsl_replay::CauseCodecError>()));
+    }
 
     /// FR-255-AC-32: the command accounting override enters StageLimits,
     /// replaces the request counter, and funds the same Call meter.
@@ -7524,7 +7537,7 @@ mod tests {
                 outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                     1, &codec,
                 )),
-                error: codec,
+                error: Box::pin(codec),
             },
             crate::Sources::default(),
         );

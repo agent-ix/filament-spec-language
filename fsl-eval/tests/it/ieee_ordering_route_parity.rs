@@ -1519,14 +1519,12 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
 
     let intake = include_str!("../../../fsl-semantics/src/model/intake.rs");
     let selected_models = include_str!("../../../fsl-semantics/src/model/intake/unit.rs");
-    let checked_package = include_str!("../../../fsl-package/src/checked.rs");
     let package_source = include_str!("../../../fsl-package/src/bare.rs");
     let evidence = include_str!("../../../fsl-eval/src/temporal/evidence/package.rs");
     let evaluator = include_str!("../../../fsl-eval/src/value/expression/bare.rs");
     for signature in [
         signature_after(intake, "pub fn selected_exact_identities_from_rows("),
         signature_after(selected_models, "pub fn exact_identities("),
-        signature_after(checked_package, "pub fn selected_exact_identities("),
         signature_after(package_source, "pub fn selected("),
         signature_after(package_source, "pub fn with_supply("),
         signature_after(evidence, "pub fn from_emission("),

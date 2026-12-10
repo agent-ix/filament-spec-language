@@ -6,7 +6,7 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
-use crate::emit_checked_v2::{producer_bytes, read_back};
+use crate::package_inputs_helpers::{producer_bytes, read_back};
 
 #[trace("TC-483", "FR-091-AC-74")]
 #[test]

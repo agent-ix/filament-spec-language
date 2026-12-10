@@ -910,7 +910,7 @@ pub(crate) fn stopped_reason(
         })?;
     Ok(match outcome {
         CallOutcome::FamilyIncomplete(cause) => {
-            return Err(ReplayRefusal::FamilyIncomplete(cause));
+            return Err(ReplayRefusal::FamilyIncomplete(Box::new(cause)));
         }
         CallOutcome::Incomplete(_)
         | CallOutcome::RelationshipIncomplete(_)

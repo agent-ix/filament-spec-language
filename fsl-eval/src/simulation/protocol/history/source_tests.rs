@@ -187,7 +187,7 @@ fn native_source_producer_component_keeps_ordered_values_origins_and_ancestors()
         let mut roots = vec![Binding::Produced(over)];
         for (index, capture) in protocol.obligations().captures().iter().enumerate() {
             let DiagnosticEvaluation::Completed { value, origins } = native
-                .evaluate(&capture.initializer(), &roots, &mut producers)
+                .evaluate(capture.initializer(), &roots, &mut producers)
                 .expect("real source production")
             else {
                 panic!("capture must complete")
@@ -250,7 +250,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         let roots = [Binding::Produced(over), Binding::Rejected];
         let DiagnosticEvaluation::Completed { value, origins } = native
             .evaluate(
-                &protocol.obligations().captures()[1].initializer(),
+                protocol.obligations().captures()[1].initializer(),
                 &roots,
                 &mut producers,
             )
@@ -269,7 +269,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         ];
         let DiagnosticEvaluation::Completed { value, .. } = native
             .evaluate(
-                &protocol.obligations().captures()[2].initializer(),
+                protocol.obligations().captures()[2].initializer(),
                 &roots,
                 &mut producers,
             )
@@ -293,7 +293,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
                 cause, location, ..
             } = native
                 .evaluate(
-                    &protocol.obligations().captures()[2].initializer(),
+                    protocol.obligations().captures()[2].initializer(),
                     &roots,
                     &mut producers,
                 )
@@ -312,7 +312,7 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
         }
         let bad = [Binding::Produced(ProducerIndex(usize::MAX))];
         match native.evaluate(
-            &protocol.obligations().captures()[0].initializer(),
+            protocol.obligations().captures()[0].initializer(),
             &bad,
             &mut producers,
         ) {

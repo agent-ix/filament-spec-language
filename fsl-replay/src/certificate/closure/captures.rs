@@ -249,7 +249,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             ),
-            AtomStop::FamilyIncomplete(cause) => family_incomplete(cause),
+            AtomStop::FamilyIncomplete(cause) => family_incomplete(*cause),
             AtomStop::Encoding(error) => ClosureRefusal::Canonical(error).into(),
             AtomStop::Fault(internal) => ClosureRefusal::Fault(internal).into(),
             AtomStop::Refused(outcome) => fault(refused_invariant(&outcome)).into(),

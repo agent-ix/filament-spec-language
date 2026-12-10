@@ -18,7 +18,6 @@ mod encoding;
 mod entry;
 mod fold;
 mod frame;
-mod frontier;
 mod key;
 mod lifecycle;
 mod native;

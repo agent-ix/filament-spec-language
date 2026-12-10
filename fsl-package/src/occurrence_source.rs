@@ -112,7 +112,7 @@ pub enum UseSourceRefusal {
     Native(#[from] NativeRowError),
     /// The existing structural-key owner refused materialization.
     #[error(transparent)]
-    Key(#[from] fsl_semantics::check::wire_id::StructuralKeyMaterializationError),
+    Key(#[from] crate::wire_id::StructuralKeyMaterializationError),
     /// Setup failed before IR exposed its successfully paid prefix.
     #[error("consuming-use reconstruction accounting is unavailable ({followup})")]
     SetupAccountingUnavailable {
@@ -125,7 +125,7 @@ impl UseSourceRefusal {
     /// Stable cause spelling without allocating a diagnostic envelope.
     #[implements("FR-531-AC-69")]
     pub fn catalog_cause(&self) -> &'static str {
-        use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
+        use crate::wire_id::StructuralKeyMaterializationError as Key;
         match self {
             Self::Source(OccurrenceSourceRefusal::Use(
                 filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
@@ -156,8 +156,8 @@ impl UseSourceRefusal {
     /// The stable existing catalog family of the untouched owner refusal.
     #[implements("FR-531-AC-69")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        use crate::wire_id::StructuralKeyMaterializationError as Key;
         use fsl_foundation::Code;
-        use fsl_semantics::check::wire_id::StructuralKeyMaterializationError as Key;
         let (code, cause) = match self {
             Self::Source(OccurrenceSourceRefusal::Use(
                 filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied {
@@ -256,7 +256,7 @@ pub(crate) fn admitted_use_rows<'p>(
 pub(crate) fn source_from_use_row(
     package: &CheckedPackageV2,
     row: &filament_contract_model::CheckedUseSemanticLocation,
-    keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    keys: &mut crate::wire_id::StructuralKeys,
     budget: &mut NativeJoinBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
     let locus = native_row::start(budget, "consuming_use_source")?;
@@ -264,7 +264,7 @@ pub(crate) fn source_from_use_row(
         .structural_key(&row.application)
         .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
     let node = keys.try_key(structural, budget, locus)?;
-    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
+    let role = row.occurrence.role.as_wire();
     native_row::text(budget, locus, role)?;
     native_row::text(budget, locus, &row.region.source.authority)?;
     native_row::text(budget, locus, &row.region.source.identity)?;
@@ -300,7 +300,7 @@ pub(crate) fn use_source(
     source_from_use_row(
         package,
         row,
-        &mut fsl_semantics::check::wire_id::StructuralKeys::default(),
+        &mut crate::wire_id::StructuralKeys::default(),
         budget,
     )
 }
@@ -466,7 +466,7 @@ pub(crate) fn composition_occurrence_source(
 ) -> Result<OccurrenceSource, MeteredOccurrenceSourceRefusal> {
     let locus = native_row::start(budget, "component_composition")?;
     let mut work = Metered { budget, locus };
-    let role = crate::checked_v2::role_spelling(&occurrence.role);
+    let role = occurrence.role.as_wire();
     work.text(role)?;
     let key = OccurrenceKey::new(
         node.clone(),
@@ -553,12 +553,9 @@ pub(crate) fn occurrence_key(
         .structural_key(application)
         .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
     Ok(OccurrenceKey::new(
-        fsl_semantics::check::wire_id::structural_key(structural)
+        crate::wire_id::structural_key(structural)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?,
-        Origin::new(
-            Role::new(crate::checked_v2::role_spelling(&occurrence.role)),
-            occurrence.ordinal,
-        ),
+        Origin::new(Role::new(occurrence.role.as_wire()), occurrence.ordinal),
     ))
 }
 

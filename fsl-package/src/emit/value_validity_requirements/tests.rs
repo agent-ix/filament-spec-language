@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::wire_id::WireGraph;
 use filament_contract_model::{
     CapabilityKind, CheckedBodyLocationOrigin, CheckedKeyOrdinal, CheckedNodeId,
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedTerm,
     ValueValidityRecord,
 };
-use fsl_semantics::check::wire_id::WireGraph;
 use ix_trace_rs::trace;
 
 use crate::emit::{emit, Emission};
@@ -476,7 +476,7 @@ fn package_order_sorts_by_claim_key_then_role_ordinal_and_kind() {
         NodeKey::new("o", vec![text("z")], 0).unwrap(),
         NodeKey::new("p", vec![text("b"), text("c")], 0).unwrap(),
     ];
-    let ids = fsl_semantics::check::wire_id::StructuralIds::default();
+    let ids = crate::wire_id::StructuralIds::default();
     let mut by_key = keys.to_vec();
     by_key.sort();
     let mut by_id = keys.to_vec();

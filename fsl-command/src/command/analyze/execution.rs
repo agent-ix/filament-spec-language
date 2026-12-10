@@ -99,7 +99,7 @@ pub(super) enum AnalyzeGraphError {
     NoEmission,
     /// The package bytes hold no readable graph.
     #[error(transparent)]
-    Graph(#[from] fsl_semantics::check::wire_id::WireGraphError),
+    Graph(#[from] fsl_package::wire_id::WireGraphError),
 }
 
 /// Why an admitted operation could not supply bounded canonical meaning.
@@ -211,20 +211,18 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn wire_graph(
         &self,
         selected: &AnalyzeSelection<'_>,
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeGraphError> {
+    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeGraphError> {
         match &self.package {
             Package::Source(_) => {
                 let emission = selected
                     .source_emission()
                     .ok_or(AnalyzeGraphError::NoEmission)?;
-                Ok(
-                    fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-                        emission.package().bytes(),
-                    )?,
-                )
+                Ok(fsl_package::wire_id::WireGraph::read_package_bytes(
+                    emission.package().bytes(),
+                )?)
             }
             Package::Admitted(_, bytes, _, _) => {
-                Ok(fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)?)
+                Ok(fsl_package::wire_id::WireGraph::read_package_bytes(bytes)?)
             }
         }
     }

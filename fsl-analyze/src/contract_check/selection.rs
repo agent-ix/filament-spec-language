@@ -67,15 +67,19 @@ pub fn select_contract(
     claim: &OccurrenceKey,
 ) -> Result<ContractClaim, ContractSelection> {
     let graph = package.graph();
-    let role = fsl_package::occurrence_role(claim.origin().role().as_str())
-        .ok_or(ContractSelection::NoForm)?;
+    // The roles that select a contract form; every other role selects none.
+    let role = [
+        CheckedOccurrenceRole::Declaration,
+        CheckedOccurrenceRole::Claim,
+        CheckedOccurrenceRole::Anchor,
+        CheckedOccurrenceRole::Generated,
+    ]
+    .into_iter()
+    .find(|role| role.as_wire() == claim.origin().role().as_str())
+    .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let refinement = graph.refinements_with_facts().find(|(_, facts)| {
-        facts
-            .v2_emission()
-            .is_ok_and(|emission| emission.identity == *claim.node())
-    });
+    let refinement = graph.refinement_emitting(claim.node());
     let node = if role == CheckedOccurrenceRole::Generated
         || (role == CheckedOccurrenceRole::Declaration && refinement.is_some())
     {
@@ -281,9 +285,7 @@ fn not_step_simulable(
     let names = package.graph().refinements_with_facts().any(|(refinement, facts)| {
         !facts.proof_eligible()
             && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-            && facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
+            && refinement.identity() == Some(claim.node())
     });
     if names {
         Ok(())

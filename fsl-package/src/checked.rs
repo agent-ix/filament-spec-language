@@ -232,10 +232,7 @@ pub struct CheckedPackage {
     /// this package's selected documents (FR-400): Contract IR rows, so no
     /// part of the checked graph.
     #[cfg(feature = "std")]
-    selected_exact_identity_rows: Arc<(
-        Vec<filament_contract_model::SelectedExactDeclarationRow>,
-        Vec<filament_contract_model::SelectedExactFieldRow>,
-    )>,
+    selected_rows: Arc<fsl_semantics::model::intake::SelectedExactRows>,
     #[cfg(feature = "std")]
     source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
     /// E4's checked dependency closure: each directly imported package's
@@ -445,7 +442,7 @@ impl DebugWith for CheckedPackage {
             graph,
             // The graph writes the same rows.
             #[cfg(feature = "std")]
-                selected_exact_identity_rows: _,
+                selected_rows: _,
             dependencies,
             selections,
             // Each is an emission of a dependency written above.
@@ -617,7 +614,7 @@ impl CheckedPackage {
     pub fn link(graph: SourceCheckedGraph) -> Self {
         Self {
             #[cfg(feature = "std")]
-            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
+            selected_rows: graph.selected_rows_handoff(),
             graph: Arc::new(graph),
             #[cfg(feature = "std")]
             source_use_owner: None,
@@ -760,7 +757,7 @@ impl CheckedPackage {
             dependencies.insert(import.identity, import.package);
         }
         Ok(Self {
-            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
+            selected_rows: graph.selected_rows_handoff(),
             graph: Arc::new(graph),
             source_use_owner: None,
             dependencies,
@@ -934,43 +931,11 @@ impl CheckedPackage {
         self.graph.model_inputs()
     }
 
-    /// The model-intake declaration and field rows, validated against the IR
-    /// package admitted from this package's selected documents, charged to
-    /// the caller's `budget`. Contract IR rows are no part of the checked
-    /// graph (FR-400-AC-1).
-    ///
-    /// # Errors
-    ///
-    /// The projection's own refusal of a row or of the budget.
+    /// The exact declaration, record-field and tuple identity rows this
+    /// package holds, at its Contract IR projection boundary (FR-400).
     #[cfg(feature = "std")]
-    pub fn selected_exact_identities(
-        &self,
-        package: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<
-        filament_contract_model::SelectedExactIdentities,
-        filament_contract_model::ExactTypeProjectionError,
-    > {
-        fsl_semantics::model::intake::selected_exact_identities_from_rows(
-            package,
-            &self.selected_exact_identity_rows.0,
-            &self.selected_exact_identity_rows.1,
-            budget,
-        )
-    }
-
-    /// The model-intake declaration rows this package holds.
-    #[cfg(feature = "std")]
-    pub fn selected_exact_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedExactDeclarationRow] {
-        &self.selected_exact_identity_rows.0
-    }
-
-    /// The model-intake record-field rows this package holds.
-    #[cfg(feature = "std")]
-    pub fn selected_exact_field_rows(&self) -> &[filament_contract_model::SelectedExactFieldRow] {
-        &self.selected_exact_identity_rows.1
+    pub fn selected_rows(&self) -> &fsl_semantics::model::intake::SelectedExactRows {
+        &self.selected_rows
     }
 
     /// The in-process evaluation view tied to this linked package.
@@ -1210,7 +1175,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
     (0..length).fold(
         CheckedPackage {
             graph: Arc::clone(&graph),
-            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
+            selected_rows: graph.selected_rows_handoff(),
             source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
@@ -1220,7 +1185,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
-            selected_exact_identity_rows: graph.selected_exact_identity_handoff(),
+            selected_rows: graph.selected_rows_handoff(),
             source_use_owner: None,
             dependencies: BTreeMap::from([(
                 LibraryName::new(format!("test/chain-{link}")).expect("a library identity"),

@@ -123,7 +123,7 @@ fn a_declared_refinement_name_resolves_to_its_node_key() {
         let node = handle.refinement_node_key(REFINEMENT).expect("resolves");
         assert_eq!(
             node,
-            world.refinement().facts().v2_emission().expect("emits").identity
+            world.refinement().identity().expect("emits").clone()
         );
         assert_eq!(
             node,
@@ -313,7 +313,7 @@ fn public_handoff_preserves_selected_rows_and_delegates_the_native_checker() {
     with_request(&cas_refines_counter(), |request, world| {
         assert_eq!(
             request.refinement_key(),
-            &world.refinement().facts().v2_emission().expect("emits").identity
+            world.refinement().identity().expect("emits")
         );
         assert_eq!(request.step_count().expect("row count"), 7);
         let parts = public_parts(request);
@@ -599,10 +599,8 @@ fn a_request_key_from_another_refinement_cannot_define_the_selected_rows() {
     ));
     let foreign_key = foreign
         .refinement()
-        .facts()
-        .v2_emission()
+        .identity()
         .expect("foreign refinement emits")
-        .identity
         .clone();
     with_closure(&cas_refines_counter(), |handle, world| {
         let subject = |model: &str, initial| {

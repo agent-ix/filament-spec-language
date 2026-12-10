@@ -54,7 +54,7 @@ pub const FAIRNESS_KINDS: [FairnessLabel<'static>; 2] =
 pub const REDUCTIONS: [&str; 1] = [ReductionKind::Symmetry.as_str()];
 
 /// The provider option that selects a timed route (FR-243, FR-632).
-pub const METHOD: &str = "method";
+pub const METHOD: &str = crate::engine_kernel::manifest_ids::METHOD;
 
 /// EN-6's one `method` value, its default: zone search (FR-239).
 pub const METHOD_ZONES: &str = "zones";

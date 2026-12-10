@@ -149,6 +149,8 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
     }
 }
 
+type ObservedCache = RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>;
+
 /// The `holds` atoms of one checked temporal clause, read at the states of a
 /// [`ModelSystem`].
 ///
@@ -164,7 +166,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
 pub struct ClauseLetters<'s, 'a> {
     preparation: Preparation<'s, 'a>,
     /// The last observation, keyed by the state and protocol position.
-    observed: RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>,
+    observed: ObservedCache,
     /// The protocol position the next clause readings observe.
     step: RefCell<Option<Arc<StepPosition>>>,
     /// How many states have been observed (not read from `observed`).
@@ -459,16 +461,18 @@ impl<'a> ModelSystem<'a> {
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
             (ClauseSource::Package { clause, key, .. }, _) => {
-                let (literals, barred) = self.evaluator().temporal_reference_literals(&clause, key);
+                let (literals, barred) = self.evaluator().temporal_reference_literals(clause, key);
                 self.reference_bindings
                     .with_literals(
                         literals,
                         barred,
-                        &self.model,
-                        self.types,
-                        &self.populations,
-                        &self.universes,
-                        &self.initial_base,
+                        super::reference_bindings::ReferenceLiteralContext {
+                            model: &self.model,
+                            types: self.types,
+                            populations: &self.populations,
+                            universes: &self.universes,
+                            initial: &self.initial_base,
+                        },
                     )
                     .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
@@ -476,8 +480,8 @@ impl<'a> ModelSystem<'a> {
         };
         let capture_reads = match node {
             ClauseSource::Source(_) => Vec::new(),
-            ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => {
-                self.evaluator().package_captured_reads(&clause, key)?
+            ClauseSource::Package { clause, key, .. } if !clause.captures().is_empty() => {
+                self.evaluator().package_captured_reads(clause, key)?
             }
             ClauseSource::Package { .. } => Vec::new(),
         };
@@ -721,7 +725,7 @@ impl ClauseLetters<'_, '_> {
             None => self.key_reference(instance)?,
         };
         let mut values: Vec<Value> = Vec::new();
-        for (index, (name, _)) in clause.captures().into_iter().enumerate() {
+        for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.preparation.node {
                 ClauseSource::Package { key, use_claim, .. } => {
                     let shared = self.preparation.system.input().reference_budget();
@@ -802,7 +806,7 @@ impl ClauseLetters<'_, '_> {
                     } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                         return Err(AtomStop::FamilyIncomplete(cause));
                     } else {
-                        return Err(AtomStop::Refused(outcome));
+                        return Err(AtomStop::Refused(Box::new(outcome)));
                     }
                 }
                 ClauseEvaluationVerdict::True | ClauseEvaluationVerdict::False => {
@@ -1040,7 +1044,7 @@ fn reading(
             } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                 Err(AtomStop::FamilyIncomplete(cause))
             } else {
-                Err(AtomStop::Refused(outcome))
+                Err(AtomStop::Refused(Box::new(outcome)))
             }
         }
     }
@@ -1361,7 +1365,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             );
             self.add_reference_literal_reads(guard.root(), &mut reads);
         }
-        for (index, (name, declared)) in clause.captures().into_iter().enumerate() {
+        for (index, (name, declared)) in clause.captures().iter().enumerate() {
             let (initializer, _) = node
                 .captures()
                 .get(index)

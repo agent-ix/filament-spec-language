@@ -655,7 +655,7 @@ mod tests {
             model.clone().into_os_string(),
             source.into_os_string(),
         ];
-        fsl_command::emit_checked_v2::run(&arguments, &mut package_bytes)
+        fsl_command::package_inputs::run(&arguments, &mut package_bytes)
             .expect("emit switch package fixture");
         add_documented_example_fixtures(&repository, &model, &package_bytes);
         git_ok(&repository, &["add", "--all"]);
@@ -752,7 +752,7 @@ mod tests {
         let package_fixture = repository.join("examples/checked-package.json");
         std::fs::write(&package_fixture, package).expect("checked package fixture");
         std::fs::write(
-            repository.join("examples/emit_checked_v2.rs"),
+            repository.join("examples/package_inputs.rs"),
             "fn main() { print!(\"{}\", include_str!(\"checked-package.json\")); }\n",
         )
         .expect("emit fixture example");

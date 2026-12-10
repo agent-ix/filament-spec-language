@@ -648,7 +648,7 @@ fn a_presence_reads_the_place_template_at_its_owner() {
     );
     let places = timed(&wire, "clock_place");
     assert_eq!(places.len(), 2);
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
     for place in &places {
         // The held timed graph is the emitter's, in structural ids.
         let id = crate::emit::checked_node_id_of(&graph.key_of_value(&place["node_id"]).unwrap());
@@ -660,7 +660,7 @@ fn a_presence_reads_the_place_template_at_its_owner() {
         assert_eq!(
             crate::emit::timed_model_node_id(
                 &StructuralIds::default(),
-                &mut fsl_semantics::check::wire_id::StructuralKeys::default(),
+                &mut crate::wire_id::StructuralKeys::default(),
                 node,
             )
             .expect("a key"),
@@ -1253,7 +1253,7 @@ fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node()
     let (_, without) = emitted(&dropping_document(), "");
     // Two packages: their reads compare structurally (FR-322).
     let reads = |wire: &Value| -> Vec<(Value, Value)> {
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire).unwrap();
+        let graph = crate::wire_id::WireGraph::of_package_value(wire).unwrap();
         nodes(wire)
             .iter()
             .filter(|node| node["semantic_form"] == "presence_read")
@@ -1622,7 +1622,10 @@ fn point_bound_emission(
                     operation: operation(),
                 },
             };
-            ((*clause).to_owned(), point)
+            (
+                (*clause).to_owned(),
+                fsl_semantics::value::AcceptedPoint::new(point),
+            )
         })
         .collect();
     let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
@@ -2337,10 +2340,9 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
     )
     .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
     assert!(read.emission().omitted().is_empty());
-    let wire_graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-        read.emission().package().bytes(),
-    )
-    .expect("the actual emitted identity graph");
+    let wire_graph =
+        crate::wire_id::WireGraph::read_package_bytes(read.emission().package().bytes())
+            .expect("the actual emitted identity graph");
     let named = read
         .admitted()
         .claim_names()
