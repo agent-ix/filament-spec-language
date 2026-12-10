@@ -142,7 +142,9 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
 pub(super) fn family_incomplete(
     cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
 ) -> Halt {
-    Halt::Check(Box::new(TemporalCertificateCheck::FamilyIncomplete(cause)))
+    Halt::Check(Box::new(TemporalCertificateCheck::FamilyIncomplete(Box::new(
+        cause,
+    ))))
 }
 
 /// Stop `Cancelled` when `cancel` is cancelled.

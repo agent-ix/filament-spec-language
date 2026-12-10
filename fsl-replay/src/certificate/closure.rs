@@ -185,7 +185,7 @@ pub enum TemporalCertificateCheck {
     /// `LimitReached{limit, value}` or `Cancelled{source}`.
     Stopped(IncompleteCause),
     /// A clause evaluation produced a semantic family incomplete result.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The check closed, but at `states` distinct reached model states the
     /// memory model cut a step at `bound` (ADR-025 MB-3, MB-4): the reached
     /// set is closed only under the bound, so it is never an acceptance.
