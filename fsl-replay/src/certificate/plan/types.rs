@@ -18,7 +18,7 @@ pub(crate) fn zero() -> Rational {
 
 /// One FSpec FR-801 planner limit member.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum PlanLimit {
+pub(crate) enum PlanLimit {
     /// `max_states`: one per distinct search node admitted.
     MaxStates,
     /// `max_work`: steps applied, monitor updates, goal and objective
@@ -35,7 +35,7 @@ pub enum PlanLimit {
 
 impl PlanLimit {
     /// Every member, in FSpec FR-801's table order.
-    pub const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::MaxStates,
         Self::MaxWork,
         Self::MaxCertificateEntries,
@@ -44,7 +44,7 @@ impl PlanLimit {
     ];
 
     /// The bare member name a plan request's `limits` object uses.
-    pub const fn member(self) -> &'static str {
+    pub(crate) const fn member(self) -> &'static str {
         match self {
             Self::MaxStates => "max_states",
             Self::MaxWork => "max_work",
@@ -55,7 +55,7 @@ impl PlanLimit {
     }
 
     /// The `plan_search.<member>` setting name (FSpec FR-461 Behavior 5).
-    pub const fn setting(self) -> &'static str {
+    pub(crate) const fn setting(self) -> &'static str {
         match self {
             Self::MaxStates => "plan_search.max_states",
             Self::MaxWork => "plan_search.max_work",
@@ -66,19 +66,19 @@ impl PlanLimit {
     }
 
     /// The member named `member`, if it is one of FR-801's.
-    pub fn from_member(member: &str) -> Option<Self> {
+    pub(crate) fn from_member(member: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|limit| limit.member() == member)
     }
 
     /// The member whose setting is `setting`, if it is one of FR-801's.
-    pub fn from_setting(setting: &str) -> Option<Self> {
+    pub(crate) fn from_setting(setting: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|limit| limit.setting() == setting)
     }
 
     /// FSpec FR-801's published default for this member.
-    pub const fn default_value(self) -> u64 {
+    pub(crate) const fn default_value(self) -> u64 {
         match self {
             Self::MaxStates => 10_000_000,
             Self::MaxWork | Self::MaxCheckWork => 100_000_000,
@@ -93,7 +93,7 @@ impl PlanLimit {
 /// [`Default`] gives the published defaults; [`Self::set`] replaces one
 /// member for one request and leaves the others at their values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PlanSearchLimits {
+pub(crate) struct PlanSearchLimits {
     max_states: u64,
     max_work: u64,
     max_certificate_entries: u64,
@@ -115,12 +115,12 @@ impl Default for PlanSearchLimits {
 
 impl PlanSearchLimits {
     /// Replace `limit` with `value`.
-    pub fn set(&mut self, limit: PlanLimit, value: std::num::NonZeroU64) {
+    pub(crate) fn set(&mut self, limit: PlanLimit, value: std::num::NonZeroU64) {
         *self.slot(limit) = value.get();
     }
 
     /// The value in force for `limit`.
-    pub const fn get(&self, limit: PlanLimit) -> u64 {
+    pub(crate) const fn get(&self, limit: PlanLimit) -> u64 {
         match limit {
             PlanLimit::MaxStates => self.max_states,
             PlanLimit::MaxWork => self.max_work,
@@ -132,7 +132,7 @@ impl PlanSearchLimits {
 
     /// Every member in force by setting name, defaults filled (FSpec
     /// FR-805 `limits`).
-    pub fn by_setting(&self) -> BTreeMap<&'static str, u64> {
+    pub(crate) fn by_setting(&self) -> BTreeMap<&'static str, u64> {
         PlanLimit::ALL
             .into_iter()
             .map(|limit| (limit.setting(), self.get(limit)))
@@ -185,14 +185,14 @@ fn setting_for(limit: PlanLimit) -> Setting {
 /// The plan lengths the declaration's `domain` admits: an integer range
 /// with both bounds and no negative value (FSpec FR-650, FR-806).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PlanLengths {
+pub(crate) struct PlanLengths {
     min: u64,
     max: u64,
 }
 
 impl PlanLengths {
     /// The lengths `min..=max`; `None` when `min > max`.
-    pub const fn new(min: u64, max: u64) -> Option<Self> {
+    pub(crate) const fn new(min: u64, max: u64) -> Option<Self> {
         if min > max {
             None
         } else {
@@ -201,19 +201,19 @@ impl PlanLengths {
     }
 
     /// Whether a plan of `length` steps is a value of the domain.
-    pub const fn contains(&self, length: u64) -> bool {
+    pub(crate) const fn contains(&self, length: u64) -> bool {
         self.min <= length && length <= self.max
     }
 
     /// `max D`, the longest plan explored.
-    pub const fn max(&self) -> u64 {
+    pub(crate) const fn max(&self) -> u64 {
         self.max
     }
 }
 
 /// The objective's direction (FSpec FR-802 "Comparison").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Direction {
+pub(crate) enum Direction {
     /// Smaller values improve.
     Minimize,
     /// Greater values improve.
@@ -222,7 +222,7 @@ pub enum Direction {
 
 /// FSpec FR-802's classification of the objective.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ObjectiveKind {
+pub(crate) enum ObjectiveKind {
     /// A sum of per-step costs (including `length`, whose cost is 1 per
     /// step): [`PlanRules::step_cost`] supplies each term.
     StepSum,
@@ -233,7 +233,7 @@ pub enum ObjectiveKind {
 
 /// The result of evaluating a general objective on a completed plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ObjectiveEvaluation {
+pub(crate) enum ObjectiveEvaluation {
     /// A comparable exact projection of the typed objective value.
     Value(Rational),
     /// The objective is undefined for this plan.
@@ -244,7 +244,7 @@ pub enum ObjectiveEvaluation {
 
 /// A policy monitor's verdict after reading one position.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MonitorStep {
+pub(crate) enum MonitorStep {
     /// The prefix is still admissible; the monitor's next canonical state.
     Continue(Vec<u8>),
     /// A safety monitor rejected the prefix, which is pruned (FSpec FR-803).
@@ -254,7 +254,7 @@ pub enum MonitorStep {
 /// A plan-owned invocation identity plus its canonical runtime outcome.
 /// Native ModelTransition remains unchanged for every other model caller.
 #[derive(Clone, Debug)]
-pub struct PlanStep {
+pub(crate) struct PlanStep {
     invocation: ModelTransition,
     outcome_ordinal: Option<u64>,
     delay: Rational,
@@ -265,20 +265,20 @@ pub struct PlanStep {
 
 /// One model state and its exact weight in a probabilistic plan prefix.
 #[derive(Clone, Debug)]
-pub struct PlanOutcome {
+pub(crate) struct PlanOutcome {
     /// The model state reached on this outcome.
-    pub state: ModelSimState,
+    pub(crate) state: ModelSimState,
     /// The exact probability of reaching `state`.
-    pub probability: Rational,
+    pub(crate) probability: Rational,
     /// Policy monitor state on this outcome.
-    pub monitors: Vec<Vec<u8>>,
+    pub(crate) monitors: Vec<Vec<u8>>,
 }
 
 /// One adversarial choice of the model's stochastic transition relation.
 #[derive(Clone, Debug)]
-pub struct PlanScenario {
+pub(crate) struct PlanScenario {
     /// The exact weighted support in this adversarial scenario.
-    pub outcomes: Vec<PlanOutcome>,
+    pub(crate) outcomes: Vec<PlanOutcome>,
 }
 
 #[derive(Debug)]
@@ -321,7 +321,7 @@ impl Ord for PlanStep {
 }
 impl PlanStep {
     /// Bind an invocation to an ordinal, present only for multiple outcomes.
-    pub fn new(invocation: ModelTransition, outcome_ordinal: Option<u64>) -> Self {
+    pub(crate) fn new(invocation: ModelTransition, outcome_ordinal: Option<u64>) -> Self {
         Self {
             invocation,
             outcome_ordinal,
@@ -334,14 +334,14 @@ impl PlanStep {
 
     /// Attach the exact nonnegative timed delay before this invocation.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn with_delay(mut self, delay: Rational) -> Self {
+    pub(crate) fn with_delay(mut self, delay: Rational) -> Self {
         self.delay = delay;
         self
     }
 
     /// Attach a timed delay and its exact elapsed infimum contribution.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn with_timed_objective(
+    pub(crate) fn with_timed_objective(
         mut self,
         delay: Rational,
         infimum: Rational,
@@ -354,13 +354,13 @@ impl PlanStep {
 
     /// The exact delay before this invocation, zero for untimed plans.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn delay(&self) -> &Rational {
+    pub(crate) fn delay(&self) -> &Rational {
         &self.delay
     }
 
     /// The exact elapsed infimum contribution and whether this step attains it.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn objective_bound(&self) -> Option<(&Rational, bool)> {
+    pub(crate) fn objective_bound(&self) -> Option<(&Rational, bool)> {
         self.objective_bound
             .as_ref()
             .map(|(value, attained)| (value, *attained))
@@ -368,7 +368,7 @@ impl PlanStep {
 
     /// Retain the values supplied by the native runtime's Completed event.
     /// The runtime constructs the transition from these same admitted values.
-    pub fn from_native(
+    pub(crate) fn from_native(
         invocation: ModelTransition,
         outcome_ordinal: Option<u64>,
         receiver: &filament_exact::ObjectReference,
@@ -409,7 +409,7 @@ impl PlanStep {
     /// Retain one representative draw for an action while keeping the
     /// scheduled identity, and hence plan arguments, free of random values.
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    pub fn from_action(
+    pub(crate) fn from_action(
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
@@ -448,13 +448,13 @@ impl PlanStep {
     }
 
     /// The scheduled identity, when random draws are grouped into an action.
-    pub fn scheduled_identity(&self) -> Option<&ScheduledIdentity> {
+    pub(crate) fn scheduled_identity(&self) -> Option<&ScheduledIdentity> {
         self.scheduled.as_deref()
     }
 
     /// The native receiver and argument values that produced this invocation.
     /// Library-created identities acquire these values only by native replay.
-    pub fn native_values(
+    pub(crate) fn native_values(
         &self,
     ) -> Option<(&filament_exact::ObjectReference, &[filament_exact::Value])> {
         self.native
@@ -462,11 +462,11 @@ impl PlanStep {
             .map(|native| (&native.receiver, native.arguments.as_slice()))
     }
     /// The ordinary native invocation.
-    pub fn invocation(&self) -> &ModelTransition {
+    pub(crate) fn invocation(&self) -> &ModelTransition {
         &self.invocation
     }
     /// Zero-based canonical outcome, absent for single-outcome invocations.
-    pub fn outcome_ordinal(&self) -> Option<u64> {
+    pub(crate) fn outcome_ordinal(&self) -> Option<u64> {
         self.outcome_ordinal
     }
 }
@@ -485,28 +485,28 @@ impl From<ModelTransition> for PlanStep {
 /// A plan, or a plan prefix: its states from the initial state and the
 /// step between each adjacent pair.
 #[derive(Clone, Copy, Debug)]
-pub struct PlanView<'p> {
+pub(crate) struct PlanView<'p> {
     /// The initial state followed by each step's post-state.
-    pub states: &'p [ModelSimState],
+    pub(crate) states: &'p [ModelSimState],
     /// The steps, in plan order.
-    pub steps: &'p [PlanStep],
+    pub(crate) steps: &'p [PlanStep],
     /// The adversarial scenarios and their exact weighted supports, or empty
     /// for the ordinary single-state plan route.
-    pub scenarios: &'p [PlanScenario],
+    pub(crate) scenarios: &'p [PlanScenario],
     /// The exact probability that the plan's goal holds on its outcomes.
-    pub probability: Option<&'p Rational>,
+    pub(crate) probability: Option<&'p Rational>,
 }
 
 impl PlanView<'_> {
     /// The number of steps.
-    pub fn length(&self) -> usize {
+    pub(crate) fn length(&self) -> usize {
         self.steps.len()
     }
 }
 
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Debug)]
-pub enum RuleStop {
+pub(crate) enum RuleStop {
     /// The original native model constructor stopped before a state existed.
     NativeConstruction(ExpansionStop),
     /// The evaluation meter denied a charge (`accounting.<counter>`).
@@ -534,14 +534,14 @@ pub enum RuleStop {
 /// A semantic-incomplete cause retained in the producer's original
 /// conjunction table, including that table's selected entry authority.
 #[derive(Debug)]
-pub struct RetainedPlanSemanticIncomplete {
+pub(crate) struct RetainedPlanSemanticIncomplete {
     source: SharedClauseOutcome,
 }
 
 impl RetainedPlanSemanticIncomplete {
     /// Validate the original native variant, returning any other handle unchanged.
     #[implements("FR-090-AC-27")]
-    pub fn new(source: SharedClauseOutcome) -> Result<Self, SharedClauseOutcome> {
+    pub(crate) fn new(source: SharedClauseOutcome) -> Result<Self, SharedClauseOutcome> {
         if matches!(
             &*source,
             fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)
@@ -554,7 +554,7 @@ impl RetainedPlanSemanticIncomplete {
 
     /// Borrow the validated original semantic cause without projecting it.
     #[implements("FR-090-AC-27")]
-    pub fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
+    pub(crate) fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
         match &*self.source {
             fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause,
             _ => unreachable!("the retained source variant was validated before construction"),
@@ -563,7 +563,7 @@ impl RetainedPlanSemanticIncomplete {
 
     /// Borrow the original conjunction handle with its owner and selected entry.
     #[implements("FR-090-AC-27")]
-    pub fn source(&self) -> &SharedClauseOutcome {
+    pub(crate) fn source(&self) -> &SharedClauseOutcome {
         &self.source
     }
 }
@@ -572,16 +572,16 @@ impl RetainedPlanSemanticIncomplete {
 /// The payload preserves Decimal scale and rounding state across extensions;
 /// ordering and certificate values use the exact Rational projection.
 #[derive(Clone, Debug)]
-pub struct StepTotal {
+pub(crate) struct StepTotal {
     /// Exact rational projection used for comparisons and certificate values.
-    pub value: Rational,
+    pub(crate) value: Rational,
     pub(crate) carried: Option<filament_exact::Value>,
 }
 
 impl StepTotal {
     /// A Rational-only adapter's running value. Source adapters retain their
     /// typed payload instead of reconstructing it from this projection.
-    pub fn from_rational(value: Rational) -> Self {
+    pub(crate) fn from_rational(value: Rational) -> Self {
         Self {
             value,
             carried: None,
@@ -589,7 +589,7 @@ impl StepTotal {
     }
 
     /// The exact mathematical value used for canonical objective ordering.
-    pub fn value(&self) -> &Rational {
+    pub(crate) fn value(&self) -> &Rational {
         &self.value
     }
 }
@@ -600,7 +600,7 @@ impl StepTotal {
 /// Every method that evaluates an expression returns `Ok(false)` or
 /// `Ok(None)` when the evaluation is undefined (FSpec FR-800 "The goal",
 /// FR-802), and [`RuleStop`] when a meter or cancellation stops it.
-pub trait PlanRules {
+pub(crate) trait PlanRules {
     /// FSpec FR-804's step order key: operation declaration order, then the
     /// arguments in their canonical value order.
     type StepKey: Ord + Clone;

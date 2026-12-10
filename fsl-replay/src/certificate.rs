@@ -14,7 +14,7 @@
 //! implementation.
 
 pub use filament_contract_model::CertificateMember;
-pub mod plan;
+pub(crate) mod plan;
 pub(crate) mod fairness;
 pub(crate) mod protocol_fairness;
 pub(crate) mod resources;

@@ -48,7 +48,7 @@ use super::types::{
 
 /// Why a checked synthesis cannot be judged as a plan.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum PlanReaderError {
+pub(crate) enum PlanReaderError {
     /// An original native model constructor stopped before a domain existed.
     #[error("native model construction stopped: {0:?}")]
     Native(fsl_eval::simulation::ExpansionStop),
@@ -93,7 +93,7 @@ pub enum PlanReaderError {
 
 /// One step argument in its canonical value order (FSpec FR-804).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum ArgumentKey {
+pub(crate) enum ArgumentKey {
     /// A Boolean argument.
     Boolean(bool),
     /// An integer argument.
@@ -123,7 +123,7 @@ enum Evaluated {
 }
 
 /// The `PlanRules` of one checked plan synthesis.
-pub struct CheckedPlanReader<'a> {
+pub(crate) struct CheckedPlanReader<'a> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
     plan: &'a CheckedPlan,
@@ -175,7 +175,7 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-803-AC-3",
         "FSpec-FR-803-AC-5"
     )]
-    pub fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
+    pub(crate) fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
             && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
                 == TemporalProfile::InfiniteTrace
@@ -200,7 +200,7 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-808-AC-3"
     )]
     #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
-    pub fn new(
+    pub(crate) fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
         system: &'a ModelSystem<'a>,
@@ -446,19 +446,19 @@ impl<'a> CheckedPlanReader<'a> {
 
     /// The first internal fault an evaluation raised, if any: a plan the
     /// rules could not judge is a method failure, never an answer.
-    pub fn fault(&self) -> Option<&str> {
+    pub(crate) fn fault(&self) -> Option<&str> {
         self.fault.as_deref()
     }
 
     /// The operation of `step` in the plan value's operation list.
-    pub fn operation(&self, step: &ModelTransition) -> Option<&PlanOperation> {
+    pub(crate) fn operation(&self, step: &ModelTransition) -> Option<&PlanOperation> {
         self.operations
             .get(step.operation())
             .and_then(|index| self.plan.shape().operations.get(*index))
     }
 
     /// The name of the operation `step` invokes.
-    pub fn operation_name(&self, step: &ModelTransition) -> Option<&str> {
+    pub(crate) fn operation_name(&self, step: &ModelTransition) -> Option<&str> {
         self.operation(step)
             .map(|operation| operation.name.as_str())
     }
@@ -466,7 +466,7 @@ impl<'a> CheckedPlanReader<'a> {
     /// The timed value-form delay carried by a plan step, when the grammar is
     /// timed (FSpec FR-808).
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
+    pub(crate) fn timed_delay(&self, step: &PlanStep) -> Option<(Rational, &str)> {
         let source = self.plan.shape().time_source.as_ref()?;
         Some((step.delay().clone(), source.unit.as_str()))
     }
