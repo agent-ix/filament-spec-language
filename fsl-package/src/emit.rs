@@ -13921,6 +13921,7 @@ mod use_budget;
 /// Produce every missing dependency emission before the byte-only reader is
 /// called. Linked emissions are retained verbatim; unlinked packages are
 /// emitted in dependency order with the same limits as the original path.
+#[implements("FR-640-AC-17")]
 fn provide_closure_emissions(
     root: &CheckedPackage,
     limits: EmitLimits,
@@ -13982,6 +13983,7 @@ fn provide_closure_emissions(
 
 /// Read an emitted package and its closure, producing any missing dependency
 /// emissions before entering the reader.
+#[implements("FR-640-AC-17")]
 pub fn read_import_view(
     package: &CheckedPackage,
     emission: &Emission,
@@ -14005,6 +14007,7 @@ pub fn read_import_view(
 
 /// Supply the reader evidence with the admitted package of every direct
 /// selection, producing any missing dependency emissions first.
+#[implements("FR-640-AC-17")]
 pub fn supply_closure(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -14018,6 +14021,7 @@ pub fn supply_closure(
 
 /// Read an emission and its dependency closure, producing any missing
 /// dependency emissions before entering the byte reader.
+#[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
     emission: &Emission,
