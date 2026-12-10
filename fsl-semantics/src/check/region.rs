@@ -678,7 +678,7 @@ impl SourceCheckedGraph {
         if origin.role().as_str() != "declaration" {
             return None;
         }
-        let Origin::Body { index, .. } = self.checked().occurrences().resolve(&node.clone(), origin)?.origin else {
+        let Origin::Body { index, .. } = self.checked.occurrences().resolve(node, origin)?.origin else {
             return None;
         };
         if self.function_identity_at(index).as_ref() != Some(node) {
@@ -761,7 +761,7 @@ impl SourceCheckedGraph {
         if let Some(region) = self.clause_declaration_region_ref(node, origin) {
             return Some(region);
         }
-        self.region_ref_with(self.checked().occurrences().resolve(&node.clone(), origin)?, span_at)
+        self.region_ref_with(self.checked.occurrences().resolve(node, origin)?, span_at)
     }
 
     /// FR-096: the region of the checked unit that `location` names, by the
