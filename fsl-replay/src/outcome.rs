@@ -8278,24 +8278,25 @@ impl OutcomeDocument {
                 .native_allocation_requested()
                 .map(|requested| native_allocation_details(requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
-                crate::ProtocolSystemsRefusal::Package(
+                crate::ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
                     fsl_eval::simulation::model::PendingPackageForm::World(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
                     )
                     | fsl_eval::simulation::model::PendingPackageForm::Reward(
                         fsl_package::BareSelectionFailure::NativeJoin(failure),
-                    ),
-                ) => failure
-                    .limit()
-                    .and_then(|limit| limit.catalog_fields())
-                    .map(|fields| {
-                        fields
-                            .into_iter()
-                            .map(|(name, value)| {
-                                (name.to_owned(), serde_json::Value::String(value))
-                            })
-                            .collect()
-                    }),
+                    ) => failure
+                        .limit()
+                        .and_then(|limit| limit.catalog_fields())
+                        .map(|fields| {
+                            fields
+                                .into_iter()
+                                .map(|(name, value)| {
+                                    (name.to_owned(), serde_json::Value::String(value))
+                                })
+                                .collect()
+                        }),
+                    _ => None,
+                },
                 _ => None,
             },
             ReplayRefusal::Admission(
