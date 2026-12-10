@@ -414,6 +414,7 @@ impl EffectiveDeclarationPreimage {
     ///
     /// # Errors
     /// The first derivation cause, boxed to keep the returned error small.
+    #[implements("FR-081-AC-9")]
     pub fn validate_derivation(&self) -> Result<(), Box<ModelRefusalCause>> {
         self.validate_derivation_defect()
             .map_err(|defect| defect.cause)
