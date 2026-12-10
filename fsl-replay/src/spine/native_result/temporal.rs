@@ -244,7 +244,7 @@ enum StepWire {
 impl StepWire {
     #[ix_trace_rs::string_edge]
     fn of(document: &fsl_semantics::model::observation::DocumentRef) -> Self {
-        if document.authority == crate::spine::clause::SAMPLE_AUTHORITY {
+        if document.authority == crate::spine::SAMPLE_AUTHORITY {
             Self::Sample {
                 sample: document.identity.clone(),
             }
@@ -1743,9 +1743,7 @@ impl StepRead {
             Self::Document { document } => {
                 Some((document.authority.as_str(), document.identity.as_str()))
             }
-            Self::Sample { sample } => {
-                Some((crate::spine::clause::SAMPLE_AUTHORITY, sample.as_str()))
-            }
+            Self::Sample { sample } => Some((crate::spine::SAMPLE_AUTHORITY, sample.as_str())),
             Self::Model(_) => None,
         }
     }

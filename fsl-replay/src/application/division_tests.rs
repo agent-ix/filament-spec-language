@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::{
-    admit_integer_division, compile_package, AdmittedIntegerDivision, DefinitionRole,
-    SourceIdentity,
+    acquire_checked_closure_with_integer_division, admit_integer_division, compile_package,
+    AdmittedIntegerDivision, CompileUnit, DefinitionRole, DependencyInput, ReplayLimits,
+    SourceIdentity, StageLimits,
 };
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,

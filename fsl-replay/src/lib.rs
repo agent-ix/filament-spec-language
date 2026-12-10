@@ -132,6 +132,7 @@ pub mod canonical_atom;
 mod certificate;
 mod clause_evaluation;
 mod compile;
+mod compile_entry;
 mod composite;
 pub mod contract_check;
 mod exact_probabilistic;
@@ -296,12 +297,11 @@ pub use crate::reference_codec::{
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
 pub use admitted::{
-    compile_admitted, AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
+    AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
     AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
     AdmittedRefusal, AdmittedResource, AdmittedUnionMember, AdmittedUnit,
 };
 pub use application::{
-    acquire_checked_closure, acquire_checked_closure_with_integer_division,
     ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
     CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
     CheckedClosureCompilation, CheckedClosureHandle, ClosureOwnerRefusal, NestedCallOccurrence,
@@ -408,7 +408,14 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use compile::{compile_package, CompileRequest, CompileUnit};
+pub use call_site::value_identity::{
+    value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
+};
+pub use compile::{CompileRequest, CompileUnit};
+pub use compile_entry::{
+    acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
+    compile_package,
+};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
     CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
@@ -421,12 +428,10 @@ pub use exact_probabilistic::ExactProbBuildRecord;
 pub use execute::ParseCounts;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, value_parity_obligation, BoundEntries,
-    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
-    IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
+    replay_value_parity, settle_verified_shadow, BoundEntries, DependencySelectionsCause, Domain,
+    FrameIdentityMismatch, FrameReplayResult, MalformedOperationReason, PackageReadRefusal,
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
-    ScalarIdentityMismatch, ValueParityArgument, ValueParityPreimage, ValueParityReport,
-    ValueParityResult,
+    ScalarIdentityMismatch, ValueParityReport, ValueParityResult,
 };
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
@@ -455,6 +460,7 @@ pub use hybrid_replay::{
     TraceRefusal, TraceState, Tri as HybridTri, UndefinedCause, UndefinedInstant, UndefinedPackage,
 };
 pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
+pub use limits::spine_limits::LimitAboveReader;
 pub use limits::{
     AccountingLimits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
 };

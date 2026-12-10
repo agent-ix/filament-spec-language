@@ -2629,7 +2629,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
                 "{key}: expected the typed binding refusal with original source, got {refusal:?}"
             )
         };
-        original = instance;
+        original = *instance;
         assert_eq!(original.instance.as_ptr(), foreign_binding);
         assert_eq!(original.instance, bound(key));
         assert_eq!(original.stats, original_stats);
