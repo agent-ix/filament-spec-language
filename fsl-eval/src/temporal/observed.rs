@@ -1538,8 +1538,9 @@ impl ObservedLetters<'_> {
 /// The fault codes of a capture's initializer, as [`HOLDS_CODES`].
 const CAPTURE_CODES: [&str; 2] = [
     "capture-initializer-call-failed",
-    "capture-initializer-completes-a-value",
+    CAPTURE_COMPLETES_VALUE,
 ];
+const CAPTURE_COMPLETES_VALUE: &str = "capture-initializer-completes-a-value";
 
 /// One capture's initializer as a predicate of the clause evaluator.
 struct Capture<'n> {
@@ -2626,7 +2627,7 @@ impl TemporalLetters for PackageLetters<'_> {
                 AtomReading::True | AtomReading::False => {
                     return Err(LetterStop::Fault(InternalFault::new(
                         "temporal.observed",
-                        CAPTURE_CODES[1],
+                        CAPTURE_COMPLETES_VALUE,
                     )));
                 }
             }
