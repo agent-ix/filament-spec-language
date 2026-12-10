@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, ScalarLimits};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::plan_search::{
-    search, CertificateKind, CertificateOutcome, CertificateRule, Direction, MonitorStep,
-    ObjectiveKind, PlanFault, PlanLengths, PlanLimit, PlanResult, PlanRules, PlanSearchError,
-    PlanCertificateChecker, PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep,
-    PlanStopCause, PlanView, RuleStop,
+    search, CertificateKind, CertificateOutcome, CertificateRule,
+    CheckedPackagePlanCertificateChecker, Direction, MonitorStep, ObjectiveKind,
+    PlanCertificateChecker, PlanFault, PlanLengths, PlanLimit, PlanResult, PlanRules,
+    PlanSearchError, PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause,
+    PlanView, RuleStop,
 };
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -297,14 +298,9 @@ struct TestOnlyCertificateChecker {
 }
 
 impl PlanCertificateChecker for TestOnlyCertificateChecker {
-    fn check<R: PlanRules>(
+    fn check(
         &mut self,
-        _system: &ModelSystem<'_>,
-        _rules: &mut R,
-        _certificate: &fsl_analyze::plan_search::Certificate,
-        _lengths: PlanLengths,
-        _limits: PlanSearchLimits,
-        _transport: &fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
         _cancel: &Cancel,
         _plan_value: Option<&Rational>,
@@ -313,7 +309,9 @@ impl PlanCertificateChecker for TestOnlyCertificateChecker {
             Some(PlanFault::DropSuccessor { entry, .. })
             | Some(PlanFault::ForgeEntryState { entry, .. })
             | Some(PlanFault::ParentCycle { entry })
-            | Some(PlanFault::ForgeAccumulated { entry, .. }) => Some((CertificateRule::Closure, *entry)),
+            | Some(PlanFault::ForgeAccumulated { entry, .. }) => {
+                Some((CertificateRule::Closure, *entry))
+            }
             Some(PlanFault::ForgeInitialValue { value }) => Some((
                 if *value < integer(0) {
                     CertificateRule::Initial
@@ -325,9 +323,11 @@ impl PlanCertificateChecker for TestOnlyCertificateChecker {
             Some(PlanFault::ForgePolicyStates { .. }) => Some((CertificateRule::Initial, 0)),
             Some(PlanFault::ReportPlan(_)) | None => None,
         };
-        Ok(rejected.map_or(CertificateOutcome::Accepted, |(rule, entry)| {
-            CertificateOutcome::Rejected { rule, entry }
-        }))
+        Ok(
+            rejected.map_or(CertificateOutcome::Accepted, |(rule, entry)| {
+                CertificateOutcome::Rejected { rule, entry }
+            }),
+        )
     }
 }
 
@@ -2092,11 +2092,11 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
     );
 }
 
-/// Native replay and the independent checker rederive the real payload and
-/// preserve its shared-meter accounting and cancellation causes.
+/// Native payload retention in the test-only search path and replay preserves
+/// shared-meter accounting and cancellation causes.
 #[test]
 #[trace("FSpec-FR-650", "FSpec-FR-801")]
-fn finite_payload_replay_and_checker_preserve_retention_stops() {
+fn finite_payload_search_and_replay_preserve_retention_stops() {
     use filament_exact::LimitKind;
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -2133,17 +2133,17 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     let checkpoints = checkpoints.lock().unwrap().clone();
     assert_eq!(
         checkpoints.len(),
-        2,
-        "search and independent checker each retain one payload"
+        1,
+        "the producer rule hook observes its payload once"
     );
     assert_eq!(
         system.evaluation_meter().consumed(LimitKind::ResultUnits),
-        33,
-        "search, checker and replay each retain seven native plus four payload units"
+        22,
+        "the test-only search path admits two native-plus-payload records"
     );
 
-    // The checker gets its own actual Completed event after the search's eleven
-    // units. At twenty-one units only its separate payload retention is denied.
+    // The test stub accepts the written certificate; the 21-unit cap then
+    // stops final replay after the goal is found.
     system.begin_plan_replay(ScalarLimits {
         result_units: 21,
         projection_bytes: 21,
@@ -2159,10 +2159,17 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     )
     .unwrap();
     assert_eq!(checked.status, PlanStatus::Incomplete);
-    assert!(!checked.certified && checked.certificate.is_none());
+    assert!(!checked.certified);
+    assert_eq!(
+        checked
+            .certificate
+            .as_ref()
+            .map(|certificate| &certificate.outcome),
+        Some(&CertificateOutcome::Accepted),
+    );
     assert!(
         rules.found,
-        "the one-step search goal was found before independent checking stopped"
+        "the one-step search goal was found before final replay stopped"
     );
     assert!(
         matches!(checked.cause,Some(PlanStopCause::LimitReached{ref setting,value:21,..}) if setting=="accounting.result_units")
@@ -2240,28 +2247,6 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
         assert_eq!(
             system.evaluation_meter().consumed(LimitKind::ResultUnits),
             7
-        );
-
-        system.begin_plan_replay(UNLIMITED);
-        let (cancel, _keep_slot) = finite_payload_cancel_at(checkpoints[1], cause);
-        system.cancel_plan_with(&cancel);
-        let mut rules = finite_payload_rules(&world, &system);
-        let checked = run_with(
-            &mut rules,
-            &system,
-            (1, 1),
-            PlanSearchLimits::default(),
-            None,
-            &cancel,
-        )
-        .unwrap();
-        assert_eq!(checked.status, PlanStatus::Incomplete);
-        assert!(!checked.certified && checked.certificate.is_none());
-        assert!(matches!(checked.cause,Some(PlanStopCause::Cancelled(found)) if found==cause));
-        assert_eq!(
-            system.evaluation_meter().consumed(LimitKind::ResultUnits),
-            18,
-            "the checker completed native retention before its payload stop"
         );
     }
 }
@@ -4479,7 +4464,7 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
             &world.package,
             &world.package.graph().syntheses()[0],
             &system,
-            policies,
+            policies.clone(),
             UNLIMITED,
         )
         .unwrap();

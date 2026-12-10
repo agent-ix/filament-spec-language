@@ -10,7 +10,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedSynthesis, TemporalClauseNode};
 
 use super::{
-    checker_stop_cause, certificate_outcome, limit_reached, zero, NodeKey, ObjectiveKind,
+    certificate_outcome, checker_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind,
     PlanCertificateChecker, PlanLengths, PlanLimit, PlanRules, PlanSearchLimits, PlanStopCause,
     Search,
 };
@@ -46,14 +46,9 @@ impl<'a> CheckedPackagePlanCertificateChecker<'a> {
 }
 
 impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> {
-    fn check<R: PlanRules>(
+    fn check(
         &mut self,
-        _system: &ModelSystem<'_>,
-        _rules: &mut R,
-        _certificate: &Certificate,
-        _lengths: PlanLengths,
-        _limits: PlanSearchLimits,
-        transport: &fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
         plan_value: Option<&Rational>,
@@ -237,28 +232,17 @@ impl Certificate {
 /// Convert the producer's certificate into replay's data-only, base-owned
 /// representation before the independent checker reads it.
 pub(crate) fn transport(
-    certificate: &Certificate,
+    certificate: Certificate,
     lengths: PlanLengths,
     limits: PlanSearchLimits,
 ) -> fsl_replay::plan_certificate_transport::PlanCertificateTransport {
     use fsl_replay::plan_certificate_transport::{
         CertificateKind as TransportKind, CertificateNodeKey, CertificateObjective,
-        CertificateOutcomeState, CertificateScenario, CertificateStep,
-        PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
+        CertificateOutcomeState, CertificateScenario, PlanCertificateCheckConfig,
+        PlanCertificateEntry, PlanCertificateTransport,
     };
 
-    let step = |step: &super::PlanStep| CertificateStep {
-        invocation: step.invocation().clone(),
-        outcome_ordinal: step.outcome_ordinal(),
-        delay: step.delay().clone(),
-        objective_bound: step
-            .objective_bound()
-            .map(|(value, attained)| (value.clone(), attained)),
-        native: step
-            .native_values()
-            .map(|(receiver, arguments)| (receiver.clone(), arguments.to_vec())),
-        scheduled: step.scheduled_identity().cloned(),
-    };
+    let step = |step: super::PlanStep| step.into_certificate_step();
 
     PlanCertificateTransport {
         kind: match certificate.kind {
@@ -278,41 +262,40 @@ pub(crate) fn transport(
         },
         entries: certificate
             .entries
-            .iter()
+            .into_iter()
             .map(|entry| PlanCertificateEntry {
                 key: CertificateNodeKey {
-                    state: entry.key.state.clone(),
-                    monitors: entry.key.monitors.clone(),
+                    state: entry.key.state,
+                    monitors: entry.key.monitors,
                     depth: entry.key.depth,
-                    accumulated: entry.key.accumulated.clone(),
+                    accumulated: entry.key.accumulated,
                     prefix: entry.key.prefix,
                 },
-                state: entry.state.clone(),
+                state: entry.state,
                 scenarios: entry
                     .scenarios
-                    .iter()
+                    .into_iter()
                     .map(|scenario| CertificateScenario {
                         outcomes: scenario
                             .outcomes
-                            .iter()
+                            .into_iter()
                             .map(|outcome| CertificateOutcomeState {
-                                state: outcome.state.clone(),
-                                probability: outcome.probability.clone(),
-                                monitors: outcome.monitors.clone(),
+                                state: outcome.state,
+                                probability: outcome.probability,
+                                monitors: outcome.monitors,
                             })
                             .collect(),
                     })
                     .collect(),
-                monitors: entry.monitors.clone(),
+                monitors: entry.monitors,
                 parent: entry
                     .parent
-                    .as_ref()
-                    .map(|(parent, transition)| (*parent, step(transition))),
-                value: entry.value.clone(),
+                    .map(|(parent, transition)| (parent, step(transition))),
+                value: entry.value,
                 successors: entry
                     .successors
-                    .iter()
-                    .map(|(transition, target)| (step(transition), *target))
+                    .into_iter()
+                    .map(|(transition, target)| (step(transition), target))
                     .collect(),
             })
             .collect(),

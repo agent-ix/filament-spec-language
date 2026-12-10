@@ -28,8 +28,8 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
-pub use certificate::{Certificate, CertificateKind, CertificateOutcome, CertificateRule};
 pub use certificate::CheckedPackagePlanCertificateChecker;
+pub use certificate::{Certificate, CertificateKind, CertificateOutcome, CertificateRule};
 
 pub use fsl_replay::plan_certificate::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit,
@@ -289,15 +289,10 @@ pub struct PlanSearchRequest<'r> {
 /// checker. Production callers use [`CheckedPackagePlanCertificateChecker`];
 /// test-only implementations must be selected explicitly.
 pub trait PlanCertificateChecker {
-    /// Check the neutral transport produced from `certificate`.
-    fn check<R: PlanRules>(
+    /// Check a moved, neutral transport produced by the certificate writer.
+    fn check(
         &mut self,
-        system: &ModelSystem<'_>,
-        rules: &mut R,
-        certificate: &Certificate,
-        lengths: PlanLengths,
-        limits: PlanSearchLimits,
-        transport: &fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
         plan_value: Option<&Rational>,
@@ -571,18 +566,16 @@ fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCau
         Stop::RetainedFamilySemanticIncomplete(source) => {
             match RetainedPlanSemanticIncomplete::new(source) {
                 Ok(retained) => PlanStopCause::RetainedFamilySemanticIncomplete(retained),
-                Err(source) => PlanStopCause::NativeFailure(
-                    PlanSearchError::RetainedNativeEvaluation(source),
-                ),
+                Err(source) => {
+                    PlanStopCause::NativeFailure(PlanSearchError::RetainedNativeEvaluation(source))
+                }
             }
         }
         Stop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
     }
 }
 
-fn certificate_outcome(
-    outcome: fsl_replay::PlanCertificateOutcome,
-) -> CertificateOutcome {
+fn certificate_outcome(outcome: fsl_replay::PlanCertificateOutcome) -> CertificateOutcome {
     match outcome {
         fsl_replay::PlanCertificateOutcome::Accepted => CertificateOutcome::Accepted,
         fsl_replay::PlanCertificateOutcome::Rejected { rule, entry } => {
@@ -592,9 +585,7 @@ fn certificate_outcome(
                     fsl_replay::PlanCertificateRule::Descent => CertificateRule::Descent,
                     fsl_replay::PlanCertificateRule::Goal => CertificateRule::Goal,
                     fsl_replay::PlanCertificateRule::Initial => CertificateRule::Initial,
-                    fsl_replay::PlanCertificateRule::Improvement => {
-                        CertificateRule::Improvement
-                    }
+                    fsl_replay::PlanCertificateRule::Improvement => CertificateRule::Improvement,
                     fsl_replay::PlanCertificateRule::GoalFree => CertificateRule::GoalFree,
                 },
                 entry,
@@ -1767,14 +1758,9 @@ impl<R: PlanRules, C: PlanCertificateChecker> Search<'_, '_, R, C> {
         }
         let entries = written.entries();
         let goal_value = best.and_then(|index| self.nodes[index].goal.clone());
-        let transport = certificate::transport(&written, self.request.lengths, self.request.limits);
+        let transport = certificate::transport(written, self.request.lengths, self.request.limits);
         let outcome = match self.checker.check(
-            self.system,
-            &mut *self.rules,
-            &written,
-            self.request.lengths,
-            self.request.limits,
-            &transport,
+            transport,
             self.budget.clone(),
             self.request.cancel,
             goal_value.as_ref(),

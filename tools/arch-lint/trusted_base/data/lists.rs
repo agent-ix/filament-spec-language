@@ -81,7 +81,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
 ];
-pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
+pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::automaton::capture_vector::CaptureBound",
     "fsl_eval::automaton::capture_vector::CaptureVector",
     "fsl_eval::automaton::capture_vector::CapturedLane",
@@ -213,6 +213,15 @@ pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
     "fsl_eval::value::expression::causes::HistoryUnresolved",
     "fsl_eval::value::expression::causes::NavigationRefusal",
     "fsl_eval::value::expression::causes::ClockOriginUnavailable",
+    "fsl_replay::plan_certificate_transport::CertificateKind",
+    "fsl_replay::plan_certificate_transport::CertificateObjective",
+    "fsl_replay::plan_certificate_transport::CertificateNodeKey",
+    "fsl_replay::plan_certificate_transport::CertificateStep",
+    "fsl_replay::plan_certificate_transport::CertificateOutcomeState",
+    "fsl_replay::plan_certificate_transport::CertificateScenario",
+    "fsl_replay::plan_certificate_transport::PlanCertificateEntry",
+    "fsl_replay::plan_certificate_transport::PlanCertificateCheckConfig",
+    "fsl_replay::plan_certificate_transport::PlanCertificateTransport",
 ];
 
 pub(super) const B12: &[&str] = &[

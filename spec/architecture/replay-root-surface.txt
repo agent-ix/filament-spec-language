@@ -654,6 +654,7 @@ use PlanCertificateEntry
 use PlanCertificateOutcome
 use PlanCertificateRule
 use PlanCertificateTransport
+use PlanStep::into_certificate_step
 use PlanId
 use PlanRootPremises
 use PlannerDeclaration

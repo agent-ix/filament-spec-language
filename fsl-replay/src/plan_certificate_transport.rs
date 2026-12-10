@@ -54,9 +54,9 @@ pub struct CertificateStep {
     /// Exact elapsed infimum and whether it is attained, when timed.
     pub objective_bound: Option<(Rational, bool)>,
     /// Native receiver and arguments used to create the invocation.
-    pub native: Option<(ObjectReference, Vec<Value>)>,
+    pub native: Option<std::sync::Arc<(ObjectReference, Vec<Value>)>>,
     /// Scheduled identity for grouped random draws.
-    pub scheduled: Option<ScheduledIdentity>,
+    pub scheduled: Option<std::sync::Arc<ScheduledIdentity>>,
 }
 
 /// A weighted model state in one stochastic scenario.

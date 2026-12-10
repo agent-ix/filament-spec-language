@@ -259,7 +259,7 @@ pub(crate) struct PlanStep {
     outcome_ordinal: Option<u64>,
     delay: Rational,
     objective_bound: Option<(Rational, bool)>,
-    native: Option<std::sync::Arc<NativeInvocation>>,
+    native: Option<std::sync::Arc<(filament_exact::ObjectReference, Vec<filament_exact::Value>)>>,
     scheduled: Option<std::sync::Arc<ScheduledIdentity>>,
 }
 
@@ -279,12 +279,6 @@ pub(crate) struct PlanOutcome {
 pub(crate) struct PlanScenario {
     /// The exact weighted support in this adversarial scenario.
     pub(crate) outcomes: Vec<PlanOutcome>,
-}
-
-#[derive(Debug)]
-struct NativeInvocation {
-    receiver: filament_exact::ObjectReference,
-    arguments: Vec<filament_exact::Value>,
 }
 
 impl PartialEq for PlanStep {
@@ -322,20 +316,15 @@ impl Ord for PlanStep {
 impl PlanStep {
     /// Reconstitute checker-local transition data from the base transport.
     pub(crate) fn from_certificate_step(
-        step: &crate::plan_certificate_transport::CertificateStep,
+        step: crate::plan_certificate_transport::CertificateStep,
     ) -> Self {
         Self {
-            invocation: step.invocation.clone(),
+            invocation: step.invocation,
             outcome_ordinal: step.outcome_ordinal,
-            delay: step.delay.clone(),
-            objective_bound: step.objective_bound.clone(),
-            native: step.native.as_ref().map(|(receiver, arguments)| {
-                std::sync::Arc::new(NativeInvocation {
-                    receiver: receiver.clone(),
-                    arguments: arguments.clone(),
-                })
-            }),
-            scheduled: step.scheduled.clone().map(std::sync::Arc::new),
+            delay: step.delay,
+            objective_bound: step.objective_bound,
+            native: step.native,
+            scheduled: step.scheduled,
         }
     }
 
@@ -417,10 +406,7 @@ impl PlanStep {
             outcome_ordinal,
             delay: zero(),
             objective_bound: None,
-            native: Some(std::sync::Arc::new(NativeInvocation {
-                receiver: receiver.clone(),
-                arguments: arguments.to_vec(),
-            })),
+            native: Some(std::sync::Arc::new((receiver.clone(), arguments.to_vec()))),
             scheduled: None,
         })
     }
@@ -478,7 +464,7 @@ impl PlanStep {
     ) -> Option<(&filament_exact::ObjectReference, &[filament_exact::Value])> {
         self.native
             .as_ref()
-            .map(|native| (&native.receiver, native.arguments.as_slice()))
+            .map(|native| (&native.0, native.1.as_slice()))
     }
     /// The ordinary native invocation.
     pub(crate) fn invocation(&self) -> &ModelTransition {

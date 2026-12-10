@@ -252,56 +252,62 @@ pub(super) enum Kind {
 
 impl Certificate {
     /// Rebuild checker-owned data without importing planner-owned types.
-    pub(super) fn from_transport(transport: &PlanCertificateTransport) -> Self {
+    pub(super) fn from_transport(transport: PlanCertificateTransport) -> Self {
         use crate::plan_certificate_transport::CertificateKind as TransportKind;
 
+        let PlanCertificateTransport {
+            kind,
+            objective,
+            merges,
+            entries,
+            ..
+        } = transport;
+
         Self {
-            kind: match transport.kind {
+            kind: match kind {
                 TransportKind::Potential => Kind::Potential,
                 TransportKind::Closure => Kind::Closure,
             },
-            objective: match transport.objective {
+            objective: match objective {
                 CertificateObjective::StepSum => ObjectiveKind::StepSum,
                 CertificateObjective::General => ObjectiveKind::General,
             },
-            merges: transport.merges,
-            entries: transport
-                .entries
-                .iter()
+            merges,
+            entries: entries
+                .into_iter()
                 .map(|entry| Entry {
                     key: NodeKey {
-                        state: entry.key.state.clone(),
-                        monitors: entry.key.monitors.clone(),
+                        state: entry.key.state,
+                        monitors: entry.key.monitors,
                         depth: entry.key.depth,
-                        accumulated: entry.key.accumulated.clone(),
+                        accumulated: entry.key.accumulated,
                         prefix: entry.key.prefix,
                     },
-                    state: entry.state.clone(),
+                    state: entry.state,
                     scenarios: entry
                         .scenarios
-                        .iter()
+                        .into_iter()
                         .map(|scenario| PlanScenario {
                             outcomes: scenario
                                 .outcomes
-                                .iter()
+                                .into_iter()
                                 .map(|outcome| super::types::PlanOutcome {
-                                    state: outcome.state.clone(),
-                                    probability: outcome.probability.clone(),
-                                    monitors: outcome.monitors.clone(),
+                                    state: outcome.state,
+                                    probability: outcome.probability,
+                                    monitors: outcome.monitors,
                                 })
                                 .collect(),
                         })
                         .collect(),
-                    monitors: entry.monitors.clone(),
+                    monitors: entry.monitors,
                     parent: entry
                         .parent
-                        .as_ref()
-                        .map(|(parent, step)| (*parent, PlanStep::from_certificate_step(step))),
-                    value: entry.value.clone(),
+                        .map(|(parent, step)| (parent, PlanStep::from_certificate_step(step))),
+                    value: entry.value,
                     successors: entry
                         .successors
-                        .iter()
-                        .map(|(step, target)| (PlanStep::from_certificate_step(step), *target))
+                        .into_iter()
+                        .map(|(step, target)| (PlanStep::from_certificate_step(step), target))
                         .collect(),
                 })
                 .collect(),
@@ -316,7 +322,7 @@ pub fn check_plan_certificate(
     system: &ModelSystem<'_>,
     policies: Vec<&TemporalClauseNode>,
     scalar_limits: ScalarLimits,
-    transport: &PlanCertificateTransport,
+    transport: PlanCertificateTransport,
     budget: Budget,
     cancel: &Cancel,
     plan_value: Option<&Rational>,
@@ -335,7 +341,7 @@ pub fn check_plan_certificate(
 fn check_with_rules<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
-    transport: &PlanCertificateTransport,
+    transport: PlanCertificateTransport,
     budget: Budget,
     cancel: &Cancel,
     plan_value: Option<&Rational>,
@@ -704,7 +710,10 @@ mod tests {
                             outcome_ordinal: outcome,
                             delay: Rational::from_integer(0_i64.into()),
                             objective_bound: None,
-                            native: Some((receiver.clone(), arguments.to_vec())),
+                            native: Some(std::sync::Arc::new((
+                                receiver.clone(),
+                                arguments.to_vec(),
+                            ))),
                             scheduled: None,
                         },
                         state.clone(),
@@ -747,7 +756,7 @@ mod tests {
                 let cancel = Cancel::new();
                 let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
                 let mut rules = make_rules(system, ObjectiveKind::General);
-                let stop = check_with_rules(system, &mut rules, &input, budget, &cancel, None)
+                let stop = check_with_rules(system, &mut rules, input, budget, &cancel, None)
                     .expect_err("the checker reports the undefined reachable contract");
                 assert!(matches!(
                     stop,
@@ -767,7 +776,7 @@ mod tests {
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::General);
-            let outcome = check_with_rules(system, &mut rules, &input, budget, &cancel, None)
+            let outcome = check_with_rules(system, &mut rules, input, budget, &cancel, None)
                 .expect("a rejected certificate is a checker verdict");
             assert_eq!(
                 outcome,
@@ -790,7 +799,7 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::General);
             assert!(matches!(
-                check_with_rules(system, &mut rules, &input, budget, &cancel, None),
+                check_with_rules(system, &mut rules, input, budget, &cancel, None),
                 Err(PlanCertificateCheckStop::NativeFailure(
                     PlanCertificateCheckFailure::CheckerInput(message)
                 )) if message.contains("positive")
@@ -810,7 +819,7 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::General);
             assert_eq!(
-                check_with_rules(system, &mut rules, &dropped, budget, &cancel, None)
+                check_with_rules(system, &mut rules, dropped, budget, &cancel, None)
                     .expect("drop is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
@@ -824,7 +833,7 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::General);
             assert_eq!(
-                check_with_rules(system, &mut rules, &forged_state, budget, &cancel, None)
+                check_with_rules(system, &mut rules, forged_state, budget, &cancel, None)
                     .expect("forged state is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
@@ -837,7 +846,7 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::General);
             assert_eq!(
-                check_with_rules(system, &mut rules, &cycle, budget, &cancel, None)
+                check_with_rules(system, &mut rules, cycle, budget, &cancel, None)
                     .expect("cycle is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
@@ -851,7 +860,7 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::StepSum);
             assert_eq!(
-                check_with_rules(system, &mut rules, &accumulated, budget, &cancel, None)
+                check_with_rules(system, &mut rules, accumulated, budget, &cancel, None)
                     .expect("accumulated value is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
@@ -870,7 +879,7 @@ mod tests {
                 check_with_rules(
                     system,
                     &mut rules,
-                    &initial_value,
+                    initial_value,
                     budget,
                     &cancel,
                     Some(&Rational::from_integer(0_i64.into())),
@@ -888,7 +897,7 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system, ObjectiveKind::General);
             assert_eq!(
-                check_with_rules(system, &mut rules, &policy_states, budget, &cancel, None)
+                check_with_rules(system, &mut rules, policy_states, budget, &cancel, None)
                     .expect("policy-state mutation is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Initial,
