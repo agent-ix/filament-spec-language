@@ -257,12 +257,14 @@ impl Policy {
                 .any(|prefix| name.starts_with(prefix))
     }
 
+    #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
     fn is_bottom_type_owner(&self, name: &str) -> bool {
         self.bottom_type_owners
             .iter()
             .any(|owner| owner.name == name)
     }
 
+    #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
     fn outside_product_tooling_allows(&self, package: &str, dependency: &str) -> bool {
         self.outside_product_tooling.iter().any(|rule| {
             rule.package == package && rule.normal.iter().any(|name| name == dependency)
