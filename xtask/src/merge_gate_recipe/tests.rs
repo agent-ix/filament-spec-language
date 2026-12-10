@@ -832,7 +832,7 @@ fn a_root_shared_file_included_by_a_library_test_does_not_fall_back_to_root_only
 
 #[test]
 fn analyzer_library_test_helpers_select_the_library_target() {
-    let recipe = plan(workspace_root(), &["fsl-analyze/tests/it/counter.rs"]);
+    let recipe = plan(workspace_root(), &["fsl-analyze/tests/support/counter.rs"]);
 
     assert!(recipe.selectors.iter().any(|selector| {
         selector.package == "fsl-analyze" && selector.target == TestTarget::Library

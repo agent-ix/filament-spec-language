@@ -49,7 +49,7 @@ struct Scan {
 
 /// Check the widened items of `facade`'s split crates. `ranks` gives the rank
 /// of each split package the plan names. Returns one line per violation.
-#[implements("FR-059-AC-24")]
+#[implements("FR-059-AC-25")]
 pub fn check(
     root: &Path,
     facade: &str,
@@ -552,14 +552,14 @@ mod tests {
     const ROW: (&str, &str) = ("app_base::hex_bytes", "app-engine");
 
     #[test]
-    #[trace("FR-059-AC-24")]
+    #[trace("FR-059-AC-25")]
     fn a_listed_widened_item_with_a_higher_caller_passes() {
         let dir = fixture("pub use app_base::Other;\n", BASE, ENGINE, "app = {}\n");
         assert_eq!(problems(&dir, &[ROW]), Vec::<String>::new());
     }
 
     #[test]
-    #[trace("FR-059-AC-24")]
+    #[trace("FR-059-AC-25")]
     fn an_outside_package_may_not_depend_on_a_split_crate() {
         let dir = fixture("", BASE, ENGINE, "renamed = { package = \"app-base\" }\n");
         let found = problems(&dir, &[ROW]);
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-059-AC-24")]
+    #[trace("FR-059-AC-25")]
     fn the_facade_may_not_re_export_a_widened_item() {
         for facade in [
             "pub use app_base::hex_bytes;\n",
@@ -587,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-059-AC-24")]
+    #[trace("FR-059-AC-25")]
     fn a_widened_item_without_a_higher_caller_fails() {
         let unused = fixture(
             "",
@@ -614,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-059-AC-24")]
+    #[trace("FR-059-AC-25")]
     fn a_widened_item_must_be_listed_and_a_row_must_name_one() {
         let dir = fixture("", BASE, ENGINE, "");
         assert_eq!(

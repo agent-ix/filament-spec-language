@@ -317,7 +317,7 @@ fn strict_element(
     timed: &TimedSystem<'_, '_>,
     (clause, model_facts): (&CheckedTemporalClause, &fsl_semantics::source::TimedModelFacts),
 ) -> Option<Strict> {
-    let constraint = crate::exact_probabilistic::model_constraint_sites(timed.model(), model_facts)
+    let constraint = crate::exact_probabilistic::model_constraints::model_constraint_sites(timed.model(), model_facts)
         .into_iter()
         .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some((_, site)) = constraint {
@@ -475,7 +475,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<Self, DigitalRefusal> {
         let timed = request.subject;
         let mut model_constants: Vec<Rational> =
-            crate::exact_probabilistic::model_constraints(timed)
+            crate::exact_probabilistic::model_constraints::model_constraints(timed)
                 .into_iter()
                 .map(|constraint| constraint.bound().clone())
                 .collect();

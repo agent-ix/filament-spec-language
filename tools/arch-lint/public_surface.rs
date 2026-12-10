@@ -2226,7 +2226,7 @@ mod tests {
         };
         write("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n");
         write("a/Cargo.toml", "[package]\nname = \"a\"\n");
-        write("a/src/lib.rs", "pub mod new;\npub mod old;\n");
+        write("a/src/lib.rs", "mod new;\nmod old;\n");
         write("a/src/new.rs", "pub struct Item;\n");
         write("a/src/old.rs", "pub use crate::new::Item;\n");
         let check = |rows: &str| {

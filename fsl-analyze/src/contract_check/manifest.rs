@@ -20,7 +20,7 @@ use fsl_route::{
 };
 
 /// The arm's backend identity, the identity its terminal records name.
-pub const BACKEND_ID: &str = "contract-checker";
+pub const BACKEND_ID: &str = crate::engine_kernel::manifest_ids::CONTRACT_BACKEND_ID;
 
 /// The (kind, mode) pairs the arm advertises: exactly one.
 pub const ADVERTISED: [(Option<&str>, Option<&str>); 1] = [(
@@ -33,7 +33,8 @@ pub const DOMAINS: [&str; 1] = [DomainKind::Population.to_wire()];
 
 /// The published default for `max_cases` (FSpec FR-483): the cases an item
 /// without its own `check.limits.max_cases` may examine.
-pub const DEFAULT_MAX_CASES: NonZeroU64 = NonZeroU64::new(65_536).unwrap();
+pub const DEFAULT_MAX_CASES: NonZeroU64 =
+    crate::engine_kernel::manifest_ids::CONTRACT_DEFAULT_MAX_CASES;
 
 /// The arm's routed descriptor, converted by FR-288's conversion, with its
 /// published `max_cases` default.

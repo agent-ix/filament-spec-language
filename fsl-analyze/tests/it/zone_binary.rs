@@ -27,10 +27,12 @@ mod component_certificate;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod false_claim_zone;
 mod family_constants;
 mod fixture_ids;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 #[allow(
@@ -61,6 +63,7 @@ mod task_product_producer;
 )]
 #[path = "../support/timed_refinement_fixtures.rs"]
 mod timed_refinement;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 mod zone_certificate;
 mod zone_clock_collections;

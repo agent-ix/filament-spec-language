@@ -22,6 +22,7 @@ mod component_certificate;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod dense_route_support;
 mod derived_request_support;
@@ -30,6 +31,7 @@ mod fixture_ids;
 mod graph_core;
 mod graph_world;
 mod hyper_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod liveness_support;
@@ -51,8 +53,10 @@ mod state_graph_settle;
 mod state_space_catalogue;
 mod task_product;
 mod terminal_two_models;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
 mod ue6_routes;
+#[path = "../support/units.rs"]
 mod units;
 #[allow(
     dead_code,

@@ -95,39 +95,37 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Incomplete, Meter};
-use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
-    BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard,
-    KeyRefusal, Letter, Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId,
-    SubjectKind,
+    BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard, Letter,
+    Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
-    ModelFinding, ModelSimState, ModelSystem, TerminalClass,
+    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop, ModelFinding,
+    ModelSimState, ModelSystem, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
     visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
-    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
-    UnboundCapacity, WeakAccessShape,
+    PackageProtocolProgram, ProtocolFootprintError, ProtocolRefusal, ProtocolState, ProtocolSystem,
+    ProtocolTransition, Sc, StepReads, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
     ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
-    RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -139,11 +137,10 @@ use fsl_replay::{
     InstanceVerdict, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
     ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus,
+    UndefinedSite,
 };
 
-use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
@@ -157,7 +154,8 @@ use super::graph::{admit_candidate, drive_fifo, CandidateAdmission, RetainedTran
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
-use crate::analyze::EngineBounds;
+use crate::engine_kernel::subject::published_item_budget;
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -254,7 +252,7 @@ impl<'a> ModelCheckRequest<'a> {
         'a: 'i,
     {
         Some(fsl_replay::CertificateRequest {
-            subject: crate::analyze::checked_model_subject(subject)?,
+            subject: crate::engine_kernel::subject::checked_model_subject(subject)?,
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,
@@ -385,160 +383,6 @@ fn unavailable_protocol_step_read(
         StepReads::Unread | StepReads::Explicit(_) => false,
     };
     unknown.then(|| format!("{reads:?}"))
-}
-/// Why [`check_model`] explored nothing (FR-126).
-#[derive(Debug, thiserror::Error)]
-pub enum ModelCheckRefusal {
-    /// FR-126: the requested worker count is zero.
-    #[error("invalid_runtime_input/invalid-value: model-check workers must be nonzero")]
-    Workers,
-    /// FSpec FR-828-AC-6: a step read cannot be resolved for this subject.
-    #[error(
-        "invalid_runtime_input/invalid-value: step read `{read}` is unavailable for this subject"
-    )]
-    StepReadUnavailable {
-        /// The checked field and node identity the subject cannot resolve.
-        read: String,
-    },
-    /// FR-126-AC-33/35: zero is not a valid spill-memory ceiling.
-    #[error("invalid_runtime_input/invalid-value: spill memory ceiling must be positive")]
-    SpillMemoryCeiling,
-    /// FR-331: fingerprint and spill options are scoped to temporal and
-    /// state-model invariant EN-1 searches.
-    #[error("invalid_runtime_input/invalid-value: fingerprint and spill options are unsupported for this EN-1 item")]
-    SearchOptionsUnsupported,
-    /// Scratch creation, I/O, verification or cleanup failed during spill.
-    #[error(transparent)]
-    SpillStorage(#[from] super::spill::SpillStorageError),
-    /// FR-106's admission of the subject's `ModelSystem` failed.
-    #[error("the subject's model system did not admit: {0:?}")]
-    Admission(Box<AdmissionFailure>),
-    /// FR-336: a root of the subject remains unbounded after EN-1 applies any
-    /// matching state-field integer-range proof bounds. The refusal names
-    /// each unbounded root's `NodeKey` (as the key of
-    /// [`RequiresBound::domains`]) and is returned before any state is
-    /// explored.
-    #[error("the subject has an unbounded root and requires a bound")]
-    RequiresBound(RequiresBound),
-    /// FSpec FR-785: the protocol subject's capacity binding leaves these
-    /// capacity names unbound; requires-bound, before any state is explored.
-    #[error("the protocol subject leaves a symbolic capacity unbound and requires a bound")]
-    UnboundCapacity(Vec<UnboundCapacity>),
-    /// FR-101's pre-check could not classify the subject's extent.
-    #[error("the subject's extent could not be classified: {0:?}")]
-    Extent(Box<ClassifyFailure>),
-    /// The subject's protocol system does not build (FR-205).
-    #[error(transparent)]
-    Protocol(ProtocolRefusal),
-    /// The refinement's authenticated abstract owner did not open.
-    #[error("the refinement subject did not admit: {0:?}")]
-    RefinementSubject(Box<fsl_replay::ProtocolSystemsRefusal>),
-    /// The race-freedom item (FR-224) over a model subject, which has no
-    /// memory model and so no data race.
-    #[error("the race-freedom item is decided over a protocol subject only")]
-    RaceOverModel,
-    /// FR-951's invariant item over a protocol subject: an invariant item
-    /// is decided over a model subject.
-    #[error("the invariant item is decided over a model subject only")]
-    InvariantOverProtocol,
-    /// FR-730's loop-proof item over a model subject.
-    #[error("a loop-proof item is decided over a protocol subject only")]
-    LoopProofOverModel,
-    /// The refinement's concrete subject is a protocol, whose refinement
-    /// check is not built yet (FR-142, FR-145).
-    #[error("a refinement over a concrete protocol is not checked yet")]
-    ProtocolRefinement,
-    /// The clause's property form is not one this engine decides yet: a
-    /// liveness clause (TP-4), a refinement-form clause (ADR-020 decides a
-    /// refinement as its own item), or a clause with no property form.
-    #[error("EN-1 does not decide the property form {form:?} yet")]
-    FormNotDecided {
-        /// The clause's property form.
-        form: Option<PropertyForm>,
-    },
-    /// A `holds` condition of the clause reads a capture (FR-337 "Capture
-    /// observation"): FR-338's automaton-state keys carry no capture vector, so
-    /// the engine returns no verdict (the standing decision of QSL-1092) and
-    /// explores no state.
-    #[error("a `holds` condition of clause `{clause}` reads the capture `{capture}`")]
-    CaptureRead {
-        /// The clause's name.
-        clause: String,
-        /// The first capture, in source order, that a `holds` condition reads.
-        capture: String,
-    },
-    /// The clause has no property automaton: a past operator over a future
-    /// one, or more atoms than a letter holds.
-    #[error("the clause has no property automaton: {0}")]
-    Translation(AutomatonError),
-    /// A `holds` evaluation was refused, or completed no Boolean with none
-    /// undefined, so the position has no letter (QSL-1039): for example an
-    /// authored population bound exceeded (FR-380).
-    #[error("a `holds` evaluation was refused: {0:?}")]
-    AtomRefused(ClauseOutcome),
-    /// A `holds` evaluation had a shared semantic incomplete cause; retain it
-    /// as an incomplete terminal cause rather than converting it to refusal.
-    #[error("a `holds` evaluation has a family semantic incomplete cause")]
-    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// The request refused retaining the original graph stop for its sibling outcomes.
-    #[error("graph stop retention refused: {failure:?}")]
-    GraphStopRetention {
-        /// The original stop, with its untouched native cause and limit.
-        original: fsl_replay::RunEnd,
-        /// The actual originating request admission refusal.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
-    },
-    /// A state the check reached cannot be observed, so its `holds` atoms
-    /// have no reading (QSL-1039).
-    #[error("a state cannot be observed: {0:?}")]
-    StateUnobservable(ExpansionStop),
-    /// A state or transition identity has no canonical encoding.
-    #[error(transparent)]
-    Encoding(#[from] EncodingRefusal),
-    /// An automaton state key has no canonical encoding within the identity
-    /// byte budget.
-    #[error(transparent)]
-    Key(#[from] KeyRefusal),
-    /// A model key operation stopped with its original typed cause.
-    #[error(transparent)]
-    KeyConstruction(ModelKeyError),
-    /// The item has no canonical translation.
-    #[error(transparent)]
-    Item(ItemRefusal),
-    /// A liveness clause this engine does not decide yet, or whose proof it
-    /// cannot certify yet.
-    #[error(transparent)]
-    Liveness(#[from] super::liveness::LivenessRefusal),
-    /// A hyper clause EN-1 does not decide, or whose subjects the request
-    /// does not supply (FR-176).
-    #[error(transparent)]
-    Hyper(#[from] super::hyper::HyperRefusal),
-    /// FR-151: a symmetry declaration is malformed.
-    #[error(transparent)]
-    Symmetry(SymmetryRefusal),
-    /// FR-158 "Resolution": the request's constraint names no checked `at
-    /// current` state clause of the package
-    /// (`invalid_runtime_input`/`invalid-value`).
-    #[error("invalid_runtime_input/invalid-value: no state constraint {name}")]
-    UnknownConstraint {
-        /// The request's constraint name.
-        name: String,
-    },
-    /// FR-155: partial-order reduction needs a footprint of an atom or a
-    /// state constraint that reads through a form FSpec FR-383 gives no
-    /// rule for.
-    #[error(transparent)]
-    Footprint(#[from] fsl_eval::simulation::model::FootprintError),
-    /// A refinement whose abstract side is a protocol clause: the engine
-    /// decides no abstract protocol step yet (FR-148)
-    /// (`unsupported_construct/not-yet-implemented`).
-    #[error(
-        "unsupported_construct/not-yet-implemented: EN-1 does not decide a refinement over an abstract protocol subject yet"
-    )]
-    ProtocolAbstractSide,
-    /// An invariant of the engine or the subject broke.
-    #[error("model check broke invariant {0:?}")]
-    Fault(InternalFault),
 }
 
 /// The item as the run reads it.
@@ -934,20 +778,6 @@ impl From<EncodingRefusal> for Halt {
     }
 }
 
-impl From<ProtocolFairnessError> for ModelCheckRefusal {
-    fn from(error: ProtocolFairnessError) -> Self {
-        match error {
-            ProtocolFairnessError::UnknownOperation { name } => {
-                super::liveness::LivenessRefusal::UnknownOperation { name }.into()
-            }
-            ProtocolFairnessError::UnknownProtocolTarget { .. } => {
-                fault("s3-protocol-fairness-target-remains-resolved")
-            }
-            ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
-        }
-    }
-}
-
 /// What a `holds` atom that gave no reading refuses the check with
 /// (QSL-1039); the exhausted meter, which stops the check with a limit
 /// instead, is returned as the `Err`.
@@ -960,10 +790,6 @@ pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomple
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
         AtomStop::Fault(fault) => Ok(ModelCheckRefusal::Fault(fault)),
     }
-}
-
-pub(super) fn fault(invariant: &'static str) -> ModelCheckRefusal {
-    ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
 }
 
 /// Refuse a zero resident-memory ceiling before a route constructs a state or
@@ -1094,7 +920,7 @@ pub fn check_model_with_probe_counters(
 
 /// The allowance of a run whose caller set no engine setting.
 fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
-    EngineBounds::default().item_budget(subject.simulation.meter, cancel)
+    published_item_budget(subject.simulation.meter, cancel)
 }
 
 /// Decide one model item, optionally adding the unfair self-loop at every
@@ -1757,7 +1583,7 @@ pub fn protocol_certificate_request<'a>(
     let item = ModelCheckRequest::check_item(&item, claim.or(source_claim.as_ref()))?.into_owned();
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
-            model: crate::analyze::checked_model_subject(&subject.model)?,
+            model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
             protocol: subject.protocol,
             over: subject.over,
             roles: subject.roles,

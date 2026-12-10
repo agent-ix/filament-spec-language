@@ -62,7 +62,7 @@ fn stack_safe_constraints_match_recursive() {
         let mut expected = Vec::new();
         recursive(&nested, &mut expected);
         let mut actual = Vec::new();
-        super::constraints_of(&nested, &mut actual);
+        crate::exact_probabilistic::model_constraints::constraints_of(&nested, &mut actual);
         assert_eq!(actual, expected, "depth {depth}");
         assert_eq!(actual.len(), 1 + depth * 3);
     }
@@ -80,7 +80,7 @@ fn stack_safe_constraints_deep() {
                 nested = part(level, vec![vec![nested]]);
             }
             let mut actual = Vec::new();
-            super::constraints_of(&nested, &mut actual);
+            crate::exact_probabilistic::model_constraints::constraints_of(&nested, &mut actual);
             assert_eq!(actual.len(), depth + 1);
             for (constraint, expected) in actual.iter().zip((0..=depth).rev()) {
                 assert_eq!(constraint.clock().index(), expected);

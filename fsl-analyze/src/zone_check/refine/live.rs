@@ -1489,7 +1489,7 @@ impl Product<'_, '_> {
                     .position(|held| held == transition)
                     .map(|index| Identity::new(widen(index)))
                     .ok_or_else(|| {
-                        crate::model_check::ModelCheckRefusal::Fault(InternalFault::new(
+                        crate::model_check::refusal::ModelCheckRefusal::Fault(InternalFault::new(
                             "zone-check",
                             "a-constrained-transition-is-numbered",
                         ))

@@ -33,6 +33,7 @@ use arch_lint::{
     error::{Code, Error, Result},
     walk,
     widened_items::{self, WidenedRow},
+    workspace,
 };
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -55,6 +56,28 @@ struct Policy {
     settlement_vocabulary: Option<SettlementVocabulary>,
     ratchet: Option<Ratchet>,
     crates: Vec<PlannedCrate>,
+    #[serde(default)]
+    mirrored_modules: Vec<MirroredModule>,
+}
+
+/// A module name that more than one crate holds, with its decided owners.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MirroredModule {
+    name: String,
+    owners: Vec<MirrorOwner>,
+}
+
+/// One owner of a mirrored name: a planned crate of the plan's `source`, or,
+/// where `source` is given, an existing crate with that source root.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MirrorOwner {
+    #[serde(rename = "crate")]
+    krate: String,
+    role: String,
+    #[serde(default)]
+    source: Option<String>,
 }
 
 /// Settlement types and functions that planned engine crates must not name.
@@ -1260,6 +1283,83 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     })
 }
 
+/// Modules of a mirrored name held by a crate the owner table does not list.
+///
+/// Inside the plan's source every shipped module under the name must belong to
+/// a planned owner; elsewhere only a listed source root may hold a root module
+/// of that name.
+#[implements("FR-059-AC-24")]
+fn mirrored_problems(root: &Path, policy: &Policy) -> Result<Vec<String>> {
+    if policy.mirrored_modules.is_empty() {
+        return Ok(Vec::new());
+    }
+    let map = Map::new(policy);
+    let sources = read_sources(&root.join(&policy.source))?;
+    let mut problems = Vec::new();
+    for entry in &policy.mirrored_modules {
+        let planned: BTreeSet<&str> = entry
+            .owners
+            .iter()
+            .filter(|owner| owner.source.is_none())
+            .map(|owner| owner.krate.as_str())
+            .collect();
+        if let Some(unknown) = planned
+            .iter()
+            .find(|name| !policy.crates.iter().any(|krate| krate.name == **name))
+        {
+            return Err(Error::new(
+                Code::LayeringPolicy,
+                format!(
+                    "mirrored module {}: {unknown} is not a planned crate",
+                    entry.name
+                ),
+            ));
+        }
+        let owners = entry
+            .owners
+            .iter()
+            .map(|owner| format!("{} ({})", owner.krate, owner.role))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for source in &sources {
+            if source.module.first() != Some(&entry.name) {
+                continue;
+            }
+            if let Some((_, krate)) = map.owner(&source.module) {
+                let holder = &map.crates[krate].name;
+                if !planned.contains(holder.as_str()) {
+                    problems.push(format!(
+                        "{} is planned for {holder}; owners of {}: {owners}",
+                        source.module.join("::"),
+                        entry.name
+                    ));
+                }
+            }
+        }
+        let allowed: BTreeSet<PathBuf> = entry
+            .owners
+            .iter()
+            .filter_map(|owner| owner.source.as_deref())
+            .chain([policy.source.as_str()])
+            .map(PathBuf::from)
+            .collect();
+        for crate_root in workspace::crate_roots() {
+            if allowed.contains(&crate_root) {
+                continue;
+            }
+            let module = root.join(&crate_root).join(&entry.name);
+            if module.is_dir() || module.with_extension("rs").is_file() {
+                problems.push(format!(
+                    "{} holds a module {}; owners: {owners}",
+                    crate_root.display(),
+                    entry.name
+                ));
+            }
+        }
+    }
+    Ok(problems)
+}
+
 /// The entries of the path-consumer inventory that are missing or no longer
 /// name the plan's crate; an empty inventory is itself a problem.
 #[implements("FR-059-AC-19")]
@@ -1563,6 +1663,10 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
             }
         }
     }
+    for problem in mirrored_problems(root, &policy)? {
+        passed = false;
+        report.push_str(&format!("  FAIL mirrored module: {problem}\n"));
+    }
     if let Some(surface_path) = &policy.surface {
         let committed_path = root.join(surface_path);
         let committed = fs::read_to_string(&committed_path)
@@ -1711,7 +1815,7 @@ paths = ["top"]
     /// `run` itself applies the widened guards to a plan that names packages,
     /// and does not read a `widened` row as a crossing item.
     #[test]
-    #[trace("FR-059-AC-24")]
+    #[trace("FR-059-AC-25")]
     fn a_plan_that_names_packages_runs_the_widened_guards() {
         let dir = fixture(&[]);
         let policy = POLICY.replace(
@@ -1763,6 +1867,48 @@ paths = ["top"]
             "{report}"
         );
         assert!(report.contains(alternate), "{report}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-24")]
+    fn a_mirrored_module_outside_its_listed_owners_fails_the_run() {
+        let dir = fixture(&[]);
+        let table = |owner: &str| {
+            format!(
+                "{POLICY}\n[[mirrored_modules]]\nname = \"split\"\nowners = [\n  {{ crate = \"low\", role = \"engine\" }},\n  {{ crate = \"{owner}\", role = \"adapter\" }},\n]\n"
+            )
+        };
+        write(dir.path(), DATA, &table("high"));
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(passed, "{report}");
+
+        // `split::up` is planned for `high`, which this table does not list.
+        write(dir.path(), DATA, &table("side"));
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(!passed, "{report}");
+        assert!(report.contains("split::up is planned for high"), "{report}");
+
+        // Another crate root holds a module of the name.
+        write(dir.path(), DATA, &table("high"));
+        write(dir.path(), "fsl-eval/src/split.rs", "");
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("fsl-eval/src holds a module split"),
+            "{report}"
+        );
+
+        // Naming that root as an owner's source admits it.
+        write(
+            dir.path(),
+            DATA,
+            &table("high").replace(
+                "role = \"adapter\" },\n]",
+                "role = \"adapter\" },\n  { crate = \"fsl-eval\", role = \"replay\", source = \"fsl-eval/src\" },\n]",
+            ),
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(passed, "{report}");
     }
 
     #[test]
