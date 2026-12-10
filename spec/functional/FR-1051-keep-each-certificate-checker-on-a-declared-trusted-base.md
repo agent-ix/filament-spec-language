@@ -183,7 +183,7 @@ tests (AC-8).
 | B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
 | B-3 | Canonical codec | `filament_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
 | B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
-| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, state keys, expansion and limits) | module, except S-5 |
+| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, expansion and limits; the re-exported kernel `StateKey` is listed exactly under B-14) | module, except S-5 |
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
@@ -192,6 +192,7 @@ tests (AC-8).
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
 | B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
+| B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
 
 B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
 same request members as the source/package request readers and checks only
@@ -417,6 +418,13 @@ outcomes. They do not read producer search state or process-global state:
 - `fsl_eval::value::collections::retain_accumulator` — retains the supplied exact value and charges the supplied meter for its value occurrences.
 - `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and supplied meter, returning the existing typed collection outcome.
 - `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under the supplied meter; it creates a fresh evaluator over checked package data and reads no producer search state or global state.
+
+#### Moved model StateKey type (B-14)
+
+The checker may name only the already-admitted model key moved from
+`fsl_eval::simulation` into the kernel crate:
+
+- `fsl_eval_kernel::StateKey`
 
 #### Plan certificate transport data (B-12)
 
