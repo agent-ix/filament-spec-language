@@ -46,8 +46,8 @@ use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalO
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 
 type Reads = Result<
-    BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
-    fsl_semantics::check::footprint::FootprintRefusal,
+    BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
+    fsl_semantics::model::footprint::FootprintRefusal,
 >;
 
 use crate::world::{Model, Operation, World, WorldError, BOOLEAN};

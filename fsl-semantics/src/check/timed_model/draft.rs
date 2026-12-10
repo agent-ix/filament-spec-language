@@ -203,7 +203,7 @@ impl ClockConstraintDraft {
     }
 
     /// The provider's constraint beside its site.
-    pub fn into_pair(self) -> (CheckedClockConstraint, TimedSite) {
+    pub(crate) fn into_pair(self) -> (CheckedClockConstraint, TimedSite) {
         (self.record(), self.site)
     }
 
@@ -251,7 +251,7 @@ impl TimedModelDraft {
     /// places outside collection slots, whose place nodes and clauses a
     /// package reader attaches.
     #[implements("FR-940-AC-29")]
-    pub fn direct_dense(
+    pub(crate) fn direct_dense(
         model: &AdmittedModel,
         identity: String,
         model_node: NodeKey,
@@ -422,13 +422,13 @@ impl TimedModelDraft {
 
     /// The site of each guard part's and time invariant's predicate S3
     /// typed at its own site, with the predicate's spans.
-    pub fn predicate_sites(&self) -> &[(String, fsl_forms::ExpressionSpans)] {
+    pub(crate) fn predicate_sites(&self) -> &[(String, fsl_forms::ExpressionSpans)] {
         &self.facts.predicate_sites
     }
 
     /// Each `urgent when` predicate S3 writes, with its index among the
     /// urgency declarations.
-    pub fn urgency_predicates(&self) -> impl Iterator<Item = (usize, &UrgencyPredicate)> {
+    pub(crate) fn urgency_predicates(&self) -> impl Iterator<Item = (usize, &UrgencyPredicate)> {
         self.facts
             .urgency_predicates
             .iter()
@@ -437,7 +437,10 @@ impl TimedModelDraft {
     }
 
     /// The facts of the alternatives of the `urgency` declaration at `index`.
-    pub fn urgency_alternative_facts(&self, index: usize) -> &[crate::check::source_facts::PredicateFacts] {
+    pub(crate) fn urgency_alternative_facts(
+        &self,
+        index: usize,
+    ) -> &[crate::check::source_facts::PredicateFacts] {
         self.facts
             .urgency
             .get(index)
@@ -445,13 +448,13 @@ impl TimedModelDraft {
     }
 
     /// Record the lowered nodes of the model's clauses.
-    pub fn set_clause_nodes(&mut self, nodes: TimedClauseNodes) {
+    pub(crate) fn set_clause_nodes(&mut self, nodes: TimedClauseNodes) {
         self.facts.clause_nodes = Some(nodes);
     }
 
     /// Record each lowered `urgent when` predicate's expression node, by its
     /// index among the urgency declarations.
-    pub fn set_urgency_predicate_nodes(&mut self, nodes: Vec<(usize, NodeKey)>) {
+    pub(crate) fn set_urgency_predicate_nodes(&mut self, nodes: Vec<(usize, NodeKey)>) {
         for (index, node) in nodes {
             if let Some(Some(predicate)) = self.facts.urgency_predicates.get_mut(index) {
                 predicate.node = Some(node);
@@ -460,14 +463,14 @@ impl TimedModelDraft {
     }
 
     /// Record the `clock_place` template node of each clock.
-    pub fn set_place_nodes(&mut self, nodes: Vec<NodeKey>) {
+    pub(crate) fn set_place_nodes(&mut self, nodes: Vec<NodeKey>) {
         self.place_nodes = nodes;
     }
 
     /// List a `clock_constraint` node a claim names on a clock of this
     /// model: `false` when `claim`'s place is no clock of this model.
     #[implements("FR-254-AC-14")]
-    pub fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
+    pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
         let Some(index) = self
             .place_nodes
             .iter()

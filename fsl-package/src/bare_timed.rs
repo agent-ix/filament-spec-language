@@ -14,7 +14,9 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, ValueForm,
 };
 use filament_exact::{Integer, Rational, ValueType};
-use fsl_semantics::check::{package_clause_operation, package_predicate_node, ModelTimeSource};
+use fsl_semantics::check::{
+    package_clause_operation, package_predicate_node, ModelTimeSource, StateModelAssembly,
+};
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
     package_alternative, package_constraint, package_guard, package_invariant, package_part,

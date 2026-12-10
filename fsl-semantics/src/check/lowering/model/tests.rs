@@ -554,15 +554,10 @@ fn model_union_refusal(
     };
     let mut model = AdmittedModel::new(&package, &view).expect("the admitted model is indexed");
     if !retain_variant_record {
-        assert!(model.records.remove(&case_key).is_some());
+        assert!(model.declarations.records.remove(&case_key).is_some());
     }
-    let handle = model_declaration_key(
-        PACKAGE,
-        NodeTag::Model,
-        "variant_type",
-        union_key.node.as_str(),
-    )
-    .expect("the model union handle is well formed");
+    let handle = model_declaration_key(PACKAGE, "model", "variant_type", union_key.node.as_str())
+        .expect("the model union handle is well formed");
     let member = UnionMember::from_admitted(handle.clone(), "On").expect("a case identity");
     let types = TypeEnvironment::new(
         [CompositeDeclaration::new(
@@ -1074,7 +1069,8 @@ fn keying_a_second_declaration_onto_a_recorded_node_refuses() {
 #[test]
 fn the_model_matches_have_no_catch_all_arm() {
     let source = include_str!("../model.rs");
-    let body_of = |signature: &str| {
+    let key_source = include_str!("../../../model/key.rs");
+    fn body_of<'a>(source: &'a str, signature: &str) -> &'a str {
         let start = source.find(signature).expect("the function exists");
         let end = source[start..]
             .find("\n}\n")
@@ -1082,14 +1078,14 @@ fn the_model_matches_have_no_catch_all_arm() {
             .map(|offset| start + offset)
             .expect("the function ends");
         &source[start..end]
-    };
-    for signature in [
-        "fn record_form(",
-        "fn clause_spelling(",
-        "fn quantity_type(",
+    }
+    for (source, signature) in [
+        (key_source, "fn record_form("),
+        (source, "fn clause_spelling("),
+        (source, "fn quantity_type("),
     ] {
         assert!(
-            !body_of(signature).contains("_ =>"),
+            !body_of(source, signature).contains("_ =>"),
             "{signature} has a catch-all arm"
         );
     }
@@ -2160,19 +2156,10 @@ mod quantities {
                 node: "ix://acme/orders/Base".to_owned(),
             }],
         });
-        assert_eq!(
-            record_form(&record),
-            Some((NodeTag::Model, "record_value_type"))
-        );
-        assert_eq!(record_form(&event), Some((NodeTag::Model, "event_type")));
+        assert_eq!(record_form(&record), Some(("model", "record_value_type")));
+        assert_eq!(record_form(&event), Some(("model", "event_type")));
         let keyed = |record: &DomainPackageRecord, form| {
-            model_declaration_key(
-                &record.key().package,
-                NodeTag::Model,
-                form,
-                &record.key().node,
-            )
-            .unwrap()
+            model_declaration_key(&record.key().package, "model", form, &record.key().node).unwrap()
         };
         let record_key = keyed(&record, "record_value_type");
         let event_key = keyed(&event, "event_type");

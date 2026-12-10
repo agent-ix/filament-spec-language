@@ -69,6 +69,11 @@
 // resolution and typing) -- the inception is the spec's own naming, not an
 // accidental collision this file introduced.
 use crate::check::node_walk::NodeWalk;
+pub use crate::value::node_path;
+
+#[cfg(test)]
+#[path = "../value/node_path/tests.rs"]
+mod node_path_tests;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::timed::ClockPlaceStep;
@@ -89,7 +94,6 @@ mod clock_order;
 mod composition;
 mod dispatch_link;
 pub mod evaluator;
-pub mod footprint;
 mod guarantee;
 mod induction;
 mod numeric_conversion;
@@ -128,7 +132,7 @@ mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
 // layer's kernel admissions (a Text snapshot value's retention).
-pub(crate) use family::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
+pub(crate) use crate::value::limits::SCALAR_LIMITS_UNLIMITED as UNBOUNDED_SCALAR_LIMITS;
 mod field_refinement;
 mod identity;
 mod model_conformance;
@@ -158,20 +162,24 @@ pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
-pub(crate) use assemble::variant_type_declarations;
-pub(crate) use lowering::record_node_key;
+mod state_assembly;
+mod source_declarations;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
+pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
+pub use source_declarations::{
+    source_declarations_from_graph, source_declarations_from_graph_with_composites,
+};
 mod diagnostic_join;
 mod diagnostic_points;
 mod extension;
+mod fault;
+mod footprint_adapter;
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
-pub mod node_path;
-pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
 mod package_terms;
@@ -335,21 +343,21 @@ mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
-    declaration_location, admit_confidence, claim_application_location, claim_bounded_measure,
+    admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
-    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, delay_node_key,
-    formula_member_path, package_claim, package_probabilistic_model, package_temporal_formula,
-    probabilistic_claim_requirements, probabilistic_declaration_location,
+    claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, declaration_location,
+    delay_node_key, formula_member_path, package_claim, package_probabilistic_model,
+    package_temporal_formula, probabilistic_claim_requirements, probabilistic_declaration_location,
     random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
-    weighting_reward_name, workload_model_node_key, workload_node_key, ClaimMemberPath,
-    ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault, FairnessRead,
-    OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation, PackageLiteral,
-    PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
-    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
-    WeightOwner,
+    workload_model_node_key, workload_node_key, ClaimMemberPath, ClaimNormalForm, ClaimReadFault,
+    ClaimReads, ConfidenceFault, DelayFault, FairnessRead, OverBinding, PackageDelay,
+    PackageDelayFamily, PackageEachActivation, PackageLiteral, PackageProbabilistic,
+    PackageProbabilisticRefusal, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+    PackageRandomParameter, PackageReward, PackageSupport, PackageWeight, PackageWorkload,
+    PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
+pub(crate) use probabilistic::weighting_reward_name;
 pub(crate) use probabilistic::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
     PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
@@ -425,6 +433,7 @@ pub use lowering::use_capture::{
 };
 use std::fmt;
 
+pub use crate::model::clock_reference::clock_reference_target;
 pub use check::Scope;
 pub use claims::{
     ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
@@ -493,22 +502,6 @@ pub(crate) fn clock_place_node_key(
 
 /// The kernel type of `Reference<Clock>` (FR-230-AC-71): filament-exact's
 /// clock-place reference, never an object reference.
-pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
-    filament_exact::ValueType::ClockReference
-}
-
-/// Effective object type identity carried by a canonical clock-place reference.
-///
-/// Model evaluators use this identity when translating a retained
-/// `ClockPlaceReference` into the common reference-key form used by candidate
-/// enumeration.
-pub fn clock_reference_target() -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
-        None,
-        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
-    )
-}
-
 /// Mint a derived node under FSpec FR-322's non-group path rule:
 /// `[node_tag, semantic_form, ...operands]` in the containing package.
 /// Recursion-group members use their producer-chosen path instead.
@@ -521,7 +514,7 @@ pub fn derived_node_key(
 ) -> Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey> {
     node_path::node_key(
         package_name,
-        node_path::derived_path(node_tag, semantic_form, operands)?,
+        node_path::derived_path(node_tag.as_str(), semantic_form, operands)?,
         ordinal,
     )
 }
@@ -748,16 +741,16 @@ pub use hyper_clause::check_hyper_clauses;
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
-    argument_read_type, classify_package_hyper_facts, decodable_argument, has_existential_match,
-    has_universal_match, hyper_universals, hyper_unsupported_reason, operation_text,
-    package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
-    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
-    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
-    PackageHyperQuantifier, PackageMatchConjunct, STUTTER_TEXT,
+    classify_package_hyper_facts, decodable_argument, has_existential_match, has_universal_match,
+    hyper_universals, hyper_unsupported_reason, operation_text, package_hyper_clause,
+    relation_code_claim, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
+    HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
+    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
+    STUTTER_TEXT,
 };
 pub use identity::{
-    admit_sum_variants, to_kernel_value_type, CheckedClauseKind, CorrespondenceConflict,
-    InvalidSumVariants, ModelCorrespondence,
+    to_kernel_value_type, CheckedClauseKind, CorrespondenceConflict, InvalidSumVariants,
+    ModelCorrespondence,
 };
 pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
@@ -822,13 +815,14 @@ pub use package_terms::{
     package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use timed_model::{
-    guard_covered, invariant_site, package_alternative, package_constraint, package_guard,
-    package_invariant, package_part, package_predicate, package_reset, package_resets, timed_by,
-    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry,
-    ConstraintNodes, ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes,
-    PartEntry, PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    invariant_site, package_alternative, package_constraint, package_guard, package_invariant,
+    package_part, package_predicate, package_reset, package_resets, timed_by, written_of_pre_state,
+    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, ConstraintNodes,
+    ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
+    PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
     TimedClauseNodes, TimedModelDraft, TimedSite,
 };
+pub(crate) use timed_model::guard_covered;
 
 /// Every checked function with its signature, index-aligned by construction:
 /// [`Self::new`] is the only way in, and it splits one list of
@@ -1041,7 +1035,9 @@ type OccurrencesByLocation =
 
 /// `occurrences` by canonical typed location, preserving each location's occurrence order.
 #[implements("FR-226-AC-13")]
-fn occurrences_by_location(occurrences: &family::DeclarationOccurrences<Location>) -> OccurrencesByLocation {
+fn occurrences_by_location(
+    occurrences: &family::DeclarationOccurrences<Location>,
+) -> OccurrencesByLocation {
     let mut index = OccurrencesByLocation::new();
     for (key, origin, at) in occurrences.iter() {
         index.entry(at.clone()).or_default().push((key, origin));
@@ -3495,7 +3491,6 @@ impl SourceCheckedGraph {
             &self.model_selections,
             &self.source_packages,
         )
-        .with_clock_places(&self.timed_models)
         .with_clock_declaration_table(&self.clock_declaration_table)
     }
 
@@ -3508,7 +3503,7 @@ impl SourceCheckedGraph {
 
     fn check_clock_declaration_table(&mut self) -> Result<(), Vec<SemanticCheckRefusal>> {
         use crate::model::clock_reference::normalization::{
-            ClockDeclarationResolutionError, ClockDeclarationTable, SourceDeclarations,
+            ClockDeclarationResolutionError, ClockDeclarationTable,
         };
 
         if self.timed_models.is_empty() {
@@ -3522,7 +3517,7 @@ impl SourceCheckedGraph {
                 )))),
             }]
         };
-        let declarations = SourceDeclarations::from_graph(self).map_err(internal)?;
+        let declarations = source_declarations_from_graph(self).map_err(internal)?;
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
@@ -3565,10 +3560,10 @@ impl SourceCheckedGraph {
                     continue;
                 }
                 let template = declarations
-                    .clock_template(clock, clock_facts)
+                    .clock_template_rows(clock.path(), clock_facts.resolved_path())
                     .map_err(resolution)?;
                 let origin = declarations
-                    .clock_origin(clock, clock_facts)
+                    .clock_origin_rows(clock.path(), clock_facts.resolved_path())
                     .map_err(resolution)?;
                 locations.insert(origin.clone(), location.clone());
                 run_places.push((node.clone(), clock.owner().clone(), template.clone()));

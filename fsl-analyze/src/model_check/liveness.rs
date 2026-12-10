@@ -2977,7 +2977,7 @@ where
     M::Component: Send + Sync,
 {
     product: &'p LassoSystem<'r, ProtocolSystem<'s, M>>,
-    atom_reads: BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
+    atom_reads: BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
     constraint_reads: BTreeSet<fsl_eval::simulation::Location>,
     /// Unknown anchor reads conservatively make every transition visible.
     anchor_reads: Option<BTreeSet<AnchorName>>,

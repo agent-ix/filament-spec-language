@@ -3298,7 +3298,7 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
 /// global location from the protocol system's static hook.
 struct ProtocolAmple<'r, 'a, M: MemoryModel + Sync> {
     system: &'r ProtocolSystem<'a, M>,
-    atom_reads: BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
+    atom_reads: BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
     bindings: Vec<ModelInstance>,
     constraint_reads: BTreeSet<Location>,
     /// `None` means the item's protocol-anchor reads could not be ruled out;

@@ -106,9 +106,9 @@ pub(super) fn append<'a>(
                 section.push(&CheckedCompactModelCorrespondenceMember { type_ref, value })
             })
         })?;
-        let key = fsl_semantics::check::node_path::model_correspondence_path(identity)
+        let key = fsl_semantics::value::node_path::model_correspondence_path(identity)
             .and_then(|path| {
-                fsl_semantics::check::node_path::node_key(graph.package_name(), path, 0)
+                fsl_semantics::value::node_path::node_key(graph.package_name(), path, 0)
             })
             .map_err(encoding)?;
         let id = node_id(ids, key.clone());

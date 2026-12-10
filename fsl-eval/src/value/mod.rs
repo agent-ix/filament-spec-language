@@ -2,9 +2,10 @@
 //! The S6a value evaluator (ADR-011 §6.1 layer 5).
 //!
 //! The layer-3 value semantics this evaluator runs over -- the §6.2
-//! `semantic_value` submodules and `value::model_query` -- live in the `fsl-semantics` crate's own
-//! `value` module (X-6b). This module re-exports none of them
-//! (ADR-011 §7.2): callers name them at `fsl_semantics::value::...`. It holds
+//! `semantic_value` submodules live in the `fsl-semantics` crate's own
+//! `value` module (X-6b); `model::model_query` lives in its `model` module.
+//! This module re-exports none of them (ADR-011 §7.2): callers name them at
+//! `fsl_semantics::value::...` or `fsl_semantics::model::...`. It holds
 //! `value::expression`, which `fsl-eval` takes at X-8, and re-exports only
 //! its own items. The layer-4 `CheckedPackage` it evaluates is
 //! `fsl_package::CheckedPackage` (X-7), re-exported by none of this

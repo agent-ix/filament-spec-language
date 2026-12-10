@@ -237,7 +237,7 @@ fn rows(ids: &StructuralIds) -> CheckedTerm {
 #[test]
 fn clock_place_rewrite_matches_the_recursive_form() {
     let package = super::source_objects::fixture_s_package();
-    let source_keys = super::super::SourceDeclarationKeys::from_graph(package.graph())
+    let source_keys = fsl_semantics::check::source_declarations_from_graph(package.graph())
         .expect("actual checked source-owner declarations");
     let ids = StructuralIds::default();
     let mut node = clock_place(rows(&ids));
@@ -270,7 +270,7 @@ fn order_row(ids: &StructuralIds) -> CheckedTerm {
 #[test]
 fn clock_place_rewrite_walks_a_deep_body_on_a_small_stack() {
     let package = super::source_objects::fixture_s_package();
-    let source_keys = super::super::SourceDeclarationKeys::from_graph(package.graph())
+    let source_keys = fsl_semantics::check::source_declarations_from_graph(package.graph())
         .expect("actual checked source-owner declarations");
     on_small_stack(move || {
         let ids = StructuralIds::default();

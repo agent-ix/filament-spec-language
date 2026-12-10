@@ -28,7 +28,7 @@ use fsl_eval::value::{
 use fsl_semantics::model::{
     object_environment::ObjectEnvironment, observation::OutOfRange, population::PopulationBinding,
 };
-use fsl_semantics::value::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
+use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use std::collections::{BTreeSet, VecDeque};
 
 pub(super) struct Model<'a, 'run> {

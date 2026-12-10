@@ -28,7 +28,7 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::check::{PackageDeclarations, RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};

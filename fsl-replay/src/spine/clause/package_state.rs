@@ -143,8 +143,7 @@ pub fn run_package_state_clause(
         operations: input.operations.clone(),
         named_populations: named_reads(projection),
     };
-    let mut models = ModelSelections::new(input.model_selections, input.source_packages)
-        .with_clock_places(input.timed_models);
+    let mut models = ModelSelections::new(input.model_selections, input.source_packages);
     if let Some(table) = input.clock_declarations {
         models = models.with_clock_declaration_table(table);
     }

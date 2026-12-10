@@ -68,7 +68,7 @@ use filament_checked::model::temporal::TimedPropertyForm;
 use filament_checked::model::temporal::UnaryTemporal;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::fault::temporal_clause as fault;
+use crate::check::fault::temporal_clause as fault;
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
     NativeJoinLocusSource,
@@ -373,9 +373,9 @@ fn clock_binding(
     form: &str,
     unit: Option<&str>,
 ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
-    super::node_path::node_key(
+    crate::value::node_path::node_key(
         package,
-        super::node_path::clock_binding_path(form, clock, unit)?,
+        crate::value::node_path::clock_binding_path(form, clock, unit)?,
         0,
     )
 }

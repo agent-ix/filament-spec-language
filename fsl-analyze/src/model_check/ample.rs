@@ -20,7 +20,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{any_affects, independent, ExpansionStop, Footprint, Location};
-use fsl_semantics::check::footprint::SymbolicLocation;
+use fsl_semantics::model::footprint::SymbolicLocation;
 
 use crate::model_check::refusal::LivenessRefusal;
 use crate::model_check::refusal::ModelCheckRefusal;
