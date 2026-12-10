@@ -384,7 +384,8 @@ pub use clause_evaluation::{
 /// The checked owner's opaque admitted integer-division selection.
 pub use filament_checked::integer_division::AdmittedIntegerDivision;
 /// The semantic owner's division-definition admission and closed definition references.
-pub use fsl_semantics::value::{admit_integer_division, DefinitionReference, DefinitionRole};
+pub use fsl_semantics::check::admit_integer_division;
+pub use fsl_semantics::value::{DefinitionReference, DefinitionRole};
 
 pub use compile::{compile_package, CompileRequest, CompileUnit};
 pub use composite::{

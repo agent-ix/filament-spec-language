@@ -20,10 +20,11 @@ use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
     ProviderOrigin, Registry,
 };
-use fsl_semantics::check::capability_wire;
-use fsl_semantics::check::{BodyTerm, PackageDeclarations};
+use fsl_semantics::check::{
+    admit_integer_division, capability_wire, BodyTerm, PackageDeclarations,
+};
 use fsl_semantics::model::intake::SelectedModels;
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
 
 const PLUGIN: &str = "fsl.test-plugin";

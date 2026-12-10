@@ -4239,7 +4239,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         .law_definitions()
                         .map_err(|_| fault("reader-integer-division-law-is-admitted"))?;
                     Some(
-                        fsl_semantics::value::admit_integer_division_with(
+                        fsl_semantics::check::admit_integer_division_with(
                             references.iter().map(|reference| {
                                 (reference.authority.as_ref(), reference.identity.as_ref())
                             }),

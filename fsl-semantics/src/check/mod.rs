@@ -465,7 +465,8 @@ pub use node_key::{
 };
 pub use node_path::BuiltinScalar;
 pub use profile::{
-    integer_division_role, resolve_integer_division, resolve_profiles, temporal_profile_definition,
+    admit_integer_division, admit_integer_division_with, integer_division_role,
+    resolve_integer_division, resolve_profiles, temporal_profile_definition,
     temporal_profile_from_identity, ProfileCause, ProfileRefusal,
 };
 

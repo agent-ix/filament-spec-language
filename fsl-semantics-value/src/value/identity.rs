@@ -72,7 +72,8 @@ impl SourceOwner {
 
     /// This owner as the nominal source descriptor `{kind: "source", authority,
     /// identity}` owner subject (FR-091 "Enum declarations").
-    pub(crate) fn node_owner(&self, package_name: &str) -> NodeOwner {
+    /// Bind this source owner to a package for checked model admission.
+    pub fn node_owner(&self, package_name: &str) -> NodeOwner {
         NodeOwner::Source(OwnerSubject {
             authority: self.authority.clone(),
             identity: self.identity.clone(),
@@ -206,6 +207,13 @@ pub enum Owner {
 /// A local draft handle; its value never reaches a checked package.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct PlaceholderId(pub(crate) usize);
+
+impl PlaceholderId {
+    /// Construct a pending identity handle for checker-side resolution.
+    pub const fn new(value: usize) -> Self {
+        Self(value)
+    }
+}
 
 /// A node reference during lowering. The pending form must be resolved to
 /// an admitted structural identity before the body crosses a wire boundary.
