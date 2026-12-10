@@ -99,7 +99,7 @@ pub enum ProtocolSystemsRefusal {
     /// The native protocol opener's original typed refusal.
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
     /// The authenticated dependency's original package-input construction refusal.
-    Package(fsl_eval::simulation::model::PendingPackageForm),
+    Package(Box<fsl_eval::simulation::model::PendingPackageForm>),
     /// The original cumulative native ledger is absent or poisoned.
     BudgetUnavailable,
     /// The capacity binding leaves these capacity names unbound:
@@ -181,7 +181,7 @@ pub(crate) fn with_refinement_abstract_world<R>(
                     Some(&mut budget),
                 )
                 .map_err(|refusal| {
-                    ProtocolSystemsRefusal::Package(match refusal {
+                    ProtocolSystemsRefusal::Package(Box::new(match refusal {
                         fsl_eval::simulation::model::PendingPackageForm::World(
                             fsl_package::BareSelectionFailure::NativeJoin(failure),
                         ) => fsl_eval::simulation::model::PendingPackageForm::World(
@@ -197,7 +197,7 @@ pub(crate) fn with_refinement_abstract_world<R>(
                             ),
                         ),
                         original => original,
-                    })
+                    }))
                 })?
             }
             .with_reference_budget(std::sync::Arc::clone(shared), identity);
