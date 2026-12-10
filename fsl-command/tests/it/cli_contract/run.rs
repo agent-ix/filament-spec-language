@@ -380,6 +380,10 @@ fn selecting_a_non_plan_declaration_refuses_with_its_form() {
 #[trace("FSpec-FR-805-AC-7", "FSpec-FR-808-AC-1")]
 fn native_source_plan_synthesis_returns_an_accepted_certificate() {
     let (case, mut job, _) = reference_call_world();
+    let mut initial: Value =
+        serde_json::from_slice(&std::fs::read(case.path("current.json")).unwrap()).unwrap();
+    initial["anchor"] = json!({"kind":"initialization","name":"start"});
+    case.json("current.json", &initial);
     case.write(
         "world.native",
         format!(
@@ -398,12 +402,12 @@ fn native_source_plan_synthesis_returns_an_accepted_certificate() {
     let outcome = plain(&case.json("source-plan.json", &job));
     assert_eq!(outcome.exit, 0, "{}", outcome.document);
     assert_eq!(
-        outcome.document["result"]["synthesis"]["status"], "optimal",
+        outcome.document["synthesis"]["status"], "optimal",
         "{}",
         outcome.document
     );
     assert_eq!(
-        outcome.document["result"]["synthesis"]["certificate"]["outcome"], "accepted",
+        outcome.document["synthesis"]["certificate"]["outcome"], "accepted",
         "{}",
         outcome.document
     );
