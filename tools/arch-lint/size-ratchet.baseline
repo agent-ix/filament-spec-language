@@ -424,7 +424,6 @@ baseline	file	fsl-semantics/src/check/assemble/tests.rs	-	6297
 baseline	file	fsl-semantics/src/check/check.rs	-	7860
 baseline	file	fsl-semantics/src/check/check/typing.rs	-	5890
 baseline	file	fsl-semantics/src/check/family.rs	-	4924
-baseline	file	fsl-semantics/src/check/footprint.rs	-	3831
 baseline	file	fsl-semantics/src/check/hyper_clause.rs	-	4885
 baseline	file	fsl-semantics/src/check/lowering.rs	-	10989
 baseline	file	fsl-semantics/src/check/lowering/model.rs	-	5246

@@ -45,6 +45,9 @@ use fsl_eval::value::collections::Shape as IterationShape;
 /// evaluates without host recursion, runs it.
 const MAX_DEPTH: usize = 192;
 
+mod integer_division;
+pub(crate) use integer_division::divide;
+use integer_division::division_interval;
 /// What one shim call computes.
 pub(crate) enum OpKind {
     /// Charge a native operation before generated machine code computes it.
