@@ -1049,14 +1049,23 @@ impl Plan<'_> {
                             }
                             Err(_) => None,
                         };
-                        // Preserve a completed result in the ordered prefix
-                        // before honoring cancellation; limits still stop it.
+                        let completed = matches!(&drawn, Ok(_));
+                        // Preserve a completed result and its size accounting
+                        // in the ordered prefix before honoring cancellation.
                         if let Some(sample_steps) = sample_steps {
-                            match budget.admit_size(
-                                Setting::StatisticalMaxSampleSteps,
-                                sample_steps,
-                            ) {
-                                Err(BudgetStop::Cancelled(_)) => {}
+                            let admission = if completed {
+                                budget.admit_completed_size(
+                                    Setting::StatisticalMaxSampleSteps,
+                                    sample_steps,
+                                )
+                            } else {
+                                budget.admit_size(Setting::StatisticalMaxSampleSteps, sample_steps)
+                            };
+                            match admission {
+                                Err(BudgetStop::Cancelled(cause)) => {
+                                    end = Some(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                                    return false;
+                                }
                                 Err(stop) => {
                                     let limit = StatisticalLimit::MaxSampleSteps {
                                         value: self.request.timed_sampling.max_sample_steps,
@@ -1070,11 +1079,22 @@ impl Plan<'_> {
                                 Ok(()) => {}
                             }
                         }
-                        match budget.admit_size(
-                            Setting::StatisticalMaxDraws,
-                            tally.draws.saturating_add(1),
-                        ) {
-                            Err(BudgetStop::Cancelled(_)) => {}
+                        let draw_admission = if completed {
+                            budget.admit_completed_size(
+                                Setting::StatisticalMaxDraws,
+                                tally.draws.saturating_add(1),
+                            )
+                        } else {
+                            budget.admit_size(
+                                Setting::StatisticalMaxDraws,
+                                tally.draws.saturating_add(1),
+                            )
+                        };
+                        match draw_admission {
+                            Err(BudgetStop::Cancelled(cause)) => {
+                                end = Some(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                                return false;
+                            }
                             Err(stop) => {
                                 match self.budget_stop(stop, StatisticalLimit::MaxDraws) {
                                     Ok(stopped) => end = Some(stopped),
@@ -1086,7 +1106,7 @@ impl Plan<'_> {
                         }
                         tally.draws += 1;
                         let counted_before = tally.counted;
-                        match merge_sample(
+                        let sample_end = match merge_sample(
                             index,
                             sample_trace,
                             drawn,
@@ -1095,26 +1115,32 @@ impl Plan<'_> {
                             witnesses,
                             &mut sequential,
                         ) {
-                            Ok(Some(sample_end)) => {
-                                end = Some(sample_end);
-                                return false;
-                            }
+                            Ok(sample_end) => sample_end,
                             Err(error) => {
                                 failure = Some(error);
                                 return false;
                             }
-                            Ok(None) => {}
-                        }
+                        };
                         if tally.counted > counted_before {
-                            if let Err(stop) =
+                            let admission = if completed {
+                                budget.admit_completed_size(
+                                    Setting::StatisticalMaxSamples,
+                                    tally.counted,
+                                )
+                            } else {
                                 budget.admit_size(Setting::StatisticalMaxSamples, tally.counted)
-                            {
+                            };
+                            if let Err(stop) = admission {
                                 match self.budget_stop(stop, StatisticalLimit::MaxSamples) {
                                     Ok(stopped) => end = Some(stopped),
                                     Err(error) => failure = Some(error),
                                 }
                                 return false;
                             }
+                        }
+                        if let Some(sample_end) = sample_end {
+                            end = Some(sample_end);
+                            return false;
                         }
                         fixed != Some(tally.counted)
                             && tally.counted < limits.max_samples

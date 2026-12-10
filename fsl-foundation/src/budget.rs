@@ -151,6 +151,25 @@ impl Budget {
         Ok(())
     }
 
+    /// Record the size of an item that has already completed.
+    ///
+    /// Unlike [`Self::admit_size`], this does not poll cancellation: a
+    /// completed item is recorded before cancellation stops later work. The
+    /// size bound still applies, and the largest admitted size is retained.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetStop::Limit`] when `size` exceeds the setting's bound.
+    #[implements("FR-191-AC-8")]
+    pub fn admit_completed_size(&self, setting: Setting, size: u64) -> Result<(), BudgetStop> {
+        let bound = self.bound(setting);
+        if size > bound {
+            return Err(LimitExceeded::new(setting, bound, u128::from(size)).into());
+        }
+        self.counters.consumed[setting.index()].fetch_max(size, Ordering::Relaxed);
+        Ok(())
+    }
+
     /// The shared `accounting.work_units` allowance, for a caller that takes a
     /// [`WorkScope`].
     #[must_use]
@@ -257,6 +276,26 @@ mod tests {
         }
         assert_eq!(budget.consumed(bytes), 10);
         assert_eq!(budget.admit_size(bytes, 11), Err(reached(bytes, 10, 11)));
+    }
+
+    #[trace("FR-191-AC-8")]
+    #[test]
+    fn a_completed_size_is_recorded_after_cancellation() {
+        let setting = Setting::StatisticalMaxDraws;
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(&Caller(vec![(setting, 10)]), accounting(5), &cancel);
+        cancel.cancel(CancelCause::Requested);
+
+        budget
+            .admit_completed_size(setting, 7)
+            .expect("completed work remains in the ordered prefix");
+
+        assert_eq!(budget.consumed(setting), 7);
+        assert_eq!(
+            budget.admit_completed_size(setting, 11),
+            Err(reached(setting, 10, 11))
+        );
+        assert_eq!(budget.consumed(setting), 7);
     }
 
     #[trace("FR-255-AC-23")]
