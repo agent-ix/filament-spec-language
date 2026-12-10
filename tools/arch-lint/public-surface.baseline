@@ -63222,20 +63222,6 @@ origin	fsl-semantics	field	check::protocol_slots::CheckedSlots::roles
 origin	fsl-semantics	field	check::protocol_slots::CheckedSlots::root_out
 origin	fsl-semantics	field	check::protocol_slots::CheckedSlots::scheduling
 origin	fsl-semantics	field	check::protocol_slots::CheckedSlots::terminal
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingBinder::name	replaces	fsl-semantics	field	check::protocol_slots::CheckedSlotBinder::name
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingBinder::node	replaces	fsl-semantics	field	check::protocol_slots::CheckedSlotBinder::node
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingBinder::value_type	replaces	fsl-semantics	field	check::protocol_slots::CheckedSlotBinder::value_type
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingControl::children	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedControl::children
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingControl::kind	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedControl::kind
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingControl::name	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedControl::name
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingControl::path	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedControl::path
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingEdge::from	replaces	fsl-semantics	field	check::protocol_clause::types::CausalEdge::from
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingEdge::kind	replaces	fsl-semantics	field	check::protocol_clause::types::CausalEdge::kind
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingEdge::to	replaces	fsl-semantics	field	check::protocol_clause::types::CausalEdge::to
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingFacts::controls	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedProtocol::controls
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingFacts::edges	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedProtocol::edges
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingFacts::owners	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedProtocol::owners
-baseline	fsl-semantics	field	check::recording_terms::PackageRecordingFacts::vias	replaces	fsl-semantics	field	check::protocol_clause::types::CheckedProtocol::vias
 origin	fsl-semantics	field	check::refinement::FieldRow::expression
 origin	fsl-semantics	field	check::refinement::FieldRow::field
 origin	fsl-semantics	field	check::refinement::ObjectRow::abstract_type
@@ -69492,7 +69478,6 @@ baseline	fsl-semantics	reexport	check::set_environment_bound
 baseline	fsl-semantics	reexport	check::source_facts::ClaimFacts	replaces	fsl-semantics	reexport	check::probabilistic::CheckedProbabilisticClaim
 baseline	fsl-semantics	reexport	check::source_facts::ClockPartFacts	replaces	fsl-semantics	reexport	check::ClaimClockPart
 baseline	fsl-semantics	reexport	check::source_facts::MatchConjunctFacts	replaces	fsl-semantics	reexport	check::CheckedStepPredicate
-baseline	fsl-semantics	reexport	check::source_facts::PartFacts	replaces	fsl-semantics	reexport	check::probabilistic::ClaimClockPart
 baseline	fsl-semantics	reexport	check::source_facts::PlanFacts	replaces	fsl-semantics	reexport	check::PlanShape
 baseline	fsl-semantics	reexport	check::source_facts::ProbabilisticModelFacts	replaces	fsl-semantics	reexport	check::probabilistic::CheckedProbabilisticModel
 baseline	fsl-semantics	reexport	check::source_facts::ProtocolFacts	replaces	fsl-semantics	reexport	check::protocol_clause::CheckedProtocol
@@ -69828,6 +69813,7 @@ origin	fsl-semantics	reexport	source::ClauseStepReads::message
 baseline	fsl-semantics	reexport	source::ClauseStepReads::message
 origin	fsl-semantics	reexport	source::ClauseStepReads::protocols
 baseline	fsl-semantics	reexport	source::ClauseStepReads::protocols
+baseline	fsl-semantics	reexport	source::ClockPartFacts	replaces	fsl-semantics	reexport	check::probabilistic::ClaimClockPart
 origin	fsl-semantics	reexport	source::ProtocolNodeKind
 baseline	fsl-semantics	reexport	source::ProtocolNodeKind
 origin	fsl-semantics	reexport	source::StateClauseKind
@@ -70497,7 +70483,6 @@ origin	fsl-semantics	struct	check::protocol_slots::CheckedRepeat
 origin	fsl-semantics	struct	check::protocol_slots::CheckedReplicatedRole
 origin	fsl-semantics	struct	check::protocol_slots::CheckedSlotBinder
 origin	fsl-semantics	struct	check::protocol_slots::CheckedSlots
-baseline	fsl-semantics	struct	check::recording_terms::PackageRecordingTerms	replaces	fsl-semantics	struct	check::protocol_clause::types::CheckedProtocol
 origin	fsl-semantics	struct	check::references::ModelReferences
 origin	fsl-semantics	struct	check::refinement::CheckedRefinement
 origin	fsl-semantics	struct	check::refinement::CheckedRow
@@ -70575,6 +70560,7 @@ baseline	fsl-semantics	struct	check::source_facts::plan::PlanFacts	replaces	fsl-
 baseline	fsl-semantics	struct	check::source_facts::probabilistic::ClaimFacts	replaces	fsl-semantics	struct	check::probabilistic::claim::CheckedProbabilisticClaim
 baseline	fsl-semantics	struct	check::source_facts::probabilistic::ClockPartFacts	replaces	fsl-semantics	struct	check::probabilistic::claim::ClaimClockPart
 baseline	fsl-semantics	struct	check::source_facts::probabilistic::ProbabilisticModelFacts	replaces	fsl-semantics	struct	check::probabilistic::model::CheckedProbabilisticModel
+baseline	fsl-semantics	struct	check::source_facts::protocol::ProtocolFacts	replaces	fsl-semantics	struct	check::protocol_clause::types::CheckedProtocol
 baseline	fsl-semantics	struct	check::source_facts::refinement::RefinementFacts	replaces	fsl-semantics	struct	check::refinement::CheckedRefinement
 baseline	fsl-semantics	struct	check::source_facts::refinement::StepFacts	replaces	fsl-semantics	struct	check::refinement::StepRow
 baseline	fsl-semantics	struct	check::source_facts::temporal::TemporalClauseFacts	replaces	fsl-semantics	struct	check::temporal_clause::CheckedTemporalClause

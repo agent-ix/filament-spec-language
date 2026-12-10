@@ -5,7 +5,7 @@
 //! reads. What the checker and the lowering also know is kept here, one
 //! [`ClaimFacts`] per claim at the claim's index in
 //! `CheckedProbabilisticModel::claims`. A claim's state predicates are
-//! reached in the order of [`form_predicates`]: the `holds` conditions of a
+//! reached in the order of `form_predicates`: the `holds` conditions of a
 //! formula by atom index, then the predicates of a measure, fraction, target
 //! or `until`, each in its written order. [`ClaimFacts::predicate`] gives the
 //! facts of the predicate at that position; a clock-reading predicate keeps
@@ -148,7 +148,7 @@ impl ClaimFacts {
         self.guard_normal_form.as_deref()
     }
 
-    /// The facts of the predicate at `position` of [`form_predicates`].
+    /// The facts of the predicate at `position` of `form_predicates`.
     pub fn predicate(&self, position: usize) -> Option<&ClaimPredicateFacts> {
         self.predicates.get(position)
     }
