@@ -15,7 +15,7 @@ mod retained_owner_tests {
     }
 
     fn owner(identity: &str, limits: ModelNormalizationLimits) -> NormalizedModel {
-        let document = include_str!("../../../examples/config-version/model.semantic-ir.json")
+        let document = include_str!("../../../../examples/config-version/model.semantic-ir.json")
             .replace("example/config-version", identity);
         let packages =
             crate::test_package_input([document.as_bytes()]).expect("real model document admits");
@@ -62,7 +62,7 @@ mod retained_owner_tests {
     #[trace("FR-940-AC-61")]
     #[test]
     fn runtime_preparation_without_snapshot_retains_original_payload_indexes_and_meter() {
-        let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
+        let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
         let packages = crate::test_package_input([document.as_slice()]).unwrap();
         let (reference, document) = crate::model::intake::admit(
             "example/config-version",
