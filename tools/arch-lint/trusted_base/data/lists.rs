@@ -285,6 +285,9 @@ pub(super) const B13_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::automaton::policy::StepPolicy",
 ];
 
+pub(super) const B14: &[&str] = &[];
+pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::StateKey"];
+
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
 pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
     "fsl_eval::simulation::protocol::ProtocolLoopProofKind",
