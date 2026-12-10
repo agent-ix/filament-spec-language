@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-local view of the base certificate transport.
 
+use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_exact::{Cancel, CancelCause, Rational, ScalarLimits};
 use fsl_eval::simulation::model::{
     ClauseOutcome, ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest,
@@ -10,7 +11,7 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedSynthesis, TemporalClauseNode};
+use fsl_semantics::check::CheckedSynthesis;
 
 use crate::plan_certificate_transport::{CertificateObjective, PlanCertificateTransport};
 

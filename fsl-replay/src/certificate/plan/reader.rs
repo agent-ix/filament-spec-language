@@ -13,9 +13,13 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::plan::{CheckedPlan, PlanOperation};
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
+use filament_checked::{CheckedBody, CheckedNode};
 use filament_exact::{
     from_admitted, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
     Integer, Outcome, Rational, ScalarLimits, UnionValue, Value, ValueType,
@@ -31,11 +35,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CheckedNode, CheckedPlan, CheckedSynthesis, PlanOperation, TemporalClauseNode,
-};
+use fsl_semantics::check::{CheckedSynthesis, EnumBinding, ModelTimeSource, Scope};
 use fsl_semantics::model::state::StateObject;
-use fsl_semantics::CheckedBody;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -126,6 +127,11 @@ pub(crate) struct CheckedPlanReader<'a> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
     plan: &'a CheckedPlan,
+    scope: &'a Scope,
+    operation_enum: &'a EnumBinding,
+    time_source: Option<&'a ModelTimeSource>,
+    has_probability: bool,
+    random_parameters: Vec<Vec<usize>>,
     system: &'a ModelSystem<'a>,
     /// The index in the plan value's operation list of each operation text a
     /// transition carries.
@@ -171,8 +177,7 @@ impl<'a> CheckedPlanReader<'a> {
     )]
     pub(crate) fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
-            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
-                == TemporalProfile::InfiniteTrace
+            && node.clause().profile() == TemporalProfile::InfiniteTrace
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -204,6 +209,20 @@ impl<'a> CheckedPlanReader<'a> {
         let plan = synthesis
             .plan()
             .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
+        let facts = synthesis
+            .plan_facts()
+            .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
+        let scope = facts.scope();
+        let operation_enum = facts.operation_enum();
+        let time_source = facts.time_source();
+        let has_probability = facts.probability().is_some();
+        let random_parameters = plan
+            .shape()
+            .operations()
+            .iter()
+            .enumerate()
+            .map(|(index, _)| facts.random_parameters(index).to_vec())
+            .collect();
         let positive_length =
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
         let positive_policies = policies
@@ -212,7 +231,7 @@ impl<'a> CheckedPlanReader<'a> {
         let canonical_policies = positive_policies
             && policies
                 .iter()
-                .all(|node| StepPolicy::new(&node.clause().evaluator_view()).is_some());
+                .all(|node| StepPolicy::new(node.clause()).is_some());
         if positive_length && !positive_policies {
             return Err(PlanReaderError::UnsupportedForm {
                 form:
@@ -226,26 +245,27 @@ impl<'a> CheckedPlanReader<'a> {
         let mut operations = BTreeMap::new();
         for (declaring, name, text) in system.operations() {
             let index = shape
-                .operations
+                .operations()
                 .iter()
-                .position(|operation| operation.declaring == declaring && operation.name == name)
+                .position(|operation| {
+                    operation.declaring() == &declaring && operation.name() == name
+                })
                 .ok_or_else(|| PlanReaderError::UnknownOperation(name.to_owned()))?;
             operations.insert(text.to_owned(), index);
         }
-        for operation in &shape.operations {
-            let declaration = plan
-                .scope()
+        for operation in shape.operations() {
+            let declaration = scope
                 .operations()
-                .declared_by(operation.declaring.clone())
+                .declared_by(operation.declaring().clone())
                 .iter()
-                .find(|declaration| declaration.name() == operation.name)
-                .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name.clone()))?;
+                .find(|declaration| declaration.name() == operation.name())
+                .ok_or_else(|| PlanReaderError::UnknownOperation(operation.name().to_owned()))?;
             if let Some(result) = declaration.result() {
                 if !system
                     .has_complete_native_result_domain(
                         package,
-                        &operation.declaring,
-                        &operation.name,
+                        operation.declaring(),
+                        operation.name(),
                         result,
                     )
                     .map_err(PlanReaderError::Native)?
@@ -257,7 +277,7 @@ impl<'a> CheckedPlanReader<'a> {
                         })?
                         .to_owned();
                     return Err(PlanReaderError::UnsupportedResultDomain {
-                        operation: operation.name.clone(),
+                        operation: operation.name().to_owned(),
                         result_type: fsl_semantics::model::spelling::fsl_spelling(
                             &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
                                 Box::new(result.clone()),
@@ -269,8 +289,8 @@ impl<'a> CheckedPlanReader<'a> {
                             system
                                 .native_result_contract_locus(
                                     package,
-                                    &operation.declaring,
-                                    &operation.name,
+                                    operation.declaring(),
+                                    operation.name(),
                                 )
                                 .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
                         ),
@@ -281,27 +301,27 @@ impl<'a> CheckedPlanReader<'a> {
             }
         }
         let native_operations = shape
-            .operations
+            .operations()
             .iter()
-            .map(|operation| (operation.declaring.clone(), operation.name.clone()))
+            .map(|operation| (operation.declaring().clone(), operation.name().to_owned()))
             .collect::<Vec<_>>()
             .into();
         let direction = match synthesis.objective_direction() {
             Some("maximize") => Direction::Maximize,
             _ => Direction::Minimize,
         };
-        let plan_key = shape.plan.clone();
+        let plan_key = shape.plan();
         let attributes = |body: &CheckedBody| {
             shape
-                .inline
+                .inline()
                 .iter()
-                .any(|name| reads_field(body, &shape.state, name))
+                .any(|name| reads_field(body, shape.state(), name))
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
         let objective_reads_probability = synthesis
             .objective()
-            .is_some_and(|body| reads_field(body, &plan_key, "probability"));
+            .is_some_and(|body| reads_field(body, plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
             let unique = system
@@ -318,20 +338,18 @@ impl<'a> CheckedPlanReader<'a> {
                             system
                                 .type_identity(&object.type_identity)
                                 .is_some_and(|identity| {
-                                    plan.scope()
-                                        .types()
-                                        .conforms(identity, shape.grammar.clone())
+                                    scope.types().conforms(identity, shape.grammar().clone())
                                 })
                         })
                         .count()
                         == 1
                 });
-            let deletes = shape.operations.iter().any(|operation| {
-                plan.scope()
+            let deletes = shape.operations().iter().any(|operation| {
+                scope
                     .operations()
-                    .declared_by(operation.declaring.clone())
+                    .declared_by(operation.declaring().clone())
                     .iter()
-                    .find(|declaration| declaration.name() == operation.name)
+                    .find(|declaration| declaration.name() == operation.name())
                     .is_some_and(|declaration| {
                         let effect = declaration.effect();
                         !effect.deletes.is_empty()
@@ -367,7 +385,7 @@ impl<'a> CheckedPlanReader<'a> {
             }
         }
 
-        let timed = match &plan.shape().time_source {
+        let timed = match time_source {
             Some(source) => Some(
                 fsl_eval::simulation::model::TimedSystem::new(system, &source.model).map_err(
                     |_| PlanReaderError::UnsupportedForm {
@@ -382,6 +400,11 @@ impl<'a> CheckedPlanReader<'a> {
             package,
             synthesis,
             plan,
+            scope,
+            operation_enum,
+            time_source,
+            has_probability,
+            random_parameters,
             system,
             operations,
             native_operations,
@@ -407,7 +430,7 @@ impl<'a> CheckedPlanReader<'a> {
     pub(crate) fn operation(&self, step: &ModelTransition) -> Option<&PlanOperation> {
         self.operations
             .get(step.operation())
-            .and_then(|index| self.plan.shape().operations.get(*index))
+            .and_then(|index| self.plan.shape().operations().get(*index))
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -621,7 +644,7 @@ impl<'a> CheckedPlanReader<'a> {
         let steps = from_admitted(
             CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::Composite(shape.step.clone()),
+                ValueType::Composite(shape.step().clone()),
                 None,
             ),
             steps,
@@ -633,7 +656,7 @@ impl<'a> CheckedPlanReader<'a> {
             FieldValue::Present(states.first()?.clone()),
             FieldValue::Present(steps),
         ];
-        if let Some(time_source) = &shape.time_source {
+        if let Some(time_source) = self.time_source {
             let elapsed = self.elapsed(view)?;
             fields.push(FieldValue::Present(Value::Quantity(
                 filament_exact::Quantity::new(
@@ -642,7 +665,7 @@ impl<'a> CheckedPlanReader<'a> {
                 ),
             )));
         }
-        if shape.probability.is_some() {
+        if self.has_probability {
             fields.push(FieldValue::Present(Value::Rational(
                 view.probability
                     .cloned()
@@ -650,7 +673,7 @@ impl<'a> CheckedPlanReader<'a> {
             )));
         }
         Some(from_admitted_slots(
-            shape.plan.clone(),
+            shape.plan().clone(),
             fields.into_boxed_slice(),
         ))
     }
@@ -658,13 +681,15 @@ impl<'a> CheckedPlanReader<'a> {
     /// Exact elapsed time of a timed plan (FSpec FR-808).
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     fn elapsed(&self, view: &PlanView<'_>) -> Option<Rational> {
-        let time_source = self.plan.shape().time_source.as_ref()?;
+        let time_source = self.time_source?;
         view.steps
             .iter()
             .try_fold(Rational::from_integer(Integer::zero()), |sum, step| {
                 let duration = match &time_source.source {
-                    fsl_semantics::source::TimeSourceKind::Dense => step.delay().clone(),
-                    fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+                    filament_checked::model::temporal::TimeSourceKind::Dense => {
+                        step.delay().clone()
+                    }
+                    filament_checked::model::temporal::TimeSourceKind::Tick { .. } => {
                         self.timed.as_ref()?.tick_of(step.invocation().operation())
                     }
                 };
@@ -689,22 +714,24 @@ impl<'a> CheckedPlanReader<'a> {
         let shape = self.plan.shape();
         let operation = self.operation(step)?;
         let (native_receiver, native_arguments) = self.invocation_values(step)?;
-        let member = shape
+        let member = self
             .operation_enum
             .members
             .iter()
-            .find(|member| member.case() == operation.name)?;
+            .find(|member| member.case() == operation.name())?;
         let rank = u32::try_from(member.position()).ok()?;
         let carried = shape.argument_fields();
+        let operation_index = self.operations.get(step.operation()).copied()?;
+        let random_parameters = self.random_parameters.get(operation_index)?;
         let slots = carried
             .iter()
             .map(|(name, _)| {
                 match operation
-                    .parameters
+                    .parameters()
                     .iter()
                     .position(|(parameter, _)| parameter == name)
                 {
-                    Some(position) if operation.random_parameters.contains(&position) => {
+                    Some(position) if random_parameters.contains(&position) => {
                         Some(FieldValue::Absent)
                     }
                     Some(position) => {
@@ -714,25 +741,23 @@ impl<'a> CheckedPlanReader<'a> {
                 }
             })
             .collect::<Option<Vec<_>>>()?;
-        let arguments = from_admitted_slots(shape.arguments.clone(), slots.into_boxed_slice());
-        let receiver = if shape.receiver_type.is_some() {
+        let arguments = from_admitted_slots(shape.arguments().clone(), slots.into_boxed_slice());
+        let receiver = if shape.receiver_type().is_some() {
             let reference = native_receiver;
-            if !self
-                .plan
-                .scope()
-                .types()
-                .conforms(reference.object_type().clone(), operation.declaring.clone())
-            {
+            if !self.scope.types().conforms(
+                reference.object_type().clone(),
+                operation.declaring().clone(),
+            ) {
                 return None;
             }
             let value = Value::Reference(reference.clone());
-            if let Some(handle) = &shape.receiver_union {
+            if let Some(handle) = shape.receiver_union() {
                 let (_, case) = shape
-                    .receiver_cases
+                    .receiver_cases()
                     .iter()
-                    .find(|(ty, _)| ty == &operation.declaring)?;
+                    .find(|(ty, _)| ty == operation.declaring())?;
                 let CompositeShape::Union(members) =
-                    self.plan.scope().types().composite(handle.clone())?.shape()
+                    self.scope.types().composite(handle.clone())?.shape()
                 else {
                     return None;
                 };
@@ -765,7 +790,7 @@ impl<'a> CheckedPlanReader<'a> {
         if let Some(receiver) = receiver {
             step_slots.insert(2, FieldValue::Present(receiver));
         }
-        if let Some(time_source) = &shape.time_source {
+        if let Some(time_source) = self.time_source {
             step_slots.push(FieldValue::Present(Value::Quantity(
                 filament_exact::Quantity::new(
                     step.delay().clone(),
@@ -774,7 +799,7 @@ impl<'a> CheckedPlanReader<'a> {
             )));
         }
         Some(from_admitted_slots(
-            shape.step.clone(),
+            shape.step().clone(),
             step_slots.into_boxed_slice(),
         ))
     }
@@ -784,8 +809,8 @@ impl<'a> CheckedPlanReader<'a> {
     /// exactly one.
     fn state_value(&self, state: &ModelSimState) -> Option<Value> {
         let shape = self.plan.shape();
-        let types = self.plan.scope().types();
-        let declaration = types.composite(shape.state.clone())?;
+        let types = self.scope.types();
+        let declaration = types.composite(shape.state().clone())?;
         let CompositeShape::Record(fields) = declaration.shape() else {
             return None;
         };
@@ -793,7 +818,7 @@ impl<'a> CheckedPlanReader<'a> {
         for objects in state.state().populations.values() {
             for object in objects.values() {
                 let identity = self.system.type_identity(&object.type_identity)?;
-                if types.conforms(identity, shape.grammar.clone()) {
+                if types.conforms(identity, shape.grammar().clone()) {
                     grammar_objects.push(object);
                 }
             }
@@ -805,16 +830,16 @@ impl<'a> CheckedPlanReader<'a> {
         let mut slots = Vec::with_capacity(fields.len());
         for field in fields {
             let population = shape
-                .populations
+                .populations()
                 .iter()
-                .find(|population| population.field == field.name());
+                .find(|population| population.field() == field.name());
             let slot = match population {
                 Some(population) => {
-                    let record = shape.objects.get(&population.object)?;
+                    let record = shape.objects().get(population.object())?;
                     let elements = state
                         .state()
                         .populations
-                        .get(&population.key)
+                        .get(population.key())
                         .map(|objects| {
                             objects
                                 .values()
@@ -838,7 +863,7 @@ impl<'a> CheckedPlanReader<'a> {
             slots.push(slot);
         }
         Some(from_admitted_slots(
-            shape.state.clone(),
+            shape.state().clone(),
             slots.into_boxed_slice(),
         ))
     }
@@ -848,7 +873,7 @@ impl<'a> CheckedPlanReader<'a> {
         object: &StateObject,
         record: &filament_exact::NodeKey,
     ) -> Option<Value> {
-        let declaration = self.plan.scope().types().composite(record.clone())?;
+        let declaration = self.scope.types().composite(record.clone())?;
         let CompositeShape::Record(fields) = declaration.shape() else {
             return None;
         };
@@ -901,7 +926,7 @@ impl<'a> CheckedPlanReader<'a> {
         self.poll_cancellation()?;
         let evaluation = fsl_eval::value::evaluate_plan_node(
             self.package,
-            self.plan.scope(),
+            self.scope,
             node,
             vec![Some(plan)],
             &mut self.system.evaluation_meter(),
@@ -1011,7 +1036,7 @@ impl<'a> CheckedPlanReader<'a> {
             let policy = self
                 .policies
                 .get(self.policy_cache.len())
-                .and_then(|node| StepPolicy::new(&node.clause().evaluator_view()))
+                .and_then(|node| StepPolicy::new(node.clause()))
                 .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
             let mut cache = std::mem::take(&mut self.policy_cache);
             self.policy_capacity(&mut cache, 1)?;
@@ -1357,18 +1382,20 @@ impl<'a> CheckedPlanReader<'a> {
     ) -> Option<(&'s filament_exact::ObjectReference, &'s [Value])> {
         let operation = self.operation(step)?;
         let (receiver, arguments) = step.native_values()?;
-        let types = self.plan.scope().types();
-        if !types.conforms(receiver.object_type().clone(), operation.declaring.clone())
-            || arguments.len() != operation.parameters.len()
+        let types = self.scope.types();
+        if !types.conforms(
+            receiver.object_type().clone(),
+            operation.declaring().clone(),
+        ) || arguments.len() != operation.parameters().len()
             || !operation
-                .parameters
+                .parameters()
                 .iter()
                 .zip(arguments)
                 .all(|((_, declared), value)| match (declared, value) {
                     (ValueType::Reference(target), Value::Reference(reference)) => {
                         types.conforms(reference.object_type().clone(), target.clone())
                     }
-                    _ => declared.admits(value),
+                    _ => declared.admits(&value),
                 })
         {
             return None;
@@ -1382,8 +1409,8 @@ impl<'a> CheckedPlanReader<'a> {
         if !reads_attributes {
             return true;
         }
-        let types = self.plan.scope().types();
-        let grammar = self.plan.shape().grammar.clone();
+        let types = self.scope.types();
+        let grammar = self.plan.shape().grammar().clone();
         view.states.iter().all(|state| {
             let count = state
                 .state()
@@ -1402,7 +1429,7 @@ impl<'a> CheckedPlanReader<'a> {
 }
 
 #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-fn delay_grid_scale(model: &fsl_semantics::check::TimedModel) -> BigInt {
+fn delay_grid_scale(model: &CheckedTimedModel) -> BigInt {
     let mut scale = BigInt::one();
     let mut parts = Vec::new();
     for guard in model.guards() {
@@ -1616,13 +1643,13 @@ impl PlanRules for CheckedPlanReader<'_> {
         if self.timed.is_none() {
             return Ok(Some(step.clone()));
         }
-        let Some(source) = self.plan.shape().time_source.as_ref() else {
+        let Some(source) = self.time_source else {
             self.fault
                 .get_or_insert_with(|| "a timed subject has no plan time source".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
         let timed = match &source.source {
-            fsl_semantics::source::TimeSourceKind::Tick { .. } => {
+            filament_checked::model::temporal::TimeSourceKind::Tick { .. } => {
                 let Some(timed) = self.timed.as_ref() else {
                     self.fault.get_or_insert_with(|| {
                         "a timed plan has no resolved timed source".to_owned()
@@ -1632,7 +1659,7 @@ impl PlanRules for CheckedPlanReader<'_> {
                 let elapsed = timed.tick_of(step.invocation().operation());
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
-            fsl_semantics::source::TimeSourceKind::Dense => {
+            filament_checked::model::temporal::TimeSourceKind::Dense => {
                 let current = self
                     .timed_state_of_prefix(prefix)
                     .map_err(RuleStop::NativeConstruction)?;
@@ -1655,7 +1682,7 @@ impl PlanRules for CheckedPlanReader<'_> {
 
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn probabilistic(&self) -> bool {
-        self.plan.shape().probability.is_some()
+        self.has_probability
     }
 
     fn policy_states(&mut self) -> Result<Vec<Vec<u8>>, RuleStop> {
