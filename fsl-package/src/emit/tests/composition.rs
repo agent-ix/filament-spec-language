@@ -117,7 +117,7 @@ fn dependency_source(identity: &str, unit: &str, dependencies: &[&Dependency]) -
         identity.clone(),
         &models,
         &mut crate::read::AdmittedPackages::default(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("the dependency import view is admitted");
@@ -627,7 +627,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
         library(),
         &models,
         &mut crate::read::AdmittedPackages::default(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("IR admits the composition against its component packages");
@@ -684,7 +684,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
         library(),
         &models,
         &mut crate::read::AdmittedPackages::default(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("strict admission retains the selected body and lock binding");
@@ -777,7 +777,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
         &emission,
         library(),
         &models,
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
         crate::read::SourceWitnessSupplier::new(&emission),
     )
@@ -1090,7 +1090,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     } = crate::read::read_v2(
         &bytes,
         library(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &evidence,
     )
     else {
@@ -1140,7 +1140,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
         &emission,
         library(),
         &models,
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
         crate::read::SourceWitnessSupplier::new(&emission),
     )
@@ -1229,7 +1229,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
         let result = crate::read::read_v2(
             &bytes,
             library(),
-            crate::read::V2ReadLimits::fixture(),
+            crate::V2ReadLimits::fixture(),
             &evidence,
         );
         let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = result
@@ -1474,7 +1474,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
         LibraryName::new("pkg").expect("the root package identity"),
         &models,
         &mut crate::read::AdmittedPackages::default(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("the package with a transitive component operand is admitted");

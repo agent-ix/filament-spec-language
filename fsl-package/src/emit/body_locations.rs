@@ -297,7 +297,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -351,7 +351,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -407,7 +407,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -477,7 +477,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -570,7 +570,7 @@ mod tests {
         .unwrap();
         let package = match read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -635,7 +635,7 @@ mod tests {
             .unwrap_or_else(|refusal| panic!("{case} emits: {refusal:?}"));
             let package = match read_checked_package(
                 emission.package().bytes(),
-                crate::read::V2ReadLimits::fixture().for_ir(),
+                crate::V2ReadLimits::fixture().for_ir(),
                 emission.evidence(),
             ) {
                 CheckedPackageDispatchResult::AdmittedV2(package) => package,

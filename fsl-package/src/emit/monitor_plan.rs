@@ -354,7 +354,7 @@ pub fn emit_monitor_plan_over(
     identity: fsl_semantics::library::LibraryName,
     evidence: &filament_contract_model::CheckedPackageEvidence,
     plan: &MonitorPlanWire<'_>,
-    limits: crate::read::V2ReadLimits,
+    limits: crate::V2ReadLimits,
     emit: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     let read = crate::read::read_checked_package_v2_at(
@@ -1611,7 +1611,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::read::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -1752,7 +1752,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::read::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -2041,7 +2041,7 @@ mod tests {
             .remove("requirement_items")
             .expect("the final package carries requirement_items");
         let stripped = serde_json::to_vec(&stripped).unwrap();
-        let read_limits = crate::read::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let refusal = match read_checked_package(&stripped, read_limits, &rekeyed.evidence) {
             CheckedPackageDispatchResult::Refused(refusal) => refusal,
             other => panic!("record nodes without rows must be refused: {other:?}"),

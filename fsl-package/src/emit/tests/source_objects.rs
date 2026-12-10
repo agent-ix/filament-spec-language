@@ -413,7 +413,7 @@ pub(super) fn read_correspondence(
     let read = crate::read::read_checked_package_v2(
         emission.package().bytes(),
         library(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &evidence,
     )
     .expect("IR and the FSL typed model-correspondence projection admit");
@@ -879,7 +879,7 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
     let read = crate::read::read_checked_package_v2(
         source_only.package().bytes(),
         library(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         source_only.evidence(),
     )
     .expect("the source-only package reads");

@@ -1993,7 +1993,7 @@ fn import_protocol_dependency(
         library.clone(),
         &dependency_models,
         &mut admitted,
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("dependency import view is admitted");
@@ -2295,7 +2295,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     let dependency_read = crate::read::read_checked_package_v2(
         dependency_emission.package.bytes(),
         library.clone(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &dependency_evidence,
     )
     .expect("dependency emission reads back")
@@ -2313,7 +2313,7 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     crate::read::read_checked_package_v2(
         root_emission.package.bytes(),
         fsl_semantics::library::LibraryName::new("test/root").unwrap(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &root_evidence,
     )
     .expect("root dependency protocol refinement reads back");
@@ -2601,7 +2601,7 @@ fn assert_dependency_node_rows_check_the_receiver() {
         library.clone(),
         &dependency_models,
         &mut admitted,
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
     )
     .expect("dependency import view");

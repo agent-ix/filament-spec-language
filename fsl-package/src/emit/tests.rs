@@ -105,7 +105,8 @@ pub(crate) fn temporal_span(
 fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
     fsl_semantics::check::wire_id::structural_id(key.borrow())
 }
-use crate::read::{read_v2, Read, V2ReadLimits};
+use crate::read::{read_v2, Read};
+use crate::V2ReadLimits;
 
 mod abstraction;
 use emission::{

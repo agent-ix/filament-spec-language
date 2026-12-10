@@ -512,7 +512,7 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
             let emission =
                 emit_checked(&package).unwrap_or_else(|refusal| panic!("emits: {refusal:?}"));
             let bytes = emission.package.bytes();
-            let limits = crate::read::V2ReadLimits {
+            let limits = crate::V2ReadLimits {
                 artifact_bytes: bytes.len(),
                 nodes: u64::MAX,
                 edges: u64::MAX,

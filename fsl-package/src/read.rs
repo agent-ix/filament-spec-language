@@ -13,26 +13,24 @@ use std::sync::Arc;
 
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadLimits, CheckedPackageRefusal,
-    CheckedPackageRefusalCode, CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CHECKED_PACKAGE_V2,
+    CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
 };
 
-use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{
     Code, JsonPointer, LimitExceeded, Locus, RefusalRecord, StageFailure, Staged,
 };
-use fsl_foundation::source::provenance::{
-    InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
-};
+use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
-use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
+use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
 
-pub use crate::{NativeJoinLimits, V2ReadLimits};
+pub use crate::read_error::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
+pub(crate) use crate::V2ReadLimits;
 
 use crate::checked::{CheckedPackage, EmitLimits};
 use crate::emit::{emit, Emission, EmitRefusal, TemporalClockSelection};
@@ -140,115 +138,6 @@ pub(crate) fn read_v2(
         Err(StageFailure::Cancelled(cause)) => Read::Cancelled(cause),
         Err(StageFailure::Fault(fault)) => Read::Fault(fault),
     }
-}
-
-/// ADR-013 O-22: IR refused the artifact's contract version.
-/// `unknown_wire`/`unsupported-wire`, naming the version IR read and the one
-/// this reader admits.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnsupportedWire {
-    /// The `contract_version` IR read.
-    pub actual: Box<str>,
-}
-
-impl CatalogCoded for UnsupportedWire {
-    fn catalog_code(&self) -> CatalogCode {
-        CatalogCode::new("unknown_wire", "unsupported-wire")
-    }
-
-    /// The catalog row's payload: the actual selected wire and the expected
-    /// one (FR-096).
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(BTreeMap::from([
-            ("actual", self.actual.to_string()),
-            ("expected", CHECKED_PACKAGE_V2.to_owned()),
-        ]))
-    }
-}
-
-/// Why the reader could not admit the offered bytes (ADR-011 §4). Distinct
-/// from a [`LimitExceeded`]: a refusal names a defect in the input, never a
-/// resource ceiling (FR-322-AC-9).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum V2ReadRefusal {
-    /// IR refused the contract version (ADR-013 O-22), located at the
-    /// artifact's `/contract_version`.
-    #[error("unsupported contract version {:?}", wire.actual)]
-    UnsupportedVersion {
-        /// The version IR read.
-        wire: UnsupportedWire,
-        /// `Locus::Artifact` at IR's pointer, `/contract_version`.
-        locus: Box<Locus>,
-    },
-    /// Strict checked-package admission refused the wire, carrying the shared
-    /// closed refusal code, the pointer of the value it refused, and (where
-    /// IR determined one) the paired cause tag and offending node key.
-    /// Covers envelope-shape, canonical-form, semantic-graph
-    /// and lock refusals -- every I04 refusal this slice does not classify
-    /// more specifically than IR itself already does. `malformed_wire`,
-    /// `duplicate_member` and `unknown_member`
-    /// all name defects in the wire's own envelope shape and share
-    /// `Code::InvalidPackage`; `noncanonical_wire` is the native catalog's
-    /// own code (FSpec FR-271) and maps to `Code::NoncanonicalWire`. This
-    /// crate does not mirror IR's own closed refusal-code vocabulary with a
-    /// duplicate set of variants (team decision, no-copy rule).
-    #[error("checked-package/v2 wire refused ({refusal:?})")]
-    Envelope {
-        /// Shared reader refusal, including FSL's plan-candidate type rule.
-        /// Boxed: this refusal is the largest payload, and
-        /// every read's `Result` carries this type.
-        refusal: Box<CheckedPackageRefusal>,
-        /// `Locus::Artifact` at IR's pointer; `None` when IR refused the
-        /// bytes at no value (malformed JSON, non-canonical bytes).
-        locus: Option<Box<Locus>>,
-    },
-    /// `library` refused the structural import view derived from an admitted
-    /// package's declaration names and node identities.
-    /// Boxed: `LibraryRefusal` is the largest refusal, and every read's
-    /// `Result` carries this type.
-    #[error(transparent)]
-    Structural(Box<LibraryRefusal>),
-    /// The admitted wire claims a different name from the source manifest.
-    #[error("checked package name {actual:?} differs from selected library {expected}")]
-    IdentityMismatch {
-        /// The library identity requested by the import.
-        expected: LibraryName,
-        /// The name carried by the admitted wire.
-        actual: Box<str>,
-        /// The FR-001 artifact locus of the package name that disagreed.
-        locus: Box<Locus>,
-    },
-    /// An admitted wire's `source_map` did not convert into the package
-    /// source map (ADR-013 O-12). IR's reader has already validated the
-    /// map, so this names a disagreement between IR's admission and this
-    /// crate's own provenance types, not a second admission decision.
-    #[error("source map conversion failed: {0}")]
-    SourceMap(#[from] SourceMapDefect),
-    /// A broken invariant between IR's reader and this one (ADR-013 T-4):
-    /// IR reported a pointer that is not RFC 6901 text.
-    #[error("internal fault: {} broke {}", .0.stage(), .0.invariant())]
-    Fault(InternalFault),
-    /// The host refused storage the strict reader had already admitted; this
-    /// is a tool failure, not a defect or limit of the package.
-    #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
-}
-
-/// Why an admitted wire's `source_map` did not convert into a
-/// [`PackageSourceMap`].
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SourceMapDefect {
-    /// An admitted source-map node id could not become a structural key.
-    #[error("source-map node id is not a structural key")]
-    NodeId,
-    /// A region, its source reference or the map itself refused.
-    #[error(transparent)]
-    Provenance(#[from] InvalidProvenance),
 }
 
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {

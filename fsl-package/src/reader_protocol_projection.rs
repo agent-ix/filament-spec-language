@@ -8060,7 +8060,7 @@ mod order_tests {
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8243,7 +8243,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8410,7 +8410,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             &evidence,
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8592,7 +8592,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8642,7 +8642,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let emission = crate::emit(&checked, &request).unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
@@ -8794,7 +8794,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             serde_json::json!(["18446744073709551616"]);
         let package = match filament_contract_model::read_checked_package(
             &serde_json::to_vec(&wire).unwrap(),
-            crate::read::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

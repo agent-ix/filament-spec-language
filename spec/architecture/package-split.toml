@@ -19,6 +19,7 @@ paths = [
     "number",
     "obligation_identity",
     "read_limits",
+    "read_error",
     "term_scan",
 ]
 

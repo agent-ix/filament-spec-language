@@ -27,7 +27,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
         &emission,
         library(),
         &models,
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
         crate::read::SourceWitnessSupplier::new(&emission),
     )
@@ -52,7 +52,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
     let Read::Verified { admitted, .. } = crate::read::read_v2(
         &bytes,
         library(),
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &evidence,
     ) else {
         panic!("the independently admitted byte artifact");
@@ -431,7 +431,7 @@ fn composition_view_projection_preserves_the_cumulative_native_budget() {
         &emission,
         library(),
         &models,
-        crate::read::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
         crate::read::SourceWitnessSupplier::new(&emission),
     )

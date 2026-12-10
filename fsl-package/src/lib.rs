@@ -138,6 +138,8 @@ mod read;
 #[cfg(feature = "std")]
 mod read_limits;
 #[cfg(feature = "std")]
+mod read_error;
+#[cfg(feature = "std")]
 pub mod checked_views;
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
