@@ -522,77 +522,77 @@ fn compile_and_map(
                 supplied.reference.clone(),
                 supplied.bytes,
             )]);
-            Ok(InitialSnapshot {
+            Ok(InitialSnapshot::new(
                 document,
-                reference: supplied.reference,
+                supplied.reference,
                 snapshots,
-            })
+            ))
         })
         .transpose()?;
     let spine_limits = overrides.spine_limits();
     let effective = request.limits.effective();
-    let mapped =
-        check_sources(
-            compile,
-            None,
-            &mut intake,
-            std::slice::from_ref(&source),
-            false,
-            spine_limits,
-            None,
-            None,
-            super::SourceClockSelections::Complete,
-            |_intake,
-             checked,
-             selections,
-             _points,
-             packages,
-             _,
-             _libraries,
-             models,
-             _inventory,
-             definition_catalog,
-             failure| {
-                let cancel = filament_exact::Cancel::new();
-                let result = fsl_replay::spine::package_with_temporal_selections(
-                    &checked,
-                    selections,
-                    spine_limits.package,
-                    &cancel,
-                );
-                let emitted = result.map_err(failure)?.into_value();
-                let mut evidence = fsl_package::checked_package_evidence(
-                    &packages,
-                    &std::collections::BTreeMap::new(),
-                )
-                .map_err(admission_cause)?;
-                super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
-                    .map_err(super::handoff::AdmissionFailure::for_run)?;
-                let mut budget = spine_limits.imports.native_join_budget();
-                let admitted = fsl_package::admit_checked_package_with_catalog(
-                    emitted.package().bytes(),
-                    &evidence,
-                    definition_catalog,
-                    overrides.spine_limits().imports,
-                    &mut budget,
-                )
-                .map_err(admission_cause)?;
-                let graph = checked.package().graph();
-                let clauses: Vec<fsl_export::ClauseFact> =
-                    graph
-                        .state_clauses()
-                        .iter()
-                        .map(|clause| fsl_export::ClauseFact::new(
-                            clause.name().to_owned(),
-                            (clause.kind()
-                                == filament_semantic_value::temporal::StateClauseKind::Invariant)
-                                .then(|| clause.identity()),
-                            "state/state_clause",
-                            !clause.population_bounds().is_empty(),
-                            clause
-                                .population_bounds()
-                                .iter()
-                                .map(|bound| fsl_export::PopulationBound::new(
+    let mapped = check_sources(
+        compile,
+        None,
+        &mut intake,
+        std::slice::from_ref(&source),
+        false,
+        spine_limits,
+        None,
+        None,
+        super::SourceClockSelections::Complete,
+        |_intake,
+         checked,
+         selections,
+         _points,
+         packages,
+         _,
+         _libraries,
+         models,
+         _inventory,
+         definition_catalog,
+         failure| {
+            let cancel = filament_exact::Cancel::new();
+            let result = fsl_replay::spine::package_with_temporal_selections(
+                &checked,
+                selections,
+                spine_limits.package,
+                &cancel,
+            );
+            let emitted = result.map_err(failure)?.into_value();
+            let mut evidence = fsl_package::checked_package_evidence(
+                &packages,
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(admission_cause)?;
+            super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
+                .map_err(super::handoff::AdmissionFailure::for_run)?;
+            let mut budget = spine_limits.imports.native_join_budget();
+            let admitted = fsl_package::admit_checked_package_with_catalog(
+                emitted.package().bytes(),
+                &evidence,
+                definition_catalog,
+                overrides.spine_limits().imports,
+                &mut budget,
+            )
+            .map_err(admission_cause)?;
+            let graph = checked.package().graph();
+            let clauses: Vec<fsl_export::ClauseFact> = graph
+                .state_clauses()
+                .iter()
+                .map(|clause| {
+                    fsl_export::ClauseFact::new(
+                        clause.name().to_owned(),
+                        (clause.kind()
+                            == filament_semantic_value::temporal::StateClauseKind::Invariant)
+                            .then(|| clause.identity()),
+                        "state/state_clause",
+                        !clause.population_bounds().is_empty(),
+                        clause
+                            .population_bounds()
+                            .iter()
+                            .map(|bound| {
+                                fsl_export::PopulationBound::new(
                                     bound.label.clone(),
                                     bound.population.node.clone(),
                                     bound.maximum,
@@ -602,57 +602,56 @@ fn compile_and_map(
                                         &source.source().identity().identity,
                                         &bound.label,
                                     ),
-                                ))
-                                .collect(),
-                        ))
-                        .chain(
-                            graph
-                                .temporal_clauses()
-                                .iter()
-                                .map(|node| fsl_export::ClauseFact::new(
-                                    node.clause().name().to_owned(),
-                                    Some(node.identity()),
-                                    "temporal/temporal_clause",
-                                    false,
-                                    Vec::new(),
-                                )),
-                        )
-                        .chain(graph.hybrid_claim_sites().iter().map(|site| {
-                            fsl_export::ClauseFact::new(
-                                site.name.clone(),
-                                Some(site.identity.clone()),
-                                "temporal/temporal_clause",
-                                false,
-                                Vec::new(),
-                            )
-                        }))
-                        .collect();
-                let mapped = fsl_export::map_package(
-                    &admitted,
-                    &program.identity,
-                    &clauses,
-                    &models,
-                    initial.as_ref().map(|snapshot| &snapshot.document),
-                    &MapSelection::new(
-                        request.target,
-                        &request.obligations,
-                        &request.protocols,
-                        !request.universes.is_empty(),
-                    ),
-                    &effective,
-                )
-                .map_err(producer_error)?;
-                Ok(ReplayDerivation {
-                    checked,
-                    cancel,
-                    packages,
-                    initial,
-                    limits: spine_limits,
-                    package_identity: program.identity.clone(),
+                                )
+                            })
+                            .collect(),
+                    )
                 })
-                .map(|derivation| (mapped, derivation))
-            },
-        )?;
+                .chain(graph.temporal_clauses().iter().map(|node| {
+                    fsl_export::ClauseFact::new(
+                        node.clause().name().to_owned(),
+                        Some(node.identity()),
+                        "temporal/temporal_clause",
+                        false,
+                        Vec::new(),
+                    )
+                }))
+                .chain(graph.hybrid_claim_sites().iter().map(|site| {
+                    fsl_export::ClauseFact::new(
+                        site.name.clone(),
+                        Some(site.identity.clone()),
+                        "temporal/temporal_clause",
+                        false,
+                        Vec::new(),
+                    )
+                }))
+                .collect();
+            let mapped = fsl_export::map_package(
+                &admitted,
+                &program.identity,
+                &clauses,
+                &models,
+                initial.as_ref().map(|snapshot| snapshot.document()),
+                &MapSelection::new(
+                    request.target,
+                    &request.obligations,
+                    &request.protocols,
+                    !request.universes.is_empty(),
+                ),
+                &effective,
+            )
+            .map_err(producer_error)?;
+            Ok(ReplayDerivation::new(
+                cancel,
+                checked,
+                packages,
+                initial,
+                spine_limits,
+                program.identity.clone(),
+            ))
+            .map(|derivation| (mapped, derivation))
+        },
+    )?;
     let (mapped, derivation) = mapped;
     Ok((mapped, program, derivation))
 }
@@ -697,11 +696,11 @@ fn assemble_for_evidence(
     };
     match &mapped {
         Mapped::Assembled { records, .. } if result.exit_code == Category::Success.exit_code() => {
-            Ok(Rederived::Assembled(Box::new(Assembled {
-                export: result.value.as_value()["export"].clone(),
-                records: records.clone(),
+            Ok(Rederived::Assembled(Box::new(Assembled::new(
+                result.value.as_value()["export"].clone(),
+                records.clone(),
                 replay,
-            })))
+            ))))
         }
         _ => Ok(Rederived::Outcome(Box::new(result))),
     }
@@ -715,22 +714,24 @@ fn finish(
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
     let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
-    let composition = fsl_export::outcome::compose(
-        mapped,
-        &fsl_export::outcome::OutcomeMetadata {
-            target: request.target,
-            floor: request.floor,
-            limits: request.limits.effective(),
-            source_identity: &program.identity,
-            source_version: &program.version,
-            generator_identity: &application.name,
-            generator_version: &application.version,
-        },
-        request.observer.as_deref(),
-        &request.obligations,
-    )
-    .map_err(producer_error)?;
-    if let (Mapped::Assembled { text, .. }, Category::Success) = (mapped, composition.category) {
+    let (mut export, category, output_bytes, unsupported_observer, diagnostic) =
+        fsl_export::outcome::compose(
+            mapped,
+            &fsl_export::outcome::OutcomeMetadata::new(
+                request.target,
+                request.floor,
+                request.limits.effective(),
+                &program.identity,
+                &program.version,
+                &application.name,
+                &application.version,
+            ),
+            request.observer.as_deref(),
+            &request.obligations,
+        )
+        .map_err(producer_error)?
+        .into_parts();
+    if let (Mapped::Assembled { text, .. }, Category::Success) = (mapped, category) {
         if let Some(path) = output {
             output_file::write_new_file(path, text.as_bytes()).map_err(|cause| match cause {
                 RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
@@ -738,30 +739,25 @@ fn finish(
             })?;
         }
     }
-    let mut export = composition.export;
     if let Some(named) = output_name(request, output) {
-        export["output"] = json!({"path": named, "bytes_written": composition.output_bytes});
+        export["output"] = json!({"path": named, "bytes_written": output_bytes});
     }
     let mut document = OutcomeDocument::new(
         fsl_replay::Operation::Export,
-        (!composition.unsupported_observer).then_some(OutcomeStage::S4),
-        composition.category,
+        (!unsupported_observer).then_some(OutcomeStage::S4),
+        category,
     )
     .with_export(export.clone());
-    if let Some(diagnostic) = composition.diagnostic {
-        let details = diagnostic
-            .details
-            .and_then(|details| details.as_object().cloned());
+    if let Some(diagnostic) = diagnostic {
+        let (cause, category, message, details) = diagnostic.into_parts();
+        let details = details.and_then(|details| details.as_object().cloned());
         document = document.with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
-            diagnostic.cause,
-            diagnostic.category,
-            None,
-            diagnostic.message,
+            cause, category, None, message,
         )
         .with_details(details)]);
     }
     Ok(Some(RunResult {
-        exit_code: composition.category.exit_code(),
+        exit_code: category.exit_code(),
         value: NativeResult::export_document(json!({"export": export})),
         outcome: Some(document),
         requirements: None,

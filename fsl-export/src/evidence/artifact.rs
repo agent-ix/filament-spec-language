@@ -14,16 +14,44 @@ use std::{
 
 /// A path or file that cannot be admitted as evidence input.
 #[derive(Debug, thiserror::Error)]
-pub enum AdmissionError {
-    /// The member is not a relative rooted path.
-    #[error("{0}")]
-    Invalid(String),
-    /// The host could not safely open or read the member.
-    #[error("{0}")]
-    Io(String),
-    /// The opened file exceeded the per-file evidence ceiling.
-    #[error("{0}")]
-    Limit(String),
+#[error("{message}")]
+pub struct AdmissionError {
+    message: String,
+    kind: AdmissionFailureKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AdmissionFailureKind {
+    Invalid,
+    Io,
+    Limit,
+}
+
+impl AdmissionError {
+    fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            kind: AdmissionFailureKind::Invalid,
+        }
+    }
+
+    fn io(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            kind: AdmissionFailureKind::Io,
+        }
+    }
+
+    fn limit(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            kind: AdmissionFailureKind::Limit,
+        }
+    }
+
+    pub(crate) fn limit_reached(&self) -> bool {
+        self.kind == AdmissionFailureKind::Limit
+    }
 }
 
 /// Resolve `path` from a held request directory without following links, then
@@ -32,7 +60,7 @@ pub enum AdmissionError {
 pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
     let relative = Path::new(path);
     if relative.is_absolute() {
-        return Err(AdmissionError::Invalid(
+        return Err(AdmissionError::invalid(
             "absolute paths are refused".to_owned(),
         ));
     }
@@ -42,19 +70,19 @@ pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, Admis
             Component::CurDir => {}
             Component::Normal(name) => names.push(name),
             Component::ParentDir => {
-                return Err(AdmissionError::Invalid(
+                return Err(AdmissionError::invalid(
                     "parent traversal is refused".to_owned(),
                 ))
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(AdmissionError::Invalid(
+                return Err(AdmissionError::invalid(
                     "absolute paths are refused".to_owned(),
                 ))
             }
         }
     }
     if names.is_empty() {
-        return Err(AdmissionError::Invalid("path must name a file".to_owned()));
+        return Err(AdmissionError::invalid("path must name a file".to_owned()));
     }
 
     let root = open(
@@ -62,7 +90,7 @@ pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, Admis
         OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW,
         Mode::empty(),
     )
-    .map_err(|error| AdmissionError::Io(format!("cannot open request directory: {error}")))?;
+    .map_err(|error| AdmissionError::io(format!("cannot open request directory: {error}")))?;
     let mut parent = root;
     for name in &names[..names.len() - 1] {
         parent = openat(
@@ -72,7 +100,7 @@ pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, Admis
             Mode::empty(),
         )
         .map_err(|error| {
-            AdmissionError::Invalid(format!(
+            AdmissionError::invalid(format!(
                 "path component is unavailable or a symlink: {error}"
             ))
         })?;
@@ -84,24 +112,24 @@ pub fn read(directory: &Path, path: &str, maximum: u64) -> Result<Vec<u8>, Admis
         Mode::empty(),
     )
     .map_err(|error| {
-        AdmissionError::Invalid(format!("file is unavailable or a symlink: {error}"))
+        AdmissionError::invalid(format!("file is unavailable or a symlink: {error}"))
     })?;
     copy_opened(descriptor, maximum)
 }
 
 fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>, AdmissionError> {
     let metadata = fstat(&descriptor)
-        .map_err(|error| AdmissionError::Io(format!("cannot inspect opened file: {error}")))?;
+        .map_err(|error| AdmissionError::io(format!("cannot inspect opened file: {error}")))?;
     if !SFlag::from_bits_truncate(metadata.st_mode).contains(SFlag::S_IFREG) {
-        return Err(AdmissionError::Invalid(
+        return Err(AdmissionError::invalid(
             "evidence path must name a regular file".to_owned(),
         ));
     }
     let size = u64::try_from(metadata.st_size).map_err(|_| {
-        AdmissionError::Invalid("evidence file has an invalid metadata size".to_owned())
+        AdmissionError::invalid("evidence file has an invalid metadata size".to_owned())
     })?;
     if size > maximum {
-        return Err(AdmissionError::Limit(format!(
+        return Err(AdmissionError::limit(format!(
             "file exceeds the per-file limit of {maximum} bytes"
         )));
     }
@@ -109,12 +137,12 @@ fn copy_opened(descriptor: std::os::fd::OwnedFd, maximum: u64) -> Result<Vec<u8>
     let mut bytes = Vec::new();
     file.take(maximum.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|error| AdmissionError::Io(format!("cannot copy opened file: {error}")))?;
+        .map_err(|error| AdmissionError::io(format!("cannot copy opened file: {error}")))?;
     let copied_size = u64::try_from(bytes.len()).map_err(|_| {
-        AdmissionError::Invalid("copied evidence size is not representable".to_owned())
+        AdmissionError::invalid("copied evidence size is not representable".to_owned())
     })?;
     if copied_size > maximum {
-        return Err(AdmissionError::Limit(format!(
+        return Err(AdmissionError::limit(format!(
             "file grew beyond the per-file limit of {maximum} bytes while being copied"
         )));
     }
@@ -136,10 +164,8 @@ mod tests {
             read(directory.path(), "./nested/./artifact", 5).unwrap(),
             b"proof"
         );
-        assert!(matches!(
-            read(directory.path(), "nested/artifact", 4),
-            Err(AdmissionError::Limit(message)) if message.contains("limit")
-        ));
+        let error = read(directory.path(), "nested/artifact", 4).unwrap_err();
+        assert!(error.to_string().contains("limit"));
     }
 
     #[test]
@@ -159,10 +185,7 @@ mod tests {
         ] {
             assert!(read(directory.path(), path, 64).is_err(), "{path}");
         }
-        assert!(matches!(
-            read(directory.path(), ".", 64),
-            Err(AdmissionError::Invalid(_))
-        ));
+        assert!(read(directory.path(), ".", 64).is_err());
     }
 
     #[test]

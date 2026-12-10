@@ -14,7 +14,7 @@ use std::{
 };
 
 mod observer;
-pub use observer::{observe_tlc, tlc_distinct_states};
+pub(crate) use observer::{observe_tlc, tlc_distinct_states};
 
 /// One optional observer executable family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,20 +115,27 @@ pub struct Probed {
     executable: PathBuf,
     prefix: Vec<OsString>,
     /// The exact version output returned by the selected tool.
-    pub version: String,
+    version: String,
+}
+
+impl Probed {
+    /// Exact version output returned by the selected tool.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
 }
 
 /// A host tool that is missing or could not be identified safely.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToolUnavailable {
     /// User-facing tool name.
-    pub tool: &'static str,
+    pub(crate) tool: &'static str,
     /// Why the configured tool could not be used.
-    pub reason: String,
+    pub(crate) reason: String,
     /// True only when the host did not configure the required tool path.
-    pub missing: bool,
+    pub(crate) missing: bool,
     /// Evidence budget setting reached during a version probe.
-    pub limit: Option<&'static str>,
+    pub(crate) limit: Option<&'static str>,
 }
 
 impl ToolUnavailable {
@@ -162,7 +169,7 @@ impl ToolUnavailable {
 
 /// Probe only the configured absolute host path; never search ambient `PATH`.
 #[implements("FR-1018-AC-2")]
-pub fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
+pub(crate) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
     let sandbox =
         Sandbox::new().map_err(|error| ToolUnavailable::failed(tool, error.to_string()))?;
     let mut budget = EvidenceBudget::new(5, 512 * 1024 * 1024, 64 * 1024);
@@ -387,13 +394,13 @@ impl Sandbox {
 
 /// Resource limits for one external command.
 #[derive(Clone, Copy, Debug)]
-pub struct RunBounds {
+pub(crate) struct RunBounds {
     /// Wall-clock budget.
-    pub wall: Duration,
+    pub(crate) wall: Duration,
     /// Aggregate resident memory of the child's process group.
-    pub rss_bytes: u64,
+    pub(crate) rss_bytes: u64,
     /// Combined stdout and stderr byte cap.
-    pub output_bytes: usize,
+    pub(crate) output_bytes: usize,
 }
 
 /// One absolute deadline and aggregate output ceiling shared by every phase
@@ -416,7 +423,7 @@ impl EvidenceBudget {
     }
 
     /// Run one probed tool against the remaining shared evidence budget.
-    pub fn run(&mut self, tool: &Probed, args: &[OsString], sandbox: &Sandbox) -> RunEnd {
+    pub(crate) fn run(&mut self, tool: &Probed, args: &[OsString], sandbox: &Sandbox) -> RunEnd {
         self.run_with_cwd(tool, args, sandbox.path())
     }
 
@@ -480,19 +487,42 @@ pub enum SandboxRun {
 /// Inputs for one bounded sandbox invocation.
 pub struct SandboxInvocation<'a> {
     /// The namespace launcher selected by the host.
-    pub bubblewrap: &'a Probed,
+    bubblewrap: &'a Probed,
     /// The executable selected for this phase.
-    pub tool: &'a Probed,
+    tool: &'a Probed,
     /// Arguments passed to the executable.
-    pub args: &'a [OsString],
+    args: &'a [OsString],
     /// Private workspace mounted read-only in the sandbox.
-    pub workspace: &'a Path,
+    workspace: &'a Path,
     /// One child directory mounted writable.
-    pub writable: &'a Path,
+    writable: &'a Path,
     /// Host paths and environment roots admitted for this run.
-    pub host: &'a HostTools,
+    host: &'a HostTools,
     /// Environment entries passed to the child.
-    pub environment: &'a [(OsString, OsString)],
+    environment: &'a [(OsString, OsString)],
+}
+
+impl<'a> SandboxInvocation<'a> {
+    /// Define a bounded child invocation admitted by the host and request edge.
+    pub fn new(
+        bubblewrap: &'a Probed,
+        tool: &'a Probed,
+        args: &'a [OsString],
+        workspace: &'a Path,
+        writable: &'a Path,
+        host: &'a HostTools,
+        environment: &'a [(OsString, OsString)],
+    ) -> Self {
+        Self {
+            bubblewrap,
+            tool,
+            args,
+            workspace,
+            writable,
+            host,
+            environment,
+        }
+    }
 }
 
 /// Run a probed tool in a fail-closed Linux user, PID, network, IPC and UTS
@@ -736,7 +766,12 @@ enum Pipe {
 
 /// Run a probed host tool with a cleared environment and enforce all bounds.
 #[implements("FR-1018-AC-2", "FSpec-FR-818-AC-2")]
-pub fn run(tool: &Probed, args: &[OsString], sandbox: &Sandbox, bounds: RunBounds) -> RunEnd {
+pub(crate) fn run(
+    tool: &Probed,
+    args: &[OsString],
+    sandbox: &Sandbox,
+    bounds: RunBounds,
+) -> RunEnd {
     run_at(tool, args, sandbox.path(), bounds)
 }
 

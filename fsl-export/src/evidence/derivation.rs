@@ -7,30 +7,75 @@ use serde_json::Value;
 /// The initial snapshot admitted during one export evidence re-derivation.
 pub struct InitialSnapshot {
     /// The validated JSON document.
-    pub document: Value,
+    pub(crate) document: Value,
     /// The admitted document identity.
-    pub reference: fsl_semantics::model::observation::DocumentRef,
+    pub(crate) reference: fsl_semantics::model::observation::DocumentRef,
     /// The admitted observation bytes.
-    pub snapshots: fsl_semantics::model::observation::DocumentProvision,
+    pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
+}
+
+impl InitialSnapshot {
+    /// Construct an admitted initial snapshot for a replay derivation.
+    pub fn new(
+        document: Value,
+        reference: fsl_semantics::model::observation::DocumentRef,
+        snapshots: fsl_semantics::model::observation::DocumentProvision,
+    ) -> Self {
+        Self {
+            document,
+            reference,
+            snapshots,
+        }
+    }
+
+    /// The admitted snapshot document supplied to the export mapper.
+    pub fn document(&self) -> &Value {
+        &self.document
+    }
 }
 
 /// Native replay inputs retained from the export's existing compile pass.
 pub struct ReplayDerivation {
     /// Cancellation owned by the original run.
-    pub cancel: filament_exact::Cancel,
+    pub(crate) cancel: filament_exact::Cancel,
     /// The checked program and libraries.
-    pub checked: fsl_replay::spine::CheckedUnit,
+    pub(crate) checked: fsl_replay::spine::CheckedUnit,
     /// Admitted source model packages.
-    pub packages: fsl_semantics::model::intake::ModelPackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     /// Initial snapshot and its admitted observation set.
-    pub initial: Option<InitialSnapshot>,
+    pub(crate) initial: Option<InitialSnapshot>,
     /// Limits selected for the original run.
-    pub limits: fsl_replay::spine::SpineLimits,
+    pub(crate) limits: fsl_replay::spine::SpineLimits,
     /// Package identity named by the export.
-    pub package_identity: String,
+    pub(crate) package_identity: String,
 }
 
 impl ReplayDerivation {
+    /// Retain the checked inputs from the command's original compile pass.
+    pub fn new(
+        cancel: filament_exact::Cancel,
+        checked: fsl_replay::spine::CheckedUnit,
+        packages: fsl_semantics::model::intake::ModelPackageInput,
+        initial: Option<InitialSnapshot>,
+        limits: fsl_replay::spine::SpineLimits,
+        package_identity: String,
+    ) -> Self {
+        Self {
+            cancel,
+            checked,
+            packages,
+            initial,
+            limits,
+            package_identity,
+        }
+    }
+
+    /// Consume this derivation without its original initial observation.
+    pub(crate) fn without_initial(mut self) -> Self {
+        self.initial = None;
+        self
+    }
+
     /// Rebuild the native model runtime from the checked package and
     /// observation bytes retained by the same re-derivation pass.
     #[implements("FR-1022-AC-18")]
@@ -104,7 +149,7 @@ impl ReplayDerivation {
 
     #[implements("FR-1022-AC-18")]
     /// Bind and return the original initial model's native checked subject.
-    pub fn checked_subject(&self) -> Option<fsl_replay::CheckedSubject<'_>> {
+    pub(crate) fn checked_subject(&self) -> Option<fsl_replay::CheckedSubject<'_>> {
         let initial = self.initial.as_ref()?;
         fsl_replay::checked_subject(
             &self.simulation_for(&initial.reference, &initial.snapshots)?,
@@ -116,9 +161,42 @@ impl ReplayDerivation {
 /// An export that assembled when an evidence request re-derived it.
 pub struct Assembled {
     /// The ordinary export outcome's export member.
-    pub export: Value,
+    pub(crate) export: Value,
     /// One record per obligation, as the mapper made them.
-    pub records: Vec<crate::Record>,
+    pub(crate) records: Vec<crate::Record>,
     /// Typed package/model inputs retained by the same pass for native replay.
-    pub replay: ReplayDerivation,
+    pub(crate) replay: ReplayDerivation,
+}
+
+impl Assembled {
+    /// Retain the producer result and replay inputs from one re-derivation.
+    pub fn new(export: Value, records: Vec<crate::Record>, replay: ReplayDerivation) -> Self {
+        Self {
+            export,
+            records,
+            replay,
+        }
+    }
+
+    /// The ordinary export outcome's export member.
+    pub fn export(&self) -> &Value {
+        &self.export
+    }
+
+    /// One mapper record per obligation.
+    pub fn records(&self) -> &[crate::Record] {
+        &self.records
+    }
+
+    /// Native replay inputs retained by the same pass.
+    pub fn replay(&self) -> &ReplayDerivation {
+        &self.replay
+    }
+
+    /// Remove the original initial observation for a test of missing input.
+    #[cfg(feature = "test-support")]
+    pub fn without_initial(mut self) -> Self {
+        self.replay = self.replay.without_initial();
+        self
+    }
 }

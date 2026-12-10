@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, path::Path};
 
 /// Why a copied Lean artifact or the FSL-generated module failed inspection.
 #[derive(Debug, thiserror::Error)]
-pub enum StructuralFault {
+pub(crate) enum StructuralFault {
     /// A caller artifact violates the Lean evidence contract.
     #[error("{0}")]
     Artifact(String),
@@ -19,7 +19,7 @@ pub enum StructuralFault {
 /// Inspect a copied artifact and the phase-0 module as data; no Lean loader is
 /// invoked and no declaration initializer or elaborator code runs here.
 #[implements("FR-1022-AC-10", "FR-1022-AC-11", "FR-1022-AC-12")]
-pub fn check(
+pub(crate) fn check(
     search: &[std::path::PathBuf],
     artifact_path: &Path,
     obligation_module: &str,

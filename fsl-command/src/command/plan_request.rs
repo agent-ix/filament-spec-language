@@ -420,12 +420,14 @@ pub fn plan_outcome(
         .objective
         .as_ref()
         .filter(|_| reported)
-        .and_then(|value| header.objective.form.write(value));
+        .and_then(|value| header.objective.form().write(value));
     let mut objective = objective_member(header.objective, objective_value);
     if let Some(step) = result.negative_step {
         objective["negative_step"] = json!(step);
     }
-    let certificate = result.certificate.as_ref().and_then(|report| {
+    let certificate: Option<&fsl_analyze::plan_search::CertificateReport> =
+        result.certificate.as_ref();
+    let certificate = certificate.and_then(|report| {
         // An `incomplete` result keeps only a rejected closure certificate
         // (FSpec FR-805 "Members by status").
         if result.status == PlanStatus::Incomplete
@@ -480,7 +482,7 @@ pub fn plan_outcome(
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
     let bound = result.bound.as_ref().and_then(|bound| {
-        header.objective.form.write(&bound.value).map(|value| {
+        header.objective.form().write(&bound.value).map(|value| {
             json!({
                 "side": "lower",
                 "value": value,
@@ -489,11 +491,12 @@ pub fn plan_outcome(
         })
     });
     document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
+    let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
         "explored".to_owned(),
-        json!({"states": result.explored.states(), "work": result.explored.work(),
-            "nan_objectives": result.explored.nan_objectives(),
-            "undefined_objectives": result.explored.undefined_objectives()}),
+        json!({"states": explored.states(), "work": explored.work(),
+            "nan_objectives": explored.nan_objectives(),
+            "undefined_objectives": explored.undefined_objectives()}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert(
@@ -527,11 +530,11 @@ pub fn unsupported_outcome(header: OutcomeHeader<'_>, cause: Value) -> Value {
 
 fn objective_member(objective: &PlanObjective, value: Option<Value>) -> Value {
     json!({
-        "direction": match objective.direction {
+        "direction": match objective.direction() {
             Direction::Minimize => "minimize",
             Direction::Maximize => "maximize",
         },
-        "expression": objective.expression,
+        "expression": objective.expression(),
         "value": value.unwrap_or(Value::Null),
     })
 }

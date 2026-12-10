@@ -89,7 +89,7 @@ pub enum ReplayMismatch {
 /// non-reproducing observation.
 #[implements("FR-1022-AC-18")]
 #[implements("FR-262-AC-14")]
-pub fn reproduces(
+pub(crate) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,
     obligation: &str,

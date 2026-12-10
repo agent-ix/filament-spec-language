@@ -12,29 +12,63 @@ use std::collections::BTreeMap;
 /// Input already admitted by the edge for one evidence settlement.
 pub struct SettleContext<'a> {
     /// The original evidence request member.
-    pub member: &'a Value,
+    member: &'a Value,
     /// The export re-derived from the request's source.
-    pub assembled: &'a Assembled,
+    assembled: &'a Assembled,
     /// Admitted artifact and trace bytes keyed by request member.
-    pub input: &'a BTreeMap<String, Vec<u8>>,
+    input: &'a BTreeMap<String, Vec<u8>>,
     /// Probed backend executable.
-    pub tool: &'a Probed,
+    tool: &'a Probed,
     /// Private execution workspace.
-    pub sandbox: &'a Sandbox,
+    sandbox: &'a Sandbox,
     /// Shared budget across probes and execution.
-    pub budget: &'a mut EvidenceBudget,
+    budget: &'a mut EvidenceBudget,
     /// Versions of probed tools.
-    pub versions: &'a Value,
+    versions: &'a Value,
     /// The request's effective evidence limits.
-    pub limits: fsl_replay::spine::EvidenceLimits,
+    limits: fsl_replay::spine::EvidenceLimits,
     /// The command mapper version written to the stable result document.
-    pub mapper_version: &'a str,
+    mapper_version: &'a str,
     /// Probed Lean proof checker, when settling Lean evidence.
-    pub checker_tool: Option<&'a Probed>,
+    checker_tool: Option<&'a Probed>,
     /// Probed namespace sandbox, when settling Lean evidence.
-    pub sandbox_tool: Option<&'a Probed>,
+    sandbox_tool: Option<&'a Probed>,
     /// Host tool discovery and environment configuration.
-    pub host: &'a HostTools,
+    host: &'a HostTools,
+}
+
+impl<'a> SettleContext<'a> {
+    /// Build settlement input from the edge's admitted request and host state.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        member: &'a Value,
+        assembled: &'a Assembled,
+        input: &'a BTreeMap<String, Vec<u8>>,
+        tool: &'a Probed,
+        sandbox: &'a Sandbox,
+        budget: &'a mut EvidenceBudget,
+        versions: &'a Value,
+        limits: fsl_replay::spine::EvidenceLimits,
+        mapper_version: &'a str,
+        checker_tool: Option<&'a Probed>,
+        sandbox_tool: Option<&'a Probed>,
+        host: &'a HostTools,
+    ) -> Self {
+        Self {
+            member,
+            assembled,
+            input,
+            tool,
+            sandbox,
+            budget,
+            versions,
+            limits,
+            mapper_version,
+            checker_tool,
+            sandbox_tool,
+            host,
+        }
+    }
 }
 
 /// Error produced while settling admitted evidence.
@@ -317,7 +351,7 @@ pub fn settle_tlc(
                         limits.max_artifact,
                     ) {
                         Ok(trace) => Some(trace),
-                        Err(artifact::AdmissionError::Limit(_)) => {
+                        Err(error) if error.limit_reached() => {
                             return Ok(incomplete!(mapper_version;
                                 member,
                                 assembled,
@@ -438,15 +472,15 @@ pub fn settle_lean(
         target_source.as_os_str().to_owned(),
     ];
     match crate::tools::run_sandboxed(
-        crate::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
+        crate::tools::SandboxInvocation::new(
+            sandbox_tool,
             tool,
-            args: &compile_args,
-            workspace: base,
-            writable: &phase0,
+            &compile_args,
+            base,
+            &phase0,
             host,
-            environment: &env,
-        },
+            &env,
+        ),
         budget,
     ) {
         crate::tools::SandboxRun::Unavailable(reason) => {
@@ -507,15 +541,7 @@ pub fn settle_lean(
         compile_source.as_os_str().to_owned(),
     ];
     match crate::tools::run_sandboxed(
-        crate::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool,
-            args: &args,
-            workspace: base,
-            writable: &compile,
-            host,
-            environment: &env,
-        },
+        crate::tools::SandboxInvocation::new(sandbox_tool, tool, &args, base, &compile, host, &env),
         budget,
     ) {
         crate::tools::SandboxRun::Unavailable(reason) => {
@@ -583,15 +609,15 @@ pub fn settle_lean(
     }
     let replay_args = [std::ffi::OsString::from("FslArtifact")];
     match crate::tools::run_sandboxed(
-        crate::tools::SandboxInvocation {
-            bubblewrap: sandbox_tool,
-            tool: checker_tool,
-            args: &replay_args,
-            workspace: base,
-            writable: &checker,
+        crate::tools::SandboxInvocation::new(
+            sandbox_tool,
+            checker_tool,
+            &replay_args,
+            base,
+            &checker,
             host,
-            environment: &env,
-        },
+            &env,
+        ),
         budget,
     ) {
         crate::tools::SandboxRun::Unavailable(reason) => Ok(unavailable!(mapper_version;

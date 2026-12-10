@@ -1593,16 +1593,17 @@ fn execute_inner(
                 },
             )?;
             let mut result = match lowered {
-                super::tl::PackageLowered::Record(record) => RunResult {
-                    exit_code: record.exit_code,
-                    value: super::NativeResult::lowering_document(&super::tl::document(
-                        record.record,
-                    ))
-                    .map_err(super::RunCause::Output)?,
-                    outcome: None,
-                    requirements: None,
-                    sources: crate::Sources::default(),
-                },
+                super::tl::PackageLowered::Record(record) => {
+                    let (record, exit_code) = record.into_parts();
+                    RunResult {
+                        exit_code,
+                        value: super::NativeResult::lowering_document(&super::tl::document(record))
+                            .map_err(super::RunCause::Output)?,
+                        outcome: None,
+                        requirements: None,
+                        sources: crate::Sources::default(),
+                    }
+                }
                 // The source route's clause report for the same stop.
                 super::tl::PackageLowered::Reported(mut reported) => {
                     reported.report.binding = Some(Box::new(package_binding(

@@ -61,6 +61,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::execute::request_limits",
     "fsl_replay::identity::DefinitionSourceRef::from_wire",
     "fsl_replay::limits::AccountingLimits::setting_of",
+    "fsl_replay::limits::AccountingLimits::setting_name",
     "fsl_replay::limits::CallerLimits::from_operands",
     "fsl_replay::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay::model_check::limits::meter_bound",

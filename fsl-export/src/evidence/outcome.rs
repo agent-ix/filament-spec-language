@@ -118,7 +118,7 @@ pub fn unsupported_projection(
 
 /// Build the accepted complete proof/model-check result.
 #[implements("FR-1022-AC-14", "FR-1022-AC-17", "FR-1022-AC-22")]
-pub fn proved(
+pub(crate) fn proved(
     member: &Value,
     assembled: &Assembled,
     bounds: &[(String, String)],
@@ -146,7 +146,7 @@ pub fn proved(
 
 /// Build the accepted TLC result after the trace reproduces natively.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
-pub fn refuted(
+pub(crate) fn refuted(
     member: &Value,
     assembled: &Assembled,
     versions: &Value,
@@ -169,7 +169,7 @@ pub fn refuted(
 
 /// Build a proved Lean result with the copied proof content digest.
 #[implements("FR-1022-AC-1", "FR-1022-AC-14", "FR-1022-AC-22")]
-pub fn proved_with_olean(
+pub(crate) fn proved_with_olean(
     member: &Value,
     assembled: &Assembled,
     versions: &Value,
@@ -198,7 +198,7 @@ pub fn proved_with_olean(
 
 /// Build an inconclusive observation, never a verdict, when no trace can be replayed natively.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
-pub fn inconclusive(
+pub(crate) fn inconclusive(
     member: &Value,
     assembled: &Assembled,
     reason: &str,
@@ -222,7 +222,7 @@ pub fn inconclusive(
 
 /// Build a post-probe tool failure without projecting it to a verdict.
 #[implements("FR-1022-AC-17", "FR-1022-AC-20", "FR-1022-AC-22")]
-pub fn failed(
+pub(crate) fn failed(
     member: &Value,
     assembled: &Assembled,
     tool: &str,
@@ -247,7 +247,7 @@ pub fn failed(
 
 /// Build the common incomplete settlement for a shared budget limit.
 #[implements("FR-1022-AC-19", "FR-1022-AC-22")]
-pub fn incomplete(
+pub(crate) fn incomplete(
     member: &Value,
     assembled: &Assembled,
     setting: &str,

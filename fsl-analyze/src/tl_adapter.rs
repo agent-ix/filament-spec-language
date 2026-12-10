@@ -27,14 +27,6 @@ use tl_syntax::{
     SemanticProfile, TemporalFamily, TemporalInterval, TraceObservation, ValuationEntry,
 };
 
-/// FR-931's four correspondence identities.
-const CORRESPONDENCES: [TlTarget; 4] = [
-    TlTarget::ClosedTrace,
-    TlTarget::OnlinePrefix,
-    TlTarget::OriginCompleteHistory,
-    TlTarget::InfiniteTrace,
-];
-
 /// The trace form a lowering cross-evaluates over.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TraceForm {
@@ -49,17 +41,6 @@ pub enum TraceForm {
 }
 
 impl TraceForm {
-    fn of_valuation(valuation: &TemporalValuation) -> Self {
-        match (&valuation.positions, &valuation.behaviours) {
-            (Some(positions), _) => match positions.trace {
-                fsl_eval::temporal::TemporalTrace::Lasso { .. } => Self::Lasso,
-                fsl_eval::temporal::TemporalTrace::Finite { .. } => Self::Finite,
-            },
-            (None, Some(_)) => Self::Initial,
-            (None, None) => Self::Absent,
-        }
-    }
-
     fn mismatch(self, target: TlTarget) -> Option<&'static str> {
         match (target, self) {
             (_, Self::Absent) => None,
@@ -88,54 +69,51 @@ impl TraceForm {
 #[derive(Clone, Debug, Default)]
 pub struct AtomMapping {
     /// The TL atom names (`p0`, ...) read as the negation of their leaf.
-    pub negated: BTreeSet<String>,
+    negated: BTreeSet<String>,
     /// A correspondence identity to stamp on the lowered formula in place of
     /// the one the lowering chose, so that FR-931-AC-8 can show that a
     /// lowered formula whose classification differs from the clause's is a
     /// classification loss.
-    pub lowered_correspondence: Option<String>,
+    lowered_correspondence: Option<String>,
+}
+
+impl AtomMapping {
+    /// Read the named atom as the negation of its `holds` leaf.
+    #[implements("FR-757-AC-2")]
+    pub fn with_negated_atom(mut self, atom: impl Into<String>) -> Self {
+        self.negated.insert(atom.into());
+        self
+    }
+
+    /// Stamp `identity` on the lowered formula as its correspondence.
+    #[implements("FR-931-AC-8")]
+    pub fn with_lowered_correspondence(mut self, identity: impl Into<String>) -> Self {
+        self.lowered_correspondence = Some(identity.into());
+        self
+    }
 }
 
 /// A lowering record and the exit code FR-285 gives it.
 #[derive(Clone, Debug)]
 pub struct TlRecord {
     /// The `tl_lowering` record of the run result document.
-    pub record: TlLoweringRecord,
+    record: TlLoweringRecord,
     /// 0 for a supported lowering with no fault, 21 for an unsupported one,
     /// 30 for a correspondence loss.
-    pub exit_code: u8,
+    exit_code: u8,
 }
 
-/// The FR-931 record of `valuation`, a valuation run's checked clause and
-/// native valuation, lowered under `correspondence` (or the classification's
-/// default target), its atoms named by the `holds` leaves' text in `source`
-/// and mapped by `mapping`. Cross-evaluation runs when the valuation holds
-/// one.
-pub fn record(
-    valuation: &TemporalValuation,
-    _source: &str,
-    correspondence: Option<&str>,
-    mapping: &AtomMapping,
-) -> std::result::Result<TlRecord, TlLoweringError> {
-    let form = TraceForm::of_valuation(valuation);
-    let named = match correspondence {
-        None => None,
-        Some(identity) => Some(
-            CORRESPONDENCES
-                .into_iter()
-                .find(|target| target.identity() == identity)
-                .ok_or_else(|| TlLoweringError::UnknownCorrespondence {
-                    identity: identity.to_owned(),
-                })?,
-        ),
-    };
-    lowering_record(&TlSubject::of_valuation(valuation), named, mapping, form)
+impl TlRecord {
+    /// Consume the lowering result into its record and exit code.
+    pub fn into_parts(self) -> (TlLoweringRecord, u8) {
+        (self.record, self.exit_code)
+    }
 }
 
 /// The four pieces FR-931 "The lowering input" says a lowering reads, and the
 /// atom labels it prints: built from a checked clause on the source route and
 /// from a selected checked package on the package route.
-pub struct TlSubject<'a> {
+pub(crate) struct TlSubject<'a> {
     /// The clause's declared name.
     pub name: &'a str,
     /// The clause's temporal profile.
@@ -154,7 +132,7 @@ pub struct TlSubject<'a> {
 /// The native valuation a cross-evaluation compares against, from the route
 /// that holds the clause.
 #[derive(Clone, Copy)]
-pub enum NativeValuation<'a> {
+pub(crate) enum NativeValuation<'a> {
     /// No valuation: the clause alone.
     None,
     /// The source route's valuation run.
@@ -195,7 +173,7 @@ impl<'a> NativeValuation<'a> {
 
 impl<'a> TlSubject<'a> {
     /// Build a package-route subject from its checked clause and native traces.
-    pub fn package(
+    pub(crate) fn package(
         name: &'a str,
         profile: TemporalProfile,
         nodes: &'a [FormulaNode],
@@ -393,7 +371,7 @@ pub fn lower_valuation(
 }
 
 /// Lower a route-neutral temporal subject into its typed wire record.
-pub fn lowering_record(
+pub(crate) fn lowering_record(
     subject: &TlSubject<'_>,
     named: Option<TlTarget>,
     mapping: &AtomMapping,

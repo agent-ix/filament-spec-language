@@ -149,79 +149,90 @@ impl Transfer<'_> {
     fn run(&self) -> Result<RunResult> {
         let subjects = self.subjects()?;
         let limits = self.analyze_limits();
-        let result = fsl_analyze::transfer_adapter::execute_transfer(
-            fsl_analyze::transfer_adapter::TransferExecutionInput::new(
-                &self.checked,
-                self.packages,
-                &subjects.documents,
-                &subjects.abstract_subject,
-                &subjects.concrete,
-                &self.member.abstract_subject.model,
-                &self.member.concrete.model,
-                &self.member.concrete.initial,
-                &package_name(self.checked.source().identity()),
-                &self.member.refinement,
-                &self.member.clauses,
-                self.member
-                    .premises
-                    .as_ref()
-                    .and_then(|premises| premises.refinement.as_ref()),
-                self.member
-                    .premises
-                    .as_ref()
-                    .map(|premises| &premises.claims),
-                self.member.limits.max_work,
-                self.settle.engines,
-                limits,
-                super::analyze::certification_for_profile(
-                    self.certification_override,
-                    self.checked.package().graph().assurance_profile_selected(),
+        let result: fsl_analyze::transfer_adapter::TransferExecutionResult =
+            fsl_analyze::transfer_adapter::execute_transfer(
+                fsl_analyze::transfer_adapter::TransferExecutionInput::new(
+                    &self.checked,
+                    self.packages,
+                    &subjects.documents,
+                    &subjects.abstract_subject,
+                    &subjects.concrete,
+                    &self.member.abstract_subject.model,
+                    &self.member.concrete.model,
+                    &self.member.concrete.initial,
+                    &package_name(self.checked.source().identity()),
+                    &self.member.refinement,
+                    &self.member.clauses,
+                    self.member
+                        .premises
+                        .as_ref()
+                        .and_then(|premises| premises.refinement.as_ref()),
+                    self.member
+                        .premises
+                        .as_ref()
+                        .map(|premises| &premises.claims),
+                    self.member.limits.max_work,
+                    self.settle.engines,
+                    limits,
+                    super::analyze::certification_for_profile(
+                        self.certification_override,
+                        self.checked.package().graph().assurance_profile_selected(),
+                    ),
+                    self.settle.negotiate,
+                    self.settle.cancel,
                 ),
-                self.settle.negotiate,
-                self.settle.cancel,
-            ),
-        )
-        .map_err(|failure| match failure {
-            fsl_analyze::transfer_adapter::TransferExecutionFailure::Selection(refusal) => {
-                RunCause::TransferSelection {
-                    stage: refusal.stage(),
-                    member: refusal.member().to_owned(),
-                    cause: refusal.cause(),
-                    code: refusal.code(),
-                    message: refusal.message().to_owned(),
-                    details: refusal.details().clone(),
-                }
-            }
-            fsl_analyze::transfer_adapter::TransferExecutionFailure::SuppliedPremise(refusal) => {
-                admission(
-                    refusal.member().to_owned(),
-                    refusal.code(),
-                    refusal.cause(),
-                    refusal.message(),
-                )
-            }
-            fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(error) => {
-                super::analyze::analyze_document_cause(error)
-            }
-            fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
-                RunCause::AnalyzeFault
-            }
-            fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(reason) => {
-                invalid("refinement_transfer", reason)
-            }
-        })?;
+            )
+            .map_err(
+                |failure: fsl_analyze::transfer_adapter::TransferExecutionFailure| match failure {
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Selection(refusal) => {
+                        let refusal: &fsl_analyze::transfer_adapter::TransferSelectionRefusal =
+                            &refusal;
+                        RunCause::TransferSelection {
+                            stage: refusal.stage(),
+                            member: refusal.member().to_owned(),
+                            cause: refusal.cause(),
+                            code: refusal.code(),
+                            message: refusal.message().to_owned(),
+                            details: refusal.details().clone(),
+                        }
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::SuppliedPremise(
+                        refusal,
+                    ) => {
+                        let refusal: &fsl_analyze::transfer_adapter::SuppliedPremiseRefusal =
+                            &refusal;
+                        admission(
+                            refusal.member().to_owned(),
+                            refusal.code(),
+                            refusal.cause(),
+                            refusal.message(),
+                        )
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(
+                        error,
+                    ) => super::analyze::analyze_document_cause(error),
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
+                        RunCause::AnalyzeFault
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
+                        reason,
+                    ) => invalid("refinement_transfer", reason),
+                },
+            )?;
         let transfers = result
             .transfers()
             .iter()
-            .map(|transfer| {
-                Ok(wire::refinement_transfer_result::Transfer {
-                    clause: transfer.clause().to_owned(),
-                    result: wire::refinement_transfer_result::PlannerResultValue::new(
-                        transfer.result(),
-                    )
-                    .map_err(|_| RunCause::AnalyzeFault)?,
-                })
-            })
+            .map(
+                |transfer: &fsl_analyze::transfer_adapter::TransferClauseResult| {
+                    Ok(wire::refinement_transfer_result::Transfer {
+                        clause: transfer.clause().to_owned(),
+                        result: wire::refinement_transfer_result::PlannerResultValue::new(
+                            transfer.result(),
+                        )
+                        .map_err(|_| RunCause::AnalyzeFault)?,
+                    })
+                },
+            )
             .collect::<Result<Vec<_>>>()?;
         let document = wire::RefinementTransferDocument {
             format: fsl_replay::spine::Label::new(),
@@ -288,13 +299,21 @@ impl Transfer<'_> {
             &refs,
             "abstract",
         )
-        .map_err(|refusal| invalid(refusal.member().to_owned(), refusal.reason()))?;
+        .map_err(
+            |refusal: fsl_analyze::transfer_adapter::TransferSubjectRefusal| {
+                invalid(refusal.member().to_owned(), refusal.reason())
+            },
+        )?;
         let concrete = fsl_analyze::transfer_adapter::transfer_subject(
             &member.concrete.initial,
             &refs,
             "concrete",
         )
-        .map_err(|refusal| invalid(refusal.member().to_owned(), refusal.reason()))?;
+        .map_err(
+            |refusal: fsl_analyze::transfer_adapter::TransferSubjectRefusal| {
+                invalid(refusal.member().to_owned(), refusal.reason())
+            },
+        )?;
         for subject in [&abstract_subject, &concrete] {
             subject
                 .check_universes(&documents)

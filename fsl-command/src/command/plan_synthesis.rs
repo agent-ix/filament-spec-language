@@ -484,29 +484,31 @@ fn run_hybrid_plan(
             mut result,
             rendered,
         } => {
-            let rendered = rendered.map(|rendered| {
-                let (initial_mode, target_mode, steps) = rendered.into_parts();
-                RenderedPlan {
-                    steps: steps
-                        .into_iter()
-                        .map(|step| {
-                            let (operation, delay) = step.into_parts();
-                            RenderedStep {
-                                operation,
-                                arguments: Vec::new(),
-                                receiver: None,
-                                outcome_ordinal: None,
-                                delay: Some(json!({
-                                    "type": "rational",
-                                    "numerator": delay.numerator().as_big().to_string(),
-                                    "denominator": delay.denominator().as_big().to_string(),
-                                })),
-                            }
-                        })
-                        .collect(),
-                    states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
-                }
-            });
+            let rendered = rendered.map(
+                |rendered: fsl_analyze::hybrid_plan_adapter::HybridPlanRender| {
+                    let (initial_mode, target_mode, steps) = rendered.into_parts();
+                    RenderedPlan {
+                        steps: steps
+                            .into_iter()
+                            .map(|step: fsl_analyze::hybrid_plan_adapter::HybridPlanStep| {
+                                let (operation, delay) = step.into_parts();
+                                RenderedStep {
+                                    operation,
+                                    arguments: Vec::new(),
+                                    receiver: None,
+                                    outcome_ordinal: None,
+                                    delay: Some(json!({
+                                        "type": "rational",
+                                        "numerator": delay.numerator().as_big().to_string(),
+                                        "denominator": delay.denominator().as_big().to_string(),
+                                    })),
+                                }
+                            })
+                            .collect(),
+                        states: vec![json!({"mode": initial_mode}), json!({"mode": target_mode})],
+                    }
+                },
+            );
             let output_admission = if matches!(
                 result.cause,
                 Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(_))
@@ -694,7 +696,8 @@ fn render(
     rules: &SourcePlan<'_>,
     result: &PlanResult,
 ) -> Result<Option<RenderedPlan>, RunCause> {
-    let Some(reported) = result.plan.as_ref() else {
+    let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan> = result.plan.as_ref();
+    let Some(reported) = reported_plan else {
         return Ok(None);
     };
     let scope = package.graph().scope();

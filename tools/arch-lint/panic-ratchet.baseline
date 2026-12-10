@@ -31,8 +31,8 @@ unwrap_used = 2
 expect_used = 145
 panic_macro = 1
 unreachable_macro = 20
-indexing_slicing = 2870
-arithmetic_side_effects = 1256
+indexing_slicing = 2872
+arithmetic_side_effects = 1260
 
 ["fsl-package"]
 unwrap_used = 0
@@ -47,13 +47,13 @@ unwrap_used = 0
 expect_used = 23
 panic_macro = 0
 unreachable_macro = 4
-indexing_slicing = 220
-arithmetic_side_effects = 89
+indexing_slicing = 176
+arithmetic_side_effects = 69
 
 ["fsl-export"]
 unwrap_used = 0
 expect_used = 0
 panic_macro = 0
 unreachable_macro = 1
-indexing_slicing = 143
-arithmetic_side_effects = 59
+indexing_slicing = 184
+arithmetic_side_effects = 75

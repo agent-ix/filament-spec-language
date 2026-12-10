@@ -514,7 +514,7 @@ mod candidate_admission_tests {
 
 /// Why preparation could not produce an exact one-step hybrid candidate.
 #[derive(Debug)]
-pub enum ScheduleFailure {
+pub(crate) enum ScheduleFailure {
     /// A supported crossing does not lie on the declared dwell grid.
     GridExhausted,
     /// The model or candidate could not be admitted by this producer.

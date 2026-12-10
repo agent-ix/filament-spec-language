@@ -9,7 +9,7 @@ use std::ffi::OsString;
 /// Run TLC as an optional observer of a successfully mapped TLA+ module.
 /// Absence is data (`tool-not-found`), not an FSL result or an error.
 #[implements("FR-1018-AC-2")]
-pub fn observe_tlc(text: &str, obligations: &[String]) -> Value {
+pub(crate) fn observe_tlc(text: &str, obligations: &[String]) -> Value {
     let Some(module_line) = text.lines().next() else {
         return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
     };
@@ -119,7 +119,7 @@ pub fn observe_tlc(text: &str, obligations: &[String]) -> Value {
 
 /// Parse TLC's standard generated/distinct state summary and its older spelling.
 #[implements("FR-1018-AC-2")]
-pub fn tlc_distinct_states(report: &str) -> Option<u64> {
+pub(crate) fn tlc_distinct_states(report: &str) -> Option<u64> {
     report.lines().find_map(|line| {
         let line = line.trim();
         if let Some((_, suffix)) = line.split_once(" states generated, ") {

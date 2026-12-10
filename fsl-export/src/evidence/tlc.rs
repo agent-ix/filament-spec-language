@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Parsed and validated TLC configuration, excluding tool-controlled entries.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Config {
+pub(crate) struct Config {
     checks: BTreeSet<(String, String)>,
     assignments: Vec<(String, String)>,
     constraints: Vec<(String, String)>,
@@ -15,15 +15,15 @@ pub struct Config {
 
 /// A configuration the closed grammar does not admit.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InvalidConfig(pub String);
+pub(crate) struct InvalidConfig(pub(crate) String);
 
 /// One TLC counterexample state, retaining each admitted variable's value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TraceState {
     /// One-based state number from TLC's trace.
-    pub number: u64,
+    pub(crate) number: u64,
     /// Variable names and values in this state.
-    pub variables: BTreeMap<String, Value>,
+    pub(crate) variables: BTreeMap<String, Value>,
 }
 
 /// The closed TLC JSON trace after checking all variable names against the
@@ -31,17 +31,17 @@ pub struct TraceState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Trace {
     /// Variable names present across the trace.
-    pub variables: Vec<String>,
+    pub(crate) variables: Vec<String>,
     /// Decoded counterexample states in trace order.
-    pub states: Vec<TraceState>,
+    pub(crate) states: Vec<TraceState>,
     /// TLC's action labels, retained and checked against adjacent states.
-    pub actions: Vec<String>,
+    pub(crate) actions: Vec<String>,
 }
 
 /// A malformed or non-exhaustive TLC trace. This is an observation that
 /// cannot settle a verdict, rather than evidence of a violation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InvalidTrace(pub String);
+pub struct InvalidTrace(pub(crate) String);
 
 /// Decode TLC's JSON error trace and bind its variables to the re-derived
 /// TLA module. The state values remain JSON until a type-directed native
@@ -272,7 +272,7 @@ impl Config {
     /// Parse the closed line grammar and reject anything TLC could interpret
     /// as a caller-selected specification, tool directive, or continuation.
     #[implements("FR-1022-AC-16")]
-    pub fn parse(bytes: &[u8]) -> Result<Self, InvalidConfig> {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, InvalidConfig> {
         if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
             return Err(InvalidConfig(
                 "a byte order mark is not admitted".to_owned(),
@@ -366,7 +366,7 @@ impl Config {
 
     /// Require the export's check definition and rebuild a minimal config.
     #[implements("FR-1022-AC-17")]
-    pub fn regenerate(
+    pub(crate) fn regenerate(
         &self,
         check: &str,
     ) -> Result<(String, Vec<(String, String)>), InvalidConfig> {

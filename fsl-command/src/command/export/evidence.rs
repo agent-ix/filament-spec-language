@@ -208,7 +208,10 @@ fn run_with_host(
         }
     };
     let mut versions = serde_json::Map::new();
-    versions.insert(tool_name.to_owned(), Value::String(probed.version.clone()));
+    versions.insert(
+        tool_name.to_owned(),
+        Value::String(probed.version().to_owned()),
+    );
     let mut checker_probed = None;
     let mut sandbox_probed = None;
     if selected == fsl_export::tools::Tool::Lean {
@@ -218,7 +221,7 @@ fn run_with_host(
             &sandbox,
             &mut budget,
         ) {
-            Ok(checker) if checker.version == probed.version => checker,
+            Ok(checker) if checker.version() == probed.version() => checker,
             Ok(checker) => {
                 return Ok(result::unavailable(
                     member,
@@ -226,7 +229,8 @@ fn run_with_host(
                     "lean4checker",
                     &format!(
                         "checker release {:?} differs from Lean release {:?}",
-                        checker.version, probed.version
+                        checker.version(),
+                        probed.version()
                     ),
                     &Value::Object(versions),
                 ));
@@ -244,7 +248,7 @@ fn run_with_host(
         checker_probed = Some(checker.clone());
         versions.insert(
             "lean4checker".to_owned(),
-            Value::String(checker.version.clone()),
+            Value::String(checker.version().to_owned()),
         );
         let sandbox_tool = match fsl_export::tools::probe_with_budget(
             fsl_export::tools::Tool::Bubblewrap,
@@ -266,7 +270,7 @@ fn run_with_host(
         sandbox_probed = Some(sandbox_tool.clone());
         versions.insert(
             "sandbox".to_owned(),
-            Value::String(sandbox_tool.version.clone()),
+            Value::String(sandbox_tool.version().to_owned()),
         );
         let probe_dir = sandbox.path().join("probe");
         std::fs::create_dir(&probe_dir).map_err(|error| RunCause::ExportMapper {
@@ -277,19 +281,19 @@ fn run_with_host(
         let environment = host.lean_environment(&search);
         let version_args = [std::ffi::OsString::from("--version")];
         for (runtime, expected, label) in [
-            (&probed, probed.version.as_str(), "lean"),
-            (&checker, checker.version.as_str(), "lean4checker"),
+            (&probed, probed.version(), "lean"),
+            (&checker, checker.version(), "lean4checker"),
         ] {
             match fsl_export::tools::run_sandboxed(
-                fsl_export::tools::SandboxInvocation {
-                    bubblewrap: &sandbox_tool,
-                    tool: runtime,
-                    args: &version_args,
-                    workspace: sandbox.path(),
-                    writable: &probe_dir,
+                fsl_export::tools::SandboxInvocation::new(
+                    &sandbox_tool,
+                    runtime,
+                    &version_args,
+                    sandbox.path(),
+                    &probe_dir,
                     host,
-                    environment: &environment,
-                },
+                    &environment,
+                ),
                 &mut budget,
             ) {
                 fsl_export::tools::SandboxRun::Run(fsl_export::tools::RunEnd::Exited {
@@ -366,20 +370,20 @@ fn run_with_host(
             inputs.insert(name.to_owned(), bytes);
         }
     }
-    let context = fsl_export::evidence::settle::SettleContext {
+    let context = fsl_export::evidence::settle::SettleContext::new(
         member,
-        assembled: &assembled,
-        input: &inputs,
-        tool: &probed,
-        sandbox: &sandbox,
-        budget: &mut budget,
-        versions: &versions,
-        limits: evidence_limits,
-        mapper_version: env!("CARGO_PKG_VERSION"),
-        checker_tool: checker_probed.as_ref(),
-        sandbox_tool: sandbox_probed.as_ref(),
+        &assembled,
+        &inputs,
+        &probed,
+        &sandbox,
+        &mut budget,
+        &versions,
+        evidence_limits,
+        env!("CARGO_PKG_VERSION"),
+        checker_probed.as_ref(),
+        sandbox_probed.as_ref(),
         host,
-    };
+    );
     match selected {
         fsl_export::tools::Tool::Tlc => fsl_export::evidence::settle::settle_tlc(context)
             .map(result::command_result)
@@ -602,7 +606,7 @@ mod tests {
     }
 
     fn trace_with_initial_counter_value(assembled: &Assembled, value: i64) -> Vec<u8> {
-        let target_text = assembled.export["target_text"].as_str().unwrap();
+        let target_text = assembled.export()["target_text"].as_str().unwrap();
         let variables = target_text
             .lines()
             .find_map(|line| line.strip_prefix("VARIABLES "))
@@ -666,7 +670,7 @@ mod tests {
         let case = Case::new();
         let member = bound(&case);
         let assembled = assembled(&case, &member);
-        let system = assembled.replay.model_system().unwrap();
+        let system = assembled.replay().model_system().unwrap();
         let target_key = system
             .populations()
             .first()
@@ -727,7 +731,7 @@ mod tests {
         assert_eq!(observed.exit_code(), 22);
         assert_eq!(observed.document()["value"], "inconclusive");
 
-        assembled.replay.initial = None;
+        let assembled = assembled.without_initial();
         let no_initial = fsl_export::evidence::settle::settle_trace(
             &member,
             &assembled,
@@ -748,8 +752,8 @@ mod tests {
         let member = bound(&case);
         let assembled = assembled(&case, &member);
         let bytes = trace_with_initial_counter_value(&assembled, 0);
-        let text = assembled.export["target_text"].as_str().unwrap();
-        let names = assembled.export["name_map"].as_array().unwrap();
+        let text = assembled.export()["target_text"].as_str().unwrap();
+        let names = assembled.export()["name_map"].as_array().unwrap();
         let decoded = tlc::decode_trace(&bytes, text, names).unwrap();
         let error = fsl_export::evidence::settle::settle_reproduction(
             &member,
@@ -962,11 +966,11 @@ mod tests {
         };
         let ordinary = case.export(&tla());
         for key in ["package", "records", "target_text", "name_map"] {
-            assert_eq!(derived.export[key], ordinary["export"][key], "{key}");
+            assert_eq!(derived.export()[key], ordinary["export"][key], "{key}");
         }
-        assert_eq!(derived.export, ordinary["export"]);
-        assert_eq!(derived.records.len(), 1);
-        assert!(derived.replay.model_system().is_some());
+        assert_eq!(derived.export(), &ordinary["export"]);
+        assert_eq!(derived.records().len(), 1);
+        assert!(derived.replay().model_system().is_some());
     }
 
     /// The tool fixes the profile: Lean re-derives under `lean4`, TLC under

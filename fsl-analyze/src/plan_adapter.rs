@@ -99,11 +99,37 @@ fn rational(value: &Rational) -> Value {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanObjective {
     /// Optimization direction.
-    pub direction: Direction,
+    direction: Direction,
     /// Authored objective source, or `length` when omitted.
-    pub expression: String,
+    expression: String,
     /// Typed wire representation of objective values.
-    pub form: ValueForm,
+    form: ValueForm,
+}
+
+impl PlanObjective {
+    /// Build the selected objective and output value form.
+    pub fn new(direction: Direction, expression: impl Into<String>, form: ValueForm) -> Self {
+        Self {
+            direction,
+            expression: expression.into(),
+            form,
+        }
+    }
+
+    /// Optimization direction.
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// Authored objective source, or `length` when omitted.
+    pub fn expression(&self) -> &str {
+        &self.expression
+    }
+
+    /// Typed wire representation of objective values.
+    pub fn form(&self) -> &ValueForm {
+        &self.form
+    }
 }
 
 /// Why a checked objective cannot be represented for plan output.

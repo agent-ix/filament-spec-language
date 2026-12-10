@@ -136,7 +136,7 @@ pub(super) fn bind(
         Rederived::Assembled(assembled) => *assembled,
     };
     let record = assembled
-        .records
+        .records()
         .iter()
         .find(|record| record.obligation() == obligation);
     match record {
@@ -160,7 +160,7 @@ pub(super) fn bind(
         }
     }
     let canonical = |value: &Value| fsl_foundation::canonical_json::encode(value).ok();
-    let derived = canonical(&assembled.export["package"]);
+    let derived = canonical(&assembled.export()["package"]);
     if derived.is_none() || derived != body.get("package").and_then(canonical) {
         return Err(refuse(
             "/package",

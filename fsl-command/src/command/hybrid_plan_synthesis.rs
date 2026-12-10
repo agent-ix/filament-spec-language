@@ -185,9 +185,7 @@ enum IncompleteCause {
 
 use adapter::FinalModeCandidateValidation as FinalModeCandidate;
 
-use adapter::{
-    HybridCandidateCounts as PlanCounts, HybridCandidateSearch, HybridCandidateStop as SearchStop,
-};
+use adapter::{HybridCandidateSearch, HybridCandidateStop as SearchStop};
 
 #[implements("FR-1010-AC-3")]
 fn remaining_deadline_ms(limit_ms: Option<u64>, elapsed: Duration) -> Option<u64> {
@@ -211,7 +209,7 @@ struct PlanResultInput<'a> {
     states: Vec<Value>,
     settled: &'a SettledRun,
     disposition: PlanDisposition,
-    counts: PlanCounts,
+    counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     sources: crate::Sources,
 }
 
@@ -220,7 +218,7 @@ struct IncompleteResultInput<'a> {
     declaration: &'a str,
     request: &'a super::plan_request::PlanRequest,
     sources: crate::Sources,
-    counts: PlanCounts,
+    counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     cause: IncompleteCause,
 }
 
@@ -457,7 +455,7 @@ fn stopped_result(
     package: &str,
     declaration: &str,
     request: &super::plan_request::PlanRequest,
-    counts: PlanCounts,
+    counts: fsl_analyze::hybrid_plan_adapter::HybridCandidateCounts,
     stop: SearchStop,
     sources: crate::Sources,
 ) -> super::RunResult {
@@ -817,11 +815,11 @@ pub(super) fn run_unsupported_if_missing_provider(
             locus: None,
         });
     }
-    let objective = super::plan_request::PlanObjective {
-        direction: fsl_analyze::plan_search::Direction::Minimize,
-        expression: "elapsed".to_owned(),
-        form: super::plan_request::ValueForm::Rational,
-    };
+    let objective = super::plan_request::PlanObjective::new(
+        fsl_analyze::plan_search::Direction::Minimize,
+        "elapsed",
+        super::plan_request::ValueForm::Rational,
+    );
     let document = super::plan_request::unsupported_outcome(
         super::plan_request::OutcomeHeader {
             package,

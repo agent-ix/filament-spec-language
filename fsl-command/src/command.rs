@@ -6868,10 +6868,10 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
         }
     };
     let record = tl::lower(valuation, &source, &lowering)?;
+    let (record, exit_code) = record.into_parts();
     Ok(RunResult {
-        exit_code: record.exit_code,
-        value: NativeResult::lowering_document(&tl::document(record.record))
-            .map_err(RunCause::Output)?,
+        exit_code,
+        value: NativeResult::lowering_document(&tl::document(record)).map_err(RunCause::Output)?,
         outcome: None,
         requirements: None,
         sources,

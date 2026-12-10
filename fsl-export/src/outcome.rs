@@ -9,45 +9,88 @@ use serde_json::{json, Value};
 /// Metadata needed to write the package row of an assembled export.
 pub struct OutcomeMetadata<'a> {
     /// Selected output profile.
-    pub target: Target,
+    target: Target,
     /// Minimum mapping fidelity requested by the caller.
-    pub floor: Floor,
+    floor: Floor,
     /// Effective request limits.
-    pub limits: EffectiveLimits,
+    limits: EffectiveLimits,
     /// Source package identity named by the export.
-    pub source_identity: &'a str,
+    source_identity: &'a str,
     /// Source package version named by the export.
-    pub source_version: &'a str,
+    source_version: &'a str,
     /// Generator application identity.
-    pub generator_identity: &'a str,
+    generator_identity: &'a str,
     /// Generator application version.
-    pub generator_version: &'a str,
+    generator_version: &'a str,
+}
+
+impl<'a> OutcomeMetadata<'a> {
+    /// Construct metadata after the command edge admits the export request.
+    pub fn new(
+        target: Target,
+        floor: Floor,
+        limits: EffectiveLimits,
+        source_identity: &'a str,
+        source_version: &'a str,
+        generator_identity: &'a str,
+        generator_version: &'a str,
+    ) -> Self {
+        Self {
+            target,
+            floor,
+            limits,
+            source_identity,
+            source_version,
+            generator_identity,
+            generator_version,
+        }
+    }
 }
 
 /// One diagnostic attached to a composed export outcome.
 pub struct CompositionDiagnostic {
     /// Optional catalogued cause.
-    pub cause: Option<&'static str>,
+    cause: Option<&'static str>,
     /// Stable diagnostic category.
-    pub category: &'static str,
+    category: &'static str,
     /// Human-readable diagnostic message.
-    pub message: String,
+    message: String,
     /// Optional diagnostic details object.
-    pub details: Option<Value>,
+    details: Option<Value>,
+}
+
+impl CompositionDiagnostic {
+    /// Consume the diagnostic into fields understood by the lifecycle edge.
+    pub fn into_parts(self) -> (Option<&'static str>, &'static str, String, Option<Value>) {
+        (self.cause, self.category, self.message, self.details)
+    }
 }
 
 /// Pure export outcome fields produced from one mapped result.
 pub struct ComposedOutcome {
     /// `filament.export-outcome/v1` object before edge-owned output metadata.
-    pub export: Value,
+    export: Value,
     /// Outcome category used by the command edge.
-    pub category: Category,
+    category: Category,
     /// Bytes of target text eligible to be written on success.
-    pub output_bytes: usize,
+    output_bytes: usize,
     /// Whether the requested observer is unsupported and has no mapping stage.
-    pub unsupported_observer: bool,
+    unsupported_observer: bool,
     /// Optional lifecycle diagnostic derived from the export refusal.
-    pub diagnostic: Option<CompositionDiagnostic>,
+    diagnostic: Option<CompositionDiagnostic>,
+}
+
+impl ComposedOutcome {
+    /// Consume the composition into fields handled by the command lifecycle.
+    pub fn into_parts(self) -> (Value, Category, usize, bool, Option<CompositionDiagnostic>) {
+        (
+            self.export,
+            self.category,
+            self.output_bytes,
+            self.unsupported_observer,
+            self.diagnostic,
+        )
+    }
 }
 
 /// Compose the producer-owned portion of the export outcome.
@@ -157,7 +200,7 @@ pub fn compose(
 }
 
 /// Write the standard incomplete export fields.
-pub fn incomplete(export: &mut Value, setting: &str, bound: u64) {
+pub(crate) fn incomplete(export: &mut Value, setting: &str, bound: u64) {
     export["status"] = json!("incomplete");
     export["cause"] = json!({
         "type": "limit-reached",
@@ -174,7 +217,7 @@ pub fn incomplete(export: &mut Value, setting: &str, bound: u64) {
 ///
 /// Returns a mapper error when a representable construct was not lowered.
 #[implements("FR-1015-AC-7", "FR-1015-AC-8")]
-pub fn assembled(
+pub(crate) fn assembled(
     export: &mut Value,
     metadata: &OutcomeMetadata<'_>,
     records: &[Record],

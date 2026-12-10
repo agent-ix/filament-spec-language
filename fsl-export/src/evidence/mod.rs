@@ -10,4 +10,4 @@ pub mod settle;
 pub mod tlc;
 
 pub use derivation::{Assembled, InitialSnapshot, ReplayDerivation};
-pub use lean::{check as check_lean_artifact, StructuralFault};
+pub(crate) use lean::{check as check_lean_artifact, StructuralFault};
