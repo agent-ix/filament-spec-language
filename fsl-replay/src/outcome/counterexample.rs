@@ -30,11 +30,11 @@ use crate::shared_wire::graph_evidence::{
     GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
     ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
 };
-use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 use crate::shared_wire::{
     protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
     ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
 };
+use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -2008,7 +2008,7 @@ pub fn sampled_witness_wire(
     declarations: &dyn WitnessDeclarations,
 ) -> Result<Json, super::UnspelledMember> {
     use crate::statistical::claim::{MeasureHorizon, MeasureValue};
-    use crate::statistical::verdict::WitnessValue;
+    use crate::statistical::verdict::{WitnessValue};
     let unspelled = |at: String| super::UnspelledMember { at };
     let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
@@ -2071,9 +2071,7 @@ fn race(race: &Race) -> Result<Json, CounterexampleWireError> {
 
 /// The mapping row an `Undefined` failure names (FSpec FR-379): its kind and
 /// the declarations that identify it, as one string.
-fn mapping_row(
-    row: &crate::proof_result::refinement_values::MappingRowRef,
-) -> Result<String, CounterexampleWireError> {
+fn mapping_row(row: &crate::proof_result::refinement_values::MappingRowRef) -> Result<String, CounterexampleWireError> {
     use crate::proof_result::refinement_values::{MappingRowRef, StepArgument};
     let key = |key: &filament_checked::key::DeclarationKey| {
         fsl_eval::simulation::model::declaration_identity_text(key)

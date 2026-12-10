@@ -14,11 +14,11 @@ use crate::call_site::CallSiteRefusal;
 use crate::certificate::closed_form::outcome::ClosedFormAnalysis;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::execute::ReplayRefusal;
-use crate::hybrid::SolverMethod;
+use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
+use crate::hybrid::{SolverMethod};
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
-use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::scalar::ScalarAgreement;
 use crate::shared_wire::bound::verdict::Decision;
@@ -60,11 +60,11 @@ mod retention;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
+pub(crate) mod warning_retention;
 pub(crate) mod protocol_causes;
 pub(crate) mod refinement_values;
 pub(crate) mod solver_basis;
 pub(crate) mod verdict_label;
-pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
@@ -305,8 +305,8 @@ impl ProofBasis {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::proof_result::claim_forms::SubsystemBoundKind;
-        use crate::ExactProbabilityCertificateCheck::Accepted;
+        use crate::proof_result::claim_forms::{SubsystemBoundKind};
+        use crate::{ExactProbabilityCertificateCheck::Accepted};
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
             return None;
         };
@@ -319,12 +319,8 @@ impl ProofBasis {
             _ => return None,
         };
         let side_kind = match claim.side() {
-            crate::proof_result::claim_forms::ProbabilityBoundSide::AtLeast => {
-                SubsystemBoundKind::Lower
-            }
-            crate::proof_result::claim_forms::ProbabilityBoundSide::AtMost => {
-                SubsystemBoundKind::Upper
-            }
+            crate::proof_result::claim_forms::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
+            crate::proof_result::claim_forms::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
         };
         if claim.bound()? != side_kind || lower.value() > upper.value() {
             return None;
@@ -362,8 +358,8 @@ impl ProofBasis {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::proof_result::claim_forms::SubsystemBoundKind;
-        use crate::ExactProbabilityCertificateCheck::Accepted;
+        use crate::proof_result::claim_forms::{SubsystemBoundKind};
+        use crate::{ExactProbabilityCertificateCheck::Accepted};
         let Accepted(claim) = claim else {
             return None;
         };
@@ -5373,8 +5369,7 @@ mod tests {
     /// A completed verdict with no test and no witness.
     fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict {
         use crate::statistical::{
-            Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod,
-            StatisticalProvenance,
+            StatisticalConfidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
         };
         use filament_exact::{Integer, Rational};
         use filament_semantic_value::selection::DefinitionRef;
@@ -5394,8 +5389,7 @@ mod tests {
             basis: StatisticalBasis {
                 method: StatisticalMethod::Okamoto,
                 delay_grid_bits: None,
-                confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone())
-                    .unwrap(),
+                confidence: StatisticalConfidence::new(half.clone(), half.clone(), half.clone()).unwrap(),
                 samples: 0,
                 draws: 0,
                 tests: 0,

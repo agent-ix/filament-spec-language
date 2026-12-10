@@ -87,9 +87,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::model_check::state_graph::WitnessSource;
-use crate::outcome::spine_stage::SpineStage;
 use crate::proof_result::verdict_label::ResultLabel;
+use crate::model_check::state_graph::WitnessSource;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
     InstanceBound, ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
@@ -97,15 +96,12 @@ use crate::proof_result::{
     PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
-use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
 use crate::spine::kernel_undefined_reason;
-use crate::spine::{
-    classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
-    ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure,
-    ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict,
-};
-use crate::statistical::verdict::StatisticalVerdict;
+use crate::outcome::spine_stage::{SpineStage};
+use crate::spine::{classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict};
+use crate::shared_wire::bound::verdict::Decision;
+use crate::statistical::verdict::{StatisticalVerdict};
 use crate::statistical::{self};
 use crate::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
@@ -5290,13 +5286,9 @@ fn rational_wire(value: &filament_exact::Rational) -> serde_json::Value {
     crate::shared_wire::RationalObject::value(value)
 }
 
-fn statistical_method_wire(
-    method: crate::statistical::claim::StatisticalMethod,
-) -> serde_json::Value {
+fn statistical_method_wire(method: crate::statistical::claim::StatisticalMethod) -> serde_json::Value {
     match method {
-        crate::statistical::claim::StatisticalMethod::Okamoto => {
-            serde_json::json!({"type": "okamoto"})
-        }
+        crate::statistical::claim::StatisticalMethod::Okamoto => serde_json::json!({"type": "okamoto"}),
         crate::statistical::claim::StatisticalMethod::Sprt => serde_json::json!({"type": "sprt"}),
         crate::statistical::claim::StatisticalMethod::ClopperPearson => {
             serde_json::json!({"type": "clopper-pearson"})
@@ -5348,12 +5340,10 @@ fn statistical_estimate_wire(
                 crate::statistical::claim::MeasureHorizon::Steps(value) => serde_json::json!({
                     "value": {"numerator": value.to_string(), "denominator": "1"}
                 }),
-                crate::statistical::claim::MeasureHorizon::Time { value, unit } => {
-                    serde_json::json!({
-                        "value": rational_wire(value),
-                        "unit": unit,
-                    })
-                }
+                crate::statistical::claim::MeasureHorizon::Time { value, unit } => serde_json::json!({
+                    "value": rational_wire(value),
+                    "unit": unit,
+                }),
             };
             value.insert(
                 "quantile".to_owned(),
@@ -5421,12 +5411,7 @@ fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyon
     let kept = verdict
         .witnesses
         .iter()
-        .filter(|witness| {
-            !matches!(
-                &witness.value,
-                crate::statistical::verdict::WitnessValue::Undefined(_)
-            )
-        })
+        .filter(|witness| !matches!(&witness.value, crate::statistical::verdict::WitnessValue::Undefined(_)))
         .count();
     let kept = u64::try_from(kept).unwrap_or(u64::MAX);
     (verdict.witnesses_found > kept).then(|| WitnessesBeyondLimit {
@@ -5504,9 +5489,7 @@ pub fn statistical_verdict_wire(
             }
             None if test.undefined.is_some()
                 || test.decision
-                    == Decision::Undecided(
-                        crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
-                    ) => {}
+                    == Decision::Undecided(crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor) => {}
             None => return Err(CounterexampleWireError::Unspelled("test estimate")),
         }
         if let Some(interval) = statistical_interval_wire(test.interval.as_ref()) {
@@ -5588,9 +5571,7 @@ pub fn statistical_verdict_wire(
         Some(estimate) => value["estimate"] = estimate,
         None if rejection.is_some()
             || verdict.decision
-                == Decision::Undecided(
-                    crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
-                ) => {}
+                == Decision::Undecided(crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor) => {}
         None => return Err(CounterexampleWireError::Unspelled("verdict estimate")),
     }
     if let Some(interval) = statistical_interval_wire(verdict.interval.as_ref()) {
@@ -9029,9 +9010,8 @@ mod tests {
             )
             .expect("nonzero denominator")
         };
-        let confidence =
-            statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
-                .expect("valid confidence");
+        let confidence = statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+            .expect("valid confidence");
         let estimate = match decision {
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
             Decision::Accepted | Decision::Rejected | Decision::Undecided(_) => Some(ratio(1, 2)),

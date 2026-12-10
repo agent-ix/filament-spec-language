@@ -2860,10 +2860,7 @@ fn check_document_bytes(
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(
-        system,
-        bind_claim(claims, claim_facts(system), item, cancel)?,
-    )? {
+    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, claim_facts(system), item, cancel)?)? {
         return Ok(outcome);
     }
     match dispatch {
