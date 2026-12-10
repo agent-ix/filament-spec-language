@@ -153,7 +153,7 @@ pub fn write_elapsed_quantile_subsystem(
 }
 pub(super) use key::admit_general_node_with_scope;
 pub(crate) use key::is_model_state_key;
-pub(crate) use key::ModelKeyScope;
+pub(crate) use crate::shared_wire::key_scope::ModelKeyScope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
     model_product_key, model_product_key_with_budget, pending_product_key_with_budget,

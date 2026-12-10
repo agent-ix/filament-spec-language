@@ -622,7 +622,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::write_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::reset::read_general_long_run_reset_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::reset::write_general_long_run_reset_probability_certificate", "C-1"),
-    ("fsl_replay::probability_certificate::document::key::ModelKeyScope::new", "C-4"),
+    ("fsl_replay::shared_wire::key_scope::ModelKeyScope::new", "C-4"),
     ("fsl_replay::product_action::Schedule::from_node_with_scope", "C-1"),
     ("fsl_replay::product_action::Schedule::read_canonical", "C-1"),
     ("fsl_replay::product_action::Schedule::read_canonical_with_budget", "C-1"),

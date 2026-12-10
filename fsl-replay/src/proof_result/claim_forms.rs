@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The claim forms, analysis kinds and bound sides a proof result names.
 
+use crate::product_action::ProductAction;
+use filament_exact::Rational;
 use serde::Serialize;
 
 /// The claim form a target selects (FSpec FR-485 "Forms").
@@ -125,4 +127,13 @@ impl SubsystemBoundKind {
             Self::Upper => "upper",
         }
     }
+}
+
+/// One scheduler choice at a product state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProbabilisticSchedulerChoice {
+    /// A deterministic product action.
+    Deterministic(ProductAction),
+    /// An exact-rational distribution over product actions.
+    Randomized(Vec<(ProductAction, Rational)>),
 }

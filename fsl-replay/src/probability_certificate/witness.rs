@@ -2,6 +2,7 @@
 //! Independent checked-subject replay of finite probabilistic witnesses.
 
 use super::*;
+pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::ProductAction;
 use crate::{ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
@@ -171,15 +172,6 @@ impl ProbabilitySubsystemCertificate {
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
-}
-
-/// One scheduler choice at a product state.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ProbabilisticSchedulerChoice {
-    /// A deterministic product action.
-    Deterministic(ProductAction),
-    /// An exact-rational distribution over product actions.
-    Randomized(Vec<(ProductAction, Rational)>),
 }
 
 pub(crate) fn deterministic_scheduler_rows(

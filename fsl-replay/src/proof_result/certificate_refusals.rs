@@ -72,3 +72,61 @@ pub enum TaskProductKeyRefusal {
     #[error("a source transition has no canonical identity")]
     Transition,
 }
+
+/// Why the exact Bellman-check core could not check a graph.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExactProbabilityGraphError {
+    /// The original native construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    /// The caller cancelled the check, retaining its original cause.
+    Cancelled(CancelCause),
+    /// A listed successor has no state in the checker graph.
+    MissingSuccessor,
+    /// The graph's edge count exceeds the representable in-memory state count.
+    TooManyEdges,
+    /// The graph is cyclic; cyclic certificates require the later
+    /// unbounded-certificate checking path.
+    Cycle,
+    /// The checker-side model expansion was undecided or refused.
+    ExpansionRefused,
+    /// The checker-side graph exceeded its configured state bound.
+    LimitReached,
+    /// The checker-side graph exceeded its configured edge bound.
+    EdgeLimitReached,
+    /// The model API exposed a draw that was not a single-state probability.
+    UnsupportedDraw,
+    /// A digital key contains an invalid or inconsistent timed component.
+    InvalidDigitalKey,
+    /// The model has no single initial state; this slice checks exactly one.
+    UnsupportedInitial,
+    /// `claim_binding` over a subject with an empty `initial` list: the
+    /// instancing outcome, not an unsupported binding (FR-201 "Instancing
+    /// outcomes").
+    NoInitialState,
+    /// `claim_binding` over a subject with an initial state and no admitted
+    /// instance: the instancing outcome, not an unsupported binding.
+    NoInstance,
+    /// Records of the subject type one key as two object types:
+    /// `invalid_runtime_input/conflicting-identity`, a refusal.
+    ConflictingIdentity,
+    /// The subject's `over` universe is unbounded: the claim requires a bound.
+    RequiresBound,
+    /// Classifying the subject's extent reached its node-count stage limit.
+    ExtentLimit,
+    /// The bounded-claim monitor reached its state limit
+    /// (`max_automaton_states`).
+    AutomatonStateLimit {
+        /// The limit that was reached.
+        limit: u64,
+    },
+    /// The claim's `over` parameter has not exactly one instance in the
+    /// subject; this slice checks one binding.
+    UnsupportedBinding,
+    /// No unique checked claim has the requested complete obligation identity.
+    ClaimNotBound,
+    /// A checked claim's occurrence ordinal exceeds O-09's `u32` field.
+    ClaimIdentity(fsl_package::ObligationIdentityError),
+    /// The bound claim is not an unbounded `eventually` reachability claim,
+    /// the only form this bounded slice checks.
+    UnsupportedClaimForm,
+}

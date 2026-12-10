@@ -462,12 +462,6 @@ held_by = ["#4555"]
 note = "envelopes -> settle"
 
 [[item]]
-item = "probability_certificate::document::key::ModelKeyScope"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ExactProbabilityCertificate"
 class = "move-down"
 held_by = ["#4555", "#4939"]
@@ -480,25 +474,7 @@ held_by = ["#4555", "#4939"]
 note = "envelopes -> certificate"
 
 [[item]]
-item = "probability_certificate::ExactProbabilityGraphError"
-class = "move-down"
-held_by = ["#4555"]
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ModelKeyScope"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
 item = "probability_certificate::ProbabilisticCounterexample"
-class = "move-down"
-held_by = []
-note = "envelopes -> certificate"
-
-[[item]]
-item = "probability_certificate::ProbabilisticSchedulerChoice"
 class = "move-down"
 held_by = []
 note = "envelopes -> certificate"

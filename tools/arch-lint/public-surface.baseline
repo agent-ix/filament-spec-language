@@ -35585,7 +35585,6 @@ baseline	fsl-replay	enum	probability_certificate::source::ProbabilitySourceError
 origin	fsl-replay	enum	probability_certificate::timed_chain::ChainRefusal
 baseline	fsl-replay	enum	probability_certificate::timed_chain::ChainRefusal
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilisticSchedulerChoice
-baseline	fsl-replay	enum	probability_certificate::witness::ProbabilisticSchedulerChoice
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
 baseline	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessError
 origin	fsl-replay	enum	probability_certificate::witness::ProbabilityWitnessReplay
@@ -57789,9 +57788,7 @@ baseline	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::
 origin	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::ValueDiffers
 baseline	fsl-replay	variant	probability_certificate::timed_chain::ChainRefusal::ValueDiffers
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Deterministic
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Deterministic
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Randomized
-baseline	fsl-replay	variant	probability_certificate::witness::ProbabilisticSchedulerChoice::Randomized
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
 baseline	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::Build
 origin	fsl-replay	variant	probability_certificate::witness::ProbabilityWitnessError::CertificateRejected

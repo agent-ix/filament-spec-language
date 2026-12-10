@@ -279,6 +279,7 @@ pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
 }
 
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
+pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 pub use admitted::{
@@ -630,6 +631,7 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 // The typed identity and catalog code a `TerminalRecord` and a
 // `TerminalValue` are built from, so the code generator, which depends on
 // this crate alone, names them without naming `fsl_foundation`.
+pub use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 pub use crate::proof_result::claim_forms::ProbabilityBoundSide;
 pub use crate::proof_result::claim_forms::SubsystemBoundKind;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheck;
@@ -701,12 +703,12 @@ pub use probability_certificate::{
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, ExactProbabilityValue, GeneralLongRunControl,
+    ExactProbabilityValue, GeneralLongRunControl,
     GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
     LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
     MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
     OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
-    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityCertificateDocument,
+    ProbabilisticCounterexample, ProbabilityCertificateDocument,
     ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,

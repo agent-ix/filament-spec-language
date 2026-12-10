@@ -14,6 +14,7 @@ const CLASSES: Classes = Classes {
         "probability_certificate.rs",
         "probability_certificate/**",
         "probability_certificate_wire.rs",
+        "shared_wire/key_scope.rs",
         "certificate.rs",
         "certificate/**",
         "smt/independent_query/**",
