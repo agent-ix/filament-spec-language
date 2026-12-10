@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::check::node_key::NodeTag;
 use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
-use crate::check::{CheckedGraph, PackageDeclarations};
+use crate::check::{SourceCheckedGraph, PackageDeclarations};
 use filament_semantic_value::checking::CheckingLimits;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -22,7 +22,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// A unit checked through S1, S2 and `check`, with its text.
 struct Checked {
     text: String,
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
 }
 
 fn check(declarations: &str) -> Checked {

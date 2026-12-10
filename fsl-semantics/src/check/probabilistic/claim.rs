@@ -3231,7 +3231,7 @@ mod conversion_budget_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    fn units() -> super::super::super::CheckedGraph {
+    fn units() -> super::super::super::SourceCheckedGraph {
         let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(2,1) * ms;\n";
         declarations(text)
             .check(

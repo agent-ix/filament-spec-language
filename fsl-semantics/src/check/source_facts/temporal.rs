@@ -6,7 +6,7 @@
 //! fairness order. Each clause's facts are kept here, by the clause's
 //! position in the unit's declaration-ordered clause list: the entry at
 //! `i` of the graph's facts belongs to the clause at `i` of
-//! `CheckedGraph::temporal_clauses`. A formula node's facts are keyed by
+//! `SourceCheckedGraph::temporal_clauses`. A formula node's facts are keyed by
 //! its arena index in that clause, and a protocol fairness member's span by
 //! its index in the clause's `protocol_fairness`.
 

@@ -17,7 +17,7 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    CheckCause, CheckingLimitKind, CheckedGraph, PackageDeclarations, SemanticCheckRefusal,
+    CheckCause, CheckingLimitKind, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal,
 };
 
 mod fixture {
@@ -44,7 +44,7 @@ fn package(protocols: &[(&str, usize)]) -> String {
     text
 }
 
-fn check(text: &str, limits: CheckingLimits) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+fn check(text: &str, limits: CheckingLimits) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),

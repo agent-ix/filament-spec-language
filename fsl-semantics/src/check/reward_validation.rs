@@ -7,7 +7,7 @@ use filament_checked::node::NodeKind;
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Value, ValueType};
 
 use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, CheckedGraph, RewardEvaluator,
+    CheckCause, CheckingLimitKind, CheckingStage, SourceCheckedGraph, RewardEvaluator,
     SemanticCheckRefusal, StageLimitCause,
 };
 
@@ -56,7 +56,7 @@ impl Domain {
 /// Check every finite argument vector of every reward read at S3. A reward
 /// that reads an unbounded domain is deferred to model admission (FR-187).
 pub(super) fn check_reward_signs(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     evaluator: &dyn RewardEvaluator,
     meter: &mut Meter,
     work_limit: u64,
@@ -68,7 +68,7 @@ pub(super) fn check_reward_signs(
 }
 
 fn check_reward(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     reward: &CheckedReward,
     evaluator: &dyn RewardEvaluator,
     meter: &mut Meter,

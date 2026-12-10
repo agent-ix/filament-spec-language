@@ -8,7 +8,7 @@ use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
 
-use super::CheckedGraph;
+use super::SourceCheckedGraph;
 use filament_checked::model::probabilistic::CheckedReward;
 
 /// A kernel evaluation failure passed unchanged from S6a to S3.
@@ -41,7 +41,7 @@ pub trait RewardEvaluator {
     /// Evaluate `reward` for one argument vector against the assembled graph.
     fn evaluate(
         &self,
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         reward: &CheckedReward,
         arguments: Vec<Value>,
         meter: &mut Meter,

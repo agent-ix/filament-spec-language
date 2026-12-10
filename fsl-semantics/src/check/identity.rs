@@ -30,9 +30,9 @@
 //! This module (`identity`) is a private submodule of `check` (declared
 //! `mod identity;`, not `pub mod`), so no path outside `crate::check` can
 //! name anything in it directly. [`check::mod`](super) re-exports the
-//! public shapes below at `crate::check`'s own surface. `CheckedGraph`
-//! itself (`super::CheckedGraph`) exposes only a node-id-keyed accessor for
-//! the model correspondence ([`CheckedGraph::resolve_declaration`](super::CheckedGraph::resolve_declaration)), never a
+//! public shapes below at `crate::check`'s own surface. `SourceCheckedGraph`
+//! itself (`super::SourceCheckedGraph`) exposes only a node-id-keyed accessor for
+//! the model correspondence ([`SourceCheckedGraph::resolve_declaration`](super::SourceCheckedGraph::resolve_declaration)), never a
 //! name-keyed one, matching R-06's "no name -> identity lookup exists after
 //! the check stage" (FR-088-AC-5).
 //!
@@ -42,8 +42,8 @@
 //! (`super::PackageDeclarations::check`), not only from this module's own
 //! unit tests (round 1 finding 1): every admitted composite and enum
 //! declaration in a checked package's `TypeEnvironment` becomes a real
-//! [`CheckedTypeNode`], and `CheckedGraph` exposes them by node id
-//! (`CheckedGraph::checked_type_node`).
+//! [`CheckedTypeNode`], and `SourceCheckedGraph` exposes them by node id
+//! (`SourceCheckedGraph::checked_type_node`).
 //!
 //! **One id per declaration.** A composite's checked type node id is its
 //! FR-092 node key, the key `check` mints for the record or tuple's
@@ -61,7 +61,7 @@
 //! The model correspondence ([`ModelCorrespondence`]) has one writer,
 //! `check` (FR-094): lowering records each model declaration node it keys
 //! from the package's admitted domain packages
-//! (`PackageDeclarations::models`), and `CheckedGraph::resolve_declaration`
+//! (`PackageDeclarations::models`), and `SourceCheckedGraph::resolve_declaration`
 //! reads it back.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -264,7 +264,7 @@ impl CheckedClauseKind {
 
 /// ADR-013 O-04: the checked-node-id -> domain-declaration correspondence
 /// the S3 checker records as it processes a package.
-/// [`CheckedGraph::resolve_declaration`](super::CheckedGraph::resolve_declaration)
+/// [`SourceCheckedGraph::resolve_declaration`](super::SourceCheckedGraph::resolve_declaration)
 /// (FR-088-AC-2) reads it and nothing else: no consumer re-derives a
 /// `NodeKey`'s `DeclarationKey` by searching source or a collection whose
 /// order no declaration defines (R-05).
@@ -391,7 +391,7 @@ impl ModelCorrespondence {
 //
 // PR #300 review finding 2: the checker's own name -> node id resolution
 // function already exists and is exercised in production --
-// `CheckedGraph::function`/`function_identity`/`callable` (`check/mod.rs`),
+// `SourceCheckedGraph::function`/`function_identity`/`callable` (`check/mod.rs`),
 // reached from outside `check` only through `CheckedPackage::call`'s
 // (`fsl_package::CheckedPackage`, via `CheckedPackageEvaluation`)
 // `QualifiedName` lookup (the

@@ -6,7 +6,7 @@
 //!
 //! # Design note: re-deriving the domain package's effective view
 //!
-//! `CheckedGraph` resolves a state clause's context and operation
+//! `SourceCheckedGraph` resolves a state clause's context and operation
 //! frame only as opaque [`EffectiveId`]s (ADR-013 O-05): the raw producer
 //! identity strings, population declarations and operation effect frames
 //! that admission needs to validate a document against are not retained on
@@ -14,7 +14,7 @@
 //! consumed by `Lowering` and discarded). This module (which the model ->
 //! check import edge must stay empty, FR-074-AC-3, so it never names that
 //! type directly) re-admits and re-normalizes each of the caller's own
-//! `CheckedGraph::model_selections()`'s domain packages, passed in
+//! `SourceCheckedGraph::model_selections()`'s domain packages, passed in
 //! as [`ClauseFacts`] and `&[DomainPackageRef]`, through the same
 //! [`crate::model::intake`]/[`crate::model::normalize`]
 //! pipeline `crate::model::intake::admit_unit` already runs at compile time
@@ -57,7 +57,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 // ---------------------------------------------------------------------------
 // Clause facts (the model -> check edge must stay empty, FR-074-AC-3): the
 // plain model-level facts a caller reads off its own `check::
-// CheckedStateClause`/`CheckedGraph` and passes in here, so this
+// CheckedStateClause`/`SourceCheckedGraph` and passes in here, so this
 // module depends on no `check` type. `fsl-replay/src/spine/clause.rs`
 // builds these from the checked package it already holds.
 // ---------------------------------------------------------------------------
@@ -75,7 +75,7 @@ pub struct OperationFacts {
 /// The facts [`admit_observations`] needs about the selected state clause
 /// (FR-104's own `check::CheckedStateClause`, read by the caller before
 /// this call: `fsl-replay/src/spine/clause.rs` builds this from
-/// `CheckedGraph::state_clause`).
+/// `SourceCheckedGraph::state_clause`).
 pub struct ClauseFacts {
     /// The clause's own minted node identity (FR-107's own lookup key).
     pub identity: filament_exact::NodeKey,
@@ -2222,7 +2222,7 @@ impl<'a, const N: usize> From<&'a [DomainPackageRef; N]> for ModelSelections<'a>
 }
 
 /// Re-admit and re-normalize every domain package `model_selections`
-/// names (the caller's own `CheckedGraph::model_inputs()`), against the
+/// names (the caller's own `SourceCheckedGraph::model_inputs()`), against the
 /// same package input a caller's `compile` already used; a source package
 /// has no document and normalizes from its records. See the module doc's
 /// design note.
@@ -4720,7 +4720,7 @@ fn admit_operation(
 
 /// FR-115: the selected operation a `Frame` run admits its invocation
 /// against, read by the caller off its own checked graph
-/// (`CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
+/// (`SourceCheckedGraph::operation_frame`), as [`ClauseFacts`] is.
 pub struct FrameFacts {
     /// The context object type `T` of `M::T::op`.
     pub context: EffectiveId,

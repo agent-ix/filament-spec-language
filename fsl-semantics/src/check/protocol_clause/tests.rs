@@ -8,7 +8,7 @@ use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::SourceIdentity;
 
 use super::super::{
-    CheckCause, CheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
+    CheckCause, SourceCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
 use crate::check::refusal::ProtocolAnchorCause;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -34,7 +34,7 @@ mod rules;
 mod source_contracts;
 
 fn take_protocol_refusals(
-    graph: CheckedGraph,
+    graph: SourceCheckedGraph,
 ) -> Vec<crate::check::refusal::ProtocolCheckRefusal> {
     std::sync::Arc::try_unwrap(graph.protocol_refusals)
         .unwrap_or_else(|_| panic!("fresh protocol fixture graph must have one refusal owner"))
@@ -138,7 +138,7 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
 /// profile, whose lowering is not their subject.
 fn check_refusals(
     declarations: &str,
-) -> (String, Result<CheckedGraph, Vec<SemanticCheckRefusal>>) {
+) -> (String, Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>) {
     let (text, assembled) = assemble(declarations);
     let not_emission = |refusal: &SemanticCheckRefusal| {
         !matches!(
@@ -184,7 +184,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
 
 /// The full `PackageDeclarations::check` pipeline over `declarations`,
 /// expecting it to succeed.
-fn checks(declarations: &str) -> CheckedGraph {
+fn checks(declarations: &str) -> SourceCheckedGraph {
     check_refusals(declarations)
         .1
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))

@@ -1024,17 +1024,17 @@ impl<'a> TargetTypes<'a> {
 ///
 /// **An application inside a clause expression is not (PR #303 review,
 /// finding N4; type name corrected, round 3 finding F5).**
-/// `CheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
+/// `SourceCheckedGraph::check_clause_expression` (`check/mod.rs`) -- the entry
 /// every precondition, postcondition and operation body clause checks
 /// through -- builds its own `Typer` directly, with its own declaration-local
 /// `nodes` counter and one enclosing shared `CheckContext`; it is a
-/// standalone public entry point on `CheckedGraph`, not something
+/// standalone public entry point on `SourceCheckedGraph`, not something
 /// `ValueFunctionFamily::check` (or anything else reached from it) calls. An
 /// `Expression::Call` inside such a clause still reaches this same
 /// application check, through that `Typer`'s own dispatch -- the
 /// algorithm is identical either way -- but that call is not, today, reached
 /// "through the contract" the way a declaration body's own application is;
-/// only the `CheckedGraph` caller that invoked `check_clause_expression`
+/// only the `SourceCheckedGraph` caller that invoked `check_clause_expression`
 /// knows it happened at all.
 ///
 /// The shared context reaches nested model checks through the typer.

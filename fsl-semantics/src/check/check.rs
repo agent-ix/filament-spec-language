@@ -583,16 +583,16 @@ pub struct PackageDeclarations {
     /// each as S2 built it, for the `TemporalTrace` family's `check`.
     pub temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// FR-304: the unit's `abstraction` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::abstraction`.
+    /// each as S2 built it, for `SourceCheckedGraph::abstraction`.
     pub abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
-    /// order, each as S2 built it, for `CheckedGraph::implementation_guarantees`.
+    /// order, each as S2 built it, for `SourceCheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
     /// FR-1064: the unit's `induction` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::inductions`.
+    /// each as S2 built it, for `SourceCheckedGraph::inductions`.
     pub inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::compositions`.
+    /// each as S2 built it, for `SourceCheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// FR-311, FR-392: the unit's `random`, `reward`, `workload` and
     /// `probabilistic` declarations in declaration order, each as S2 built
@@ -708,7 +708,7 @@ pub struct PackageDeclarations {
 impl PackageDeclarations {
     /// These declarations, to be checked without refusing a timed model's
     /// clocks, time invariants or urgency as not emitted, so the S3 value
-    /// (`CheckedGraph::timed_models`) stays testable until S4 writes it
+    /// (`SourceCheckedGraph::timed_models`) stays testable until S4 writes it
     /// (FR-230).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -719,7 +719,7 @@ impl PackageDeclarations {
 
     /// These declarations, to be checked without refusing a `refinement`
     /// declaration as not emitted, so the S3 value
-    /// (`CheckedGraph::refinements`) stays testable until S4 writes it
+    /// (`SourceCheckedGraph::refinements`) stays testable until S4 writes it
     /// (FR-135).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -1245,7 +1245,7 @@ impl<'a> SourceScope<'a> {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let mut pending: Vec<Arc<super::CheckedGraph>> = std::mem::take(&mut self.imports)
+        let mut pending: Vec<Arc<super::SourceCheckedGraph>> = std::mem::take(&mut self.imports)
             .into_values()
             .map(|import| import.graph)
             .collect();
@@ -2074,7 +2074,7 @@ impl Scope {
     pub fn imported_graph(
         &self,
         callee: &filament_exact::NodeKey,
-    ) -> Option<&super::CheckedGraph> {
+    ) -> Option<&super::SourceCheckedGraph> {
         self.imports
             .values()
             .find(|import| import.view.exports().any(|(_, node)| node == callee))

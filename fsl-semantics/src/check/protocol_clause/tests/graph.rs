@@ -10,7 +10,7 @@ use ix_trace_rs::trace;
 
 use super::{assemble, assemble_with, checks, protocol_causes, refusals, HEADER};
 use crate::check::refusal::{ArmFault, ObservationReason, ProtocolAnchorCause, SlotKind};
-use crate::check::{CheckCause, CheckedGraph, SemanticCheckRefusal};
+use crate::check::{CheckCause, SourceCheckedGraph, SemanticCheckRefusal};
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{
     CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef,
@@ -72,7 +72,7 @@ fn port(node: ProtocolNodeId, port: Port) -> PortRef {
     filament_checked::construct::protocol_port(node, port)
 }
 
-fn edges(graph: &CheckedGraph) -> &[CausalEdge] {
+fn edges(graph: &SourceCheckedGraph) -> &[CausalEdge] {
     &graph
         .protocol("Flow")
         .expect("the checked protocol")

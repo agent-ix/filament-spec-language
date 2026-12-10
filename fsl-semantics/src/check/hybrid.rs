@@ -83,7 +83,7 @@ impl TransitionIndex {
 }
 
 /// A hybrid model of the package, by its position in
-/// `CheckedGraph::hybrid_models`.
+/// `SourceCheckedGraph::hybrid_models`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct HybridModelIndex(usize);
 
@@ -93,7 +93,7 @@ impl HybridModelIndex {
         Self(index)
     }
 
-    /// The position in `CheckedGraph::hybrid_models`.
+    /// The position in `SourceCheckedGraph::hybrid_models`.
     pub fn get(self) -> usize {
         self.0
     }

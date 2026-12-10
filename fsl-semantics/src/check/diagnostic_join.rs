@@ -3,10 +3,10 @@
 
 use ix_trace_rs::implements;
 
-use super::CheckedGraph;
+use super::SourceCheckedGraph;
 use filament_exact::NodeKey;
 
-impl CheckedGraph {
+impl SourceCheckedGraph {
     /// Borrow the original body while admitting the two original identity
     /// lookups: this source index and its evaluation-visible projection.
     /// evaluator_functions is constructed from these SAME checked functions,

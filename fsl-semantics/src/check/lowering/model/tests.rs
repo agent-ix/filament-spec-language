@@ -21,7 +21,7 @@ use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
-use crate::check::{CheckCause, CheckedGraph, PackageDeclarations, Scope};
+use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, Scope};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
@@ -334,7 +334,7 @@ fn function(
     )
 }
 
-fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> CheckedGraph {
+fn check(acme: &Acme, functions: Vec<FunctionDeclaration>) -> SourceCheckedGraph {
     PackageDeclarations {
         types: types(acme),
         models: vec![acme.model.clone()],
@@ -450,7 +450,7 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
     declarations
 }
 
-fn check_declarations(declarations: PackageDeclarations) -> CheckedGraph {
+fn check_declarations(declarations: PackageDeclarations) -> SourceCheckedGraph {
     declarations
         .check(
             CheckMode::Linked,

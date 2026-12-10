@@ -12,7 +12,7 @@
 //! makes `map` no function of the concrete step.
 //!
 //! A record's members are the refinement node, the obligation and the
-//! hypotheses. Each record is written into `CheckedGraph::requirements()` as
+//! hypotheses. Each record is written into `SourceCheckedGraph::requirements()` as
 //! an `operation-contract` record keyed by its occurrence (ADR-013 O-07):
 //! the refinement node, role `generated`, and ordinal 0 for `Initial` or row
 //! position + 1 for a `Step`. The hypotheses are sorted ascending by node

@@ -86,7 +86,7 @@ pub use equivalence::{
 };
 
 use super::navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
-use super::CheckedGraph;
+use super::SourceCheckedGraph;
 use super::{HybridClaimDeclaration, HybridDeclaration, RefinementDeclaration};
 use crate::model::accounting::NormalizationMeter;
 use crate::model::domain_package::{
@@ -1016,7 +1016,7 @@ struct Unit {
     /// `check::temporal_clause` checker to resolve at S3.
     temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// Each `abstraction` declaration (FR-304), in source order, for
-    /// `CheckedGraph::abstraction` to check at S3.
+    /// `SourceCheckedGraph::abstraction` to check at S3.
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// Each `guarantee` declaration (FSpec FR-490), in source order.
     guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
@@ -4839,7 +4839,7 @@ pub struct AdmittedImport {
     /// The library's import view, read from its emitted v2 bytes.
     pub view: ImportView,
     /// The library's checked graph.
-    pub graph: Arc<CheckedGraph>,
+    pub graph: Arc<SourceCheckedGraph>,
 }
 
 filament_semantic_value::debug_with_struct!(AdmittedImport, "AdmittedImport" { identity: plain, view: with, graph: with });

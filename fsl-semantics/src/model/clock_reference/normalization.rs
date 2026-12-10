@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 use crate::check::SourceOwner;
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
-use crate::CheckedGraph;
+use crate::CheckedGraph as SourceCheckedGraph;
 
 mod admission;
 
@@ -219,14 +219,14 @@ pub struct SourceDeclarations {
 impl SourceDeclarations {
     /// Read only the SourceOwner and original declaration facts retained by
     /// checking. No short-name search or caller-created numeric id is authority.
-    pub fn from_graph(graph: &CheckedGraph) -> Result<Self, InternalFault> {
+    pub fn from_graph(graph: &SourceCheckedGraph) -> Result<Self, InternalFault> {
         Self::from_graph_with_composites(graph, graph.scope().types().composites())
     }
 
     /// Include composite declarations retained in isolated checked scopes,
     /// using their actual semantic declaration nodes for the same provenance join.
     pub fn from_graph_with_composites<'a>(
-        graph: &CheckedGraph,
+        graph: &SourceCheckedGraph,
         composites: impl IntoIterator<
             Item = &'a filament_semantic_value::declaration::CompositeDeclaration,
         >,
@@ -859,7 +859,7 @@ mod tests {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
 
-    fn source_graph() -> CheckedGraph {
+    fn source_graph() -> SourceCheckedGraph {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let text = "language \"ix:native\" edition \"1-draft\";
             profile t = \"filament.temporal.complete/v1\";

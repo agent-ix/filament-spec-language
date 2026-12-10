@@ -7,10 +7,10 @@ use filament_exact::{NodeKey, Origin, ReservationDenied};
 use filament_semantic_value::location::ExpressionLocation;
 
 use super::footprint::FootprintBudget;
-use super::CheckedGraph;
+use super::SourceCheckedGraph;
 use crate::source::BodyTerm;
 
-impl CheckedGraph {
+impl SourceCheckedGraph {
     /// Borrow this original checked protocol's lowered binder/point keys.
     /// All possible native text-index comparison work is admitted before the
     /// original lookup; neither the source owner nor its key table is copied.

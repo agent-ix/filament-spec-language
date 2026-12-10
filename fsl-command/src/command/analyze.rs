@@ -2525,7 +2525,7 @@ fn selects_only_timed_claims(
 /// keep the source settlement.
 #[implements("FR-940-AC-65")]
 fn admitted_exact_probability(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     claim: &str,
     item: &ItemSelection,
 ) -> bool {

@@ -4,7 +4,7 @@
 //! The provider's `CheckedRefinement` is the source-free rows, subjects and
 //! identity an evaluator reads. What the checker and the package writer also
 //! need is kept here, one [`RefinementFacts`] per refinement at the
-//! refinement's index in `CheckedGraph::refinements`. A refinement's row
+//! refinement's index in `SourceCheckedGraph::refinements`. A refinement's row
 //! expressions are numbered in the order of [`refinement_rows`]: each object
 //! field's expression, each step row's receiver and arguments, then each
 //! history update's expression; [`RefinementFacts::row`] gives the facts of

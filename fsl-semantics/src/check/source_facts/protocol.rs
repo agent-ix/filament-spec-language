@@ -3,7 +3,7 @@
 //!
 //! The provider's protocol records carry no source spans or lowered terminal
 //! node. They are kept here, one entry per checked
-//! protocol at the protocol's index in `CheckedGraph::protocols`, and within
+//! protocol at the protocol's index in `SourceCheckedGraph::protocols`, and within
 //! it by the index of the record in the provider's own list: `channel_span(i)`
 //! beside `channels()[i]`, and so on. No key is a node location.
 

@@ -16,7 +16,7 @@ use super::{
     FootprintBudget, FootprintDerivationError, FootprintObject, FootprintProvision,
     FootprintRefusal, Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
-use crate::check::CheckedGraph;
+use crate::check::SourceCheckedGraph;
 use crate::model::state::StateModel;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeKind;
@@ -64,11 +64,11 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// The body of function `function` that a call at this node calls: out
     /// of `graph` for a checked body, out of the projection for a package
     /// node, which ignores `graph`.
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Self>;
+    fn callee(self, graph: Option<&'a SourceCheckedGraph>, function: usize) -> Option<Self>;
 
     /// The possible function bodies and precondition clauses for this
     /// dispatched call, or `None` when this node source has no linked table.
-    fn dispatch_functions(self, _graph: Option<&'a CheckedGraph>) -> Option<Vec<usize>> {
+    fn dispatch_functions(self, _graph: Option<&'a SourceCheckedGraph>) -> Option<Vec<usize>> {
         None
     }
 
@@ -79,7 +79,7 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// Original caller denial or actual allocation/size failure.
     fn dispatch_functions_with_budget(
         self,
-        _graph: Option<&'a CheckedGraph>,
+        _graph: Option<&'a SourceCheckedGraph>,
         _budget: &mut dyn FootprintBudget,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
         Ok(None)
@@ -112,11 +112,11 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
         CheckedNode::children_iter(self)
     }
 
-    fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Self> {
+    fn callee(self, graph: Option<&'a SourceCheckedGraph>, function: usize) -> Option<Self> {
         graph?.function_state(function).map(|state| state.body())
     }
 
-    fn dispatch_functions(self, graph: Option<&'a CheckedGraph>) -> Option<Vec<usize>> {
+    fn dispatch_functions(self, graph: Option<&'a SourceCheckedGraph>) -> Option<Vec<usize>> {
         let graph = graph?;
         let application = graph.node_key(self)?.clone();
         let decision = graph
@@ -131,7 +131,7 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
     }
     fn dispatch_functions_with_budget(
         self,
-        graph: Option<&'a CheckedGraph>,
+        graph: Option<&'a SourceCheckedGraph>,
         budget: &mut dyn FootprintBudget,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
         let admission = FootprintAdmission::new(budget);
@@ -532,7 +532,7 @@ pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, 
 pub fn derive_node_reads_over_with_budget<'node, N: ReadNode<'node>>(
     types: &'node TypeEnvironment,
     model: &'node StateModel,
-    graph: Option<&'node CheckedGraph>,
+    graph: Option<&'node SourceCheckedGraph>,
     name: &str,
     parameters: &[(&str, &ValueType)],
     receivers: &[usize],

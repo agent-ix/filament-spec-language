@@ -11,7 +11,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::trace;
 
 use super::assemble_model_units_with;
-use crate::check::CheckedGraph;
+use crate::check::SourceCheckedGraph;
 use filament_checked::model::terminal::TerminalDeclaration;
 
 const ORIGINAL: &str = "example/config-version";
@@ -27,7 +27,7 @@ const PROFILES: &str = "profile s = \"filament.model.complete/v1\";\n\
 
 /// Units `a` and `b`, binding `N` to `packages[0]` and `packages[1]`, with
 /// the declarations `a` and `b`, checked as one package.
-fn checked(packages: [&str; 2], a: &str, b: &str) -> CheckedGraph {
+fn checked(packages: [&str; 2], a: &str, b: &str) -> SourceCheckedGraph {
     let a = format!("model N = {:?};\n{a}", packages[0]);
     let b = format!("model N = {:?};\n{b}", packages[1]);
     assemble_model_units_with(PROFILES, &[("a", &a), ("b", &b)])
@@ -175,7 +175,7 @@ fn each_package_under_a_shared_alias_has_its_own_terminal_record() {
     let declared = |name: &str| {
         format!("terminal {name} using s on N when {{ self.versionNumber = 1000 }};\n")
     };
-    let records = |graph: &CheckedGraph| {
+    let records = |graph: &SourceCheckedGraph| {
         let mut records: Vec<(String, bool)> = graph
             .terminals()
             .iter()

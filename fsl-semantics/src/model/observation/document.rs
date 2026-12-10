@@ -3839,7 +3839,7 @@ impl PopulationValues<'_> {
 
 /// FR-106 check 6: admit every population's every object's every field, in
 /// document order. `types` is the checked package's own effective attribute
-/// set (`CheckedGraph::scope().types()`); `views` are the re-derived domain
+/// set (`SourceCheckedGraph::scope().types()`); `views` are the re-derived domain
 /// package views (population declarations and identity strings, `EffectiveId`
 /// conformance). The object and value ceilings (FR-106 Inputs) are not
 /// charged here: the read charged them as it walked the document

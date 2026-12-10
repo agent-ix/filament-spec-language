@@ -1595,7 +1595,7 @@ impl std::fmt::Debug for RefinementDraft {
 
 impl RefinementDraft {
     /// FR-144: the occurrence that keys the refinement's requirement record
-    /// in [`super::CheckedGraph::requirements`], the `declaration`
+    /// in [`super::SourceCheckedGraph::requirements`], the `declaration`
     /// occurrence of its V2 node. `None` for a refinement S3 wrote no record
     /// for, which a package that emits never holds.
     pub(crate) fn requirement_occurrence(

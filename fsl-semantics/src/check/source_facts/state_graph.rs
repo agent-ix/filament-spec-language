@@ -4,7 +4,7 @@
 //! The provider's `CheckedStateGraphClaim` carries no source span. Each
 //! claim's facts are kept here, by the claim's position in the unit's
 //! declaration-ordered claim list: the entry at `i` of the graph's facts
-//! belongs to the claim at `i` of `CheckedGraph::state_graph_claims`.
+//! belongs to the claim at `i` of `SourceCheckedGraph::state_graph_claims`.
 
 use fsl_foundation::Span;
 

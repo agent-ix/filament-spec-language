@@ -2790,7 +2790,7 @@ impl AdmittedModel {
     /// `EffectiveId` of its canonical member type (the least declared
     /// member type by `DeclarationKey`): the ordering and canonical member
     /// [`Self::populations_of`] keys a covering population by, and the one
-    /// `CheckedGraph::population_domain` names a population by. A
+    /// `SourceCheckedGraph::population_domain` names a population by. A
     /// population whose canonical member is not an admitted type is
     /// skipped, keeping its ordinal.
     pub(crate) fn population_domains(

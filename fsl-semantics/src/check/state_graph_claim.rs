@@ -16,7 +16,7 @@
 //! - records the claim's form ([`StateGraphForm`]) beside its requirement
 //!   record ([`StateGraphClaim::requirements`]).
 //!
-//! The checked claim is retained on the [`CheckedGraph`](super::CheckedGraph)
+//! The checked claim is retained on the [`SourceCheckedGraph`](super::SourceCheckedGraph)
 //! with its `claim` occurrence (FR-410): S4 writes it as one
 //! `claim`/`state_graph` node (`lowering::state_graph`), and its requirement
 //! record is keyed by that node.

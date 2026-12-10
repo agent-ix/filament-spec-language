@@ -2645,7 +2645,7 @@ fn predicate_and_enum_nodes_lower_to_their_fr_092_forms() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the package checks");
-    let node_of = |graph: &crate::check::CheckedGraph| {
+    let node_of = |graph: &crate::check::SourceCheckedGraph| {
         let key = graph
             .function_identity("Positive")
             .expect("Positive is checked");
@@ -4957,7 +4957,7 @@ fn model_population_projection_is_unique_across_package_aliases() {
 /// `declarations` in a unit selecting `example/config-version` as `Config`
 /// and then as `History`, under the model profile `s`, assembled and
 /// checked.
-fn check_two_aliases(declarations: &str) -> crate::check::CheckedGraph {
+fn check_two_aliases(declarations: &str) -> crate::check::SourceCheckedGraph {
     let source_text = text(
         "profile s = \"filament.model.complete/v1\";\n",
         &format!(
@@ -5088,7 +5088,7 @@ fn a_second_alias_projects_no_package_fact_twice() {
     };
     let once = check_with("model Config = \"example/config-version\";\n");
     let twice = check_two_aliases(clauses);
-    let model_nodes = |checked: &crate::check::CheckedGraph| -> Vec<filament_exact::NodeKey> {
+    let model_nodes = |checked: &crate::check::SourceCheckedGraph| -> Vec<filament_exact::NodeKey> {
         let mut nodes: Vec<_> = checked
             .semantic_graph()
             .nodes()
@@ -5728,7 +5728,7 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
         assert_literal_point_key("c", "a", &a_text, "authority alone varies");
     let (identity_variant, source_v) =
         assert_literal_point_key("repo", "v", &a_text, "identity alone varies");
-    let point_owner = |graph: &crate::check::CheckedGraph| {
+    let point_owner = |graph: &crate::check::SourceCheckedGraph| {
         graph
             .semantic_graph()
             .nodes()

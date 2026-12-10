@@ -12,7 +12,7 @@ use ix_trace_rs::trace;
 
 use crate::check::{
     ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedHybridClaim,
-    CheckedHybridModel, CompareOp, CheckedGraph, HybridActivation, HybridCause, HybridClock,
+    CheckedHybridModel, CompareOp, SourceCheckedGraph, HybridActivation, HybridCause, HybridClock,
     HybridFormula, HybridHorizon, HybridInterval, HybridTerm, ModeIndex, PackageDeclarations,
     ResetConstraint, SemanticCheckRefusal, TransitionIndex, VariableClass, VariableIndex,
 };
@@ -84,7 +84,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 }
 
 /// The checked graph, or every refusal with the source text it names.
-fn check(declarations: &str) -> Result<CheckedGraph, Refusals> {
+fn check(declarations: &str) -> Result<SourceCheckedGraph, Refusals> {
     let (text, package) = assemble(declarations);
     let regions = package.regions();
     package

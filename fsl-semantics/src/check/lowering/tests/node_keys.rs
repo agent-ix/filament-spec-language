@@ -5,7 +5,7 @@ use super::*;
 use filament_checked::CheckedNode;
 use filament_semantic_value::checking::CheckMode;
 
-fn source(text: &str) -> CheckedGraph {
+fn source(text: &str) -> SourceCheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -37,7 +37,7 @@ fn source(text: &str) -> CheckedGraph {
     .expect("the source checks")
 }
 
-fn graph_body(graph: &CheckedGraph, name: &str) -> NodeKey {
+fn graph_body(graph: &SourceCheckedGraph, name: &str) -> NodeKey {
     graph
         .semantic_graph()
         .node(graph.function_identity(name).expect("declared function"))

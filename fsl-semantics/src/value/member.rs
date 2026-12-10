@@ -11,7 +11,7 @@
 //! is FSL's own, not the kernel's.
 //!
 //! No production caller constructs a [`Member`] yet: the layer-3 check stage
-//! that resolves members (O-06's own "Owner" row) is `CheckedGraph`, ADR-013
+//! that resolves members (O-06's own "Owner" row) is `SourceCheckedGraph`, ADR-013
 //! T-1, which is S-3's row. This type and its total wire mapping (its
 //! `Serialize`, C-18) are S-2's to land regardless -- ADR-013 §7 gates S-2 on S-1 and the
 //! FSpec tickets only, not on S-3 -- exactly as the kernel identity newtypes in

@@ -2,7 +2,7 @@
 //! ADR-011 §7.3 M-5 (FR-068): the layer-3 checking half of what was
 //! `value::expression`. This module owns name resolution, typing, static
 //! definedness and termination checking, and the checked-output types
-//! ([`CheckedGraph`], [`ExpressionRecord`]) whose
+//! ([`SourceCheckedGraph`], [`ExpressionRecord`]) whose
 //! constructors are private here (ADR-011 §4's private-constructor/
 //! public-accessor mechanism). The evaluation half -- `evaluate.rs`,
 //! `CheckedPackage::call`, `CheckedPackage::evaluate` and the
@@ -12,12 +12,12 @@
 //! through the accessor methods below, never through a private field: the
 //! two modules no longer share private state (US-009).
 //!
-//! # `CheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
+//! # `SourceCheckedGraph` (S3) versus `CheckedPackage` (S4) (ADR-013 T-1, FR-087,
 //! S-3a)
 //!
-//! This module's own checked-output type is [`CheckedGraph`]: the S3
+//! This module's own checked-output type is [`SourceCheckedGraph`]: the S3
 //! checker's stage output, produced by [`PackageDeclarations::check`].
-//! `CheckedPackage` (the S4 in-process link step's output, `CheckedGraph`
+//! `CheckedPackage` (the S4 in-process link step's output, `SourceCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
 //! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
@@ -200,7 +200,7 @@ pub(crate) mod step_read;
 pub mod test_support {
     use filament_exact::{Integer, Meter, Value};
 
-    use super::{CheckedGraph, RewardEvaluationFailure, RewardEvaluator};
+    use super::{SourceCheckedGraph, RewardEvaluationFailure, RewardEvaluator};
     use filament_checked::model::probabilistic::CheckedReward;
 
     /// Test-only signature index used by downstream family contract tests.
@@ -296,7 +296,7 @@ pub mod test_support {
     impl RewardEvaluator for ZeroRewardEvaluator {
         fn evaluate(
             &self,
-            _graph: &CheckedGraph,
+            _graph: &SourceCheckedGraph,
             _reward: &CheckedReward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
@@ -1024,8 +1024,8 @@ pub(crate) struct PendingDependencyReference {
     pub(crate) target: PendingDependencyTarget,
 }
 
-/// A [`CheckedGraph`]'s occurrences by location, each location's in
-/// [`CheckedGraph::occurrences`] order.
+/// A [`SourceCheckedGraph`]'s occurrences by location, each location's in
+/// [`SourceCheckedGraph::occurrences`] order.
 type OccurrencesByLocation =
     BTreeMap<Location, Vec<(filament_exact::NodeKey, filament_exact::Origin)>>;
 
@@ -1062,26 +1062,26 @@ fn relocate_application_rows<T>(
 /// conversion function (R-10).
 ///
 /// TC-244 row 1 (FR-087-AC-2): an unchecked `ParsedSource` never becomes a
-/// `CheckedGraph` by any path other than [`PackageDeclarations::check`] --
+/// `SourceCheckedGraph` by any path other than [`PackageDeclarations::check`] --
 /// in particular, not by naming this struct's private fields directly from
 /// outside `check`:
 /// ```compile_fail,E0451
-/// use fsl_semantics::CheckedGraph;
-/// let forged = CheckedGraph { graph_identity: todo!() };
+/// use fsl_semantics::SourceCheckedGraph;
+/// let forged = SourceCheckedGraph { graph_identity: todo!() };
 /// ```
 /// Its pair must compile, so a rename or a move of the FSL graph breaks
 /// the build rather than making the block above fail for another reason
 /// (stable rustdoc does not check the error code):
 /// ```no_run
-/// use fsl_semantics::CheckedGraph;
-/// fn holds(graph: CheckedGraph) -> CheckedGraph {
+/// use fsl_semantics::SourceCheckedGraph;
+/// fn holds(graph: SourceCheckedGraph) -> SourceCheckedGraph {
 ///     graph
 /// }
 /// ```
 ///
 /// filament:canonical
 #[derive(Clone)]
-pub struct CheckedGraph {
+pub struct SourceCheckedGraph {
     use_captures: std::sync::Arc<lowering::use_capture::Captures>,
     /// Process-local identity shared with standalone expressions checked
     /// against this graph. It is never serialized or used as package identity.
@@ -1352,7 +1352,7 @@ pub struct CheckedGraph {
     /// path so independent protocols can still be emitted.
     unit_refusals: std::sync::Arc<Vec<SemanticCheckRefusal>>,
     /// The source region of the first of `unit_refusals`, once a caller has
-    /// resolved it ([`CheckedGraph::with_unit_refusals`]).
+    /// resolved it ([`SourceCheckedGraph::with_unit_refusals`]).
     unit_refusal_region: Option<SourceRegion>,
     /// Checked protocol classes retained for importing refinements (FR-147).
     protocol_classes: BTreeMap<String, refinement::ImportedProtocolClasses>,
@@ -1472,9 +1472,9 @@ impl CheckedGraphIdentity {
 /// the package is written once however many collections hold it, and the
 /// output is linear in the package. The fields are destructured by name, so a
 /// field added to the struct without a line here does not compile.
-impl DebugWith for CheckedGraph {
+impl DebugWith for SourceCheckedGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
-        let CheckedGraph {
+        let SourceCheckedGraph {
             use_captures: _,
             graph_identity: _,
             source,
@@ -1759,7 +1759,7 @@ impl DebugWith for CheckedGraph {
     }
 }
 
-impl fmt::Debug for CheckedGraph {
+impl fmt::Debug for SourceCheckedGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         scoped(f, self)
     }
@@ -1814,7 +1814,7 @@ impl ExpressionRecord {
     ///
     /// Package names and source references alone do not identify a checked
     /// graph instance: the same unit can be checked in distinct contexts.
-    pub fn is_from_graph(&self, graph: &CheckedGraph) -> bool {
+    pub fn is_from_graph(&self, graph: &SourceCheckedGraph) -> bool {
         self.graph_identity.matches(&graph.graph_identity)
     }
 
@@ -2392,7 +2392,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2405,7 +2405,7 @@ impl PackageDeclarations {
         mode: CheckMode,
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_with_protocol_results_and_cancel(mode, limits, reward_evaluator, &Cancel::new())
     }
 
@@ -2422,7 +2422,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         let mut protocol_refusals = Vec::new();
         let outcome = self.check_retaining_protocols(
             mode,
@@ -2469,7 +2469,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2491,7 +2491,7 @@ impl PackageDeclarations {
         limits: CheckingLimits,
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         self.check_retaining_protocols(
             mode,
             limits,
@@ -2536,7 +2536,7 @@ impl PackageDeclarations {
         independent_protocols: bool,
         continue_state_clause_refusals: bool,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
-    ) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         for plan in &self.verification_plans {
             if let Some(cause) = verification_plan_refusal(&self, plan) {
                 return Err(vec![SemanticCheckRefusal {
@@ -2599,7 +2599,7 @@ impl PackageDeclarations {
     }
 }
 
-impl CheckedGraph {
+impl SourceCheckedGraph {
     /// Derive each `guarantee` declaration's facts against the relation the
     /// graph holds.
     fn derive_guarantees(&mut self) -> Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>> {
@@ -2688,7 +2688,7 @@ impl CheckedGraph {
 /// identity and the abstraction node is keyed from the assembled graph.
 #[implements("FR-306-AC-6")]
 fn finish_step_relations(
-    graph: &mut CheckedGraph,
+    graph: &mut SourceCheckedGraph,
     checked: Vec<hyper_clause::RelationDraft>,
     lowered: Vec<lowering::LoweredStepRelation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
@@ -2931,7 +2931,7 @@ fn model_object_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentit
 
 /// FR-115, FR-121: the same tables over every operation owner (an object
 /// type, a process or a state machine): the tables
-/// [`CheckedGraph::resolve_operation`] and [`CheckedGraph::operation_frame`]
+/// [`SourceCheckedGraph::resolve_operation`] and [`SourceCheckedGraph::operation_frame`]
 /// read. The artifact id is derived once here, so a selection resolves by
 /// map lookup.
 fn model_owner_tables(models: &[AdmittedModel]) -> (ModelTypeTable, TypeIdentities) {
@@ -3373,7 +3373,7 @@ enum ClauseExpressionTarget<'a> {
     Conversion(&'a ValueType),
 }
 
-impl CheckedGraph {
+impl SourceCheckedGraph {
     /// Every checked predicate call, operation-contract reference and
     /// temporal-obligation reference, in source order. Each row retains its
     /// referring declaration, authored name, exact syntax site and resolved
@@ -3898,7 +3898,7 @@ impl CheckedGraph {
 
     /// ADR-013 O-04: `node`'s `DeclarationKey`, read only from the model
     /// correspondence this package's own checking recorded (FR-088-AC-2).
-    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `CheckedGraph`
+    /// Node-id-keyed, never name-keyed (R-06/FR-088-AC-5): `SourceCheckedGraph`
     /// exposes no accessor that takes a name and returns a node id or
     /// declaration.
     pub fn resolve_declaration(
@@ -4919,7 +4919,7 @@ impl CheckedGraph {
     /// Only [`Self::resolve_operation`] builds a selection; a formatted name
     /// does not select:
     /// ```compile_fail,E0308
-    /// # fn select(graph: &fsl_semantics::CheckedGraph) {
+    /// # fn select(graph: &fsl_semantics::SourceCheckedGraph) {
     /// graph.operation_frame(&format!("Config::ConfigVersion::attemptUpdate"));
     /// # }
     /// ```
