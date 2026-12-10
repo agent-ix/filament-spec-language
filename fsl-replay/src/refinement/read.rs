@@ -119,13 +119,13 @@ pub trait PopulationMapping: sealed::Sealed {
 
 impl PopulationMapping for CheckedPopulationRow {
     fn abstract_population(&self) -> &DeclarationKey {
-        &self.abstract_population()
+        self.abstract_population()
     }
     fn concrete_population(&self) -> &DeclarationKey {
-        &self.concrete_population()
+        self.concrete_population()
     }
     fn order_key(&self) -> &NodeKey {
-        &self.order_key()
+        self.order_key()
     }
 }
 
@@ -173,16 +173,16 @@ impl ObjectMapping for CheckedObjectRow {
         ObjectMappingView::Source(self)
     }
     fn abstract_type(&self) -> &DeclarationKey {
-        &self.abstract_type()
+        self.abstract_type()
     }
     fn concrete_type(&self) -> &DeclarationKey {
-        &self.concrete_type()
+        self.concrete_type()
     }
     fn fields(&self) -> Box<dyn Iterator<Item = &dyn FieldMapping> + '_> {
         Box::new(self.fields().iter().map(|row| row as &dyn FieldMapping))
     }
     fn hidden(&self) -> &[DeclarationKey] {
-        &self.hidden()
+        self.hidden()
     }
 }
 
@@ -240,7 +240,7 @@ impl StepMapping for CheckedStepRow {
         StepMappingView::Source(self)
     }
     fn class(&self) -> &CheckedStepClass {
-        &self.class()
+        self.class()
     }
     fn target(&self) -> MappingTarget<'_> {
         match &self.target() {

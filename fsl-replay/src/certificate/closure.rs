@@ -551,7 +551,7 @@ pub(crate) fn admit_capacity_rule(
     // package protocol's from its admitted trigger.
     let on_each = match &definition {
         ProtocolDefinition::Source(source) => {
-            on_each_activation(&source.obligations().activation())
+            on_each_activation(source.obligations().activation())
         }
         ProtocolDefinition::Package(form) => input
             .admitted_package()
@@ -1586,8 +1586,8 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let max_states = self.limits.max_automaton_states;
         let evaluator_clause = clause;
         let automaton = match self.subject_kind {
-            SubjectKind::Ordinary => translate(&evaluator_clause, max_states),
-            SubjectKind::Protocol => translate_counted(&evaluator_clause, max_states),
+            SubjectKind::Ordinary => translate(evaluator_clause, max_states),
+            SubjectKind::Protocol => translate_counted(evaluator_clause, max_states),
         }
         .map_err(|error| self.automaton_error(error))?;
         // Only a clause that reads a protocol subject's step kinds can hold an

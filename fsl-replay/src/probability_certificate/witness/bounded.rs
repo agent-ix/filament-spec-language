@@ -53,7 +53,7 @@ pub(super) fn replay(
     }
     if !claim.fairness().is_empty() && !fair_unbounded_eventual
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -66,7 +66,7 @@ pub(super) fn replay(
     }
     let context = probabilistic_formula_monitor_context(system, claim, reference)?;
     let mut monitor = BoundedMonitor::new(
-        &formula.formula(),
+        formula.formula(),
         &context,
         limits.model.max_automaton_states,
     )

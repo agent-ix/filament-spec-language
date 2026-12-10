@@ -147,7 +147,7 @@ fn checked_safety_context_roundtrips_and_refuses_foreign_context_before_state() 
     let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
     let node = declaration(&unit);
     let clause = node.clause();
-    let translation = Safety::reachable_invariant(&clause, &context(node)).expect("checker TP-1");
+    let translation = Safety::reachable_invariant(clause, &context(node)).expect("checker TP-1");
     for (state, expected) in [
         (
             SafetyState::Carried,
@@ -192,7 +192,7 @@ fn foreign_unicode_binding_dtos_keep_their_exact_instance_octets() {
     let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
     let node = declaration(&unit);
     let clause = node.clause();
-    let own = Safety::reachable_invariant(&clause, &context(node)).expect("checker TP-1");
+    let own = Safety::reachable_invariant(clause, &context(node)).expect("checker TP-1");
     let mut previous = Vec::new();
     // These are adverse alternative binding DTOs on the real checked binder;
     // no model subject or admitted model instance is manufactured by the test.
@@ -203,7 +203,7 @@ fn foreign_unicode_binding_dtos_keep_their_exact_instance_octets() {
             value: fsl_eval::automaton::ContextBindingValue::Instance(instance.to_owned()),
         }];
         let foreign =
-            Safety::reachable_invariant(&clause, &foreign_context).expect("explicit context DTO");
+            Safety::reachable_invariant(clause, &foreign_context).expect("explicit context DTO");
         let key = foreign
             .key(SafetyState::Carried)
             .expect("the Unicode context encodes");
@@ -233,7 +233,7 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         let unit = fixture(INFINITE, activation, "eventually holds(c.level = 1)");
         let node = declaration(&unit);
         let clause = node.clause();
-        let keys = BuchiKeys::clause(&clause, &context(node), SubjectKind::Ordinary)
+        let keys = BuchiKeys::clause(clause, &context(node), SubjectKind::Ordinary)
             .expect("checker TP-4");
         let mut carry = empty();
         carry.obligations.push(Obligation::Current(negative_root()));
@@ -292,7 +292,7 @@ fn checker_buchi_admission_distinguishes_form_phase_and_waiting_facts() {
         "eventually[1,*] holds(c.level = 1)",
     );
     let node = declaration(&unit);
-    let keys = BuchiKeys::clause(&node.clause(), &context(node), SubjectKind::Ordinary)
+    let keys = BuchiKeys::clause(node.clause(), &context(node), SubjectKind::Ordinary)
         .expect("shifted checker TP-4");
     let mut shifted = empty();
     shifted.windows.push(Window::Shift(negative_root(), 1));
@@ -317,7 +317,7 @@ fn counted_steps_close_old_each_debts_before_letters_and_new_activations() {
         );
         let node = declaration(&unit);
         let monitor =
-            Bounded::clause(&node.clause(), &context(node)).expect("checker each monitor");
+            Bounded::clause(node.clause(), &context(node)).expect("checker each monitor");
         assert!(monitor.each());
         assert_eq!(monitor.start_each(holds, false), BoundedState::Idle);
         assert_eq!(monitor.start_each(holds, true), open(2));
@@ -463,7 +463,7 @@ fn checker_u64_max_horizon_does_not_wrap_or_accept_one_past_it() {
         );
         let node = declaration(&unit);
         let monitor =
-            Bounded::clause(&node.clause(), &context(node)).expect("the u64 horizon checks");
+            Bounded::clause(node.clause(), &context(node)).expect("the u64 horizon checks");
         let first = if monitor.each() {
             monitor.start_each(false, true)
         } else {
@@ -567,10 +567,10 @@ fn caller_identity_limits_survive_own_context_construction_and_admission() {
     let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
     let node = declaration(&unit);
     let checked = node.clause();
-    let safety = Safety::reachable_invariant_with_limits(&checked, &context(node), zero)
+    let safety = Safety::reachable_invariant_with_limits(checked, &context(node), zero)
         .expect_err("the caller's zero context allowance refuses");
     let monitored =
-        SafetyKeys::clause_with_limits(&checked, &context(node), SubjectKind::Ordinary, zero)
+        SafetyKeys::clause_with_limits(checked, &context(node), SubjectKind::Ordinary, zero)
             .expect_err("the same bound governs the checker safety monitor");
     let unit = fixture(
         INFINITE,
@@ -579,11 +579,11 @@ fn caller_identity_limits_survive_own_context_construction_and_admission() {
     );
     let node = declaration(&unit);
     let buchi =
-        BuchiKeys::clause_with_limits(&node.clause(), &context(node), SubjectKind::Ordinary, zero)
+        BuchiKeys::clause_with_limits(node.clause(), &context(node), SubjectKind::Ordinary, zero)
             .expect_err("the same bound governs the checker Buchi context");
     let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
     let node = declaration(&unit);
-    let bounded = Bounded::clause_with_limits(&node.clause(), &context(node), zero)
+    let bounded = Bounded::clause_with_limits(node.clause(), &context(node), zero)
         .expect_err("the same bound governs the checker bounded context");
     for refused in [safety, monitored, buchi, bounded] {
         let TranslationRefusal::Key(KeyRefusal::Canonical(EncodingRefusal::Limit(limit))) = refused

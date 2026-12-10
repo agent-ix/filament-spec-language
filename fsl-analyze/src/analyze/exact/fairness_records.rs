@@ -23,7 +23,6 @@ use fsl_replay::{
     FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;

@@ -349,7 +349,7 @@ fn two_conjuncts_budget() -> Meter {
     let (zero, _) = steps(&world);
     let mut meter = Meter::new(UNLIMITED);
     let evaluator_clause = world.clause();
-    CheckedStepMatch::new(world.package(), &evaluator_clause)
+    CheckedStepMatch::new(world.package(), evaluator_clause)
         .universal(
             &[binding(&world)],
             &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
@@ -532,7 +532,7 @@ fn a_conjunct_before_the_calling_one_moves_the_refused_tuple() {
         [one, one],
     ] {
         let evaluator_clause = leading.clause();
-        CheckedStepMatch::new(leading.package(), &evaluator_clause)
+        CheckedStepMatch::new(leading.package(), evaluator_clause)
             .universal(&[binding(&leading)], &labels, &mut measured)
             .expect("complete");
     }
@@ -645,7 +645,7 @@ fn the_meter_is_charged_for_the_nine_tuples_and_nothing_else() {
             StepLabel::Stutter,
         ];
         let evaluator_clause = world.clause();
-        let matcher = CheckedStepMatch::new(world.package(), &evaluator_clause);
+        let matcher = CheckedStepMatch::new(world.package(), evaluator_clause);
         let mut expected = Meter::new(UNLIMITED);
         let bound = [binding_for(&world, key)];
         for first in labels {

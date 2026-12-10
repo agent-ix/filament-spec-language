@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Nested guard constraints retain their recursive pre-order.
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockGuardPart;
-use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::trace;
@@ -62,7 +62,10 @@ fn stack_safe_constraints_match_recursive() {
         let mut expected = Vec::new();
         recursive(&nested, &mut expected);
         let mut actual = Vec::new();
-        crate::exact_probabilistic::model_constraints::constraints_of(&nested, &mut actual);
+        crate::exact_probabilistic::model_constraints::constraints_of_for_test(
+            &nested,
+            &mut actual,
+        );
         assert_eq!(actual, expected, "depth {depth}");
         assert_eq!(actual.len(), 1 + depth * 3);
     }
@@ -80,7 +83,10 @@ fn stack_safe_constraints_deep() {
                 nested = part(level, vec![vec![nested]]);
             }
             let mut actual = Vec::new();
-            crate::exact_probabilistic::model_constraints::constraints_of(&nested, &mut actual);
+            crate::exact_probabilistic::model_constraints::constraints_of_for_test(
+                &nested,
+                &mut actual,
+            );
             assert_eq!(actual.len(), depth + 1);
             for (constraint, expected) in actual.iter().zip((0..=depth).rev()) {
                 assert_eq!(constraint.clock().index(), expected);

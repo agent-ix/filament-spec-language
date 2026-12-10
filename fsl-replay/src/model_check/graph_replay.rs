@@ -367,7 +367,7 @@ pub fn replay_model_graph_from_package(
         .with_read_storage_limit(u64::MAX);
     let (admitted, dependencies) = supply.admit_package(
         request.package().bytes(),
-        &packages,
+        packages,
         read_limits,
         &mut budget,
     )?;
@@ -393,7 +393,7 @@ pub fn replay_model_graph_from_package(
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
     let input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, caller.spine.model)
+        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, caller.spine.model)
             .map_err(|_| fault("package-route-input"))?;
     let claim = input
         .state_graph_claim(
@@ -406,7 +406,7 @@ pub fn replay_model_graph_from_package(
     let documents = request.byte_provision().snapshots();
     let simulation = ModelSimulationRequest {
         input: input.input(),
-        packages: &packages,
+        packages: packages,
         normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),

@@ -2573,7 +2573,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         ));
         assert_eq!(refusal.code(), Code::InvalidPackage);
         assert!(matches!(
-            TerminalValue::from_replay_refusal(&refusal).native_value(),
+            TerminalValue::from(&refusal).native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidPackage))
         ));
 

@@ -24,7 +24,6 @@ use std::rc::Rc;
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
@@ -899,7 +898,6 @@ impl WindowForm<'_> {
 fn window_form<'c>(
     claim: &'c filament_checked::model::probabilistic::CheckedProbabilisticClaim,
 ) -> Option<WindowForm<'c>> {
-    use filament_checked::model::probabilistic::ClaimActivation;
     use filament_checked::model::probabilistic::Weighting;
     let timed_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())

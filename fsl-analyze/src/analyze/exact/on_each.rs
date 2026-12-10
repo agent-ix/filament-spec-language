@@ -40,8 +40,6 @@ use fsl_replay::{
 };
 use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
 use filament_checked::model::task::Workload;

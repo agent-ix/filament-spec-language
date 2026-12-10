@@ -445,7 +445,7 @@ fn a_library_without_a_direct_import_refuses_unknown_import() {
             "{diagnostic}"
         );
         assert!(matches!(
-            (TerminalValue::from_call_site_refusal(&refusal)).native_value(),
+            (TerminalValue::from(&*refusal)).native_value(),
             TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::MissingImport),
@@ -496,7 +496,7 @@ fn an_undeclared_or_unimportable_function_refuses_paired_with_the_library() {
         .starts_with("ill_typed/operator-ineligible"));
     for refusal in [&absent, &unimportable] {
         assert!(matches!(
-            TerminalValue::from_call_site_refusal(refusal),
+            TerminalValue::from(&**refusal),
             TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 ..

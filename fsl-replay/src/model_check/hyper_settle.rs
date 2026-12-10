@@ -19,12 +19,10 @@
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::execute::ReplayRefusal;
-use crate::model_check::hyper_counterexample::{
-    HyperCounterexample, MatchWitness, MatchWitnessCheck,
-};
+use crate::model_check::hyper_counterexample::{HyperCounterexample, MatchWitness};
 use crate::model_check::hyper_outcome::{BoundCovers, HyperOutcome, HyperReductionCause};
 use crate::model_check::hyper_replay::{
-    check_match_witness, replay_hyper_trace_tuple, HyperReplayRequest,
+    check_match_witness, replay_hyper_trace_tuple, HyperReplayRequest, MatchWitnessCheck,
 };
 use crate::model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult};
 use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryRequest};

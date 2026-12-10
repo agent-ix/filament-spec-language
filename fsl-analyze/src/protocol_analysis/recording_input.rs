@@ -13,7 +13,6 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
-use fsl_semantics::check::{self};
 use fsl_semantics::source::{
     package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
     PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts,

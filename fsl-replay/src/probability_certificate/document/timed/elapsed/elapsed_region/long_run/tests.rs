@@ -15,7 +15,7 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
     let system = world.system();
     let claim = &world.package.graph().probabilistic_model().claims()[0];
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
     limits.accounting = system.meter_limits();
@@ -85,7 +85,7 @@ fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
     );
     let system = world.system();
     let claim = &world.package.graph().probabilistic_model().claims()[0];
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
     limits.accounting = system.meter_limits();
@@ -161,7 +161,7 @@ fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks(
     let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
     let system = world.system();
     let claim = &world.package.graph().probabilistic_model().claims()[0];
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = crate::Cancel::new();
     let limits = crate::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
@@ -299,7 +299,7 @@ fn general_fairness_enabledness_requires_every_original_positive_draw() {
         .iter()
         .find(|claim| claim.name() == "Lower")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = crate::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
         system.meter_limits(),
@@ -376,7 +376,7 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
         .iter()
         .find(|claim| claim.name() == "Upper")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
         system.meter_limits(),
@@ -587,7 +587,7 @@ fn original_node_copy_source(
         .iter()
         .find(|claim| claim.name() == "Lower")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
     let limits = crate::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
         system.meter_limits(),
@@ -816,7 +816,7 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
         .iter()
         .find(|claim| claim.name() == "Q")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
     let limits = crate::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
         system.meter_limits(),
@@ -1341,7 +1341,7 @@ fn original_action_copy_source(
         .iter()
         .find(|claim| claim.name() == "Lower")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
     let limits = crate::ProbabilityDocumentLimits::for_exact(
         &crate::ExactProbLimits::default(),
         system.meter_limits(),
@@ -1658,7 +1658,7 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
         .iter()
         .find(|claim| claim.name() == "Upper")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     assert_eq!(timed.places().len(), 1);
     let cancel = filament_exact::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
@@ -2040,7 +2040,7 @@ fn general_lock_requires_an_empty_original_race_inventory() {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.states = 16384;
@@ -2203,7 +2203,7 @@ fn general_source_activation_reads_original_instance_only_at_actual_positions() 
         .iter()
         .find(|claim| claim.name() == "Each")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = filament_exact::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
     limits.states = 16384;
@@ -2302,7 +2302,7 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         .iter()
         .find(|claim| claim.name() == "Given")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = filament_exact::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
     limits.states = 16384;
@@ -2446,7 +2446,7 @@ fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_du
         .find(|claim| claim.name() == "Given")
         .unwrap();
     let foreign_timed =
-        TimedSystem::for_subject(&foreign_system, &foreign_claim.subject()).unwrap();
+        TimedSystem::for_subject(&foreign_system, foreign_claim.subject()).unwrap();
     let initial = foreign_timed
         .initial()
         .expect("the foreign timed initial states construct")
@@ -2597,7 +2597,7 @@ fn general_grid_keeps_reset_and_given_denominators_out_of_constraint_caps() {
         .iter()
         .find(|claim| claim.name() == "Grid")
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = filament_exact::Cancel::new();
     let mut limits = crate::probability_certificate::document::tests::limits();
     limits.accounting = system.meter_limits();

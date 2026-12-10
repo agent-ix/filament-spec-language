@@ -7,7 +7,6 @@ use crate::exact_probabilistic::reset_long_run::{
     self as kernel, BuildError, EndpointSide, Expanded, Source, Stage,
 };
 use crate::exact_probabilistic::{decide_delay_long_run_mdp, LongRunResult, ProductAction};
-use filament_checked::model::probabilistic::ClaimActivation;
 use filament_exact::{Integer, ValueType};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{PredicateReading, RegionCause};

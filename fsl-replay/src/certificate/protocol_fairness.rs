@@ -303,7 +303,7 @@ impl<'a> ProtocolRouteName<'a> {
 impl ProtocolRoute<'_> {
     fn name(&self) -> ProtocolRouteName<'_> {
         match self {
-            Self::Source(protocol) => ProtocolRouteName::Source(&protocol.name()),
+            Self::Source(protocol) => ProtocolRouteName::Source(protocol.name()),
             Self::Package { view, .. } => ProtocolRouteName::Package(&view.name),
         }
     }

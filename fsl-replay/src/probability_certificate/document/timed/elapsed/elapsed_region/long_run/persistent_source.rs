@@ -203,7 +203,7 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Upper")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
         let cancel = filament_exact::Cancel::new();
         let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),
@@ -264,7 +264,7 @@ mod tests {
                 .iter()
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = filament_exact::Cancel::new();
             let limits =
                 crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(

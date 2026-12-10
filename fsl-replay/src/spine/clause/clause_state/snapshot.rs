@@ -380,7 +380,7 @@ impl<'a> ClauseState<'a> {
         if position >= seen
             || !matches!(
                 self.node.clause().formula().nodes().get(atom.atom.index()),
-                Some(FormulaNode::Holds { .. })
+                Some(FormulaNode::Holds)
             )
         {
             return Ok(None);
@@ -659,7 +659,7 @@ impl ClauseState<'_> {
         }
         if self.stream.is_some() && self.exhausted.is_none() {
             let mut stream =
-                ClauseStream::from_state(&self.node.clause(), carried.as_bytes(), meter)
+                ClauseStream::from_state(self.node.clause(), carried.as_bytes(), meter)
                     .ok_or_else(mismatch)?;
             if let (Some(at), Some(Ok(over))) = (stop, self.objects.over.as_ref()) {
                 if let Some(TapeEntry::Object(environment)) = self.tape.entry(at) {

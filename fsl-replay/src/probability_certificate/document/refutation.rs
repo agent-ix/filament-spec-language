@@ -37,7 +37,7 @@ fn unbounded_eventually_predicate(
     };
     matches!(
         f.nodes().get(operand.index()),
-        Some(filament_checked::model::temporal::FormulaNode::Holds { .. })
+        Some(filament_checked::model::temporal::FormulaNode::Holds)
     )
     .then(|| formula.condition(operand.index()))
     .flatten()
@@ -278,7 +278,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {
@@ -417,7 +417,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
         event,
         failures,
         reward: reward.as_ref().map(|reward| reward.objective.clone()),
-        optimization: claim_objective(&claim.scheduler(), bound),
+        optimization: claim_objective(claim.scheduler(), bound),
         timed: None,
         values: Vec::new(),
         ranking: Vec::new(),

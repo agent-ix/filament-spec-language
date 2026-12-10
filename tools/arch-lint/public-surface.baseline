@@ -35163,7 +35163,7 @@ baseline	fsl-replay	enum	model_check::counterexample::ObservedTemporalKind
 origin	fsl-replay	enum	model_check::graph_evidence_read::ItemOutcome
 baseline	fsl-replay	enum	model_check::graph_evidence_read::ItemOutcome
 origin	fsl-replay	enum	model_check::hyper_counterexample::MatchWitnessCheck
-baseline	fsl-replay	enum	model_check::hyper_counterexample::MatchWitnessCheck
+baseline	fsl-replay	enum	model_check::hyper_replay::MatchWitnessCheck	replaces	fsl-replay	enum	model_check::hyper_counterexample::MatchWitnessCheck
 origin	fsl-replay	enum	model_check::hyper_settle::LimitOrigin
 baseline	fsl-replay	enum	model_check::hyper_settle::LimitOrigin
 origin	fsl-replay	enum	model_check::hyper_settle::ProductMember
@@ -39331,7 +39331,7 @@ baseline	fsl-replay	field	request::ReplayRequestWire::state_environment
 origin	fsl-replay	field	request::ReplayRequestWire::supplied_limits
 baseline	fsl-replay	field	request::ReplayRequestWire::supplied_limits
 origin	fsl-replay	field	request::StageLimitNameRefusal::name
-baseline	fsl-replay	field	request::StageLimitNameRefusal::name
+baseline	fsl-replay	field	limits::spine_limits::StageLimitNameRefusal::name	replaces	fsl-replay	field	request::StageLimitNameRefusal::name
 origin	fsl-replay	field	result::HybridReplayRecord::exact_reproduced
 baseline	fsl-replay	field	result::HybridReplayRecord::exact_reproduced
 origin	fsl-replay	field	result::HybridReplayRecord::static_outcome
@@ -43808,9 +43808,7 @@ baseline	fsl-replay	method	proof_result::TerminalValue::category
 origin	fsl-replay	method	proof_result::TerminalValue::certification
 baseline	fsl-replay	method	proof_result::TerminalValue::certification
 origin	fsl-replay	method	proof_result::TerminalValue::from_call_site_refusal
-baseline	fsl-replay	method	proof_result::TerminalValue::from_call_site_refusal
 origin	fsl-replay	method	proof_result::TerminalValue::from_replay_refusal
-baseline	fsl-replay	method	proof_result::TerminalValue::from_replay_refusal
 origin	fsl-replay	method	proof_result::TerminalValue::incomplete_cause
 baseline	fsl-replay	method	proof_result::TerminalValue::incomplete_cause
 origin	fsl-replay	method	proof_result::TerminalValue::inconclusive_cause
@@ -44330,11 +44328,11 @@ baseline	fsl-replay	method	request::ReplayRequestWire::effective_accounting_limi
 origin	fsl-replay	method	request::ReplayRequestWire::package_id
 baseline	fsl-replay	method	request::ReplayRequestWire::package_id
 origin	fsl-replay	method	request::StageLimits::accounting_entries
-baseline	fsl-replay	method	request::StageLimits::accounting_entries
+baseline	fsl-replay	method	limits::spine_limits::StageLimits::accounting_entries	replaces	fsl-replay	method	request::StageLimits::accounting_entries
 origin	fsl-replay	method	request::StageLimits::bound
-baseline	fsl-replay	method	request::StageLimits::bound
+baseline	fsl-replay	method	limits::spine_limits::StageLimits::bound	replaces	fsl-replay	method	request::StageLimits::bound
 origin	fsl-replay	method	request::StageLimits::iter
-baseline	fsl-replay	method	request::StageLimits::iter
+baseline	fsl-replay	method	limits::spine_limits::StageLimits::iter	replaces	fsl-replay	method	request::StageLimits::iter
 origin	fsl-replay	method	request::StateEnvironment::entries
 baseline	fsl-replay	method	request::StateEnvironment::entries
 origin	fsl-replay	method	request::package::ReplayPackage::admit
@@ -50680,9 +50678,7 @@ baseline	fsl-replay	reexport	TerminalValue::category
 origin	fsl-replay	reexport	TerminalValue::certification
 baseline	fsl-replay	reexport	TerminalValue::certification
 origin	fsl-replay	reexport	TerminalValue::from_call_site_refusal
-baseline	fsl-replay	reexport	TerminalValue::from_call_site_refusal
 origin	fsl-replay	reexport	TerminalValue::from_replay_refusal
-baseline	fsl-replay	reexport	TerminalValue::from_replay_refusal
 origin	fsl-replay	reexport	TerminalValue::incomplete_cause
 baseline	fsl-replay	reexport	TerminalValue::incomplete_cause
 origin	fsl-replay	reexport	TerminalValue::inconclusive_cause
@@ -54687,7 +54683,7 @@ baseline	fsl-replay	struct	request::DependencyEntry
 origin	fsl-replay	struct	request::ReplayRequest
 baseline	fsl-replay	struct	request::ReplayRequest
 origin	fsl-replay	struct	request::StageLimitNameRefusal
-baseline	fsl-replay	struct	request::StageLimitNameRefusal
+baseline	fsl-replay	struct	limits::spine_limits::StageLimitNameRefusal	replaces	fsl-replay	struct	request::StageLimitNameRefusal
 origin	fsl-replay	struct	request::package::ReplayPackage
 baseline	fsl-replay	struct	request::package::ReplayPackage
 origin	fsl-replay	struct	result::HybridReplayRecord
@@ -56633,9 +56629,9 @@ baseline	fsl-replay	variant	proof_result::graph_replay_values::GraphReplaySettle
 origin	fsl-replay	variant	model_check::hyper_counterexample::HyperStep::TerminalStutter
 baseline	fsl-replay	variant	model_check::hyper_counterexample::HyperStep::TerminalStutter
 origin	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Accepted
-baseline	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Accepted
+baseline	fsl-replay	variant	model_check::hyper_replay::MatchWitnessCheck::Accepted	replaces	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Accepted
 origin	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Refused
-baseline	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Refused
+baseline	fsl-replay	variant	model_check::hyper_replay::MatchWitnessCheck::Refused	replaces	fsl-replay	variant	model_check::hyper_counterexample::MatchWitnessCheck::Refused
 origin	fsl-replay	variant	model_check::hyper_outcome::HyperOutcome::HoldsUnchecked
 baseline	fsl-replay	variant	model_check::hyper_outcome::HyperOutcome::HoldsUnchecked
 origin	fsl-replay	variant	model_check::hyper_settle::HyperSettleRefusal::Certificate
@@ -74520,4 +74516,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xc90df718268a25e7
+# active fingerprint: 0x142a9c5054a22eba

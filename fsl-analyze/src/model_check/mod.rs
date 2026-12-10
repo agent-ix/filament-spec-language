@@ -17,31 +17,26 @@ mod concretise;
 mod cycle_reads;
 pub mod digital;
 pub(crate) mod digitisable;
-pub(crate) mod fair_summary;
-pub(crate) mod fair_walk;
-pub(crate) mod false_extension;
-mod fingerprint;
-pub(crate) mod graph;
+#[cfg(test)]
+pub(crate) use fsl_engine_kernel::model_check::scripted;
+#[cfg(test)]
+#[path = "scripted_tests.rs"]
+mod scripted_tests;
+pub(crate) use fsl_engine_kernel::model_check::{
+    fair_summary, fair_walk, false_extension, fingerprint, graph, instance_end, product, reduce,
+    refinement_kernel, refusal, scc, spill,
+};
 mod hyper;
 mod initial;
-pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
 #[cfg(feature = "engine-probe")]
 mod probe;
-mod product;
 mod quotient;
-pub(crate) mod reduce;
 mod refine;
-pub(crate) mod refinement_kernel;
-pub(crate) mod refusal;
 mod relation;
 mod request;
-mod scc;
-#[cfg(test)]
-pub(crate) mod scripted;
 pub mod smt;
-mod spill;
 mod state_graph;
 #[cfg(test)]
 mod state_key_index;
@@ -61,11 +56,8 @@ pub use check::{
     ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
-};
-pub(crate) use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing_with_accounting, check_protocol_retaining_with_accounting,
+    check_protocol_finalizing_with_accounting,
 };
 #[cfg(feature = "test-support")]
 pub use check::{
@@ -107,9 +99,7 @@ pub use relation::{
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
-pub(crate) use scc::{
-    component_groups, component_visits, try_component_groups, walk_components, Walk,
-};
+pub(crate) use scc::{component_visits, try_component_groups};
 #[cfg(feature = "test-support")]
 pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;

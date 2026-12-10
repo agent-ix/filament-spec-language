@@ -290,7 +290,7 @@ mod tests {
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
         let later = claims.iter().find(|claim| claim.name() == "Later").unwrap();
-        let timed = TimedSystem::for_subject(&system, &later.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, later.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();
@@ -436,7 +436,7 @@ mod tests {
         let claims = world.package.graph().probabilistic_model().claims();
         let claim = claims.iter().find(|claim| claim.name() == "Bound").unwrap();
         let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.accounting = system.meter_limits();

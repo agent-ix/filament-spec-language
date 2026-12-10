@@ -11,7 +11,6 @@ use crate::task_admission::schedule as admission;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_checked::model::task::SchedulingPolicy;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
