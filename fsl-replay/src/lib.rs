@@ -187,6 +187,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
 pub mod plan_certificate;
+pub mod plan_certificate_transport;
 pub mod planner;
 mod probability_certificate;
 mod probability_certificate_wire;

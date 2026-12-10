@@ -39,7 +39,7 @@ paths = [
     "limits", "outcome", "proof_result", "reference_budget", "result",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
-    "exact_probabilistic", "product_action", "reference_codec",
+    "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
     "task_transition", "timed",
     "test_support", "outcome_selection_pair_test",
     "model_check::counterexample", "model_check::existential_outcome",
