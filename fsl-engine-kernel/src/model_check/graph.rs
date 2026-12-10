@@ -1196,6 +1196,17 @@ type CanonicalSuccessor<S> = (
     Permutation,
 );
 
+type InitialStateRecord<State> = (Vec<u8>, Vec<u8>, State);
+type CanonicalSuccessorResult<S> =
+    Result<Result<Vec<CanonicalSuccessor<S>>, CatalogCode>, RetainError>;
+type CanonicalInitialStateResult<S> =
+    Result<Result<(Vec<InitialStateRecord<S>>, u64), (CatalogCode, u64)>, RetainError>;
+type DeduplicatedInitialStates<State> = Result<Vec<InitialStateRecord<State>>, SpillStorageError>;
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "canonicalization consumes graph policies and accounting hooks independently"
+)]
 fn canonicalize_successors<S, Key>(
     system: &S,
     group: &SymmetryGroup,
@@ -1209,7 +1220,7 @@ fn canonicalize_successors<S, Key>(
     fingerprint_key_inputs: &mut u64,
     graph_fingerprint_key_inputs: &mut u64,
     accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<Result<Vec<CanonicalSuccessor<S>>, CatalogCode>, RetainError>
+) -> CanonicalSuccessorResult<S>
 where
     S: RetainedTransitionSystem,
     Key: for<'a> Fn(
@@ -1282,7 +1293,7 @@ fn canonical_initial_states<S, Key>(
     fingerprint_options: Option<FingerprintOptions>,
     key: &Key,
     accounting: &mut Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<Result<(Vec<(Vec<u8>, Vec<u8>, S::State)>, u64), (CatalogCode, u64)>, RetainError>
+) -> CanonicalInitialStateResult<S::State>
 where
     S: RetainedTransitionSystem,
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
@@ -1319,7 +1330,7 @@ where
 fn deduplicate_initial_states<State>(
     mut initial: Vec<(Vec<u8>, Vec<u8>, State)>,
     spill_memory_ceiling: Option<u64>,
-) -> Result<Vec<(Vec<u8>, Vec<u8>, State)>, SpillStorageError> {
+) -> DeduplicatedInitialStates<State> {
     initial.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
     let mut scratch = None;
     let mut seen = SeenSet::new();

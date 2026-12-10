@@ -1808,6 +1808,10 @@ fn decide_step(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the any-target case uses the complete precomputed refinement context"
+)]
 fn decide_any_step(
     refinement: &dyn RefinementRead,
     abstract_system: &ModelSystem<'_>,
@@ -1842,7 +1846,7 @@ fn decide_any_step(
     }
     let mut undecided = false;
     let mapped_keys: Vec<fsl_eval::simulation::StateKey> =
-        match completions(abstract_system, &mapped) {
+        match completions(abstract_system, mapped) {
             Ok(states) => states
                 .iter()
                 .filter_map(|state| abstract_system.state_key_of(state).ok())
