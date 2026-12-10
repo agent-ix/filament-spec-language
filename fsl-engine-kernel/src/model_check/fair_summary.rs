@@ -17,7 +17,7 @@ use fsl_eval::fairness::{Constraint, Strength};
 /// some source, and enabled at every source.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FairMark {
-    pub(crate) taken: bool,
+    pub taken: bool,
     pub(crate) enabled_somewhere: bool,
     pub(crate) enabled_everywhere: bool,
 }
