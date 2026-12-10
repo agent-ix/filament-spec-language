@@ -679,7 +679,6 @@ normal = [
     "fsl-replay",
     "fsl-semantics",
 ]
-dev = []
 build = []
 exact_normal = [
     "filament-canonical",
@@ -703,9 +702,13 @@ exact_normal = [
     "thiserror",
 ]
 dev = [
+    "filament-contract-model",
+    "filament-specification-qualification",
     "fsl-cst",
     "fsl-forms",
     "fsl-model-intake",
+    "fsl-package",
+    "fsl-semantics",
 ]
 
 [[packages]]
