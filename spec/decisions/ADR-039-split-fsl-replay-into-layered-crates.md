@@ -51,7 +51,9 @@ hands its run to the checker, which shares nothing with the producer's
 internals (CE-7, CF-3 and CF-6 of the independent-checker design). Behaviour
 submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
 `result::wire`, `outcome::accounting`) belong to settle and are mapped by path
-in `replay-split.toml`. A behaviour submodule goes up whole only for types it
+in `replay-split.toml`. The plugin member reader `proof_result::plugin_read`
+belongs to the certificate rank instead (QSL-4425): the hybrid provider reads
+its entries with it, and it reads a hybrid trace into checker types. A behaviour submodule goes up whole only for types it
 defines. An inherent method on a lower-crate type either moves down with its
 type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,

@@ -8,13 +8,8 @@
 
 use super::plugin_refusal::{
     FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal, ValueFault,
-    PLUGIN_WIRE_KANI_VACUOUS_PROOF,
 };
-use super::{
-    Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue,
-    PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND,
-    REPLAY_PARITY_KIND, REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
-};
+use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::execute::ReplayRefusal;
 use crate::hybrid::{ClaimHorizon, SolverCoverage};
 use crate::result::{InputSettlement, ReplayResult};
@@ -22,23 +17,6 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_semantics::check::CheckedHybridClaim;
 use ix_trace_rs::implements;
-
-/// Read the cause kind a plugin's `inconclusive` result names: an FSL-only
-/// kind is refused, any other kind is the caller's to read.
-#[ix_trace_rs::string_edge]
-pub fn read_plugin_cause_kind(kind: &str) -> Result<(), PluginResultRefusal> {
-    let claimed = match kind {
-        REPLAY_PARITY_KIND => FslOnlyCause::ReplayParity,
-        REPLAY_REFUSED_KIND => FslOnlyCause::ReplayRefused,
-        PLUGIN_WIRE_KANI_VACUOUS_PROOF => FslOnlyCause::KaniVacuousProof,
-        PREMISE_UNPROVED_KIND => FslOnlyCause::PremiseUnproved,
-        TRANSFER_NOT_PRESERVING_KIND => FslOnlyCause::TransferNotPreserving,
-        PROVIDER_ANSWER_UNCONFIRMED_KIND => FslOnlyCause::ProviderAnswerUnconfirmed,
-        PROOF_NOT_CERTIFIED_KIND => FslOnlyCause::ProofNotCertified,
-        _ => return Ok(()),
-    };
-    Err(PluginResultRefusal::FslOnlyCause(claimed))
-}
 
 impl TerminalRecord {
     /// A plugin counterexample settled by its S6a replay as canonical
@@ -179,7 +157,7 @@ impl TerminalRecord {
     /// A plugin's `inconclusive` result with the typed cause the driver read
     /// from the wire. `replay-parity` and `replay-refused` are FSL's own and
     /// are refused (the cause `kani_vacuous_proof` has no
-    /// [`InconclusiveCause`] value; [`read_plugin_cause_kind`] refuses its
+    /// [`InconclusiveCause`] value; [`crate::read_plugin_cause_kind`] refuses its
     /// spelling).
     /// A refusal retains the complete original typed cause.
     #[implements("FR-289-AC-12", "FR-1052-AC-4", "FSpec-FR-331-AC-87")]

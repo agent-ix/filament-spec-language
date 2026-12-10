@@ -13,7 +13,9 @@
 # planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
+# `result::wire`, `outcome::accounting`) are owned by settle, except the plugin
+# member reader `proof_result::plugin_read`, which the hybrid provider calls and
+# the certificate checker owns; `request` by the
 # spine; the spine protocol modules by the engine. The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
 
@@ -25,10 +27,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 89
+upward = 86
 sideways = 5
 scc_modules = 34
-items_upward = 338
+items_upward = 330
 items_sideways = 7
 
 [[crates]]
@@ -81,7 +83,7 @@ rank = 2
 paths = [
     "certificate", "hybrid", "hybrid_replay", "probability_certificate",
     "probability_certificate_wire", "probability_certificate_tests", "smt",
-    "timed::explore",
+    "timed::explore", "proof_result::plugin_read",
 ]
 
 [[crates]]
@@ -99,7 +101,7 @@ paths = [
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
-    "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
+    "proof_result::plugin_replay", "witness::derivation",
     "result::wire", "settle",
 ]
 

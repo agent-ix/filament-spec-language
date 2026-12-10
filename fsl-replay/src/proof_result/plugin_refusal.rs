@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-029 PL-7: the plugin refusal types, the FSL-only cause kinds and the
-//! `invalid_result` cause spellings. Pure data and its spellings; the
-//! settlement that raises them lives in `plugin`.
+//! `invalid_result` cause spellings. Pure data, its spellings and the
+//! refusal of an FSL-only kind; the settlement lives in `plugin`.
 
 use super::{
     InconclusiveCause, TerminalRecord, PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND,
@@ -56,6 +56,23 @@ impl FslOnlyCause {
             Self::ProofNotCertified => PROOF_NOT_CERTIFIED_KIND,
         }
     }
+}
+
+/// Read the cause kind a plugin's `inconclusive` result names: an FSL-only
+/// kind is refused, any other kind is the caller's to read.
+#[ix_trace_rs::string_edge]
+pub fn read_plugin_cause_kind(kind: &str) -> Result<(), PluginResultRefusal> {
+    let claimed = match kind {
+        REPLAY_PARITY_KIND => FslOnlyCause::ReplayParity,
+        REPLAY_REFUSED_KIND => FslOnlyCause::ReplayRefused,
+        PLUGIN_WIRE_KANI_VACUOUS_PROOF => FslOnlyCause::KaniVacuousProof,
+        PREMISE_UNPROVED_KIND => FslOnlyCause::PremiseUnproved,
+        TRANSFER_NOT_PRESERVING_KIND => FslOnlyCause::TransferNotPreserving,
+        PROVIDER_ANSWER_UNCONFIRMED_KIND => FslOnlyCause::ProviderAnswerUnconfirmed,
+        PROOF_NOT_CERTIFIED_KIND => FslOnlyCause::ProofNotCertified,
+        _ => return Ok(()),
+    };
+    Err(PluginResultRefusal::FslOnlyCause(claimed))
 }
 
 /// A plugin result FSL refuses; the item settles `failed` (ADR-029 PL-7,

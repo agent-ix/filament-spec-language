@@ -69,12 +69,11 @@ pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
+mod wire_members;
 pub use cross_check::{CrossCheckRefused, RecordedWarning, RecordedWarningView};
 pub(crate) use cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
-pub use plugin::read_plugin_cause_kind;
-pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
     read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
@@ -82,10 +81,12 @@ pub use plugin_read::{
     read_plugin_inconclusive_cause_over,
 };
 pub use plugin_refusal::{
-    FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal, ValueFault,
+    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
+    ValueFault,
 };
 pub use plugin_replay::{PluginReplayContext, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;
+pub(crate) use wire_members::{child, first_undefined, name_order};
 
 /// The wire spelling of `replay-parity`, one definition for the cause's own
 /// spelling and the plugin reader's refusal of it.
