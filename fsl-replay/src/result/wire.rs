@@ -1578,11 +1578,19 @@ mod tc235_path_tests {
             subject: path.subject.clone(),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(false))],
         };
+        // Admission is cumulative, so each comparison is funded by its own
+        // owner under the same caps.
+        let mut second = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000,
+                output_bytes: 1_000,
+            },
+        );
         assert!(
             !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
                 &path,
                 &different_key,
-                &mut owner,
+                &mut second,
             )
             .unwrap()
         );
