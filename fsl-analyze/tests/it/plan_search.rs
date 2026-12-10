@@ -18,8 +18,12 @@ use fsl_analyze::plan_search::{
     PlanSearchError, PlanSearchLimits, PlanSearchRequest, PlanStatus, PlanStep, PlanStopCause,
     PlanView, RuleStop,
 };
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelSimState, ModelSystem, PopulationUniverse,
+};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -382,10 +386,48 @@ fn search_source_with<R: PlanRules>(
     scalar_limits: ScalarLimits,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
+    search_source_for_populations(
+        world,
+        system,
+        rules,
+        &[(world.extra.domain.population, &["c"])],
+        policies,
+        scalar_limits,
+        request,
+    )
+}
+
+fn search_source_for_populations<R: PlanRules>(
+    world: &World,
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    populations: &[(&str, &[&str])],
+    policies: Vec<&fsl_semantics::check::TemporalClauseNode>,
+    scalar_limits: ScalarLimits,
+    request: PlanSearchRequest<'_>,
+) -> Result<PlanResult, PlanSearchError> {
+    let binding = fsl_replay::PlanCertificateBinding {
+        packages: &world.documents.packages,
+        normalization: ModelNormalizationLimits::default(),
+        snapshots: &world.documents.snapshots,
+        initial: world.initial.clone(),
+        universes: populations
+            .iter()
+            .map(|(population, keys)| PopulationUniverse {
+                population: world.extra.domain.key(population),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            })
+            .collect(),
+        expansion: ExpansionLimits {
+            max_candidates: 1_000_000,
+        },
+        observation: ObservationLimits::default(),
+        emit: fsl_package::EmitLimits::fixture(),
+    };
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         &world.package,
         &world.package.graph().syntheses()[0],
-        system,
+        binding,
         policies,
         scalar_limits,
     );
@@ -1452,10 +1494,13 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         UNLIMITED,
     )
     .expect("the finite source plan admits");
-    let result = search_source(
+    let result = search_source_for_populations(
         &world,
         &system,
         &mut rules,
+        &[("servers", &["n1", "n2"])],
+        vec![],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(0, 2).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -1596,10 +1641,13 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
             UNLIMITED,
         )
         .unwrap();
-        let result = search_source(
+        let result = search_source_for_populations(
             &world,
             &system,
             &mut rules,
+            &[("robots", &["a", "b"])],
+            vec![],
+            UNLIMITED,
             PlanSearchRequest {
                 lengths: PlanLengths::new(1, 1).unwrap(),
                 limits: PlanSearchLimits::default(),
@@ -1652,10 +1700,13 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     let synthesis = &world.package.graph().syntheses()[0];
     assert_eq!(synthesis.plan().unwrap().shape().receiver_cases.len(), 2);
     let mut rules = SourcePlan::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
-    let result = search_source(
+    let result = search_source_for_populations(
         &world,
         &system,
         &mut rules,
+        &[("servers", &["n1", "n2"]), ("routers", &["r"])],
+        vec![],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(3, 3).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -1731,10 +1782,13 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
         UNLIMITED,
     )
     .unwrap();
-    let result = search_source(
+    let result = search_source_for_populations(
         &world,
         &system,
         &mut rules,
+        &[("servers", &[]), ("robots", &["r"])],
+        vec![],
+        UNLIMITED,
         PlanSearchRequest {
             lengths: PlanLengths::new(1, 1).unwrap(),
             limits: PlanSearchLimits::default(),

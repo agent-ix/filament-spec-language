@@ -7,8 +7,8 @@ mod distribution;
 pub(crate) mod reader;
 mod types;
 
-pub(crate) use reader::{CheckedPlanReader, PlanReaderError};
 pub use checker::{
-    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckStop,
-    PlanCertificateOutcome, PlanCertificateRule,
+    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
+    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
+pub(crate) use reader::{CheckedPlanReader, PlanReaderError};

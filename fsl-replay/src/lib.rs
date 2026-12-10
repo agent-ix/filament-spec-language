@@ -134,12 +134,12 @@ mod clause_evaluation;
 mod compile;
 mod composite;
 pub mod contract_check;
+mod exact_probabilistic;
 mod execute;
 #[cfg(test)]
 mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
-mod exact_probabilistic;
 mod id_text;
 mod identity;
 mod instance_records;
@@ -189,8 +189,8 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 pub mod plan_certificate;
 pub mod plan_certificate_transport;
 pub use certificate::plan::{
-    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckStop,
-    PlanCertificateOutcome, PlanCertificateRule,
+    check_plan_certificate, PlanCertificateBinding, PlanCertificateCheckFailure,
+    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
 pub mod planner;
 mod probability_certificate;
@@ -394,7 +394,6 @@ pub use composite::{
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
 pub use exact_probabilistic::ExactProbBuildRecord;
-pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
@@ -484,6 +483,7 @@ pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMet
 pub use model_check::hyper_smt_query::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest,
 };
+pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).

@@ -2,7 +2,10 @@
 //! Checker-local view of the base certificate transport.
 
 use filament_exact::{Cancel, CancelCause, Rational, ScalarLimits};
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
+use fsl_eval::simulation::model::{
+    ClauseOutcome, ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest,
+    ModelSystem, SharedClauseOutcome,
+};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
@@ -15,6 +18,28 @@ use super::types::{
     ObjectiveKind, PlanLengths, PlanLimit, PlanRules, PlanScenario, PlanSearchLimits, PlanStep,
     RetainedPlanSemanticIncomplete, RuleStop,
 };
+
+/// Checked model binding evidence from which the checker constructs its own
+/// model reader. This carries input documents and limits, never a producer
+/// `ModelSystem` or a decision made by one.
+pub struct PlanCertificateBinding<'a> {
+    /// The admitted model package inputs.
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    /// Model normalization limits selected for the checked run.
+    pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    /// The admitted observation documents.
+    pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
+    /// Initial document references in the subject binding.
+    pub initial: Vec<fsl_semantics::model::observation::DocumentRef>,
+    /// Finite key sets for selected populations.
+    pub universes: Vec<fsl_eval::simulation::model::PopulationUniverse>,
+    /// Native expansion bound in force for the bound model input.
+    pub expansion: ExpansionLimits,
+    /// Observation admission limits.
+    pub observation: fsl_semantics::model::observation::ObservationLimits,
+    /// Package emission limit for model evaluation.
+    pub emit: fsl_package::EmitLimits,
+}
 
 /// A rule the independent checker evaluates for each plan certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -319,7 +344,7 @@ impl Certificate {
 pub fn check_plan_certificate(
     package: &CheckedPackage,
     synthesis: &CheckedSynthesis,
-    system: &ModelSystem<'_>,
+    binding: &PlanCertificateBinding<'_>,
     policies: Vec<&TemporalClauseNode>,
     scalar_limits: ScalarLimits,
     transport: PlanCertificateTransport,
@@ -327,12 +352,38 @@ pub fn check_plan_certificate(
     cancel: &Cancel,
     plan_value: Option<&Rational>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
+    let model = synthesis
+        .grammar_model()
+        .and_then(|alias| package.graph().model_package_identity(alias))
+        .ok_or_else(|| {
+            PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(
+                "checked plan has no admitted model".to_owned(),
+            ))
+        })?;
+    let request = ModelSimulationRequest {
+        input: ModelCheckInput::source(package),
+        packages: binding.packages,
+        normalization: binding.normalization,
+        snapshots: binding.snapshots,
+        initial: binding.initial.clone(),
+        universes: binding.universes.clone(),
+        observation: binding.observation,
+        expansion: binding.expansion,
+        meter: scalar_limits,
+        emit: binding.emit.clone(),
+    };
+    let system = ModelSystem::over_model(request, model).map_err(|failure| {
+        PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(format!(
+            "checker model admission failed: {failure}"
+        )))
+    })?;
+    system.cancel_plan_with(cancel);
     let mut rules =
-        super::reader::CheckedPlanReader::new(package, synthesis, system, policies, scalar_limits)
+        super::reader::CheckedPlanReader::new(package, synthesis, &system, policies, scalar_limits)
             .map_err(|error| {
                 PlanStopCause::NativeFailure(PlanSearchError::CheckerInput(error.to_string()))
             })?;
-    check_with_rules(system, &mut rules, transport, budget, cancel, plan_value)
+    check_with_rules(&system, &mut rules, transport, budget, cancel, plan_value)
 }
 
 /// Check the base transport through a checker-owned rule implementation.

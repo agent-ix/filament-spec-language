@@ -3,7 +3,7 @@
 //! neutral transport conversion handed to replay's independent checker.
 
 use filament_exact::{Cancel, Rational, ScalarLimits};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
@@ -21,7 +21,7 @@ use super::{
 pub struct CheckedPackagePlanCertificateChecker<'a> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
-    system: &'a ModelSystem<'a>,
+    binding: fsl_replay::PlanCertificateBinding<'a>,
     policies: Vec<&'a TemporalClauseNode>,
     scalar_limits: ScalarLimits,
 }
@@ -31,14 +31,14 @@ impl<'a> CheckedPackagePlanCertificateChecker<'a> {
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
-        system: &'a ModelSystem<'a>,
+        binding: fsl_replay::PlanCertificateBinding<'a>,
         policies: Vec<&'a TemporalClauseNode>,
         scalar_limits: ScalarLimits,
     ) -> Self {
         Self {
             package,
             synthesis,
-            system,
+            binding,
             policies,
             scalar_limits,
         }
@@ -56,7 +56,7 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
         fsl_replay::check_plan_certificate(
             self.package,
             self.synthesis,
-            self.system,
+            &self.binding,
             self.policies.clone(),
             self.scalar_limits,
             transport,

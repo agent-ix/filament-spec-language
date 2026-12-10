@@ -343,6 +343,20 @@ pub(super) fn run(
         .graph()
         .model_package_identity(model_alias)
         .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
+    let emit_limits = fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+        effective.spine.package.use_location_work_units,
+        effective.spine.package.use_location_storage,
+    );
+    let checker_binding = fsl_replay::PlanCertificateBinding {
+        packages: binding.packages,
+        normalization: effective.spine.model,
+        snapshots: binding.snapshots,
+        initial: binding.initial.clone(),
+        universes: binding.universes.clone(),
+        expansion: ExpansionLimits { max_candidates: 0 },
+        observation: effective.observation,
+        emit: emit_limits.clone(),
+    };
     let system = ModelSystem::over_model(
         ModelSimulationRequest {
             input: ModelCheckInput::source(package),
@@ -357,10 +371,7 @@ pub(super) fn run(
             // is denied rather than borrowing a planner work counter.
             expansion: ExpansionLimits { max_candidates: 0 },
             meter: limits,
-            emit: fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-                effective.spine.package.use_location_work_units,
-                effective.spine.package.use_location_storage,
-            ),
+            emit: emit_limits,
         },
         model_identity,
     )
@@ -502,7 +513,7 @@ pub(super) fn run(
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         package,
         checked,
-        &system,
+        checker_binding,
         policies.clone(),
         limits,
     );

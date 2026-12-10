@@ -330,6 +330,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-30"],
     ),
     (
+        "fsl_replay::certificate::plan::check_plan_certificate",
+        &["R-64"],
+    ),
+    (
         "fsl_replay::certificate::state_graph::check_state_graph",
         &["R-32"],
     ),
