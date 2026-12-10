@@ -128,7 +128,6 @@ mod bare_world;
 pub use bare_synthesis::{is_plan_synthesis, BareSynthesis, BareSynthesisObjective};
 mod checked;
 #[cfg(feature = "std")]
-#[path = "checked_v2.rs"]
 mod read;
 #[cfg(feature = "std")]
 pub mod checked_views;

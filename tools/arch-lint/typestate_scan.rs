@@ -850,7 +850,7 @@ mod tests {
             "shared_graph",
         ),
         // I2 over a library's own emission (ADR-015 D-1 step 6).
-        ("fsl-package/src/checked_v2.rs", None, "read_import_view"),
+        ("fsl-package/src/read.rs", None, "read_import_view"),
         // The spine's S3 and S4 step over one parsed unit, and the per-library
         // chain the S4 source resolution reruns for each library (ADR-015
         // D-1); each package comes from `link_with`.
