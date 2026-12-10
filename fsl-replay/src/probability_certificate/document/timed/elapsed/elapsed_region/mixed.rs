@@ -1445,7 +1445,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -1544,7 +1544,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()

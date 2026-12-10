@@ -1076,7 +1076,7 @@ pub(crate) fn resolve_over(
         return Err(OverMiss::NotReference);
     };
     resolve_over_in(
-        run.package.graph().model_inputs(),
+        run.package.checker_record().model_inputs(),
         run.packages,
         run.model_limits,
         type_identity,
@@ -1374,7 +1374,7 @@ pub fn authenticate_package_trace(
     authentication: Option<TemporalAuthentication<'_>>,
 ) -> Result<(), Box<ClauseDisposition>> {
     let Some(node) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
@@ -1395,7 +1395,7 @@ pub fn clause_trace_binding(
     authentication: TemporalAuthentication<'_>,
 ) -> Option<TraceBinding> {
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)?;
@@ -2107,7 +2107,7 @@ pub(crate) fn streamed_sample_report(
     };
     let inactive = observed.inactive;
     let (disposition, refused_at) =
-        observed_view_disposition(stopped, observed.result, package.graph(), sources, meter);
+        observed_view_disposition(stopped, observed.result, package.checker_record(), sources, meter);
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
     } else {
@@ -2287,9 +2287,9 @@ fn run_temporal_meter(
     };
     let early = |disposition| report(disposition, ClauseRunUsage::default(), None);
 
-    let graph = run.package.graph();
+    let graph = run.package.checker_record();
     let Some(node) = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
     else {
@@ -3061,7 +3061,7 @@ fn run_temporal_meter(
     let (disposition, refused_at) = observed_disposition(
         observed.stopped,
         observed.result,
-        run.package.graph(),
+        run.package.checker_record(),
         run.sources,
         meter,
     );
@@ -3529,7 +3529,7 @@ fn run_window(
             refused_at: Some(at.index()),
             ..WindowRun::stopped(refused_disposition(
                 evaluation,
-                run.package.graph(),
+                run.package.checker_record(),
                 run.sources,
                 meter,
             ))
@@ -3549,7 +3549,7 @@ fn run_window(
             ..WindowRun::stopped(ClauseDisposition::ConsumingSlot {
                 original: Box::new(refused_disposition(
                     evaluation,
-                    run.package.graph(),
+                    run.package.checker_record(),
                     run.sources,
                     meter,
                 )),
@@ -4188,8 +4188,8 @@ pub(super) fn clause_source_ref(
     package: &fsl_package::CheckedPackage,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<fsl_foundation::source::provenance::RawSourceRef> {
-    let graph = package.graph();
-    let location = graph.occurrence(node.identity().clone(), node.claim())?;
+    let graph = package.checker_record();
+    let location = graph.checked().occurrences().resolve(&node.identity().clone(), node.claim())?;
     Some(graph.region(location)?.source().clone())
 }
 
@@ -4339,7 +4339,7 @@ pub fn render_clause_atom(
     atom: usize,
 ) -> Result<RenderedClauseAtom, Box<RunRefusal>> {
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
@@ -4381,7 +4381,7 @@ pub fn name_clause_atom(
         ))
     };
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)

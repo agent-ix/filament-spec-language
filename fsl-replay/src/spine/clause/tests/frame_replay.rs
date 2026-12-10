@@ -120,7 +120,7 @@ pub(super) fn wire(node: filament_exact::NodeKey) -> NodeKey {
 /// `attemptUpdate`'s anchor node, frame node and frame occurrence in
 /// `unit`'s compiled package.
 fn identities(unit: &Unit) -> (NodeKey, NodeKey, OccurrenceKey) {
-    let graph = unit.compiled.package.graph();
+    let graph = unit.compiled.package.checker_record();
     let selection = graph
         .resolve_operation(
             &identifier("Config"),

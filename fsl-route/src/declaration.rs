@@ -27,12 +27,12 @@ use filament_checked::model::capability::Capability;
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckedComposition, CheckedImplementationGuarantee, ComponentGuaranteeKey, CompositionRule,
     CompositionSlot, CompositionSlotKey, Correspondence, ExtentClass, SlotBacking, SlotKey,
     SlotRole,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::request::{ItemKind, RequestItem, RequestWriter};
 
@@ -138,7 +138,7 @@ impl RequestWriter {
     /// order. The package identity that fixes each slot key is the checked
     /// package's own ([`SourceCheckedGraph::package_name`]).
     pub fn declaration_items(&mut self, graph: &SourceCheckedGraph) -> Vec<DeclaredItem> {
-        let package = graph.package_name();
+        let package = graph.checked().package_name();
         let mut written = Vec::new();
         for guarantee in graph.implementation_guarantees() {
             self.guarantee_items(guarantee, package, &mut written);

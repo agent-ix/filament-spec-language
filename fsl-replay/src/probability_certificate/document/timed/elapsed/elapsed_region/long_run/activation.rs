@@ -288,7 +288,7 @@ mod tests {
             filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
-        let claims = world.package.graph().probabilistic_model().claims();
+        let claims = world.package.checked().probabilistic_model().claims();
         let later = claims.iter().find(|claim| claim.name() == "Later").unwrap();
         let timed = TimedSystem::for_subject(&system, &later.subject()).unwrap();
         let cancel = crate::Cancel::new();
@@ -433,7 +433,7 @@ mod tests {
             &["c", "d"],
         );
         let system = world.system();
-        let claims = world.package.graph().probabilistic_model().claims();
+        let claims = world.package.checked().probabilistic_model().claims();
         let claim = claims.iter().find(|claim| claim.name() == "Bound").unwrap();
         let clock = claims.iter().find(|claim| claim.name() == "Clock").unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();

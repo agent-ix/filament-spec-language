@@ -946,8 +946,12 @@ fn invocation_ref(identity: &str) -> crate::InvocationDocumentRef {
 }
 
 fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
-    let graph = fixture.checked.package().graph();
-    let callable = graph.callable(name).expect("declared");
+    let graph = fixture.checked.package().checker_record();
+    let callable = graph
+        .checked()
+        .functions()
+        .callable(name)
+        .expect("declared");
     let parameter = &crate::execute::callable_parameter_keys(fixture.checked.package(), &callable)
         .expect("a function node")[0];
     let node = callable.identity().clone();
@@ -1038,7 +1042,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     let p_application = fixture
         .checked
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .find(|(_, record)| record.owner() == Some("p"))
@@ -1073,7 +1077,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     let r_applications: Vec<OccurrenceKey> = fixture
         .checked
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(_, record)| record.owner() == Some("r"))
@@ -1122,7 +1126,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     let application = fixture
         .checked
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .find(|(_, record)| record.owner() == Some("q"))
@@ -1208,7 +1212,7 @@ fn tc_774_an_undefined_application_item_is_refuted() {
     let application = fixture
         .checked
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .find(|(_, record)| record.owner() == Some("m"))
@@ -1377,7 +1381,7 @@ fn tc_774_a_state_clause_record_is_not_replayable() {
     let keys: Vec<OccurrenceKey> = fixture
         .checked
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(_, record)| record.owner().is_none())

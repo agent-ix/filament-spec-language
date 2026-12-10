@@ -123,7 +123,7 @@ impl HyperProductIdentity {
             .map(SubjectIdentity::of)
             .collect::<Vec<_>>();
         if !package
-            .graph()
+            .checked()
             .hyper_clauses()
             .iter()
             .any(|declared| declared.occurrence() == Some(occurrence))

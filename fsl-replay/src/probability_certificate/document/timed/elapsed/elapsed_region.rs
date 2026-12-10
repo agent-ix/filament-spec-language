@@ -3326,7 +3326,7 @@ mod tests {
         ] {
             let claim = world
                 .package
-                .graph()
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()

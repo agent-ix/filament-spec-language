@@ -7089,7 +7089,7 @@ fn workload_weight(
     };
     let workload = system
         .source_package()
-        .and_then(|package| package.graph().probabilistic_model().workload(name))
+        .and_then(|package| package.checked().probabilistic_model().workload(name))
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     let weight = workload
         .operations()
@@ -7253,7 +7253,7 @@ fn admit_workload(
     };
     let workload = system
         .source_package()
-        .and_then(|package| package.graph().probabilistic_model().workload(name))
+        .and_then(|package| package.checked().probabilistic_model().workload(name))
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     for action in actions {
         let weighted = workload.operations().iter().any(|(weighted, weight)| {

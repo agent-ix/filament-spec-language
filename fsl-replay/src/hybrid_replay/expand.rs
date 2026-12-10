@@ -13,12 +13,13 @@ use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use std::collections::BTreeMap;
 use std::{fmt, marker::PhantomData};
 
+use filament_checked::model::function::CheckedFunctions;
 use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, Integer, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
-use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 use ix_trace_rs::implements;
 
 use super::{HybridReplayMeter, HybridReplayRefusal};
@@ -826,14 +827,14 @@ enum Task<'t, 'g> {
 /// Expands terms against one checked package, remembering which functions
 /// are recursive.
 pub(crate) struct Expander<'g> {
-    graph: &'g SourceCheckedGraph,
+    functions: &'g CheckedFunctions,
     recursive: BTreeMap<usize, bool>,
 }
 
 impl<'g> Expander<'g> {
     pub(crate) fn new(graph: &'g SourceCheckedGraph) -> Self {
         Self {
-            graph,
+            functions: graph.checked().functions(),
             recursive: BTreeMap::new(),
         }
     }
@@ -1096,16 +1097,14 @@ impl<'g> Expander<'g> {
                     let arguments = values.split_off(start);
                     let unreachable = ExpansionGap::UnreachableFunction(function);
                     let state = self
-                        .graph
+                        .functions
                         .function_state(function.get())
                         .ok_or_else(|| unreachable.clone())?;
                     let signature = self
-                        .graph
+                        .functions
                         .callable(state.name())
+                        .filter(|signature| signature.parameters().len() == arguments.len())
                         .ok_or_else(|| unreachable.clone())?;
-                    if signature.parameters().len() != arguments.len() {
-                        return Err(unreachable.into());
-                    }
                     let arguments = arguments
                         .into_iter()
                         .zip(signature.parameters())
@@ -1230,7 +1229,7 @@ impl<'g> Expander<'g> {
 
     /// The functions `function`'s body calls.
     fn callees(&self, function: usize) -> Vec<usize> {
-        let Some(state) = self.graph.function_state(function) else {
+        let Some(state) = self.functions.function_state(function) else {
             return Vec::new();
         };
         let mut callees = Vec::new();
@@ -1290,7 +1289,7 @@ impl<'g> Expander<'g> {
         meter: &mut HybridReplayMeter,
     ) -> Result<Exp, HybridReplayRefusal> {
         let state = self
-            .graph
+            .functions
             .function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let mut slots = vec![None; state.slots().max(arguments.len())];

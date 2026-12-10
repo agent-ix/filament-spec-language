@@ -17,8 +17,8 @@ use crate::hybrid_replay::{
 use crate::proof_result::plugin_refusal::PluginResultRefusal;
 use crate::proof_result::InconclusiveCause;
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 
 /// Read a provider's FR-331 `hybrid-counterexample` for a hybrid claim.
 pub(super) fn read_hybrid_counterexample(

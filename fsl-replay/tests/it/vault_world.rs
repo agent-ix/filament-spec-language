@@ -581,7 +581,7 @@ impl World {
         let keys = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
         let temporal_occurrence = temporal_clause.as_ref().and_then(|clause| {
             package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause() == clause)
@@ -610,7 +610,7 @@ impl World {
 
     /// The clause as the world's package assembled it.
     pub fn clause(&self) -> &CheckedHyperClause {
-        &self.package.graph().hyper_clauses()[0]
+        &self.package.checked().hyper_clauses()[0]
     }
 
     /// The package the subjects are over.
@@ -782,7 +782,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     let emit = fsl_package::EmitLimits::fixture();
     let read = fsl_package::read_evaluation_package(
         other.package(),
-        fsl_semantics::library::LibraryName::new(other.package().graph().package_name())
+        fsl_semantics::library::LibraryName::new(other.package().checked().package_name())
             .expect("the package name is a library name"),
         &other.packages,
         emit.read_limits(),
@@ -827,7 +827,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
     .expect("the package emits");
     let read = fsl_package::read_evaluation_package(
         world.package(),
-        fsl_semantics::library::LibraryName::new(world.package().graph().package_name())
+        fsl_semantics::library::LibraryName::new(world.package().checked().package_name())
             .expect("the package name is a library name"),
         &world.packages,
         emit.read_limits(),

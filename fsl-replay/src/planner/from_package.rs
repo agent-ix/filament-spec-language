@@ -101,8 +101,8 @@ impl PlannerDeclaration {
         package: &CheckedPackage,
         node: &NodeKey,
     ) -> Result<Self, DeclarationRefusal> {
-        let graph = package.graph();
-        let identity = graph.package_name();
+        let graph = package.checker_record();
+        let identity = graph.checked().package_name();
         let regions = Regions {
             source: graph.source(),
         };
@@ -148,7 +148,7 @@ pub fn composition_premises(
     package: &CheckedPackage,
     node: &NodeKey,
 ) -> Result<Vec<CompositionPremise>, DeclarationRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let composition = graph
         .compositions()
         .iter()
@@ -748,7 +748,7 @@ mod tests {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         let composition = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|composition| composition.name() == "Sys")

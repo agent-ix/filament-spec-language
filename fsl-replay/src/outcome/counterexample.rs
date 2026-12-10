@@ -232,7 +232,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     else {
         return Err(TaskProductTraceReplayRefusal::Claim);
     };
-    let tasks = package.graph().task_sets();
+    let tasks = package.checked().task_sets();
     let checked_claim = tasks
         .claims()
         .iter()
@@ -3566,12 +3566,16 @@ fn graph_evidence_wire_with_instance(
                     filament_checked::model::state_graph::PredicateRole::Target,
                     StateGraphPropertyForm::UniquePath,
                 ) => PredicateLetter::Y,
-                (filament_checked::model::state_graph::PredicateRole::Target, _) => PredicateLetter::P,
+                (filament_checked::model::state_graph::PredicateRole::Target, _) => {
+                    PredicateLetter::P
+                }
                 (
                     filament_checked::model::state_graph::PredicateRole::From,
                     StateGraphPropertyForm::AlwaysPossible,
                 ) => PredicateLetter::Q,
-                (filament_checked::model::state_graph::PredicateRole::From, _) => PredicateLetter::X,
+                (filament_checked::model::state_graph::PredicateRole::From, _) => {
+                    PredicateLetter::X
+                }
             });
             let locus = locus.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
             written.arm = GraphArm::Undefined;

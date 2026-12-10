@@ -85,6 +85,7 @@ fn identity<'graph>(
         .reference
         .clone();
     let clauses: Vec<_> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| {
@@ -98,6 +99,7 @@ fn identity<'graph>(
     };
     let parameters = declared.declaration().parameters().len();
     let mut random: Vec<_> = graph
+        .checked()
         .probabilistic_model()
         .random_parameters()
         .iter()
@@ -131,6 +133,7 @@ fn identity<'graph>(
         None => None,
         Some(wanted) => {
             let declared = graph
+                .checked()
                 .probabilistic_model()
                 .rewards()
                 .iter()
@@ -235,7 +238,7 @@ impl ReferenceWeightedModel {
         reward: Option<&str>,
     ) -> Result<Self, ReferenceRefusal> {
         crate::validate_tiny_fragment(graph)?;
-        if !graph.timed_models().is_empty() {
+        if !graph.checked().timed_models().is_empty() {
             return Err(refuse("probabilistic timed claim"));
         }
         let valuations = data_states(graph, objects, false)?;
@@ -256,6 +259,7 @@ impl ReferenceWeightedModel {
             ProbScheduler::Every => None,
             ProbScheduler::Workload(name) => Some(
                 graph
+                    .checked()
                     .probabilistic_model()
                     .workload(name)
                     .ok_or_else(|| refuse("missing checked workload"))?

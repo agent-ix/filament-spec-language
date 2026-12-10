@@ -74,13 +74,10 @@ pub(crate) fn smt_request<'a>(
 /// `spelling`.
 pub(crate) fn row_of(world: &World, spelling: &str) -> u64 {
     let refinement = world.refinement();
-    let position = (0..refinement.steps().len())
-        .position(|index| {
-            refinement
-                .facts()
-                .step(index)
-                .is_some_and(|step| step.spelling().ends_with(spelling))
-        })
+    let position = refinement
+        .steps()
+        .iter()
+        .position(|step| step.spelling().ends_with(spelling))
         .expect("the row exists");
     u64::try_from(position).expect("a small position")
 }

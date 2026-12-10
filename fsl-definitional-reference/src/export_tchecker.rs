@@ -144,6 +144,7 @@ fn operation<'graph>(
         return Err(refuse("operation receiver is not the object of the model"));
     }
     let clauses: Vec<_> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| {
@@ -313,13 +314,13 @@ pub fn export_tchecker(
     initial: &ReferenceFiniteState,
     instance: &Value,
 ) -> Result<ReferenceTcheckerExport, ReferenceRefusal> {
-    if !graph.task_sets().task_sets().is_empty() {
+    if !graph.checked().task_sets().task_sets().is_empty() {
         return Err(refuse("task set"));
     }
     if !graph.hybrid_models().is_empty() {
         return Err(refuse("hybrid model"));
     }
-    let [model] = graph.timed_models() else {
+    let [model] = graph.checked().timed_models() else {
         return Err(refuse("other than one timed model"));
     };
     if !model.urgency().is_empty() {

@@ -1867,7 +1867,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
                     return settlement.map(|settlement| ModelTraceReplayResult {
                         settlement,
                         hints: Vec::new(),
-                        terminals: package.0.graph().terminal_keys(),
+                        terminals: package.0.checked().terminal_keys(),
                     });
                 }
                 let clause = resolve_item(
@@ -1912,7 +1912,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
                 .map(|(settlement, hints)| ModelTraceReplayResult {
                     settlement,
                     hints,
-                    terminals: package.0.graph().terminal_keys(),
+                    terminals: package.0.checked().terminal_keys(),
                 });
                 finish_own_letters(letters.as_ref(), original)
             },
@@ -2077,7 +2077,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
             }));
         };
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| {
@@ -2086,7 +2086,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
             })
             .or_else(|| {
                 package
-                    .graph()
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .find(|node| node.identity() == envelope.clause_node())
@@ -2126,7 +2126,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
                 ModelTraceReplayResult {
                     settlement,
                     hints,
-                    terminals: package.graph().terminal_keys(),
+                    terminals: package.checked().terminal_keys(),
                 }
             });
         finish_own_letters(Some(&letters), original)
@@ -2219,7 +2219,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         .map(|(settlement, hints)| ModelTraceReplayResult {
             settlement,
             hints,
-            terminals: package.graph().terminal_keys(),
+            terminals: package.checked().terminal_keys(),
         });
         finish_own_letters(letters.as_ref(), original)
     })();
@@ -3105,7 +3105,7 @@ fn replay_on(
     let compiled =
         recompile_with_temporal_selections(&request, packages, &limits, temporal_selections)?;
     if let Some(target) = request.model_subject_target() {
-        let selections = compiled.checked.package().graph().model_selections();
+        let selections = compiled.checked.package().checked().model_selections();
         let selected = selections
             .iter()
             .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
@@ -3198,7 +3198,7 @@ enum DerivedAnchors<'a> {
 /// Whether `occurrence` is the claim occurrence of a release-backed
 /// schedulability claim, the item EN-6 settles over the task alphabet.
 fn names_task_product_item(package: &CheckedPackage, occurrence: &OccurrenceKey) -> bool {
-    let task_sets = package.graph().task_sets();
+    let task_sets = package.checked().task_sets();
     task_sets.claims().iter().any(|claim| {
         matches!(
             claim.claim(),
@@ -3280,7 +3280,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         let (candidates, role) = match anchors {
             DerivedAnchors::Model => (
                 package
-                    .graph()
+                    .checked()
                     .model_selections()
                     .iter()
                     .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
@@ -3289,7 +3289,7 @@ fn resolve_item<'p, T: SubjectTransition>(
             ),
             DerivedAnchors::Protocol(name) => (
                 package
-                    .graph()
+                    .checked()
                     .protocol_node_keys(name)
                     .and_then(|keys| keys.clause().cloned())
                     .into_iter()
@@ -3332,7 +3332,7 @@ fn resolve_item<'p, T: SubjectTransition>(
             }));
         };
         let Some(clause_node) = package
-            .graph()
+            .checked()
             .protocol_node_keys(name)
             .and_then(|keys| keys.clause().cloned())
         else {
@@ -3341,7 +3341,7 @@ fn resolve_item<'p, T: SubjectTransition>(
             }));
         };
         let valid_repeat =
-            package.graph().protocol(name).is_some_and(|protocol| {
+            package.checked().protocol(name).is_some_and(|protocol| {
                 protocol.slots().repeats().iter().any(|repeat| {
                     repeat.node().index() == proof.repeat && repeat.loop_proof().is_some()
                 })
@@ -3371,7 +3371,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         return Ok(None);
     }
     let found = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|candidate| {
@@ -3382,7 +3382,7 @@ fn resolve_item<'p, T: SubjectTransition>(
         // answers with the identity mismatch below.
         .or_else(|| {
             package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|candidate| candidate.identity() == item_node)
@@ -3439,7 +3439,7 @@ fn resolve_invariant<'p, P: FamilyPayload>(
     package: &'p CheckedPackage,
 ) -> Result<Option<&'p filament_checked::model::state_clause::CheckedStateClause>, ReplayRefusal> {
     let Some(clause) = package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.is_invariant() && clause.identity() == envelope.clause_node())
@@ -3603,7 +3603,7 @@ fn own_clause_letters<'s, 'p>(
     let letters = match system.source_package() {
         Some(package) => {
             let node = package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.identity() == claim.node() && node.claim() == claim.origin())

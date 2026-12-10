@@ -1826,6 +1826,47 @@ fn law_at(
     Ok(result)
 }
 
+/// The `over` references the claim's source graph is rooted at, one `None`
+/// for a claim with no `over`.
+fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    cx: &mut Context<'_>,
+) -> Result<Vec<Option<filament_exact::ObjectReference>>, ProbabilityDocumentError> {
+    Ok(match &claim.over() {
+        None => vec![None],
+        Some(over) => {
+            let filament_exact::ValueType::Reference(object) = over.1 else {
+                return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
+            };
+            let instances =
+                system
+                    .claim_instances(over.1)
+                    .map_err(|error| match error {
+                        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                            instance_graph_error(error)
+                        }
+                        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                            ExactProbabilityGraphError::NoInitialState
+                        }
+                        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                            ExactProbabilityGraphError::NoInstance
+                        }
+                    })?;
+            let mut bindings = Vec::new();
+            for instance in instances.as_slice() {
+                cx.work(1)?;
+                bindings.push(Some(
+                    system
+                        .written_reference(object.clone(), instance)
+                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
+                ));
+            }
+            bindings
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-29")]
 #[implements("FR-480-AC-22")]
@@ -1880,38 +1921,7 @@ fn source_graph(
             facts.observed
         }
     };
-    let bindings = match &claim.over() {
-        None => vec![None],
-        Some(over) => {
-            let filament_exact::ValueType::Reference(object) = over.1 else {
-                return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
-            };
-            let instances =
-                system
-                    .claim_instances(over.1)
-                    .map_err(|error| match error {
-                        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
-                            instance_graph_error(error)
-                        }
-                        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                            ExactProbabilityGraphError::NoInitialState
-                        }
-                        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                            ExactProbabilityGraphError::NoInstance
-                        }
-                    })?;
-            let mut bindings = Vec::new();
-            for instance in instances.as_slice() {
-                cx.work(1)?;
-                bindings.push(Some(
-                    system
-                        .written_reference(object.clone(), instance)
-                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
-                ));
-            }
-            bindings
-        }
-    };
+    let bindings = claim_bindings(system, claim, cx)?;
     let mut graph = Graph {
         nodes: BTreeMap::new(),
         roots: Vec::new(),

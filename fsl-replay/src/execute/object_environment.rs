@@ -195,8 +195,8 @@ pub(super) fn admit(
     let package = declaring.package;
     admit_from_projection(
         request,
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.checker_record().model_inputs(),
+        package.checked().scope().types(),
         &compiled.packages,
         compiled.model_limits,
         function,

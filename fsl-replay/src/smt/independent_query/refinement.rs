@@ -469,7 +469,7 @@ impl Sides<'_, '_> {
     ) -> Result<Vec<Term>, SmtEncodingRefusal> {
         let (subject, layout) = self.concrete;
         let mut clauses: Vec<&CheckedStateClause> = package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .filter(|clause| {

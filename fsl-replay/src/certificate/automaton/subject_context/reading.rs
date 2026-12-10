@@ -42,12 +42,12 @@ pub(crate) fn over_for_run(
         });
     };
     let facts =
-        package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
+        package.checker_record().temporal_clause_facts_of(node).ok_or_else(|| {
             ClauseRootRefusal::Undeclared {
                 name: clause.clause().name().to_owned(),
             }
         })?;
-    if has_reference_literal(package.graph(), node) {
+    if has_reference_literal(package.checker_record(), node) {
         return Ok((
             Some(node.over().clone()),
             facts
@@ -135,7 +135,7 @@ fn node_has_reference_literal(
     while let Some(node) = pending.pop() {
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.checked().functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }

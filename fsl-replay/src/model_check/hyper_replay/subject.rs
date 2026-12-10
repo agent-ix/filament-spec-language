@@ -7,7 +7,6 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::{Cancel, ScalarLimits, ValueType};
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_semantics::source::HyperClauseFacts;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedProductSubject, SubjectPackage};
@@ -62,7 +61,7 @@ pub(super) fn with_replay<T>(
 #[implements("FR-1051-AC-4")]
 pub(crate) fn hyper_clause<'a>(
     request: &CheckedProductSubject<'a>,
-) -> Result<(Cow<'a, CheckedHyperClause>, Cow<'a, HyperClauseFacts>), ReplayRefusal> {
+) -> Result<Cow<'a, CheckedHyperClause>, ReplayRefusal> {
     let first = request
         .subjects
         .first()
@@ -76,19 +75,18 @@ pub(crate) fn hyper_clause<'a>(
             "hyper subject belongs to another checked owner",
         ));
     }
-    let (clause, facts) = match first.package {
+    let clause = match first.package {
         SubjectPackage::Source { package, .. } => {
-            let graph = package.graph();
-            let (clause, facts) = graph
+            let clause = package
+                .checked()
                 .hyper_clauses()
                 .iter()
-                .zip(graph.hyper_clause_facts())
-                .find(|(clause, _)| clause.occurrence() == Some(&request.claim))
+                .find(|clause| clause.occurrence() == Some(&request.claim))
                 .ok_or_else(|| shape_error("claim does not select a checked hyper clause"))?;
-            (Cow::Borrowed(clause), Cow::Borrowed(facts))
+            Cow::Borrowed(clause)
         }
         SubjectPackage::Package(owner) => {
-            let (clause, facts, _) = owner
+            let (clause, _, _) = owner
                 .hyper_clause_with_source(&request.claim, request.position_limit)
                 .map_err(|failure| match failure.pending_fact() {
                     Some((fact, node)) => {
@@ -100,7 +98,7 @@ pub(crate) fn hyper_clause<'a>(
                     }
                     None => shape_error("claim does not select an admitted hyper clause"),
                 })?;
-            (Cow::Owned(clause), Cow::Owned(facts))
+            Cow::Owned(clause)
         }
     };
     if request.subjects.len() != clause.identity().aliases().len() {
@@ -108,7 +106,7 @@ pub(crate) fn hyper_clause<'a>(
             "hyper subject count differs from its checked aliases",
         ));
     }
-    Ok((clause, facts))
+    Ok(clause)
 }
 
 /// Reconstruct the authored clause and its alias systems before instance admission.
@@ -117,7 +115,7 @@ pub(crate) fn with_subjects<T>(
     request: &CheckedProductSubject<'_>,
     read: impl FnOnce(&CheckedHyperClause, &[ModelSystem<'_>]) -> Result<T, ReplayRefusal>,
 ) -> Result<T, ReplayRefusal> {
-    let (clause, facts) = hyper_clause(request)?;
+    let clause = hyper_clause(request)?;
     let evaluator_clause = &*clause;
     let owned = request
         .subjects

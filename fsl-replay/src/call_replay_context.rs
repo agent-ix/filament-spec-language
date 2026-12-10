@@ -39,7 +39,7 @@ pub struct PackageId {
 impl PackageId {
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
     pub(crate) fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
-        Self::from_identity(package.graph().package_name())
+        Self::from_identity(package.checked().package_name())
     }
 
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
@@ -359,7 +359,7 @@ fn run_with_replay_context_using_allocator(
             cancel,
         ),
         move |checked, emitted, models| {
-            let graph = checked.package().graph();
+            let graph = checked.package().checker_record();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
             let package_id = PackageId::from_checked_package(checked.package());
@@ -511,8 +511,8 @@ mod tests {
         .expect("the call runs");
         let library_name = package_name_of("fixture").expect("library name");
         let members = crate::call_requirements::associate(
-            checked.package().graph().requirements(),
-            checked.package().graph(),
+            checked.package().checker_record().requirements(),
+            checked.package().checker_record(),
             &call.function,
         )
         .expect("requirements associate with the call");
@@ -598,7 +598,8 @@ mod tests {
         .into_value();
         let callable = checked
             .package()
-            .graph()
+            .checked()
+            .functions()
             .callable(function)
             .expect("declared");
         let parameters =
@@ -639,7 +640,8 @@ mod tests {
         let callable = composed
             .checked
             .package()
-            .graph()
+            .checked()
+            .functions()
             .callable(function)
             .expect("declared");
         let parameters = callable_parameter_keys(composed.checked.package(), &callable)

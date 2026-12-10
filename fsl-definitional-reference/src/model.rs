@@ -18,10 +18,10 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Rational, Value};
 use filament_semantic_value::bound::TemporalUpper;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{evaluate_boolean, ReferenceFiniteState, ReferenceTransitionGraph};

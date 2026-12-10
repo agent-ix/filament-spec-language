@@ -822,7 +822,7 @@ fn canonical_condition_declarations(
             {
                 if let Some(identity) = source_function_identity(declaration) {
                     declarations.insert(declaration.clone(), identity);
-                } else if let Some(resolved) = graph.resolve_declaration(declaration.clone()) {
+                } else if let Some(resolved) = graph.checked().resolve_declaration(&declaration.clone()) {
                     declarations.insert(
                         declaration.clone(),
                         format!("ix://{}/{}", resolved.package, resolved.node),
@@ -837,7 +837,7 @@ fn canonical_condition_declarations(
                 _ => None,
             };
             if let Some(key) = key {
-                if let Some(declaration) = graph.resolve_declaration(key.clone()) {
+                if let Some(declaration) = graph.checked().resolve_declaration(&key.clone()) {
                     declarations.insert(
                         key,
                         format!("ix://{}/{}", declaration.package, declaration.node),
@@ -1873,7 +1873,7 @@ impl RunBinding {
         let claim = match selection {
             ClauseRunSelection::Clause(selection)
             | ClauseRunSelection::ClauseWithPath { selection, .. } => {
-                package.graph().state_clause(&selection.name).map(|clause| {
+                package.checked().state_clause(&selection.name).map(|clause| {
                     OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
                 })
             }
@@ -1895,7 +1895,7 @@ impl RunBinding {
 #[implements("FR-267-AC-38")]
 fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<OccurrenceKey> {
     package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
@@ -2467,7 +2467,7 @@ fn run_compiling(
     }
     match request.selection {
         ClauseRunSelection::Clause(ref selection) => {
-            let Some(clause) = package.graph().state_clause(&selection.name) else {
+            let Some(clause) = package.checked().state_clause(&selection.name) else {
                 return Ok(run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
                 }));
@@ -2478,7 +2478,7 @@ fn run_compiling(
             ref selection,
             ref snapshot_path,
         } => {
-            let Some(clause) = package.graph().state_clause(&selection.name) else {
+            let Some(clause) = package.checked().state_clause(&selection.name) else {
                 return Ok(run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
                 }));
@@ -3031,7 +3031,7 @@ fn run_compiled_value_invariants(
     // whole batch at compilation), so its strict read-back is the item's
     // input: a reader refusal stops the item with the reader's own typed
     // cause, and the item never evaluates over the checked graph instead.
-    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name())
+    let identity = fsl_semantics::library::LibraryName::new(package.checked().package_name())
         .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
     let read = fsl_package::read_evaluation_emission(
         package,
@@ -3374,7 +3374,7 @@ fn evaluate_compiled_selection(
     };
     match &request.selection {
         ClauseRunSelection::Clause(selection) => {
-            let Some(clause) = package.graph().state_clause(&selection.name) else {
+            let Some(clause) = package.checked().state_clause(&selection.name) else {
                 return run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
                 });
@@ -3385,7 +3385,7 @@ fn evaluate_compiled_selection(
             selection,
             snapshot_path,
         } => {
-            let Some(clause) = package.graph().state_clause(&selection.name) else {
+            let Some(clause) = package.checked().state_clause(&selection.name) else {
                 return run.report(ClauseDisposition::MissingName {
                     name: selection.name.clone(),
                 });
@@ -3855,7 +3855,7 @@ fn observed_region(
     let mut selected = None;
     while let Some(owner) = pending.pop() {
         observation.admit_output(0, 1)?;
-        if owner.package_name() == occurrence.node().package() {
+        if owner.checked().package_name() == occurrence.node().package() {
             let mut failure = None;
             let region = owner.occurrence_region_ref_with(
                 occurrence.node(),
@@ -3969,7 +3969,7 @@ pub(crate) fn check_clause_admitted(
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
 
-    let graph = run.package.graph();
+    let graph = run.package.checker_record();
     let observations = match admit_clause_observations(
         graph,
         clause,
@@ -4168,7 +4168,7 @@ fn run_frame(
     operation: &OperationName,
     invocation: &DocumentRef,
 ) -> ClauseRunReport {
-    let Some((context, operation_frame)) = resolve_frame(run.package.graph(), operation) else {
+    let Some((context, operation_frame)) = resolve_frame(run.package.checker_record(), operation) else {
         return run.report(ClauseDisposition::MissingName {
             name: operation.to_string(),
         });
@@ -4259,7 +4259,7 @@ pub(crate) fn check_frame<'a>(
     use filament_eval::FamilyOutcome;
     use fsl_eval::value::{CheckedPackageEvaluation, FrameEvaluation};
 
-    let graph = run.package.graph();
+    let graph = run.package.checker_record();
     let frame = operation_frame.frame();
     let facts = FrameFacts {
         context,
@@ -4391,10 +4391,10 @@ fn evaluate_operation_contracts(
 ) -> Option<ClauseDisposition> {
     use filament_eval::FamilyOutcome;
 
-    let graph = run.package.graph();
+    let graph = run.package.checker_record();
     let operation = operation_frame.operation();
     let mut contracts: Vec<_> = graph
-        .operation_clauses()
+        .checked().operation_clauses()
         .iter()
         .filter(|clause| {
             clause.declaring() == operation.declaring()
@@ -4463,7 +4463,7 @@ fn select_function_claim<'checked>(
                 ClauseDisposition::MissingName { name: function }
             }
             RunRefusal::UnsupportedResult { function } => {
-                let callable = package.graph().callable(&function);
+                let callable = package.checked().functions().callable(&function);
                 let declared = callable
                     .as_ref()
                     .and_then(|_| function_result_type_locus(sources, &function));
@@ -4484,7 +4484,7 @@ fn select_function_claim<'checked>(
             other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
         })
     })?;
-    if let Some(callable) = package.graph().callable(name) {
+    if let Some(callable) = package.checked().functions().callable(name) {
         if !matches!(callable.result(), ValueType::Boolean) {
             let declared = function_result_type_locus(sources, name);
             return Err(Box::new(ClauseDisposition::NotAPredicate {
@@ -4517,8 +4517,8 @@ fn run_canonical_function(
         Err(disposition) => return run.report(*disposition),
     };
     let (environment, admission_usage) = match admit_current_snapshot(
-        run.package.graph().model_inputs(),
-        run.package.graph().scope().types(),
+        run.package.checker_record().model_inputs(),
+        run.package.checked().scope().types(),
         run.packages,
         run.model_limits,
         run.provisions.snapshots,
@@ -4571,7 +4571,7 @@ fn run_canonical_function(
                         .expect("conversion and execution do not unwind"),
                 )
                 .map_err(convert_call_failure)?;
-            convert_outcome(evaluation, run.package.graph(), run.sources)
+            convert_outcome(evaluation, run.package.checker_record(), run.sources)
         },
     );
     let disposition = match outcome {
@@ -4627,8 +4627,8 @@ fn run_function(
     };
 
     let (environment, admission_usage) = match admit_current_snapshot(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
+        package.checker_record().model_inputs(),
+        package.checked().scope().types(),
         packages,
         model_limits,
         snapshots,
@@ -4717,7 +4717,7 @@ fn run_function(
                 ValueType::Reference(type_identity),
             ) => {
                 let universe = match population_universe_for(
-                    package.graph().model_inputs(),
+                    package.checker_record().model_inputs(),
                     packages,
                     model_limits,
                     type_identity.clone(),
@@ -4748,7 +4748,7 @@ fn run_function(
             (ClauseArgumentValue::Form(form), value_type) => {
                 let universe_of = |declared: &filament_exact::EffectiveId| {
                     population_universe_for(
-                        package.graph().model_inputs(),
+                        package.checker_record().model_inputs(),
                         packages,
                         model_limits,
                         declared.clone(),
@@ -4761,7 +4761,7 @@ fn run_function(
                     restore_reference: None,
                 };
                 let forms = super::run_value::Forms::new(
-                    package.graph().scope().types(),
+                    package.checked().scope().types(),
                     package.checked().scope().enums(),
                 )
                 .in_world(package_name, Some(&world));
@@ -4790,7 +4790,7 @@ fn run_function(
 
     if let Err(refusal) = super::call::admit_unit_bounds(
         &fsl_semantics::model::state::CompositeBounds::of(models.iter().map(|model| &model.view)),
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         selected.parameters,
         &bound,
         None,
@@ -4800,7 +4800,7 @@ fn run_function(
 
     let mut meter = Meter::new(accounting);
     let disposition = match package.call(&selected.name, bound, &environment, &mut meter) {
-        Ok(evaluation) => match convert_outcome(evaluation, package.graph(), sources) {
+        Ok(evaluation) => match convert_outcome(evaluation, package.checker_record(), sources) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),

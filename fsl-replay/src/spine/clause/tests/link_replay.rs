@@ -249,7 +249,7 @@ fn link(difference: LinkDifference, source: &str, target: &str) -> ClaimedChange
 fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResult {
     let unit = orders_unit(modifies);
     let (invocation, documents) = invocation_i();
-    let graph = unit.compiled.package.graph();
+    let graph = unit.compiled.package.checker_record();
     let identifier = |text: &str| Identifier::new(text).expect("an identifier");
     let selection = graph
         .resolve_operation(

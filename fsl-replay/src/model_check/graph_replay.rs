@@ -8,6 +8,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::CheckedStatePredicate;
+use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::StateGraphFormView;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::ObjectReference;
@@ -20,7 +21,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
-use filament_checked::model::state_graph::PredicateRole;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
@@ -127,13 +127,13 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             member: "occurrence_key",
         });
     }
-    let claim = package.graph().state_graph_claims().iter().find(|claim| {
+    let claim = package.checked().state_graph_claims().iter().find(|claim| {
         claim.occurrence().is_some_and(|occurrence| {
             occurrence.node() == envelope.claim_node() && occurrence == envelope.occurrence_key()
         })
     });
     let hyper_clause = package
-        .graph()
+        .checked()
         .hyper_clauses()
         .iter()
         .find(|clause| clause.occurrence() == Some(envelope.occurrence_key()));
@@ -216,7 +216,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     {
         if reading.digital {
             let span = package
-                .graph()
+                .checker_record()
                 .state_graph_claim_facts_of(claim)
                 .ok_or_else(|| fault("state-graph-claim-facts"))?
                 .span();
@@ -1868,7 +1868,7 @@ impl Loci<'_> {
     ) -> Option<String> {
         match self {
             Self::Source(package) => package
-                .graph()
+                .checked()
                 .state_clauses()
                 .iter()
                 .find(|clause| {

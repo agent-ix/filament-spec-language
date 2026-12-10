@@ -27,7 +27,8 @@ use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
 use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
 use fsl_eval::value::ClauseEvaluation;
 use fsl_foundation::value_wire::ValueWireError;
-use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
+use filament_checked::model::semantic_graph::Operator;
+use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
 pub(super) fn records_equal(
@@ -1833,8 +1834,8 @@ fn evaluate(
 ) -> (AdmittedObservations, ClauseEvaluation, Meter) {
     let (selection, snapshots) = selection(clause, snapshot, self_key);
     let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()]).unwrap();
-    let graph = unit.compiled.package.graph();
-    let declaration = graph.state_clause(clause).expect("the clause is declared");
+    let graph = unit.compiled.package.checker_record();
+    let declaration = graph.checked().state_clause(clause).expect("the clause is declared");
     let invocations = BTreeMap::new();
     let observations = admit_clause_observations(
         graph,
@@ -1865,15 +1866,15 @@ fn evaluate(
 /// FR-265's derivation of `clause` over `snapshot`, self `self_key`.
 fn derive(unit: &Unit, clause: &str, snapshot: Snapshot, self_key: &str) -> Option<Derived> {
     let (_, evaluation, _) = evaluate(unit, clause, snapshot, self_key, 1_000_000);
-    let declaration = unit.compiled.package.graph().state_clause(clause).unwrap();
-    derive_separating_witness(unit.compiled.package.graph(), declaration, &evaluation)
+    let declaration = unit.compiled.package.checked().state_clause(clause).unwrap();
+    derive_separating_witness(unit.compiled.package.checker_record(), declaration, &evaluation)
         .expect("the derivation completes")
 }
 
 /// The occurrence key of the node `operator` lowers to at `path` in
 /// `clause`'s body (ADR-013 O-07).
 fn occurrence(unit: &Unit, clause: &str, path: &[usize], operator: Operator) -> OccurrenceKey {
-    let graph = unit.compiled.package.graph();
+    let graph = unit.compiled.package.checker_record();
     let semantic = graph.semantic_graph();
     graph
         .occurrences()
@@ -2060,7 +2061,7 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
     let forall = unit
         .compiled
         .package
-        .graph()
+        .checked()
         .state_clause("EqualsAll")
         .unwrap();
     let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().root().kind() else {
@@ -2115,8 +2116,8 @@ fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
     };
     assert_eq!(*settled, truth, "{clause}");
     if clause == "FloatAndOperand" {
-        let graph = unit.compiled.package.graph();
-        let body = graph.state_clause(clause).unwrap().body().root();
+        let graph = unit.compiled.package.checker_record();
+        let body = graph.checked().state_clause(clause).unwrap().body().root();
         let NodeKind::Connective(Connective::And, ConnectiveOrigin::Authored, _, right) =
             body.kind()
         else {
@@ -2373,11 +2374,11 @@ fn tc_740_no_boolean_derives_no_basis() {
     let declaration = unit
         .compiled
         .package
-        .graph()
+        .checked()
         .state_clause("AllBelow")
         .unwrap();
     assert_derived_fields(
-        (derive_separating_witness(unit.compiled.package.graph(), declaration, &evaluation)
+        (derive_separating_witness(unit.compiled.package.checker_record(), declaration, &evaluation)
             .unwrap())
         .as_ref(),
         (None).as_ref(),
@@ -2859,7 +2860,7 @@ fn replay_case_with_observation(
         documents,
         target.clone(),
     );
-    let declaration = unit.compiled.package.graph().state_clause(clause).unwrap();
+    let declaration = unit.compiled.package.checked().state_clause(clause).unwrap();
     let node = declaration.identity().clone();
     let payload = StateClauseCounterexample {
         observation,
@@ -3391,7 +3392,7 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     let region = undefined_unit
         .compiled
         .package
-        .graph()
+        .checker_record()
         .region(expression)
         .expect("the clause's call has a source region");
     let start = usize::try_from(region.start()).unwrap();
@@ -3426,7 +3427,7 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     stale_packet.clause_node = Some(
         unit.compiled
             .package
-            .graph()
+            .checked()
             .state_clause("AllBelow")
             .expect("AllBelow is in the recompiled package")
             .identity()
@@ -3959,7 +3960,7 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
     };
     let reason = stopped_reason(
         evaluation,
-        unit.compiled.package.graph(),
+        unit.compiled.package.checker_record(),
         std::slice::from_ref(&unit.compiled.source),
     )
     .expect("the mapping settles");
@@ -4230,7 +4231,7 @@ fn codec_unit() -> Unit {
 fn record_key(unit: &Unit, fields: usize) -> filament_exact::NodeKey {
     unit.compiled
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -4363,7 +4364,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
     };
     let unit = codec_unit();
     let package = &unit.compiled.package;
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let point = record_key(&unit, 2);
     let gaps = record_key(&unit, 3);
     let object_type = types
@@ -5117,7 +5118,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     let comparison_reports = unit
         .compiled
         .package
-        .graph()
+        .checker_record()
         .occurrences()
         .filter_map(|(_, _, location)| {
             matches!(

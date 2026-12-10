@@ -15,8 +15,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -201,7 +201,7 @@ pub fn run_with_requirements<T>(
         request,
         crate::spine::CallEmissionPolicy::Requirements,
         |checked, _, _, selections| {
-            let graph = checked.package().graph();
+            let graph = checked.package().checker_record();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
             let requirements = CallRequirements::new(call, members)
@@ -227,7 +227,7 @@ pub fn call_requirements_for(
     checked: &crate::spine::CheckedUnit,
     call: &crate::spine::Call,
 ) -> Result<CallRequirements, Box<RunRefusal>> {
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let members = associate(graph.requirements(), graph, &call.function)
         .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
     Ok(CallRequirements::new(call, members))
@@ -321,7 +321,7 @@ mod tests {
         )
         .expect("checks")
         .into_value();
-        test(unit.package().graph());
+        test(unit.package().checker_record());
     }
 
     /// FR-395-AC-10: a `value-validity` record with no owner, or with an

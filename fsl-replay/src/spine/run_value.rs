@@ -11,6 +11,7 @@
 use std::collections::BTreeSet;
 
 use super::identity_form;
+use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{
     CollectionKind, CollectionType, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue,
     IeeeWidth, Integer, JsonObject, MapType, Meter, NodeKey, ObjectId, ObjectReference,
@@ -20,7 +21,6 @@ use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::{EnumScope, SourceEnumCatalog, SourceEnumCatalogError};
-use filament_checked::model::scope::CheckedEnumBinding;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;

@@ -973,7 +973,7 @@ fn an_inherited_operation_selects_its_declaring_frame_through_the_resolver() {
     let (unit, packages) =
         config_version_unit_and_packages_for(config_version_domain_document_with_sub());
     let compiled = compile_config_version_unit(&unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let resolve = |object: &str| {
         graph
             .resolve_operation(
@@ -1035,7 +1035,7 @@ fn each_model_alias_resolves_its_own_packages_object_type() {
         .append(copy_packages)
         .expect("package identities do not overlap");
     let compiled = compile_config_version_unit(&unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
 
     let mut frames = Vec::new();
     for (alias, package) in [

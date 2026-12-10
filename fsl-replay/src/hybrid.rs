@@ -29,8 +29,8 @@ use crate::proof_result::{
 };
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
-use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
 
 mod locus;
 mod process_request;
@@ -1169,8 +1169,8 @@ mod tests {
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
     use fsl_foundation::{RequestIndex, SourceIdentity};
-    use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
     use fsl_semantics::check::SourceCheckedGraph;
+    use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations};
     use ix_trace_rs::trace;
     use serde_json::json;
 

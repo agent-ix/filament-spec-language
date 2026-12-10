@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Rational;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 use ix_trace_rs::implements;
 
 use super::{

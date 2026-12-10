@@ -520,9 +520,9 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
     use fsl_package::AnalysisView;
     let owner = match *package {
         SubjectPackage::Source { package, .. } => {
-            let graph = package.graph();
+            let graph = package.checker_record();
             return graph
-                .refinements()
+                .checked().refinements()
                 .iter()
                 .zip(graph.refinement_facts())
                 .find(|(declared, _)| declared.name() == name)

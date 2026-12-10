@@ -485,12 +485,12 @@ impl<'a> Source<'a> {
         if let Origin::Body(function, _) = cursor.origin {
             let state = self
                 .graph
-                .function_state(function.get())
+                .checked().functions().function_state(function.get())
                 .ok_or(ExpansionGap::UnreachableFunction(function))?;
             if slot
                 >= state.slots().max(
                     self.graph
-                        .callable(state.name())
+                        .checked().functions().callable(state.name())
                         .map_or(0, |signature| signature.parameters().len()),
                 )
             {
@@ -509,7 +509,7 @@ impl<'a> Source<'a> {
     }
 
     fn callees(&self, function: usize, resources: &Resources<'_>) -> Result<Vec<usize>, Stop> {
-        let Some(state) = self.graph.function_state(function) else {
+        let Some(state) = self.graph.checked().functions().function_state(function) else {
             return Ok(Vec::new());
         };
         let mut walk = Callees {
@@ -558,11 +558,11 @@ impl<'a> Source<'a> {
     ) -> Result<Entered<'a>, Stop> {
         let state = self
             .graph
-            .function_state(function.get())
+            .checked().functions().function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let signature = self
             .graph
-            .callable(state.name())
+            .checked().functions().callable(state.name())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         if signature.parameters().len() != arguments.len() {
             return Err(ExpansionGap::UnreachableFunction(function).into());
@@ -620,7 +620,7 @@ impl<'a> Source<'a> {
     ) -> Result<Cursor<'a>, Stop> {
         let state = self
             .graph
-            .function_state(function.get())
+            .checked().functions().function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let mut environment = None;
         for (slot, argument) in arguments.iter().enumerate() {

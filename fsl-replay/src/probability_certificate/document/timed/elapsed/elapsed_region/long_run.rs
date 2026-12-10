@@ -2833,7 +2833,7 @@ mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -2903,7 +2903,7 @@ mod tests {
             filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
@@ -2979,7 +2979,7 @@ mod tests {
         );
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
-        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let claim = &world.package.checked().probabilistic_model().claims()[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = crate::Cancel::new();
         let limits = crate::ProbabilityDocumentLimits::for_exact(
@@ -3112,7 +3112,7 @@ mod tests {
             .unwrap();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -3190,7 +3190,7 @@ mod tests {
             .unwrap();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -3402,7 +3402,7 @@ mod tests {
             .unwrap();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -3631,7 +3631,7 @@ mod tests {
             .unwrap();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -4156,7 +4156,7 @@ mod tests {
         let system = world.system();
         let original = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -4470,7 +4470,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -4854,7 +4854,7 @@ mod tests {
             let system = world.system();
             let claim = world
                 .package
-                .graph()
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
@@ -5013,7 +5013,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -5113,7 +5113,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -5248,7 +5248,7 @@ mod tests {
         let foreign_system = foreign_world.system();
         let foreign_claim = foreign_world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()
@@ -5400,7 +5400,7 @@ mod tests {
         let system = world.system();
         let claim = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .claims()
             .iter()

@@ -538,7 +538,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             &cancel,
         )
         .expect("the interpreter completes or reports incomplete");
-        let rendered = convert_outcome(evaluation, unit.package().graph(), &sources)
+        let rendered = convert_outcome(evaluation, unit.package().checker_record(), &sources)
             .expect("the evaluation renders");
         assert_eq!(
             document_outcome(&ran),
@@ -1026,7 +1026,7 @@ impl ExecutionBackend for Translator {
         limits: &PrepareLimits,
         cancel: &Cancel,
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
-        let graph = package.graph();
+        let graph = package.checker_record();
         let mut meter = PrepareMeter::new(limits, cancel);
         let mut unsupported = Vec::new();
         for entry in entries {
@@ -1039,7 +1039,9 @@ impl ExecutionBackend for Translator {
                 .function_identity(&function.render_double_colon())
                 .ok_or_else(|| fault("the-entry-is-declared"))?;
             let state = graph
-                .function_by_identity(identity)
+                .checked()
+                .functions()
+                .function_by_identity(&identity)
                 .ok_or_else(|| fault("the-entry-has-a-body"))?;
             let mut nodes = Vec::new();
             let mut pending = vec![state.body()];
@@ -1092,10 +1094,12 @@ impl ExecutionBackend for Translator {
 }
 
 fn count_nodes(unit: &front_end::CheckedUnit) -> u64 {
-    let graph = unit.package().graph();
+    let graph = unit.package().checker_record();
     let identity = graph.function_identity("tally").expect("tally is declared");
     let state = graph
-        .function_by_identity(identity)
+        .checked()
+        .functions()
+        .function_by_identity(&identity)
         .expect("tally has a body");
     u64::try_from(state.body().body().len()).expect("a node count fits u64")
 }
@@ -1244,7 +1248,7 @@ fn prepare_charges_per_node_and_per_block_and_polls_the_handle() {
 #[test]
 fn the_first_untranslatable_construct_of_each_entry_is_named() {
     let unit = translated();
-    let graph = unit.package().graph();
+    let graph = unit.package().checker_record();
     let operation = graph.function_identity("id").expect("id is declared");
     let mut jit = Translator::new();
     jit.refuses_operation = Some(operation.clone());
@@ -1260,8 +1264,10 @@ fn the_first_untranslatable_construct_of_each_entry_is_named() {
     let listed = prepared.unsupported();
     assert_eq!(listed.len(), 4);
     let decimal = graph
+        .checked()
+        .functions()
         .function_by_identity(
-            graph
+            &graph
                 .function_identity("with_decimal")
                 .expect("with_decimal"),
         )

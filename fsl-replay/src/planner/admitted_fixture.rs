@@ -687,7 +687,7 @@ mod smoke_tests {
     fn admitted_fixture_keeps_genuine_acyclic_owner_artifacts_and_witnesses() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Acyclic);
         assert_artifacts(&fixture);
-        let [composition] = fixture.source.graph().compositions() else {
+        let [composition] = fixture.source.checker_record().compositions() else {
             panic!("one actual source composition");
         };
         assert!(composition.cycles().is_empty());
@@ -731,7 +731,7 @@ mod smoke_tests {
     fn admitted_fixture_keeps_a_real_two_component_cycle_and_its_first_authored_edge_region() {
         let fixture = AdmittedCompositionFixture::new(CompositionCase::Cyclic);
         assert_artifacts(&fixture);
-        let [composition] = fixture.source.graph().compositions() else {
+        let [composition] = fixture.source.checker_record().compositions() else {
             panic!("one actual source composition");
         };
         let [cycle] = composition.cycles() else {

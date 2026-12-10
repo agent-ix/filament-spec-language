@@ -551,7 +551,7 @@ pub(in crate::spine) fn lookup_driver_context(
         filament_exact::ObjectId::new("missing").unwrap(),
     );
     let world = ObjectClosure::new(
-        checked.package().graph().scope().types(),
+        checked.package().checked().scope().types(),
         [
             (
                 present.clone(),
@@ -1030,7 +1030,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
         filament_exact::ObjectId::new("g1").unwrap(),
     );
     let world = filament_semantic_value::object_closure::ObjectClosure::new(
-        checked.package().graph().scope().types(),
+        checked.package().checked().scope().types(),
         [(
             reference.clone(),
             vec![(
@@ -1956,7 +1956,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
         ))),
-        compiled.package.graph(),
+        compiled.package.checker_record(),
         &[],
     )
     .expect("funded projection maps to a semantic family incomplete");
@@ -1998,7 +1998,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
         ))),
-        compiled.package.graph(),
+        compiled.package.checker_record(),
         &[],
     )
     .expect("projection exhaustion stays an incomplete result");
@@ -2063,7 +2063,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         SpineLimits::default(),
     )
     .unwrap();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let sources = vec![Source::read(
         source(),
         "tc-452-f.native",
@@ -2653,7 +2653,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         Expression::name("x".to_owned()),
     );
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("q".to_owned(), q_type.clone())],
             &expression,
@@ -2707,7 +2707,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             Some(&sum_node),
             "{elements:?}: located at the sum node"
         );
-        let outcome = convert_outcome(evaluation, package.graph(), &[]).unwrap();
+        let outcome = convert_outcome(evaluation, package.checker_record(), &[]).unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
         match outcome {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, "sum-out-of-domain"),
@@ -2715,7 +2715,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(evaluate(q(vec![4])), package.graph(), &[]).unwrap();
+    let completed = convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[]).unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
         CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),

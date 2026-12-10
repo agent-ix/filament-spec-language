@@ -770,7 +770,7 @@ impl World {
     /// The reference of the object `key` of the world's `Call` type.
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &DeclarationKey {

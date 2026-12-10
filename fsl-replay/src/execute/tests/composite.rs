@@ -98,13 +98,17 @@ impl Fixture {
 
     /// The declared type of `function`'s one parameter.
     fn declared(&self, function: &str) -> ValueType {
-        let graph = self.compiled.package.graph();
-        let callable = graph.callable(function).expect("declared");
+        let graph = self.compiled.package.checker_record();
+        let callable = graph
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared");
         callable.parameters()[0].1.clone()
     }
 
     fn record_id(&self, name: &str) -> NodeKey {
-        let types = self.compiled.package.graph().scope().types();
+        let types = self.compiled.package.checked().scope().types();
         let record = types
             .composites()
             .find(|declaration| declaration.name() == name)
@@ -113,7 +117,7 @@ impl Fixture {
     }
 
     fn enum_id(&self, name: &str) -> NodeKey {
-        let graph = self.compiled.package.graph().semantic_graph();
+        let graph = self.compiled.package.checker_record().semantic_graph();
         let node = graph
             .nodes()
             .find(|node| {
@@ -879,7 +883,8 @@ fn rss(terms: usize, stage: &str) {
     if std::env::var_os("QSL_2894_RSS").is_none() {
         return;
     }
-    let hwm = fsl_bench::rss::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
+    let hwm = fsl_bench::rss::peak_rss_kib()
+        .map_or_else(|| "?".to_owned(), |kib| kib.to_string());
     eprintln!("RSS scenario=deep_sum terms={terms} stage={stage} vm_hwm_kb={hwm}");
 }
 
@@ -1022,7 +1027,7 @@ fn tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value()
     // The universe of the declared `Reference<M::Widget>`; a reference is
     // foreign when its universe is not that one (FR-098).
     let universe = fsl_semantics::model::observation::population_universe_for(
-        fixture.compiled.package.graph().model_selections(),
+        fixture.compiled.package.checked().model_selections(),
         &fsl_model_intake::package_input([std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
@@ -1470,7 +1475,7 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
     let ValueType::Composite(span) = &declared else {
         panic!("`span` takes a record");
     };
-    let types = fixture.compiled.package.graph().scope().types();
+    let types = fixture.compiled.package.checked().scope().types();
     let shape = types
         .composite(span.clone())
         .expect("a declared record")

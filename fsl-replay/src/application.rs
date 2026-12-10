@@ -290,13 +290,13 @@ impl CheckedClosureHandle {
         };
         {
             if let Some(key) = package
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .nodes()
                 .map(|node| node.key().clone())
                 .find(|key| key == node)
             {
-                if let Some(function) = package.graph().callable_by_identity(key.clone()) {
+                if let Some(function) = package.checked().functions().callable_by_identity(&key.clone()) {
                     return Ok(CallableSelection {
                         owner: owner.clone(),
                         key,
@@ -341,7 +341,7 @@ impl CheckedClosureHandle {
             return Err(NominalDeclarationRefusal::Unknown);
         };
         let Some(node) = owner
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| node.key() == *declaration)
@@ -356,8 +356,8 @@ impl CheckedClosureHandle {
                 _ => Err(NominalDeclarationRefusal::Unknown),
             };
         };
-        let graph = owner.graph();
-        let Some(checked) = graph.checked_type_node(node.key()) else {
+        let graph = owner.checker_record();
+        let Some(checked) = graph.checked().checked_type_node(&node.key()) else {
             return if node.node_tag() == fsl_semantics::check::NodeTag::CompositeType {
                 Err(NominalDeclarationRefusal::Inconsistent)
             } else {
@@ -465,7 +465,7 @@ impl CheckedClosureHandle {
         else {
             return Err(NestedCallSiteRefusal::Unreachable);
         };
-        let graph = owner.graph();
+        let graph = owner.checker_record();
         let Some(node) = graph
             .semantic_graph()
             .nodes()
@@ -481,13 +481,13 @@ impl CheckedClosureHandle {
         if !is_call_form(node.semantic_form()) {
             return Err(NestedCallSiteRefusal::WrongKind);
         }
-        let Some(site) = graph.occurrence(
-            node.key(),
+        let Some(site) = graph.checked().occurrences().resolve(
+            &node.key(),
             &OccurrenceOrigin::new(Role::new("expression"), call.ordinal),
         ) else {
             return Err(NestedCallSiteRefusal::UnknownOccurrence);
         };
-        let Some(caller_function) = graph.function_by_identity(caller.key.clone()) else {
+        let Some(caller_function) = graph.checked().functions().function_by_identity(&caller.key.clone()) else {
             return Err(NestedCallSiteRefusal::Unreachable);
         };
         if !body_holds_call_at(caller_function.body(), site) {
@@ -531,7 +531,7 @@ impl CheckedClosureHandle {
 
 fn has_node(package: &CheckedPackage, node: &NodeKey) -> bool {
     package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .any(|candidate| candidate.key() == *node)
@@ -563,7 +563,7 @@ fn reachable_composites(
                     continue;
                 }
                 let checked = graph
-                    .checked_type_nodes()
+                    .checked().checked_type_nodes()
                     .find(|type_node| {
                         matches!(type_node, filament_checked::model::type_node::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
                     })
@@ -1039,7 +1039,7 @@ mod tests {
     }
     fn wire(package: &CheckedPackage, name: &str) -> NodeKey {
         package
-            .graph()
+            .checker_record()
             .function_identity(name)
             .expect("function")
             .clone()
@@ -1589,7 +1589,7 @@ mod tests {
         let missing_key = unrelated
             .handle
             .package
-            .graph()
+            .checker_record()
             .function_identity("other")
             .expect("other");
         let missing = missing_key.clone();
@@ -1678,8 +1678,8 @@ mod tests {
             .expect("f");
         let own_location = handle
             .package
-            .graph()
-            .function_by_identity(selection.key().clone())
+            .checked()
+            .functions().function_by_identity(&selection.key().clone())
             .expect("own checked function")
             .body()
             .location()
@@ -1694,8 +1694,8 @@ mod tests {
             .lookup_callable(imported_id, &wire(imported_package, "imported"))
             .expect("imported function");
         let imported_location = imported_package
-            .graph()
-            .function_by_identity(imported.key().clone())
+            .checked()
+            .functions().function_by_identity(&imported.key().clone())
             .expect("imported checked function")
             .body()
             .location()
@@ -2020,7 +2020,7 @@ mod tests {
         caller: &CallableSelection,
     ) -> Vec<(NestedCallOccurrence, NestedCallSite)> {
         let mut found = Vec::new();
-        for node in package.graph().semantic_graph().nodes() {
+        for node in package.checker_record().semantic_graph().nodes() {
             if !is_call_form(node.semantic_form()) {
                 continue;
             }
@@ -2038,8 +2038,8 @@ mod tests {
     fn oracle(package: &CheckedPackage, callable: &CallableSelection) -> Vec<Location> {
         let mut pending = vec![
             package
-                .graph()
-                .function_by_identity(callable.key().clone())
+                .checked()
+                .functions().function_by_identity(&callable.key().clone())
                 .expect("checked caller")
                 .body(),
         ];
@@ -2187,8 +2187,8 @@ mod tests {
         assert_eq!(sites.len(), 2, "two nested call occurrences");
         assert_eq!(sorted(&sites), oracle(&package, &twice));
         let root = package
-            .graph()
-            .function_by_identity(twice.key().clone())
+            .checked()
+            .functions().function_by_identity(&twice.key().clone())
             .expect("twice")
             .body()
             .location()
@@ -2411,9 +2411,9 @@ mod tests {
         );
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
-        let graph = handle.package.graph();
+        let graph = handle.package.checker_record();
         let pair = graph
-            .checked_type_nodes()
+            .checked().checked_type_nodes()
             .find_map(|type_node| match type_node {
                 filament_checked::model::type_node::CheckedTypeNode::Composite {
                     declaration,
@@ -2464,7 +2464,7 @@ mod tests {
         );
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
-        let graph = handle.package.graph();
+        let graph = handle.package.checker_record();
         let selection = handle
             .lookup_callable(handle.package_name(), &wire(&handle.package, "consume"))
             .expect("the function selection is checked");
@@ -2669,7 +2669,7 @@ mod tests {
         );
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
-        let graph = handle.package.graph();
+        let graph = handle.package.checker_record();
         let selection = handle
             .lookup_callable(handle.package_name(), &wire(&handle.package, "consume"))
             .expect("the function selection is checked");
@@ -2852,7 +2852,7 @@ mod tests {
             .expect("own callable");
         let own_id = handle
             .package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| {
@@ -2872,7 +2872,7 @@ mod tests {
             .expect("dependency package");
         let dependency_record = dependency_id.clone();
         let imported_node = dependency
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| {

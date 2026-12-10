@@ -210,7 +210,9 @@ impl OwnClause<'_> {
     /// checker's protocol system keys its cycles by, as the search's does.
     pub(crate) fn step_reads(&self, model: &ModelSystem<'_>) -> StepReads {
         match self {
-            Self::Source(node) => StepReads::Source(fsl_eval::simulation::protocol::clause_step_reads(node)),
+            Self::Source(node) => {
+                StepReads::Source(fsl_eval::simulation::protocol::clause_step_reads(node))
+            }
             Self::Package { node, .. } => model.package_clause_step_reads(node),
         }
     }
@@ -250,7 +252,7 @@ pub(crate) fn own_clause<'p>(
 ) -> Result<OwnClause<'p>, ItemRefusal> {
     match *package {
         SubjectPackage::Source { package, .. } => package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node_occurrence(node) == *claim)

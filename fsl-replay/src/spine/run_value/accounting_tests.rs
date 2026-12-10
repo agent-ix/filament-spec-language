@@ -58,8 +58,8 @@ fn fixture(work: Option<u64>) -> Fixture {
     )]);
     let checked = &compiled.package;
     let (objects, _) = admit_current_snapshot(
-        checked.graph().model_inputs(),
-        checked.graph().scope().types(),
+        checked.checker_record().model_inputs(),
+        checked.checked().scope().types(),
         &packages,
         limits.model,
         &provisions,
@@ -111,9 +111,15 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
     let wire = codec
         .encode_reference(reference, &mut wire_budget, &cancel, 64)
         .unwrap();
-    let scope = fixture.compiled.package.graph().scope();
+    let scope = fixture.compiled.package.checked().scope();
     let forms = super::Forms::new(scope.types(), scope.enums());
-    let callable = fixture.compiled.package.graph().callable("keep").unwrap();
+    let callable = fixture
+        .compiled
+        .package
+        .checked()
+        .functions()
+        .callable("keep")
+        .unwrap();
     let declared = &callable.parameters()[0].1;
     let value = Value::Reference(reference.clone());
     let mut membership_only = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
@@ -266,11 +272,12 @@ fn review_fix_canonical_staging_admits_conversion_before_allocation() {
     let compiled = crate::spine::compose(fsl_foundation::SourceIdentity::new("test", "conversion-before-copy"),
         "conversion.native", b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function keep using v(flag: Boolean, x: Sequence<Integer>[0, 50000]): Sequence<Integer>[0, 50000] pure { x }",
         &packages, &crate::spine::DependencyInput::default(), crate::spine::SpineLimits::default()).unwrap();
-    let scope = compiled.package.graph().scope();
+    let scope = compiled.package.checked().scope();
     let forms = super::Forms::new(scope.types(), scope.enums());
     let declared = &compiled
         .package
-        .graph()
+        .checked()
+        .functions()
         .callable("keep")
         .unwrap()
         .parameters()[1]

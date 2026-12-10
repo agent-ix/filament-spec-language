@@ -8,8 +8,8 @@
 //! make a forged document agree with itself.
 
 use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{HybridFormula, HybridTerm, HybridTermHome};
 use ix_trace_rs::implements;
 use serde_json::Value;
 

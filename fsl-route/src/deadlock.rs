@@ -304,21 +304,21 @@ impl SubjectReading {
     /// The reading of a subject over `package` that reads the
     /// `model_selections` rows whose identities `reads` holds for.
     pub fn read(package: &SourceCheckedGraph, reads: impl Fn(&str) -> bool) -> Self {
-        let own = |model: &str| package.model_package_identity(model).is_some_and(&reads);
+        let own = |model: &str| package.checked().model_package_identity(model).is_some_and(&reads);
         Self {
             roots: package
                 .model_roots()
                 .filter(|(selection, _)| reads(&selection.identity))
                 .map(|(_, key)| key)
                 .collect(),
-            opted_out: package.terminals().iter().any(|terminal| {
+            opted_out: package.checked().terminals().iter().any(|terminal| {
                 own(terminal.model()) && matches!(terminal.declaration(), TerminalDeclaration::Any)
             }),
             timed: package
                 .time_sources()
                 .iter()
                 .any(|source| own(&source.model)),
-            terminals: package.terminal_keys(),
+            terminals: package.checked().terminal_keys(),
             protocol: None,
         }
     }

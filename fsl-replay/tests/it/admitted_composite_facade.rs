@@ -28,8 +28,8 @@ use filament_exact::Cancel;
 use filament_exact::{ValueType, VariantId};
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_semantics::check::NodeTag;
-use fsl_semantics::value::enumeration::mint_union_variant_id;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::value::enumeration::mint_union_variant_id;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -88,7 +88,7 @@ fn library(identity: &str, name: &str, body: &str) -> SuppliedLibrary {
 
 /// Run `read` over the spine's own checked graph of `text`.
 fn with_spine_graph<T>(text: &str, read: impl FnOnce(&SourceCheckedGraph) -> T) -> T {
-    with_spine_package(text, |package| read(package.graph()))
+    with_spine_package(text, |package| read(package.checker_record()))
 }
 
 /// Run `read` over the spine's own checked package of `text`.
@@ -175,6 +175,8 @@ fn composite_keys_are_the_spines_distinct_and_stable() {
     let text = format!("{HEADER}{UNIT}");
     let (expected, parameter) = with_spine_graph(&text, |graph| {
         let parameter = graph
+            .checked()
+            .functions()
             .callable("uses_left")
             .expect("the function")
             .parameters()[0]
@@ -431,7 +433,12 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
     let parameter = with_spine_graph(
         &format!("{HEADER}{UNIT}function takes using v(s: Shape): Boolean pure {{ false }}\n"),
         |graph| {
-            graph.callable("takes").expect("function").parameters()[0]
+            graph
+                .checked()
+                .functions()
+                .callable("takes")
+                .expect("function")
+                .parameters()[0]
                 .1
                 .clone()
         },

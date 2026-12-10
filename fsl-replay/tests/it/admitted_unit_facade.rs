@@ -29,8 +29,8 @@ use filament_exact::{
 };
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_replay::AdmittedUnit;
-use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::value::nominal_payload::NominalPayload;
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -145,7 +145,7 @@ fn with_spine_graph<T>(text: &str, read: impl FnOnce(&SourceCheckedGraph) -> T) 
     )
     .expect("checks")
     .into_value();
-    read(checked.package().graph())
+    read(checked.package().checker_record())
 }
 
 /// What the spine's own checked package says of the unit text, read without
@@ -177,6 +177,8 @@ fn spine_expected(graph: &SourceCheckedGraph) -> Expected {
     units.sort();
     dimensions.sort();
     let parameters = graph
+        .checked()
+        .functions()
         .callable("f")
         .expect("the function")
         .parameters()

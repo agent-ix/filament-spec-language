@@ -42,6 +42,6 @@ record Anchor { level: Boolean; }
     .expect("the authored record checks")
     .into_value()
     .package()
-    .graph()
+    .checker_record()
     .clone()
 }

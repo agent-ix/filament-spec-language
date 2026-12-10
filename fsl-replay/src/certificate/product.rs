@@ -210,13 +210,7 @@ impl<'a> ProductClosureRequest<'a> {
     #[implements("FR-1051-AC-4")]
     pub(crate) fn hyper_clause(
         &self,
-    ) -> Result<
-        (
-            std::borrow::Cow<'a, CheckedHyperClause>,
-            std::borrow::Cow<'a, fsl_semantics::source::HyperClauseFacts>,
-        ),
-        ProductClosureRefusal,
-    > {
+    ) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal> {
         crate::model_check::hyper_replay::subject::hyper_clause(&self.subject)
             .map_err(|_| ProductClosureRefusal::Input("checked-hyper-clause"))
     }
@@ -226,7 +220,7 @@ impl<'a> ProductClosureRequest<'a> {
         &self,
         read: impl FnOnce(&HyperOriginals<'_, 'a>) -> Result<T, ProductClosureRefusal>,
     ) -> Result<T, ProductClosureRefusal> {
-        let (clause, facts) = self.hyper_clause()?;
+        let clause = self.hyper_clause()?;
         let subjects = self.model_subjects();
         let first = self
             .subject
@@ -235,7 +229,6 @@ impl<'a> ProductClosureRequest<'a> {
             .ok_or(ProductClosureRefusal::Input("hyper-subject"))?;
         read(&HyperOriginals {
             clause: &clause,
-            facts: &facts,
             evaluator: first.simulation().input.evaluator,
             subjects: &subjects,
             meter: self.meter,
@@ -284,7 +277,6 @@ pub fn check_model_relation_closure(
 
 struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
-    facts: &'c fsl_semantics::source::HyperClauseFacts,
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'c [ModelSubject<'a>],
     meter: ScalarLimits,

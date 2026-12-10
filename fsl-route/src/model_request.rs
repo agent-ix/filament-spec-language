@@ -32,8 +32,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_semantics::family::Requirements;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::family::Requirements;
 use ix_trace_rs::implements;
 
 use crate::deadlock::{

@@ -26,9 +26,9 @@ use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::value::nominal_payload::NominalPayload;
-use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::compile::{recompile_request, CompileRequest};
 use crate::execute::{LimitAboveReader, ReplayRefusal};
@@ -763,16 +763,16 @@ pub(crate) fn context_of(
     name: &LibraryName,
     package_bytes: &fsl_package::EmittedPackage,
 ) -> Result<AdmittedContext, FaultEnvelope> {
-    let enums = enum_table(package.graph())?;
-    let composites = composite_table(package.graph())?;
+    let enums = enum_table(package.checker_record())?;
+    let composites = composite_table(package.checker_record())?;
     let UnitTables {
         units,
         dimensions,
         table,
-    } = unit_tables(package.graph())?;
-    let dimension_equivalences = dimension_equivalence_table(package.graph());
+    } = unit_tables(package.checker_record())?;
+    let dimension_equivalences = dimension_equivalence_table(package.checker_record());
     let nodes = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .map(fsl_semantics::check::SemanticNode::key)
@@ -789,17 +789,17 @@ pub(crate) fn context_of(
         if !visited.insert(dependency_name.clone()) {
             continue;
         }
-        for declaration in enum_table(dependency.graph())?.into_keys() {
+        for declaration in enum_table(dependency.checker_record())?.into_keys() {
             foreign
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
-        for declaration in composite_table(dependency.graph())?.into_keys() {
+        for declaration in composite_table(dependency.checker_record())?.into_keys() {
             foreign_composites
                 .entry(declaration)
                 .or_insert_with(|| dependency_name.clone());
         }
-        let (unit_keys, dimension_keys) = unit_keys(dependency.graph())?;
+        let (unit_keys, dimension_keys) = unit_keys(dependency.checker_record())?;
         for declaration in unit_keys {
             foreign_units
                 .entry(declaration)
@@ -985,7 +985,7 @@ fn composite_table(
     graph: &SourceCheckedGraph,
 ) -> Result<BTreeMap<NodeKey, AdmittedComposite>, InternalFault> {
     let mut composites = BTreeMap::new();
-    for type_node in graph.checked_type_nodes() {
+    for type_node in graph.checked().checked_type_nodes() {
         let (node, key, shape) = match type_node {
             CheckedTypeNode::Composite {
                 node,
@@ -1059,7 +1059,9 @@ fn union_members(
 
 /// Every enum declaration of `graph`, keyed by its declaration node, with
 /// each case's member key as the checker admitted it.
-fn enum_table(graph: &SourceCheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, FaultEnvelope> {
+fn enum_table(
+    graph: &SourceCheckedGraph,
+) -> Result<BTreeMap<NodeKey, AdmittedEnum>, FaultEnvelope> {
     let identifier = |text: &str| {
         Identifier::new(text).map_err(|error| {
             crate::fault::with_source("replay", "admitted-enum-names-are-identifiers", error)

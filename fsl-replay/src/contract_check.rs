@@ -290,10 +290,10 @@ fn operation_key(
     declaring: EffectiveId,
     name: &str,
 ) -> Result<OperationKey, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     Ok(OperationKey {
         declaring: graph
-            .object_type_key(declaring)
+            .checked().object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
         operation: Identifier::new(name)
@@ -334,7 +334,7 @@ pub fn select_contract(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Result<ContractClaim, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let role = fsl_package::occurrence_role(claim.origin().role().as_str())
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
@@ -374,7 +374,7 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Claim, Some(node))
             if graph
-                .step_relations()
+                .checked().step_relations()
                 .iter()
                 .any(|relation| relation.identity() == Some(node)) =>
         {
@@ -382,7 +382,7 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Claim, Some(node)) => {
             let clause = graph
-                .state_clauses()
+                .checked().state_clauses()
                 .iter()
                 .find(|clause| clause.identity() == node && clause.claim() == claim.origin())
                 .ok_or(ContractSelection::NoForm)?;
@@ -469,7 +469,7 @@ pub fn select_contract(
                     // A row is named by its declaration position.
                     let source = usize::try_from(row.index())
                         .ok()
-                        .filter(|source| *source < graph.refinements()[refinement].steps().len())
+                        .filter(|source| *source < graph.checked().refinements()[refinement].steps().len())
                         .ok_or(ContractSelection::MissingNode)?;
                     Some(source)
                 }
@@ -495,9 +495,9 @@ fn step_relation(
     claim: &OccurrenceKey,
     node: NodeKey,
 ) -> Result<ContractClaim, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let relation = graph
-        .step_relations()
+        .checked().step_relations()
         .iter()
         .find(|relation| relation.identity() == Some(&node))
         .ok_or(ContractSelection::NoForm)?;
@@ -544,9 +544,9 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let names = graph
-        .refinements()
+        .checked().refinements()
         .iter()
         .zip(graph.refinement_facts())
         .any(|(refinement, facts)| {
@@ -1425,7 +1425,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// `declaring` declares, where the source package names one.
     fn anchor_of(&self, declaring: &EffectiveId, name: &str) -> Option<NodeKey> {
         self.package
-            .and_then(|package| package.graph().operation_anchor_of(declaring.clone(), name))
+            .and_then(|package| package.checker_record().operation_anchor_of(declaring.clone(), name))
     }
 
     /// The application of `operation` (its declaring type, name and anchor)
@@ -1553,7 +1553,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ) -> ContractExecution {
         let operation = operation.and_then(|(declaring, name)| {
             self.package
-                .and_then(|package| package.graph().operation_anchor_of(declaring, name))
+                .and_then(|package| package.checker_record().operation_anchor_of(declaring, name))
         });
         self.execution_anchor(context, operation, pre, step)
     }

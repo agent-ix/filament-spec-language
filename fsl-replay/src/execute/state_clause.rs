@@ -49,8 +49,8 @@ use fsl_eval::value::{CheckedPackageEvaluation, Separation, SeparationStep, Witn
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::source::Source;
 use fsl_foundation::QualifiedName;
-use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::model::observation::AdmittedObservations;
 
 /// FR-122's `stale_dependency`/`content-mismatch`: an envelope clause
 /// identity that is not the recompiled clause's, naming both.
@@ -416,11 +416,11 @@ pub(crate) fn prepare_state_clause(
     let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
-    let graph = compiled.checked.package().graph();
+    let graph = compiled.checked.package().checker_record();
     // Complete-V1 declares no qualified names, so only a one-segment name
     // can resolve (as for a function).
     let clause = match target.segments() {
-        [name] => graph.state_clause(name.as_str()),
+        [name] => graph.checked().state_clause(name.as_str()),
         _ => None,
     }
     .ok_or_else(|| ReplayRefusal::UnknownClause {
@@ -438,7 +438,7 @@ pub(crate) fn prepare_state_clause(
 
     // Resolve the selected clause's source through the recompiled package's
     // own claim occurrence, which remains bound to its declaring unit.
-    let graph = compiled.checked.package().graph();
+    let graph = compiled.checked.package().checker_record();
     let source_region = graph
         .occurrences()
         .find_map(|(node, origin, location)| {
@@ -801,10 +801,12 @@ pub(crate) fn separate(
         Separation::Holds => Ok(SeparationOutcome::Holds),
         Separation::Unmet(step) => Ok(SeparationOutcome::Failed(step, SeparationReason::Unmet)),
         Separation::Stopped(step, evaluation) => {
-            stopped_reason(*evaluation, package.graph(), sources).map(|reason| match reason {
-                Some(reason) => SeparationOutcome::Failed(step, reason),
-                None => SeparationOutcome::Exhausted,
-            })
+            stopped_reason(*evaluation, package.checker_record(), sources).map(
+                |reason| match reason {
+                    Some(reason) => SeparationOutcome::Failed(step, reason),
+                    None => SeparationOutcome::Exhausted,
+                },
+            )
         }
     }
 }
@@ -846,15 +848,18 @@ fn separate_comparison(
     ) {
         return Ok(SeparationOutcome::Exhausted);
     }
-    let Some(declaration) = package.graph().state_clause(clause) else {
+    let Some(declaration) = package.checked().state_clause(clause) else {
         return Err(ReplayRefusal::Fault(InternalFault::new(
             "replay",
             "separation-check-resolves-state-clause",
         )));
     };
-    let derived =
-        crate::witness::derive_separating_witness(package.graph(), declaration, &evaluation)
-            .map_err(ReplayRefusal::Fault)?;
+    let derived = crate::witness::derive_separating_witness(
+        package.checker_record(),
+        declaration,
+        &evaluation,
+    )
+    .map_err(ReplayRefusal::Fault)?;
     let Some(expected) = derived.and_then(|derived| derived.record) else {
         return Ok(failed(SeparationStep::Domain));
     };

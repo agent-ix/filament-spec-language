@@ -6,8 +6,8 @@
 //! of the item's work meter ("Work limit").
 
 use filament_exact::Rational;
-use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
 use ix_trace_rs::implements;
 
 use super::super::expand::{Exp, Expander, RangeRole, TermLocus};

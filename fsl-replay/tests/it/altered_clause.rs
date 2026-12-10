@@ -46,6 +46,8 @@ pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> Checked
         clause.node().cloned(),
         clause.occurrence().cloned(),
         clause.claim().clone(),
+        clause.package_subject_models().cloned(),
+        clause.fairness_preserving_copy_group().clone(),
     )
 }
 

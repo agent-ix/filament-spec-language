@@ -211,7 +211,7 @@ pub(super) fn run_model(
     }
     // FR-330: the universe snapshots are observations of the trace, admitted
     // by FR-106 before the behaviour is simulated over their populations.
-    let graph = run.package.graph();
+    let graph = run.package.checker_record();
     for document in universe_documents {
         match admit_trace_snapshot(
             graph.model_inputs(),
@@ -320,8 +320,13 @@ pub(super) fn run_model(
         );
     }
     let undefined = undefined_evaluation(&outcome, undefined);
-    let (disposition, _) =
-        observed_disposition(None, outcome, run.package.graph(), run.sources, &mut meter);
+    let (disposition, _) = observed_disposition(
+        None,
+        outcome,
+        run.package.checker_record(),
+        run.sources,
+        &mut meter,
+    );
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
@@ -408,8 +413,9 @@ pub(super) fn run_behaviours(
     initial: &crate::DocumentRef,
     max_steps: usize,
 ) -> ClauseDisposition {
-    let graph = run.package.graph();
+    let graph = run.package.checker_record();
     let Some(node) = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)

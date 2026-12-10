@@ -1181,7 +1181,7 @@ mod tests {
         assert!(projected.cycles().is_empty());
         let source = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|c| c.name() == "Sys")
@@ -1292,7 +1292,7 @@ mod tests {
             .expect("actual supply projection");
         let source = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|c| c.name() == "Sys")
@@ -1363,7 +1363,7 @@ mod tests {
                 .expect("complete authenticated facts");
             let source = fixture
                 .source
-                .graph()
+                .checker_record()
                 .compositions()
                 .iter()
                 .find(|c| c.name() == "Sys")
@@ -1429,7 +1429,7 @@ mod tests {
             .expect("bounded run form remains supported");
         let source = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|c| c.name() == "Sys")
@@ -1475,7 +1475,7 @@ mod tests {
             .expect("actual cycle projection");
         let source = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|c| c.name() == "Sys")
@@ -1503,7 +1503,7 @@ mod tests {
                     .map(|r| r.node.clone())
                     .collect::<Vec<_>>()
             );
-            assert_eq!(actual.source.source(), fixture.source.graph().source());
+            assert_eq!(actual.source.source(), fixture.source.checker_record().source());
             assert_eq!(
                 actual.source.start(),
                 u64::try_from(expected.source.start).expect("source start")

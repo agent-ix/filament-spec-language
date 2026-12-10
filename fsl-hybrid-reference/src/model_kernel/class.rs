@@ -305,11 +305,11 @@ impl<'g> Classifier<'g> {
                     let arguments = values.split_off(start);
                     let state = self
                         .graph
-                        .function_state(function.get())
+                        .checked().functions().function_state(function.get())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     let signature = self
                         .graph
-                        .callable(state.name())
+                        .checked().functions().callable(state.name())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     if signature.parameters().len() != arguments.len() {
                         return Err(ExpansionGap::UnreachableFunction(function).into());

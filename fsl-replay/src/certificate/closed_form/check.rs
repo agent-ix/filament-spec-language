@@ -82,7 +82,7 @@ pub fn check_closed_form(
     let recompiled =
         execute::recompile(&request, packages, &caller).map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
-    let model = checked.graph().task_sets();
+    let model = checked.checked().task_sets();
     let checked_claim = model
         .claims()
         .iter()

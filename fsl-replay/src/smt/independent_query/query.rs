@@ -469,7 +469,7 @@ pub(crate) fn encode_smt_query(
         node = Some(
             symbolic
                 .package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .find(|node| node.clause() == clause)

@@ -40,8 +40,8 @@ fn int(lower: impl Into<Integer>, upper: impl Into<Integer>) -> ValueType {
 fn parameter_type(compiled: &ComposedUnit) -> ValueType {
     compiled
         .package
-        .graph()
-        .callable("u")
+        .checked()
+        .functions().callable("u")
         .expect("`u` is declared")
         .parameters()[0]
         .1

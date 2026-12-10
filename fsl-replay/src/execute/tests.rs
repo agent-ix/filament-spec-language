@@ -449,8 +449,8 @@ fn spine(source: &str, packages: &fsl_semantics::model::intake::ModelPackageInpu
 
 /// The wire node id of `function`'s parameter `index` in `compiled`.
 fn parameter(compiled: &ComposedUnit, function: &str, index: usize) -> NodeKey {
-    let graph = compiled.package.graph();
-    let identity = graph.callable(function).expect("declared").identity();
+    let graph = compiled.package.checker_record();
+    let identity = graph.checked().functions().callable(function).expect("declared").identity();
     let key = &graph
         .semantic_graph()
         .node(identity.clone())
@@ -467,7 +467,7 @@ fn declaration_key(compiled: &ComposedUnit, function: &QualifiedName) -> Occurre
     let [segment] = function.segments() else {
         panic!("declaration_key: `{function:?}` is not a single-segment function name");
     };
-    let Some(callable) = compiled.package.graph().callable(segment.as_str()) else {
+    let Some(callable) = compiled.package.checked().functions().callable(segment.as_str()) else {
         return crate::target::test_key();
     };
     let node = callable.identity().clone();
@@ -2488,7 +2488,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
             .unwrap(),
     );
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("receiver".to_owned(), ValueType::Reference(owner.clone()))],
             &source,
@@ -2664,7 +2664,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
             .unwrap(),
     );
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![("population".to_owned(), ValueType::Population(Some(1)))],
             &source,
@@ -2788,7 +2788,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             .unwrap(),
     );
     let expression = package
-        .graph()
+        .checker_record()
         .check_expression(
             vec![
                 ("left".to_owned(), shape.clone()),
@@ -3362,7 +3362,7 @@ mod operator_arm {
         );
         let node = compiled
             .package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| {
@@ -3391,7 +3391,7 @@ mod operator_arm {
             &parity_unit(),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
         );
-        let graph = compiled.package.graph().semantic_graph();
+        let graph = compiled.package.checker_record().semantic_graph();
         graph
             .node(node)
             .expect("the node is in the unit")
@@ -3733,7 +3733,7 @@ mod operator_arm {
             &source,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
         );
-        let graph = compiled.package.graph().semantic_graph();
+        let graph = compiled.package.checker_record().semantic_graph();
         let application = graph
             .nodes()
             .find(|node| {
@@ -4195,7 +4195,7 @@ mod operator_arm {
             &parity_unit(),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
         );
-        let graph = compiled.package.graph().semantic_graph();
+        let graph = compiled.package.checker_record().semantic_graph();
         let mut term = graph
             .node(node_of("filament.op.integer.add"))
             .expect("the add node")

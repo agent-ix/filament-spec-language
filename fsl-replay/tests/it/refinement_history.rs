@@ -91,7 +91,7 @@ fn codes(found: &[Refused]) -> Vec<(Code, Option<&'static str>)> {
 /// The clause identities of `graph`'s state clauses.
 fn identities(graph: &SourceCheckedGraph) -> Vec<filament_exact::NodeKey> {
     graph
-        .state_clauses()
+        .checked().state_clauses()
         .iter()
         .map(|clause| clause.identity().clone())
         .collect()
@@ -145,8 +145,8 @@ fn a_history_row_leaves_the_concrete_model_as_it_was() {
     );
     let (with, without) = (unit.world(&with), unit.world(&without));
     assert_eq!(
-        identities(with.package().graph()),
-        identities(without.package().graph())
+        identities(with.package().checker_record()),
+        identities(without.package().checker_record())
     );
     let successors = |world: &World<'_>| {
         let system = world.concrete_system(UNLIMITED);

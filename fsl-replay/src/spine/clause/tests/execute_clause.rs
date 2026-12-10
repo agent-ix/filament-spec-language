@@ -40,10 +40,13 @@ fn admitted(
             .expect("a document names itself"),
         bytes,
     );
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     admit_clause_observations(
         graph,
-        graph.state_clause(clause).expect("the clause is declared"),
+        graph
+            .checked()
+            .state_clause(clause)
+            .expect("the clause is declared"),
         &packages,
         SpineLimits::default().model,
         &Provisions {

@@ -14,8 +14,8 @@ use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use ix_trace_rs::implements;
 
 mod export_prism;
@@ -258,7 +258,7 @@ pub struct ReferenceRefusal {
 /// source text.
 #[implements("FR-1051-AC-19")]
 pub fn validate_conjunctive_guards(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
-    for model in graph.timed_models() {
+    for model in graph.checked().timed_models() {
         for guard in model.guards() {
             if guard.parts().len() > 1 {
                 return Err(ReferenceRefusal {
@@ -267,7 +267,7 @@ pub fn validate_conjunctive_guards(graph: &SourceCheckedGraph) -> Result<(), Ref
             }
         }
     }
-    for clause in graph.state_clauses() {
+    for clause in graph.checked().state_clauses() {
         if clause.kind() != StateClauseKind::Precondition || clause.operation().is_none() {
             continue;
         }

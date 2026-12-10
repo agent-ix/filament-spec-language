@@ -7,8 +7,8 @@
 //! reader was given.
 
 use filament_exact::{Integer, Rational};
-use fsl_semantics::check::{CheckedHybridModel, CompareOp};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridModel, CompareOp};
 use ix_trace_rs::implements;
 
 use super::super::expand::Exp;

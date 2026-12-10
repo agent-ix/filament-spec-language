@@ -370,7 +370,7 @@ fn clause_names(site: &OperationSite) -> Vec<&str> {
 fn anchor_context_form(unit: &str, document: &[u8], anchor: crate::NodeKey) -> String {
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let compiled = compile_config_version_unit(unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let node = graph
         .semantic_graph()
         .nodes()
@@ -391,7 +391,7 @@ fn anchor_context_form(unit: &str, document: &[u8], anchor: crate::NodeKey) -> S
 fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, owner: &str) {
     let packages = fsl_model_intake::package_input([document]).unwrap();
     let compiled = compile_config_version_unit(unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let frame = graph
         .semantic_graph()
         .nodes()
@@ -399,7 +399,7 @@ fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, own
         .expect("the frame is a node of the compiled graph");
     assert_eq!(frame.semantic_form(), "frame");
     let checked = graph
-        .operation_frame_by_identity(frame.key())
+        .checked().operation_frame_by_identity(&frame.key())
         .expect("the compiled graph holds an operation frame for the node");
     assert_eq!(
         graph
@@ -573,7 +573,7 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
     let unit = owners_unit(&document, &format!("{FLOW_CLAUSES}\n{LIFECYCLE_CLAUSES}"));
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let compiled = compile_config_version_unit(&unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let package_name = fsl_semantics::library::LibraryName::new("fixture").unwrap();
 
     for (owner, name) in [("Flow", "go"), ("OrderLifecycle", "place")] {

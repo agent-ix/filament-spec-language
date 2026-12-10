@@ -12,6 +12,8 @@ pub(super) fn local(
     function: usize,
 ) -> Result<FunctionState<'_>, InternalFault> {
     graph
+        .checked()
+        .functions()
         .function_state(function)
         .ok_or_else(|| InternalFault::new("S6a", "evaluation-callable-unresolved"))
 }

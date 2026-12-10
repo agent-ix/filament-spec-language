@@ -20,10 +20,10 @@ use filament_contract_model::CheckedFrameModification;
 use filament_exact::{Presence, Value};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::HybridTerm;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::{scheduler_quantifier, validate_quantile_scheduler, ReferenceRefusal};
@@ -64,19 +64,19 @@ pub fn validate_tiny_fragment(graph: &SourceCheckedGraph) -> Result<(), Referenc
     {
         fields(package)?;
     }
-    for model in graph.timed_models() {
+    for model in graph.checked().timed_models() {
         timed(model)?;
     }
     hybrid(graph)?;
     probabilistic(graph)?;
-    for clause in graph.state_clauses() {
+    for clause in graph.checked().state_clauses() {
         let position = match clause.kind() {
             StateClauseKind::Precondition | StateClauseKind::Postcondition => Position::Conjunction,
             _ => Position::Combination,
         };
         expression(clause.body().root(), position)?;
     }
-    for claim in graph.state_graph_claims() {
+    for claim in graph.checked().state_graph_claims() {
         let predicates = match claim.form().view() {
             StateGraphFormView::Possible { target } => vec![target],
             StateGraphFormView::AlwaysPossible { from, target } => vec![from, target],
@@ -94,10 +94,10 @@ pub fn validate_tiny_fragment(graph: &SourceCheckedGraph) -> Result<(), Referenc
             }
         }
     }
-    for clause in graph.temporal_clauses() {
+    for clause in graph.checked().temporal_clauses() {
         formula(clause.clause().formula())?;
     }
-    for clause in graph.hyper_clauses() {
+    for clause in graph.checked().hyper_clauses() {
         if clause.quantifiers().len() > 2 {
             return Err(refuse("hyper formula over more than two copies"));
         }
@@ -122,9 +122,18 @@ pub fn validate_tiny_fragment(graph: &SourceCheckedGraph) -> Result<(), Referenc
 /// Declaration families the reference has no definition for.
 fn uninterpreted(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
     let present = [
-        (!graph.protocols().is_empty(), "protocol declaration"),
-        (!graph.refinements().is_empty(), "refinement declaration"),
-        (!graph.step_relations().is_empty(), "model relation"),
+        (
+            !graph.checked().protocols().is_empty(),
+            "protocol declaration",
+        ),
+        (
+            !graph.checked().refinements().is_empty(),
+            "refinement declaration",
+        ),
+        (
+            !graph.checked().step_relations().is_empty(),
+            "model relation",
+        ),
         (
             !graph.finite_hyper_clauses().is_empty(),
             "finite-trace hyper clause",
@@ -132,16 +141,21 @@ fn uninterpreted(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
         (!graph.synthesis_claims().is_empty(), "synthesis claim"),
         (!graph.syntheses().is_empty(), "synthesis declaration"),
         (!graph.hybrid_claims().is_empty(), "hybrid claim"),
-        (!graph.type_invariants().is_empty(), "type invariant"),
+        (
+            !graph.checked().type_invariants().is_empty(),
+            "type invariant",
+        ),
         (
             graph
+                .checked()
                 .terminals()
                 .iter()
                 .any(|row| !matches!(row.declaration(), TerminalDeclaration::None)),
             "terminal declaration",
         ),
         (
-            !graph.task_sets().task_sets().is_empty() || !graph.task_sets().claims().is_empty(),
+            !graph.checked().task_sets().task_sets().is_empty()
+                || !graph.checked().task_sets().claims().is_empty(),
             "task set",
         ),
     ];
@@ -268,7 +282,7 @@ fn hybrid(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
 /// Finite literal supports, literal rewards and the claim forms over state
 /// predicates.
 fn probabilistic(graph: &SourceCheckedGraph) -> Result<(), ReferenceRefusal> {
-    let model = graph.probabilistic_model();
+    let model = graph.checked().probabilistic_model();
     for reward in model.rewards() {
         if !matches!(
             reward.body().root().kind(),

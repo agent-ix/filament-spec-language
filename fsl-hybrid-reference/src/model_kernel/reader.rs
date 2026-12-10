@@ -5,8 +5,8 @@ use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay::{
     HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
 };
-use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use ix_trace_rs::implements;
 use std::time::Instant;
 

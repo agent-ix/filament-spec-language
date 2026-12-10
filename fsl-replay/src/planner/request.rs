@@ -280,7 +280,7 @@ impl SettlementRequest {
     ) -> Result<Self, RequestRefusal> {
         let context = super::accounting::Context::new(original, cancel);
         context.poll()?;
-        if declaration.package != package.graph().package_name() {
+        if declaration.package != package.checked().package_name() {
             return Err(Fault::invalid("/package".to_owned()).into());
         }
         for request in declaration.original_requests.values() {
@@ -941,7 +941,7 @@ pub fn read_settlement_request_with_budget(
         .and_then(Value::as_str)
         .and_then(ItemRole::parse)
         == Some(ItemRole::Composition);
-    admit_header(composition, top, package.graph().package_name())?;
+    admit_header(composition, top, package.checked().package_name())?;
     let declaration = declare(package, top)?;
     let scope = held_scope(package, &declaration, dependencies);
     admit_parsed(declaration, top, scope.as_ref(), None, budget, None)
@@ -2142,7 +2142,7 @@ pub fn dependency_graphs(
     let mut graphs = DependencyGraphs::new();
     let request = fsl_package::EmitRequest::new(emit);
     for (identity, dependency) in package.dependencies() {
-        let name = dependency.graph().package_name().to_owned();
+        let name = dependency.checked().package_name().to_owned();
         let linked = fsl_package::emit(package, &request.linked(identity))
             .unwrap_or_else(|| fsl_package::emit(dependency, &request));
         let emission = linked.map_err(|refusal| DependencyGraphsRefusal::Emission {
@@ -2177,7 +2177,7 @@ fn held_scope<'a>(
     graphs: &'a DependencyGraphs,
 ) -> Option<HeldScope<'a>> {
     let composition = package
-        .graph()
+        .checker_record()
         .compositions()
         .iter()
         .find(|composition| composition.node() == declaration.node())?;
@@ -2306,7 +2306,7 @@ mod original_context_tests {
     fn source_declaration(fixture: &AdmittedCompositionFixture) -> PlannerDeclaration {
         let node = fixture
             .source
-            .graph()
+            .checker_record()
             .compositions()
             .iter()
             .find(|composition| composition.name() == "Sys")

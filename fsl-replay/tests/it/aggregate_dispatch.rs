@@ -346,8 +346,8 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
 
 fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
     let package = checked.package();
-    let graph = package.graph();
-    let clause = graph.state_clause("I").expect("I precondition");
+    let graph = package.checker_record();
+    let clause = graph.checked().state_clause("I").expect("I precondition");
     let effective = clause.context();
     let reference = ObjectReference::new(
         UniverseId::new(

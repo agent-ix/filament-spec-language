@@ -161,8 +161,11 @@ pub(super) fn comparison_report_count_current(clause: &str, history: &[i64]) -> 
     let snapshots = [(label, bytes)].into_iter().collect::<BTreeMap<_, _>>();
     let invocations = BTreeMap::new();
     let unit = unit_for(unit_text(), history_domain_document());
-    let graph = unit.compiled.package.graph();
-    let declaration = graph.state_clause(clause).expect("the clause is declared");
+    let graph = unit.compiled.package.checker_record();
+    let declaration = graph
+        .checked()
+        .state_clause(clause)
+        .expect("the clause is declared");
     let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()])
         .expect("the model package admits");
     let observations = admit_clause_observations(

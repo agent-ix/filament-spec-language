@@ -32,8 +32,8 @@ use fsl_replay::{
     OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop,
 };
 
-use fsl_semantics::check::{CheckedHybridModel, ModeIndex};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{CheckedHybridModel, ModeIndex};
 pub use options::OPTION_DEFAULTS;
 
 /// The provider's backend identity.
@@ -374,7 +374,7 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
     .expect("the authored hybrid model checks")
     .into_value()
     .package()
-    .graph()
+    .checker_record()
     .clone()
 }
 

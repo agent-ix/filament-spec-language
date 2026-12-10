@@ -123,7 +123,7 @@ pub(super) fn objective(
     };
     let model = if let Some(package) = system.source_package() {
         package
-            .graph()
+            .checker_record()
             .model_roots()
             .find(|(selection, _)| **selection == claim.subject().package)
             .map(|(_, node)| node)

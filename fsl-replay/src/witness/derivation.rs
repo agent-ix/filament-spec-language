@@ -16,8 +16,8 @@ use filament_exact::{Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 use fsl_eval::value::{ClauseEvaluation, StopReport};
 

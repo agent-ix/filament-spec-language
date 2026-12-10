@@ -1597,10 +1597,10 @@ fn observed_replay_request(
     .expect("the temporal fixture compiles with its explicit clock selection");
     let package = compiled.checked.package();
     let (clause_node, clause_facts) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
-        .zip(package.graph().temporal_clause_facts())
+        .zip(package.checker_record().temporal_clause_facts())
         .find(|(node, _)| node.clause().name() == name)
         .expect("the fixture temporal clause exists");
     let node = clause_node.identity().clone();
@@ -5853,7 +5853,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         ..
     } = mixed_unit_clock(true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let identity = ClauseIdentity::resolve(
@@ -5926,7 +5926,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         ..
     } = mixed_unit_clock(false);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let refusal = ClauseIdentity::resolve(
@@ -5965,7 +5965,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
         ..
     } = mixed_unit_clock(true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let size = emit_original(package, &selections)
@@ -6095,7 +6095,7 @@ fn item_path_reemits_in(library: &str) {
         ..
     } = mixed_unit_clock_in(library, true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let snapshots = std::collections::BTreeMap::new();
@@ -6298,7 +6298,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     )
     .expect("the genuine model clause checks with its intrinsic clock");
     let package = unit.package.as_ref();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one model clause");
     };
     let snapshots = BTreeMap::new();
@@ -6377,7 +6377,7 @@ fn closure_path_reemits_in(library: &str) {
     );
     let package = checked.package();
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Model")
@@ -6484,7 +6484,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         millisecond,
     } = mixed_unit_clock_in(OTHER_LIBRARY, true);
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
+    let [node] = package.checked().temporal_clauses() else {
         panic!("one clause");
     };
     let identity = ClauseIdentity::resolve(

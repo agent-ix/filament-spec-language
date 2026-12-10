@@ -123,6 +123,7 @@ pub fn checked_random_operation_mdp(
         ));
     }
     let random = graph
+        .checked()
         .probabilistic_model()
         .random_parameters()
         .iter()
@@ -136,6 +137,7 @@ pub fn checked_random_operation_mdp(
         return Err(unsupported("random parameter slot outside checked frame"));
     }
     let clauses: Vec<_> = graph
+        .checked()
         .state_clauses()
         .iter()
         .filter(|clause| {
@@ -236,6 +238,7 @@ impl ReferenceTransitionGraph {
             ));
         }
         let clauses: Vec<_> = graph
+            .checked()
             .state_clauses()
             .iter()
             .filter(|clause| {

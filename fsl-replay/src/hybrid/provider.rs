@@ -788,7 +788,7 @@ mod plan_schedule_tests {
         schedule: &HybridPlanSchedule,
         certificate: &super::HybridPlanCertificate,
     ) -> Result<(), super::CertificateRefusal> {
-        let graph = checked.package().graph();
+        let graph = checked.package().checker_record();
         let synthesis = &graph.hybrid_syntheses()[0];
         let model = &graph.hybrid_models()[synthesis.model().get()];
         let fsl_semantics::check::HybridPlanGoal::FinalMode { mode, equal: true } =

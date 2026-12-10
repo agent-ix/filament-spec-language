@@ -29,7 +29,7 @@ pub(in super::super) fn select<'a>(
         .input()
         .source_package()
         .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
-    let declarations = package.graph().task_sets();
+    let declarations = package.checked().task_sets();
     for candidate in declarations.claims() {
         funding::spend(
             funding,

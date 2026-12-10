@@ -566,7 +566,7 @@ mod tests {
     fn bounded_branch_conditional_and_call_walks_match_expected_outputs() {
         let graph = super::super::tests::graph_for_class_walk();
         let drag_body_call = graph
-            .function_state(1)
+            .checked().functions().function_state(1)
             .expect("the drag function exists")
             .body()
             .id()

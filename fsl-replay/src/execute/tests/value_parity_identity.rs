@@ -86,7 +86,8 @@ fn function_node(source: &str, function: &str) -> NodeKey {
     );
     compiled
         .package
-        .graph()
+        .checked()
+        .functions()
         .callable(function)
         .unwrap()
         .identity()
@@ -103,7 +104,7 @@ fn tc_1252_call_site_mints_the_identity_of_a_value_function_only() {
         &source,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    let semantic = compiled.package.graph().semantic_graph();
+    let semantic = compiled.package.checker_record().semantic_graph();
     for function in ["inc", "add"] {
         let located = site(&source, function).site;
         let parity = located
@@ -243,7 +244,7 @@ fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let inc_node = (function_node(&source, "inc")).clone();
     // `inc`'s `x + 1` application: an `expression` occurrence found by its
     // region text (a record-less occurrence still counts).
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let application = graph
         .occurrences()
         .filter(|(_, origin, _)| origin.role() == &Role::new("expression"))

@@ -15,10 +15,10 @@ use fsl_replay::{
     HybridCertificateStep, HybridInterval, HybridProbeOutcome, HybridProofCoverage, HybridReadStop,
     HybridReplayMeter, HybridReplayRefusal, HybridTri,
 };
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckedHybridClaim, HybridActivation, HybridClock, HybridFormula, HybridHorizon,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 
 use super::captures::{self, Status};
 use super::definedness::{self, Def};

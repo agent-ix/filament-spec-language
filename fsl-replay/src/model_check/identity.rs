@@ -184,7 +184,7 @@ impl ClauseIdentity {
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause() == clause)
@@ -192,7 +192,7 @@ impl ClauseIdentity {
                 name: clause.name().to_owned(),
             })?;
         let facts =
-            package.graph().temporal_clause_facts_of(node).ok_or_else(|| {
+            package.checker_record().temporal_clause_facts_of(node).ok_or_else(|| {
                 ClauseRootRefusal::Undeclared {
                     name: clause.name().to_owned(),
                 }
@@ -203,7 +203,7 @@ impl ClauseIdentity {
         // This identity and `over` are already in the immutable S3-checked
         // package, so resolve them directly when this clause contains that
         // node instead of round-tripping a representation I2 cannot express.
-        if temporal_clause_has_reference_literal(package.graph(), node) {
+        if temporal_clause_has_reference_literal(package.checker_record(), node) {
             return Ok(Self {
                 occurrence: triple,
                 over: Some(node.over().clone()),
@@ -567,7 +567,7 @@ impl ClauseHyperIdentity {
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let assembled = package
-            .graph()
+            .checked()
             .hyper_clauses()
             .iter()
             .find(|candidate| {
@@ -587,7 +587,7 @@ impl ClauseHyperIdentity {
         // reference literal in its checked representation. The checked
         // assembled occurrence is package-owned and does not come from the
         // replay request.
-        if hyper_clause_has_reference_literal(package.graph(), clause) {
+        if hyper_clause_has_reference_literal(package.checker_record(), clause) {
             return Ok(Self { occurrence });
         }
         let read = read()?;
@@ -614,7 +614,7 @@ fn node_has_reference_literal(
     while let Some(node) = pending.pop() {
         if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.checked().functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }

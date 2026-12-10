@@ -444,8 +444,11 @@ fn boolean_outcome(evaluation: filament_eval::Evaluation) -> bool {
 fn no_cycle_completes_true_with_the_expected_reaches_charge_log() {
     let compiled = compiled();
     let package = &compiled.package;
-    let graph = package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let node_effective = clause.context();
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a", "b", "c"]);
@@ -493,8 +496,11 @@ fn no_cycle_completes_true_with_the_expected_reaches_charge_log() {
 fn no_cycle_completes_false_over_a_cycle() {
     let compiled = compiled();
     let package = &compiled.package;
-    let graph = package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let node_effective = clause.context();
     let types = graph.scope().types();
     // A two-node cycle: `a`'s `next` is `b`, `b`'s `next` is `a`.
@@ -548,8 +554,11 @@ fn no_cycle_completes_false_over_a_cycle() {
 fn evaluate_clause_refuses_an_unknown_clause_name() {
     let compiled = compiled();
     let package = &compiled.package;
-    let graph = package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let node_effective = clause.context();
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a"]);
@@ -580,8 +589,11 @@ fn evaluate_clause_refuses_an_unknown_clause_name() {
 fn evaluate_clause_refuses_observations_admitted_for_another_clause() {
     let compiled = compiled();
     let package = &compiled.package;
-    let graph = package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let node_effective = clause.context();
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a"]);
@@ -629,8 +641,11 @@ fn evaluate_clause_refuses_observations_admitted_for_another_clause() {
 fn evaluate_clause_is_deterministic() {
     let compiled = compiled();
     let package = &compiled.package;
-    let graph = package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let node_effective = clause.context();
     let types = graph.scope().types();
 
@@ -711,8 +726,11 @@ fn evaluate_clause_is_deterministic() {
 fn evaluate_clause_reports_incomplete_when_the_meter_is_exhausted() {
     let compiled = compiled();
     let package = &compiled.package;
-    let graph = package.graph();
-    let clause = graph.state_clause("NoCycle").expect("NoCycle is declared");
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let node_effective = clause.context();
     let types = graph.scope().types();
     let environment = node_environment(types, node_effective.clone(), &["a", "b", "c"]);
@@ -2363,7 +2381,7 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
     };
     let mapped = super::super::call::convert_outcome(
         checked_invariant_evaluation,
-        compiled.package.graph(),
+        compiled.package.checker_record(),
         sources,
     );
     let fault = match mapped {
@@ -2444,7 +2462,7 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
 fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     let compiled = compiled();
     let sources = std::slice::from_ref(&compiled.source);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
 
     let evaluation = |outcome| filament_eval::Evaluation {
         outcome,
@@ -3280,7 +3298,7 @@ fn evaluate_step3_case_a_with_meter(meter: &mut Meter) -> filament_eval::Evaluat
     .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"));
     let package = &compiled.package;
     let clause = package
-        .graph()
+        .checked()
         .state_clause("ReachesTarget")
         .expect("ReachesTarget is declared");
 
@@ -3290,7 +3308,7 @@ fn evaluate_step3_case_a_with_meter(meter: &mut Meter) -> filament_eval::Evaluat
     };
     let selection = config_version_invocation_selection("ReachesTarget", documents.invocation);
     let observations = admit_clause_observations(
-        package.graph(),
+        package.checker_record(),
         clause,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -3330,11 +3348,11 @@ fn a_postcondition_with_only_a_pre_observation_faults() {
     let snapshots = BTreeMap::from([(pre.clone(), pre_bytes), (post.clone(), post_bytes)]);
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
     let clause = package
-        .graph()
+        .checked()
         .state_clause("VersionUnchanged")
         .expect("VersionUnchanged is declared");
     let mut observations = admit_clause_observations(
-        package.graph(),
+        package.checker_record(),
         clause,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -3777,7 +3795,10 @@ fn state_clause_kind(node: &fsl_semantics::check::SemanticNode) -> &'static str 
             node.body()
         );
     };
-    assert_eq!(*operator, fsl_semantics::check::Operator::StateClause);
+    assert_eq!(
+        *operator,
+        filament_checked::model::semantic_graph::Operator::StateClause
+    );
     assert_eq!(operation.identity(), "filament.op.state.clause");
     match operation.member() {
         Some(fsl_semantics::value::Member::StateClause { clause, .. }) => match clause {
@@ -3807,7 +3828,7 @@ fn state_clause_kind(node: &fsl_semantics::check::SemanticNode) -> &'static str 
 #[test]
 fn s4_emits_exactly_the_fr_105_state_nodes() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let state_nodes: Vec<&fsl_semantics::check::SemanticNode> = graph
         .semantic_graph()
         .nodes()
@@ -3888,7 +3909,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
         .find(|node| {
             node.node_tag() == fsl_semantics::check::NodeTag::Model
                 && node.semantic_form() == "object_type"
-                && graph.resolve_declaration(node.key()) == Some(&expected_declaration)
+                && graph.checked().resolve_declaration(&node.key()) == Some(&expected_declaration)
         })
         .expect("ConfigVersion's own object_type node is in the graph")
         .key();
@@ -4060,7 +4081,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
 #[test]
 fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let frame_key = graph
         .semantic_graph()
         .nodes()
@@ -4116,7 +4137,7 @@ fn a_fault_on_the_frame_node_refuses_the_whole_config_version_package() {
 #[test]
 fn s4_emitted_frame_node_lists_configversion_in_dependencies() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let expected_declaration = filament_checked::key::DeclarationKey {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
         node: config_version_type(),
@@ -4127,7 +4148,7 @@ fn s4_emitted_frame_node_lists_configversion_in_dependencies() {
         .find(|node| {
             node.node_tag() == fsl_semantics::check::NodeTag::Model
                 && node.semantic_form() == "object_type"
-                && graph.resolve_declaration(node.key()) == Some(&expected_declaration)
+                && graph.checked().resolve_declaration(&node.key()) == Some(&expected_declaration)
         })
         .expect("ConfigVersion's own object_type node is in the graph")
         .key();
@@ -4201,7 +4222,7 @@ fn config_version_node_key(graph: &fsl_semantics::check::SourceCheckedGraph) -> 
         .find(|node| {
             node.node_tag() == fsl_semantics::check::NodeTag::Model
                 && node.semantic_form() == "object_type"
-                && graph.resolve_declaration(node.key()) == Some(&expected_declaration)
+                && graph.checked().resolve_declaration(&node.key()) == Some(&expected_declaration)
         })
         .expect("ConfigVersion's own object_type node is in the graph")
         .key()
@@ -4266,6 +4287,7 @@ fn named_clause_node<'g>(
     name: &str,
 ) -> &'g fsl_semantics::check::SemanticNode {
     let identity = graph
+        .checked()
         .state_clause(name)
         .unwrap_or_else(|| panic!("clause {name} is checked"))
         .identity();
@@ -4332,7 +4354,7 @@ fn find_application<'g>(
 fn find_application_by_operator<'g>(
     graph: &'g fsl_semantics::check::SourceCheckedGraph,
     term: &fsl_semantics::check::MemberTerm,
-    operator: fsl_semantics::check::Operator,
+    operator: filament_checked::model::semantic_graph::Operator,
 ) -> Option<&'g fsl_semantics::check::ApplicationTerm> {
     find_application(graph, term.leaves(), &|found| found.operator == operator)
 }
@@ -4346,7 +4368,7 @@ fn find_field_read_member<'g>(
     field_name: &str,
 ) -> Option<&'g fsl_semantics::value::Member> {
     let is_field_read = |found: &fsl_semantics::check::ApplicationTerm| {
-        found.operator != fsl_semantics::check::Operator::Reaches
+        found.operator != filament_checked::model::semantic_graph::Operator::Reaches
             && matches!(
                 found.operation.member(),
                 Some(fsl_semantics::value::Member::Field { name, .. }) if name.as_str() == field_name
@@ -4366,7 +4388,10 @@ fn wire_node_id(key: impl std::borrow::Borrow<NodeKey>) -> serde_json::Value {
 /// `generated`), sorted, read from `SourceCheckedGraph::occurrences` (ADR-013
 /// O-07): the in-process record `check` built. Not filtered by role, so a
 /// stray occurrence in an unexpected role fails the comparison.
-fn occurrences_of(graph: &fsl_semantics::check::SourceCheckedGraph, key: NodeKey) -> Vec<(String, u64)> {
+fn occurrences_of(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    key: NodeKey,
+) -> Vec<(String, u64)> {
     let mut occurrences: Vec<(String, u64)> = graph
         .occurrences()
         .filter(|(node, _, _)| *node == key)
@@ -4520,7 +4545,7 @@ fn clause_condition_node(clause: &fsl_semantics::check::SemanticNode) -> NodeKey
 #[test]
 fn s4_state_clause_and_anchor_dependencies_beyond_the_frame() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let config_version_node = config_version_node_key(graph);
     let anchor_key = single_state_node_key(graph, "operation_anchor");
     let frame_key = single_state_node_key(graph, "frame");
@@ -4630,7 +4655,7 @@ fn s4_state_clause_and_anchor_dependencies_beyond_the_frame() {
 #[test]
 fn s4_state_clause_anchor_and_frame_occurrences_match_the_outputs_table() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let anchor_key = single_state_node_key(graph, "operation_anchor");
     let frame_key = single_state_node_key(graph, "frame");
 
@@ -4662,7 +4687,7 @@ fn s4_state_clause_anchor_and_frame_occurrences_match_the_outputs_table() {
 #[test]
 fn s4_state_clause_semantic_type_is_the_boolean_scalar_type_node() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let boolean = boolean_scalar_type_node_key(graph);
 
     for (node, kind) in state_clause_nodes(graph) {
@@ -4684,17 +4709,20 @@ fn s4_state_clause_semantic_type_is_the_boolean_scalar_type_node() {
 #[test]
 fn s4_version_unchanged_condition_holds_a_pre_application_over_the_versionnumber_field_read() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let config_version_node = config_version_node_key(graph);
 
     let version_unchanged = named_clause_node(graph, "VersionUnchanged");
     let condition = state_clause_condition(version_unchanged);
 
-    let pre_application =
-        find_application_by_operator(graph, condition, fsl_semantics::check::Operator::Pre)
-            .unwrap_or_else(|| {
-                panic!("condition holds a filament.op.state.pre application: {condition:?}")
-            });
+    let pre_application = find_application_by_operator(
+        graph,
+        condition,
+        filament_checked::model::semantic_graph::Operator::Pre,
+    )
+    .unwrap_or_else(|| {
+        panic!("condition holds a filament.op.state.pre application: {condition:?}")
+    });
     let fsl_semantics::check::ApplicationTerm {
         operation,
         arguments,
@@ -4735,13 +4763,16 @@ fn s4_version_unchanged_condition_holds_a_pre_application_over_the_versionnumber
 #[test]
 fn s4_no_cycle_condition_holds_a_reaches_field_application_naming_parent() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let config_version_node = config_version_node_key(graph);
 
     let condition = state_clause_condition(named_clause_node(graph, "NoCycle"));
-    let fsl_semantics::check::ApplicationTerm { operation, .. } =
-        find_application_by_operator(graph, condition, fsl_semantics::check::Operator::Reaches)
-            .unwrap_or_else(|| panic!("NoCycle's condition holds a reaches application"));
+    let fsl_semantics::check::ApplicationTerm { operation, .. } = find_application_by_operator(
+        graph,
+        condition,
+        filament_checked::model::semantic_graph::Operator::Reaches,
+    )
+    .unwrap_or_else(|| panic!("NoCycle's condition holds a reaches application"));
     assert_eq!(operation.identity(), "filament.op.model.reaches_field");
     assert_eq!(
         operation.member(),
@@ -4762,7 +4793,7 @@ fn s4_no_cycle_condition_holds_a_reaches_field_application_naming_parent() {
 #[test]
 fn s4_parent_order_self_parent_read_shares_no_cycles_member_shape() {
     let compiled = config_version_compiled();
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let parent_order = named_clause_node(graph, "ParentOrder");
     let no_cycle = named_clause_node(graph, "NoCycle");
 
@@ -4773,7 +4804,7 @@ fn s4_parent_order_self_parent_read_shares_no_cycles_member_shape() {
     let fsl_semantics::check::ApplicationTerm { operation, .. } = find_application_by_operator(
         graph,
         state_clause_condition(no_cycle),
-        fsl_semantics::check::Operator::Reaches,
+        filament_checked::model::semantic_graph::Operator::Reaches,
     )
     .expect("NoCycle holds a reaches application");
     let no_cycle_member = operation.member().expect("reaches_field carries a member");
@@ -4856,7 +4887,7 @@ fn insert_clause_after(unit: &str, after: &str, line: &str) -> String {
 fn node_keys(compiled: &ComposedUnit) -> BTreeSet<NodeKey> {
     compiled
         .package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .map(fsl_semantics::check::SemanticNode::key)
@@ -4903,18 +4934,18 @@ fn s4_renaming_parent_order_changes_no_node_id() {
     );
     assert!(renamed
         .package
-        .graph()
+        .checked()
         .state_clause("ParentOrder")
         .is_none());
     assert_eq!(
         renamed
             .package
-            .graph()
+            .checked()
             .state_clause("Ordered")
             .expect("the renamed clause is checked")
             .identity(),
         base.package
-            .graph()
+            .checked()
             .state_clause("ParentOrder")
             .expect("ParentOrder is checked")
             .identity(),
@@ -4938,8 +4969,9 @@ fn s4_parent_order2_with_parent_orders_body_adds_no_node_and_a_second_claim() {
         &insert_clause_after(&unit, "ParentOrder", &duplicate),
         &packages,
     );
-    let graph = edited.package.graph();
+    let graph = edited.package.checker_record();
     let parent_order = graph
+        .checked()
         .state_clause("ParentOrder")
         .expect("ParentOrder is checked")
         .identity();
@@ -4951,6 +4983,7 @@ fn s4_parent_order2_with_parent_orders_body_adds_no_node_and_a_second_claim() {
     );
     assert_eq!(
         graph
+            .checked()
             .state_clause("ParentOrder2")
             .expect("ParentOrder2 is checked")
             .identity(),
@@ -4958,7 +4991,7 @@ fn s4_parent_order2_with_parent_orders_body_adds_no_node_and_a_second_claim() {
         "ParentOrder2 checks to ParentOrder's node"
     );
     assert_eq!(
-        occurrences_of(base.package.graph(), parent_order.clone()),
+        occurrences_of(base.package.checker_record(), parent_order.clone()),
         occurrences_in("claim", &[0])
     );
     assert_eq!(
@@ -4986,8 +5019,8 @@ fn s4_a_second_post_on_attempt_update_adds_one_clause_node_and_no_anchor_or_fram
         ),
         &packages,
     );
-    let base_graph = base.package.graph();
-    let graph = edited.package.graph();
+    let base_graph = base.package.checker_record();
+    let graph = edited.package.checker_record();
 
     assert_eq!(state_clause_nodes(base_graph).len(), 3);
     assert_eq!(
@@ -5109,7 +5142,7 @@ fn s4_pre_clauses_via_config_version_and_sub_share_one_anchor_at_config_version(
          pre B using v on Config::Sub::attemptUpdate { self.versionNumber = self.versionNumber }",
     );
     let compiled = compile_config_version_unit(&unit, &packages);
-    let graph = compiled.package.graph();
+    let graph = compiled.package.checker_record();
     let anchor = single_state_node_key(graph, "operation_anchor");
     let a = named_clause_node(graph, "A");
     let b = named_clause_node(graph, "B");

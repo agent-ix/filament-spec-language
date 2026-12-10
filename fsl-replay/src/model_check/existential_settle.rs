@@ -137,7 +137,7 @@ impl ExistentialRequest<'_, '_> {
         name: &str,
     ) -> Option<filament_semantic_value::location::ExpressionLocation> {
         self.checked_package()?
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|candidate| candidate.name() == name)
@@ -153,7 +153,7 @@ fn settle_existential_from(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    let (clause, _facts) = original.hyper_clause()?;
+    let clause = original.hyper_clause()?;
     let request = ExistentialRequest {
         original,
         clause: &clause,
@@ -419,7 +419,8 @@ fn settle_existential_read(
             let contract = matches!(finding.site.locus, UndefinedLocus::Contract(_));
             let found = GraphUndefined {
                 // A contract conjunction with no value is no claim predicate.
-                predicate: (!contract).then_some(filament_checked::model::state_graph::PredicateRole::Target),
+                predicate: (!contract)
+                    .then_some(filament_checked::model::state_graph::PredicateRole::Target),
                 transition: finding.site.transition.clone(),
                 state_key: finding.site.state_key.clone(),
                 locus: match &finding.site.locus {

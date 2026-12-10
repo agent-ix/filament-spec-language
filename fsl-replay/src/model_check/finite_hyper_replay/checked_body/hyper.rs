@@ -285,7 +285,7 @@ pub(crate) fn evaluate_hyper_atom(
                 reference_bindings,
             );
             Driver::hyper_root(
-                World::Source(package.graph()),
+                World::Source(package.checker_record()),
                 condition.body().root(),
                 condition.slots(),
                 values,
@@ -386,7 +386,7 @@ pub(crate) fn evaluate_hyper_match_condition(
             };
             let mut live = LiveContext::new(SessionLimits::default().live_occurrences);
             Driver::hyper_root(
-                World::Source(package.graph()),
+                World::Source(package.checker_record()),
                 condition.root(),
                 count,
                 arguments,

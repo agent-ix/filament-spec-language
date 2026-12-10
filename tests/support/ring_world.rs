@@ -29,11 +29,11 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::{ModelState, StateObject};
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 #[path = "ring_queue.rs"]
@@ -695,7 +695,7 @@ fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput
 }
 
 /// The checked graph of the unit with `refinement`, or its refusals.
-pub fn check(variant: Variant, refinement: &str) -> Result<CheckedGraph, String> {
+pub fn check(variant: Variant, refinement: &str) -> Result<SourceCheckedGraph, String> {
     check_in(CheckMode::Linked, variant, refinement)
 }
 
@@ -705,7 +705,7 @@ pub fn check_in(
     mode: CheckMode,
     variant: Variant,
     refinement: &str,
-) -> Result<CheckedGraph, String> {
+) -> Result<SourceCheckedGraph, String> {
     let documents = packages(variant);
     let text = unit_text(&documents, refinement, variant);
     let parsed = fsl_cst::parse(
@@ -997,10 +997,13 @@ impl RingWorld {
 
     /// The unit's one refinement.
     pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
-        let [refinement] = self.package.graph().refinements() else {
+        let [refinement] = self.package.checked().refinements() else {
             panic!("one refinement");
         };
-        fsl_replay::SourceRefinement::new(refinement, &self.package.graph().refinement_facts()[0])
+        fsl_replay::SourceRefinement::new(
+            refinement,
+            &self.package.checker_record().refinement_facts()[0],
+        )
     }
 
     /// The abstract subject's initial snapshot.
@@ -1333,10 +1336,13 @@ impl MapWorld {
 
     /// The unit's one refinement.
     pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
-        let [refinement] = self.package.graph().refinements() else {
+        let [refinement] = self.package.checked().refinements() else {
             panic!("one refinement");
         };
-        fsl_replay::SourceRefinement::new(refinement, &self.package.graph().refinement_facts()[0])
+        fsl_replay::SourceRefinement::new(
+            refinement,
+            &self.package.checker_record().refinement_facts()[0],
+        )
     }
 
     fn system(&self, model: &str, universes: Vec<PopulationUniverse>) -> ModelSystem<'_> {
