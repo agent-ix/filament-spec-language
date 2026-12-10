@@ -1066,15 +1066,15 @@ fn relocate_application_rows<T>(
 /// in particular, not by naming this struct's private fields directly from
 /// outside `check`:
 /// ```compile_fail,E0451
-/// use fsl_semantics::SourceCheckedGraph;
-/// let forged = SourceCheckedGraph { graph_identity: todo!() };
+/// use fsl_semantics::CheckedGraph;
+/// let forged = CheckedGraph { graph_identity: todo!() };
 /// ```
 /// Its pair must compile, so a rename or a move of the FSL graph breaks
 /// the build rather than making the block above fail for another reason
 /// (stable rustdoc does not check the error code):
 /// ```no_run
-/// use fsl_semantics::SourceCheckedGraph;
-/// fn holds(graph: SourceCheckedGraph) -> SourceCheckedGraph {
+/// use fsl_semantics::CheckedGraph;
+/// fn holds(graph: CheckedGraph) -> CheckedGraph {
 ///     graph
 /// }
 /// ```
