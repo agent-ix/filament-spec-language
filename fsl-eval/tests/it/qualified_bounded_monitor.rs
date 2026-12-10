@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Qualified bounded-event keys, real monitor debt and terminal closure.
 
-use filament_exact::{Origin, Role, Value};
+use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     translate_body, BoundedState, BoundedTranslation, ContextBinding, Letter, Monitor,
@@ -141,7 +141,7 @@ fn qualified_bounded_monitor_preserves_context_and_refuses_other_forms() {
     let mut bound = own.clone();
     bound.binding.push(ContextBinding::value(
         crate::support::ids::node_key([0xcd]),
-        Value::Boolean(true),
+        fsl_eval_kernel::Enc::Bool(true),
     ));
     let mut bound_monitor =
         QualifiedBoundedMonitor::new(fixture.clause.formula(), &bound, 100).unwrap();
@@ -384,7 +384,21 @@ fn over_instance_keys_and_ordinary_reference_arguments_have_distinct_context_for
     let mut ordinary = context(&fixture.clause, 0);
     ordinary.binding.push(ContextBinding::value(
         parameter,
-        Value::Reference(reference),
+        fsl_eval_kernel::Enc::Object(vec![
+            (
+                "identity",
+                fsl_eval_kernel::Enc::Str(reference.object().to_string()),
+            ),
+            (
+                "object_type",
+                fsl_eval_kernel::Enc::Effective(reference.object_type().clone()),
+            ),
+            ("type", fsl_eval_kernel::Enc::Str("reference".into())),
+            (
+                "universe",
+                fsl_eval_kernel::Enc::Node(reference.universe().root_type().clone()),
+            ),
+        ]),
     ));
     let instance = BoundedTranslation::clause(&fixture.clause, &instance).unwrap();
     let ordinary = BoundedTranslation::clause(&fixture.clause, &ordinary).unwrap();
