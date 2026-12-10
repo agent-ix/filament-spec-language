@@ -43,7 +43,7 @@ use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check,
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
-use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
+use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
@@ -698,7 +698,7 @@ pub fn settle_protocol_item_retaining_native(
         session,
         applicable,
     };
-    check_protocol_finalizing(
+    crate::model_check::check_protocol_finalizing(
         request,
         constraint,
         reductions,

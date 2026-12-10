@@ -639,7 +639,6 @@ fn run_package_with<R>(
                 ),
                 documents: &documents,
                 limits,
-                certification: certification_override,
                 effective_certification: certification_from_profile_selections(
                     certification_override,
                     &admitted.lock().profile_selections,

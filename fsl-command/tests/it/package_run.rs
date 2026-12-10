@@ -1587,7 +1587,7 @@ fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_documen
 fn a_verification_plan_over_a_package_refuses_typed() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
-    let (source_exit, from_source) = run(
+    let (_, from_source) = run(
         directory.path(),
         json!({"models": models, "program": {"source": source("program.fsl")},
             "verification_plan": {"universe_snapshot": "data/current.json", "max_trace_length": 8}}),

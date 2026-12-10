@@ -130,7 +130,6 @@ pub(super) struct AnalyzeInputs<'a> {
     pub(super) package: Package<'a>,
     pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
-    pub(super) certification: Option<CertificationPolicy>,
     pub(super) effective_certification: CertificationPolicy,
     pub(super) selections: &'a [ItemSelection],
     pub(super) subject: &'a SubjectSelection,
@@ -150,7 +149,6 @@ impl<'a> AnalyzeInputs<'a> {
             package: Package::Source(package),
             documents: &routed.documents,
             limits: routed.limits,
-            certification: routed.certification,
             effective_certification: super::certification_for_profile(
                 routed.certification,
                 package.graph().assurance_profile_selected(),
