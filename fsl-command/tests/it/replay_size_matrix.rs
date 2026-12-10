@@ -2,7 +2,7 @@
 //! Public replay-command cells for TC-3242.
 
 use filament_exact::Cancel;
-use fsl_command::command::{self, CommandLimits, CommandRunLimits};
+use fsl_command::command::{self, CommandLimits, RunLimits};
 use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
@@ -446,7 +446,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
         };
     let mut caller = CommandLimits::replay();
     assert!(caller.set_bound(Setting::ReplayInputBytes, exact_input_bytes as u64));
-    let run_limits = CommandRunLimits {
+    let run_limits = RunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
     };
@@ -499,7 +499,7 @@ fn timed_command_replay_with_exact_input_bound(
 
     let mut caller = CommandLimits::replay();
     assert!(caller.set_bound(Setting::ReplayInputBytes, exact_input_bytes as u64));
-    let run_limits = CommandRunLimits {
+    let run_limits = RunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
     };

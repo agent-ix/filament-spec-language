@@ -9,6 +9,10 @@ use std::rc::Rc;
 
 use ix_trace_rs::implements;
 
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::ClaimActivation;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{
     Cancel, Integer, IntegerDecimalBudget, ObjectReference, Rational, Reservation, Value,
@@ -25,11 +29,6 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ClaimActivation;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
@@ -3790,10 +3789,7 @@ mod tests {
         let timed = TimedSystem::new(&system, "M").expect("original source admits");
         let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
         let instance = system
-            .claim_bindings(
-                &claim
-                    .over().expect("the original over binding").1,
-            )
+            .claim_bindings(&claim.over().expect("the original over binding").1)
             .expect("the original population admits")
             .into_instances()
             .pop()

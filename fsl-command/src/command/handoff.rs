@@ -621,7 +621,7 @@ pub(super) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{checked_handoff, emit_checked_v2};
+    use crate::{checked_handoff, package_inputs};
     use filament_contract_model::{
         CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
         CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
@@ -782,7 +782,7 @@ mod tests {
         }
         checked_handoff::write(
             &checked_handoff::CheckedHandoffRequest {
-                emit: emit_checked_v2::Request {
+                emit: package_inputs::Request {
                     source: directory.join("unit.native"),
                     package_name: "root".to_owned(),
                     models: vec![],

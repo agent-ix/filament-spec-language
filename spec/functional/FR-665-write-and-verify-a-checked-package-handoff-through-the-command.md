@@ -47,7 +47,7 @@ corpus (FR-518). A user of the driver reaches it through two commands:
   "No CLI form for the views").
 
 The driver calls the command owner directly and never the FSL root package
-(FR-287). The writer, `Selection` and the `emit_checked_v2` entry the
+(FR-287). The writer, `Selection` and the `package_inputs` entry the
 writer calls SHALL therefore be owned by `fsl-command`, present in its
 default build, and the root package SHALL neither define nor re-export
 them. Both commands are in the driver's default build, not behind a build
@@ -64,7 +64,7 @@ The `handoff` member, a closed record:
   each value one FR-104 execution point in FR-105's closed form
   (`{"kind": "initialization", "name"}`, `{"kind": "handler", "name"}`,
   `{"kind": "pre", "operation"}` or `{"kind": "post", "operation"}`): the
-  `StateClauseExecutionPoints` that `emit_checked_v2` takes (FR-517); absent
+  `StateClauseExecutionPoints` that `package_inputs` takes (FR-517); absent
   is `{}`, and the FR-517 sidecar records the same object;
 - `corpus`: optional, `"none"` or `"standard"` (FR-518); absent is `"none"`;
 - `native_join`: required, `{"work_units": n, "storage": n}`, the identity

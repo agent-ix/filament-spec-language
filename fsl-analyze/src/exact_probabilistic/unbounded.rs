@@ -1429,7 +1429,7 @@ fn long_run_mdp(
     let mut gain_bias = Vec::new();
     let mut zero_elapsed = Vec::new();
     for component in mecs {
-        let optimized = optimize_mec_fraction(
+        let optimized = optimize_mec_fraction_with_budget(
             &graph,
             &component,
             predicate,
@@ -3130,6 +3130,20 @@ pub(crate) fn optimize_mec_fraction(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
+) -> Result<MecOptimization, UnboundedError> {
+    optimize_mec_fraction_with_budget(
+        graph, component, predicate, fraction, limits, cancel, meter, None,
+    )
+}
+
+pub(crate) fn optimize_mec_fraction_with_budget(
+    graph: &Graph<'_>,
+    component: &[usize],
+    predicate: &[bool],
+    fraction: FractionObjective<'_>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
     shared_budget: Option<&Budget>,
 ) -> Result<MecOptimization, UnboundedError> {
     let FractionObjective { weight, objective } = fraction;
@@ -3140,7 +3154,29 @@ pub(crate) fn optimize_mec_fraction(
     if limit == 0 && !matches!(weight, FractionWeight::Elapsed) {
         return Err(UnboundedError::MaxPolicyIterations);
     }
-    let internal = internal_actions(graph, component)?;
+    let members = component
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let internal = component
+        .iter()
+        .map(|state| {
+            let actions = graph.choices[*state]
+                .iter()
+                .enumerate()
+                .filter_map(|(index, choice)| {
+                    choice
+                        .edges
+                        .iter()
+                        .all(|edge| members.contains(&edge.to.index()))
+                        .then_some(index)
+                })
+                .collect::<Vec<_>>();
+            (!actions.is_empty())
+                .then_some(actions)
+                .ok_or(UnboundedError::MissingAction)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if matches!(weight, FractionWeight::Elapsed) {
         let mut positive = false;
         for (local, state) in component.iter().copied().enumerate() {

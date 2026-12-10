@@ -7,8 +7,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use fsl_command::unique_json::{self, Deep};
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::unique_json::{self, Deep};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1844,7 +1844,7 @@ mod tests {
     use super::{
         json_equal, protocol_projection_matches, ConsumerType, Expected, Operation, Subject, Vector,
     };
-    use fsl_command::unique_json::{self, Deep};
+    use fsl_foundation::unique_json::{self, Deep};
     use ix_trace_rs::trace;
 
     #[trace("FR-350-AC-27")]

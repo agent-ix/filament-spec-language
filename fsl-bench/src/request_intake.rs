@@ -10,7 +10,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Payload};
 use fsl_command::command::{
-    self, CommandLimits, ExportSelection, RequestOverrides, RunError, CommandRunLimits, RunResult,
+    self, CommandLimits, ExportSelection, RequestOverrides, RunError, RunLimits, RunResult,
 };
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::Operation;
@@ -178,7 +178,7 @@ impl RequestIntake {
     fn run_bytes(&self, verb: Verb, bytes: &[u8]) -> u8 {
         let path = self.directory.path().join("request.json");
         std::fs::write(&path, bytes).expect("the process owns its request file");
-        let limits = CommandRunLimits {
+        let limits = RunLimits {
             request_bytes: 65_536,
             dependent_bytes: 262_144,
         };
@@ -266,7 +266,7 @@ fn run_exit(result: Result<RunResult, Box<RunError>>, operation: Operation) -> u
     }
 }
 
-fn monitor(path: &Path, limits: CommandRunLimits) -> u8 {
+fn monitor(path: &Path, limits: RunLimits) -> u8 {
     let caller = CommandLimits::monitor(command::MonitorPreparationLimits {
         work: 100_000,
         storage: 1_048_576,

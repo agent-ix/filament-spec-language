@@ -34,7 +34,7 @@ fn package(body: &str) -> Value {
     .unwrap_or_else(|error| panic!("fixture must emit: {error:?}"));
     let bytes = emitted.package().bytes();
     // The actual producer output also satisfies the independent public reader.
-    crate::emit_checked_v2::read_back(bytes, &[]);
+    crate::package_inputs_helpers::read_back(bytes, &[]);
     serde_json::from_slice(bytes).expect("emitted checked package JSON")
 }
 

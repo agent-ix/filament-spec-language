@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use filament_semantic_value::catalog::Category;
-use fsl_command::command::{RequestOverrides, CommandRunLimits};
+use fsl_command::command::{RunLimits, RequestOverrides};
 use fsl_foundation::SettingName;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -36,7 +36,7 @@ pub(super) fn requires_host(vector: &super::Vector, root: &std::path::Path) -> b
         }
         std::fs::read(path)
             .ok()
-            .and_then(|bytes| fsl_command::unique_json::read(&bytes).ok())
+            .and_then(|bytes| fsl_foundation::unique_json::read(&bytes).ok())
             .and_then(|document| {
                 document
                     .get("format")
@@ -63,7 +63,7 @@ pub(super) fn request<'a>(
         if file.kind != InputKind::Input {
             continue;
         }
-        let document = match fsl_command::unique_json::read(bytes) {
+        let document = match fsl_foundation::unique_json::read(bytes) {
             Ok(document) => document,
             Err(message) => {
                 malformed.push((file, message));
@@ -154,7 +154,7 @@ pub(super) fn execute(
 ) -> Result<Execution, Failure> {
     use fsl_foundation::wire_format::WireFormat;
 
-    let document = fsl_command::unique_json::read(bytes)
+    let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode(&file.path, message))?;
     if document.get("format").and_then(Value::as_str) != Some(WireFormat::MonitorRequest.as_str()) {
         return Err(Failure::decode(
@@ -216,7 +216,7 @@ pub(super) fn execute(
         host.ok_or_else(|| Failure::decode("", "native monitor host was not preflighted"))?;
     let result = host.run_specialized(
         &directory.path().join(&file.path),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &overrides,
         &cancel,
     );
@@ -243,8 +243,8 @@ pub(super) fn execute(
             (bytes, category, false)
         }
     };
-    let actual =
-        fsl_command::unique_json::read(&encoded).map_err(|message| Failure::decode("", message))?;
+    let actual = fsl_foundation::unique_json::read(&encoded)
+        .map_err(|message| Failure::decode("", message))?;
     if completed_batch
         && actual.get("format").and_then(Value::as_str)
             != Some(fsl_foundation::wire_format::WireFormat::MonitorRun.as_str())
@@ -366,7 +366,7 @@ mod tests {
         fn analyze(
             &self,
             _path: &std::path::Path,
-            _limits: CommandRunLimits,
+            _limits: RunLimits,
             _caller: &fsl_command::command::CommandLimits,
             _cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -376,7 +376,7 @@ mod tests {
         fn run_specialized(
             &self,
             path: &std::path::Path,
-            limits: CommandRunLimits,
+            limits: RunLimits,
             overrides: &RequestOverrides<'_>,
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
@@ -542,7 +542,9 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
             .bytes
             .expect("the adapter retains the operation bytes");
         assert_eq!(
-            fsl_command::unique_json::read(&bytes).unwrap().into_inner(),
+            fsl_foundation::unique_json::read(&bytes)
+                .unwrap()
+                .into_inner(),
             document,
             "the entire monitor-run document is the comparison value"
         );
@@ -564,7 +566,7 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
         assert_eq!(document["summary"]["records"], 3, "{document}");
 
         let expected = crate::qualification::Expected::Value {
-            value: fsl_command::unique_json::Deep::new(document.clone()),
+            value: fsl_foundation::unique_json::Deep::new(document.clone()),
         };
         assert_eq!(
             crate::qualification::settle_vector(&expected, &document),
