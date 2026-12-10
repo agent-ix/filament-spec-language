@@ -83,7 +83,7 @@ fn complete_source_locks(
     storage_bound: u64,
     candidate: &mut CandidateBudget<'_>,
     cancel: &Cancel,
-) -> Result<(), Failure> {
+) -> Result<(), Box<Failure>> {
     let count = source.product.states.len();
     let mut observed = Vec::new();
     {
@@ -285,7 +285,9 @@ pub(in crate::analyze::exact) fn run_in_scope(
             cancel,
             objective,
             accounting,
-        ) {
+        )
+        .map_err(|failure| *failure)
+        {
             Ok(solution) => solution,
             Err(Failure::Unavailable) => return unavailable(),
             Err(Failure::Document(error))

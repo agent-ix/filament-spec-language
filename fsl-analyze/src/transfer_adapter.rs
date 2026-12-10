@@ -794,7 +794,7 @@ pub enum TransferExecutionFailure {
     /// A user-supplied premise did not match its selected slot.
     SuppliedPremise(SuppliedPremiseRefusal),
     /// Native analyze could not settle a selected premise.
-    AnalyzeDocument(AnalyzeDocumentError),
+    AnalyzeDocument(Box<AnalyzeDocumentError>),
     /// A checked invariant or internal serialization failed.
     Fault,
     /// An internally built item selection did not satisfy its wire schema.
@@ -968,7 +968,7 @@ pub fn execute_transfer(
                 negotiate,
                 cancel,
             )
-            .map_err(TransferExecutionFailure::AnalyzeDocument)?
+            .map_err(|error| TransferExecutionFailure::AnalyzeDocument(Box::new(error)))?
             .ok_or(TransferExecutionFailure::Fault)?;
             analyze_record_value(analyzed.first().ok_or(TransferExecutionFailure::Fault)?)
                 .map_err(|_| TransferExecutionFailure::Fault)?
@@ -1002,7 +1002,7 @@ pub fn execute_transfer(
             negotiate,
             cancel,
         )
-        .map_err(TransferExecutionFailure::AnalyzeDocument)?
+        .map_err(|error| TransferExecutionFailure::AnalyzeDocument(Box::new(error)))?
         .ok_or(TransferExecutionFailure::Fault)?
     };
     let mut analyzed = analyzed.iter();

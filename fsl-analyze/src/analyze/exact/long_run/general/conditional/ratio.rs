@@ -17,7 +17,7 @@ fn denominator(
     limits: &ExactProbLimits,
     candidate: &mut CandidateBudget<'_>,
     cancel: &Cancel,
-) -> Result<ProbabilityCertificateDocument, Failure> {
+) -> Result<ProbabilityCertificateDocument, Box<Failure>> {
     let count = part.post.states.len();
     candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
     let mut terminal = vec![None; count];
@@ -137,7 +137,7 @@ pub(super) fn prepare(
     cancel: &Cancel,
     candidate: &mut CandidateBudget<'_>,
     accounting: &mut accounting::Capture,
-) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
+) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Box<Failure>> {
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let objective = match &claim.form() {
@@ -149,7 +149,7 @@ pub(super) fn prepare(
             bound: Bound::AtMost(_),
             ..
         } => UnboundedObjective::Max,
-        _ => return Err(Failure::Unavailable),
+        _ => return Err(Box::new(Failure::Unavailable)),
     };
     let mut parts = Vec::new();
     let mut denominator_document: Option<ProbabilityCertificateDocument> = None;
@@ -169,7 +169,7 @@ pub(super) fn prepare(
         let active = phase_mask(&source, candidate)?;
         let can_activate = predecessors(&source.product, active, candidate)?;
         if source.residual_choice {
-            return Err(Failure::Unavailable);
+            return Err(Box::new(Failure::Unavailable));
         }
         let all = filled_mask(source.product.states.len(), true, candidate)?;
         let (post, original, mapped) = project(&source.product, &all, candidate)?;

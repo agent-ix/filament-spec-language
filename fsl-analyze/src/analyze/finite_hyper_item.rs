@@ -598,7 +598,7 @@ fn invalid_population(
         cause,
         decline,
         invalid_population_code(),
-        diagnostic,
+        Box::new(diagnostic),
     ))
 }
 

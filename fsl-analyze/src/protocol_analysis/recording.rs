@@ -359,32 +359,52 @@ pub struct RecordingEffectOccurrence {
 }
 
 /// Why a recording could not be read against the checked protocol.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RecordingRefusal {
-    cause: &'static str,
-    detail: String,
-    position: Option<usize>,
-    kind: RefusalKind,
-    header_admitted: bool,
-    limit: Option<(fsl_replay::ModelCheckLimit, u64)>,
-    pointer: Option<String>,
-    native: Option<RecordingNativeFailure>,
-    native_catalog: Option<CatalogCode>,
-    safe_output: Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
+    /// Boxed so that a `Result` carrying this refusal stays small.
+    state: Box<state::RecordingRefusal>,
+}
+
+mod state {
+    use std::sync::Arc;
+
+    use filament_semantic_value::catalog::CatalogCode;
+
+    use super::{RecordingNativeFailure, RefusalKind};
+
+    #[derive(Clone, Debug)]
+    pub(super) struct RecordingRefusal {
+        pub(super) cause: &'static str,
+        pub(super) detail: String,
+        pub(super) position: Option<usize>,
+        pub(super) kind: RefusalKind,
+        pub(super) header_admitted: bool,
+        pub(super) limit: Option<(fsl_replay::ModelCheckLimit, u64)>,
+        pub(super) pointer: Option<String>,
+        pub(super) native: Option<RecordingNativeFailure>,
+        pub(super) native_catalog: Option<CatalogCode>,
+        pub(super) safe_output: Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
+    }
+}
+
+impl std::fmt::Debug for RecordingRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.state, formatter)
+    }
 }
 
 impl PartialEq for RecordingRefusal {
     fn eq(&self, other: &Self) -> bool {
-        self.cause == other.cause
-            && self.detail == other.detail
-            && self.position == other.position
-            && self.kind == other.kind
-            && self.header_admitted == other.header_admitted
-            && self.limit == other.limit
-            && self.pointer == other.pointer
-            && self.native == other.native
-            && self.native_catalog == other.native_catalog
-            && match (&self.safe_output, &other.safe_output) {
+        self.state.cause == other.state.cause
+            && self.state.detail == other.state.detail
+            && self.state.position == other.state.position
+            && self.state.kind == other.state.kind
+            && self.state.header_admitted == other.state.header_admitted
+            && self.state.limit == other.state.limit
+            && self.state.pointer == other.state.pointer
+            && self.state.native == other.state.native
+            && self.state.native_catalog == other.state.native_catalog
+            && match (&self.state.safe_output, &other.state.safe_output) {
                 (None, None) => true,
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
                 _ => false,
@@ -402,13 +422,13 @@ enum RecordingNativeFailure {
 
 impl std::fmt::Display for RecordingRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}: {}", self.code(), self.detail)
+        write!(formatter, "{}: {}", self.code(), self.state.detail)
     }
 }
 
 impl std::error::Error for RecordingRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self.native.as_ref() {
+        match self.state.native.as_ref() {
             Some(RecordingNativeFailure::Join(error)) => Some(error),
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
             None => None,
@@ -438,6 +458,12 @@ enum RefusalKind {
 }
 
 impl RecordingRefusal {
+    fn from_state(state: state::RecordingRefusal) -> Self {
+        Self {
+            state: Box::new(state),
+        }
+    }
+
     /// Move the funded raw output with a later preparation failure.
     /// This grants neither native coverage nor a factory invocation.
     #[implements("FR-895-AC-58")]
@@ -445,13 +471,13 @@ impl RecordingRefusal {
         mut self,
         output: Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
     ) -> Self {
-        self.safe_output = Some(output);
+        self.state.safe_output = Some(output);
         self
     }
 
     #[implements("FR-895-AC-58")]
     fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
-        self.safe_output.take()
+        self.state.safe_output.take()
     }
 
     pub(super) fn new(
@@ -459,7 +485,7 @@ impl RecordingRefusal {
         detail: impl Into<String>,
         position: Option<usize>,
     ) -> Self {
-        Self {
+        Self::from_state(state::RecordingRefusal {
             cause,
             detail: detail.into(),
             position,
@@ -470,13 +496,13 @@ impl RecordingRefusal {
             native: None,
             native_catalog: None,
             safe_output: None,
-        }
+        })
     }
 
     /// A refusal for a bound the assessment keeps, never a defect of the
     /// recording; `cause` names the bound.
     pub(super) fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
-        Self {
+        Self::from_state(state::RecordingRefusal {
             cause,
             detail: detail.into(),
             position: None,
@@ -487,14 +513,14 @@ impl RecordingRefusal {
             native: None,
             native_catalog: None,
             safe_output: None,
-        }
+        })
     }
 
     /// A protocol recording exceeded one of FR-059's bounded assessment
     /// inputs; this settles `incomplete/limit-reached` with the configured
     /// ceiling, not as an invalid recording.
     fn limit_reached(limit: fsl_replay::ModelCheckLimit, value: u64, observed: u64) -> Self {
-        Self {
+        Self::from_state(state::RecordingRefusal {
             cause: limit.as_str(),
             detail: format!("observed {observed} exceeds the configured value {value}"),
             position: None,
@@ -505,13 +531,13 @@ impl RecordingRefusal {
             native: None,
             native_catalog: None,
             safe_output: None,
-        }
+        })
     }
 
     /// A refusal for an evaluator fault: an invariant of the checked package
     /// broke.
     pub(super) fn fault(cause: &'static str, detail: impl Into<String>) -> Self {
-        Self {
+        Self::from_state(state::RecordingRefusal {
             cause,
             detail: detail.into(),
             position: None,
@@ -522,62 +548,62 @@ impl RecordingRefusal {
             native: None,
             native_catalog: None,
             safe_output: None,
-        }
+        })
     }
 
     /// Whether the assessment kept a bound the recording exceeded.
     pub fn is_limit(&self) -> bool {
-        self.kind == RefusalKind::Limit
+        self.state.kind == RefusalKind::Limit
     }
 
     /// An ordinary raw-input refusal, before any native evidence assessment.
     pub(super) fn is_recording_input(&self) -> bool {
-        self.kind == RefusalKind::Recording
+        self.state.kind == RefusalKind::Recording
     }
 
     /// Whether the evaluator, not the recording, is why it was refused.
     pub fn is_fault(&self) -> bool {
-        self.kind == RefusalKind::Fault
+        self.state.kind == RefusalKind::Fault
     }
 
     /// Whether a separately selected invocation member caused the refusal.
     pub fn is_selection(&self) -> bool {
         matches!(
-            self.kind,
+            self.state.kind,
             RefusalKind::Selection | RefusalKind::LifecycleSelection
         )
     }
 
     /// Whether a direct caller lacks the original authority required here.
     pub fn is_unavailable(&self) -> bool {
-        self.kind == RefusalKind::Unavailable
+        self.state.kind == RefusalKind::Unavailable
     }
 
     /// Whether a refusal was produced after raw admission by lifecycle evidence checks.
     pub fn is_lifecycle_evidence(&self) -> bool {
         matches!(
-            self.kind,
+            self.state.kind,
             RefusalKind::LifecycleRecording | RefusalKind::LifecycleSelection
         )
     }
 
     fn lifecycle_evidence(cause: &'static str, pointer: String) -> Self {
         let mut refusal = Self::new(cause, "recording lifecycle evidence", None);
-        refusal.kind = RefusalKind::LifecycleRecording;
-        refusal.pointer = Some(pointer);
-        refusal.header_admitted = true;
+        refusal.state.kind = RefusalKind::LifecycleRecording;
+        refusal.state.pointer = Some(pointer);
+        refusal.state.header_admitted = true;
         refusal
     }
 
     pub(super) fn unavailable(detail: &'static str) -> Self {
         let mut refusal = Self::new("not-yet-implemented", detail, None);
-        refusal.kind = RefusalKind::Unavailable;
+        refusal.state.kind = RefusalKind::Unavailable;
         refusal
     }
 
     /// The original native owner refusal, including denied charge and locus.
     pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
-        match self.native.as_ref() {
+        match self.state.native.as_ref() {
             Some(RecordingNativeFailure::Join(error)) => Some(error),
             _ => None,
         }
@@ -585,7 +611,7 @@ impl RecordingRefusal {
 
     /// The original prefix failure, retaining its cancellation, identity and limit causes.
     pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
-        match self.native.as_ref() {
+        match self.state.native.as_ref() {
             Some(RecordingNativeFailure::Prefix(error)) => Some(error),
             _ => None,
         }
@@ -822,21 +848,22 @@ impl RecordingRefusal {
     pub(crate) fn native_prefix_failure(failure: fsl_replay::NativeProtocolPrefixRefusal) -> Self {
         let (kind, catalog) = Self::native_prefix_classification(&failure);
         let mut refusal = Self::new("native-prefix", String::new(), None);
-        refusal.kind = kind;
-        refusal.native_catalog = Some(catalog);
-        refusal.native = Some(RecordingNativeFailure::Prefix(failure));
+        refusal.state.kind = kind;
+        refusal.state.native_catalog = Some(catalog);
+        refusal.state.native = Some(RecordingNativeFailure::Prefix(failure));
         refusal
     }
 
     pub(super) fn native_denial(failure: fsl_package::NativeJoinFailure) -> Self {
         let mut refusal = Self::limit("native-join-budget", String::new());
-        refusal.native = Some(RecordingNativeFailure::Join(failure));
+        refusal.state.native = Some(RecordingNativeFailure::Join(failure));
         refusal
     }
 
     /// The RFC6901 member pointer relative to the recording or selected item.
     pub fn pointer(&self) -> Option<&str> {
-        self.pointer
+        self.state
+            .pointer
             .as_deref()
             .or_else(|| match self.native_prefix() {
                 Some(fsl_replay::NativeProtocolPrefixRefusal::StepWire(
@@ -854,35 +881,35 @@ impl RecordingRefusal {
     }
 
     fn at_recording(mut self, pointer: impl Into<String>) -> Self {
-        self.pointer = Some(pointer.into());
+        self.state.pointer = Some(pointer.into());
         self
     }
 
     fn at_selection(mut self, pointer: impl Into<String>) -> Self {
-        self.kind = RefusalKind::Selection;
-        self.pointer = Some(pointer.into());
+        self.state.kind = RefusalKind::Selection;
+        self.state.pointer = Some(pointer.into());
         self
     }
 
     /// Whether the typed recording header and selected protocol were admitted
     /// before correspondence or assessment refused the item.
     pub(crate) fn header_admitted(&self) -> bool {
-        self.header_admitted
+        self.state.header_admitted
     }
 
     /// The catalog code: `invalid_runtime_input` for a recording admission
     /// failure, `stage_limit_exceeded` for a bound, `runtime_invariant` for
     /// an evaluator fault.
     pub fn code(&self) -> CatalogCode {
-        if let Some(code) = self.native_catalog {
+        if let Some(code) = self.state.native_catalog {
             return code;
         }
-        match self.kind {
+        match self.state.kind {
             RefusalKind::Recording
             | RefusalKind::Selection
             | RefusalKind::LifecycleRecording
             | RefusalKind::LifecycleSelection => {
-                CatalogCode::new("invalid_runtime_input", self.cause)
+                CatalogCode::new("invalid_runtime_input", self.state.cause)
             }
             RefusalKind::Unavailable => {
                 CatalogCode::new("unsupported_construct", "not-yet-implemented")
@@ -897,18 +924,19 @@ impl RecordingRefusal {
     /// The cause of the refusal: the catalog cause for a recording failure,
     /// the name of the bound or fault otherwise.
     pub fn cause(&self) -> &str {
-        self.native_catalog
+        self.state
+            .native_catalog
             .as_ref()
-            .map_or(self.cause, |code| code.cause())
+            .map_or(self.state.cause, |code| code.cause())
     }
 
     /// The observation index named by the refusal, when present.
     pub fn position(&self) -> Option<usize> {
-        self.position
+        self.state.position
     }
 
     pub(crate) fn reached_limit(&self) -> Option<(fsl_replay::ModelCheckLimit, u64)> {
-        self.limit
+        self.state.limit
     }
 }
 
@@ -2387,7 +2415,7 @@ fn assess_with_input_retained_by<'a>(
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
     .map_err(|mut refusal| {
-        refusal.header_admitted = true;
+        refusal.state.header_admitted = true;
         refusal
     })
 }

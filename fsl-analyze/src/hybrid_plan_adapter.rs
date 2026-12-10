@@ -563,7 +563,7 @@ pub enum HybridPlanExecution {
     Unsupported { reason: Value },
     /// A plan result and optional rendering for the command outcome writer.
     Plan {
-        result: PlanResult,
+        result: Box<PlanResult>,
         rendered: Option<HybridPlanRender>,
     },
 }
@@ -626,27 +626,27 @@ pub fn execute_hybrid_plan(
         Ok(schedule) => schedule,
         Err(ScheduleFailure::GridExhausted) => {
             return Ok(HybridPlanExecution::Plan {
-                result: empty_plan_result(
+                result: Box::new(empty_plan_result(
                     PlanStatus::Incomplete,
                     Some(crate::plan_search::PlanStopCause::GridExhausted {
                         dwell_grid: grid.clone(),
                     }),
-                ),
+                )),
                 rendered: None,
             });
         }
         Err(ScheduleFailure::Cancelled(cause)) => {
             return Ok(HybridPlanExecution::Plan {
-                result: empty_plan_result(
+                result: Box::new(empty_plan_result(
                     PlanStatus::Incomplete,
                     Some(crate::plan_search::PlanStopCause::Cancelled(cause)),
-                ),
+                )),
                 rendered: None,
             });
         }
         Err(ScheduleFailure::Unsupported) => {
             return Ok(HybridPlanExecution::Plan {
-                result: empty_plan_result(PlanStatus::Inconclusive, None),
+                result: Box::new(empty_plan_result(PlanStatus::Inconclusive, None)),
                 rendered: None,
             });
         }
@@ -675,10 +675,10 @@ pub fn execute_hybrid_plan(
     }
     if let Some(cause) = cancel.cause() {
         return Ok(HybridPlanExecution::Plan {
-            result: empty_plan_result(
+            result: Box::new(empty_plan_result(
                 PlanStatus::Incomplete,
                 Some(crate::plan_search::PlanStopCause::Cancelled(cause)),
-            ),
+            )),
             rendered: None,
         });
     }
@@ -697,7 +697,7 @@ pub fn execute_hybrid_plan(
     };
     if !validated {
         return Ok(HybridPlanExecution::Plan {
-            result: empty_plan_result(PlanStatus::Inconclusive, None),
+            result: Box::new(empty_plan_result(PlanStatus::Inconclusive, None)),
             rendered: None,
         });
     }
@@ -763,7 +763,7 @@ pub fn execute_hybrid_plan(
         negative_step: None,
     };
     Ok(HybridPlanExecution::Plan {
-        result,
+        result: Box::new(result),
         rendered: Some(HybridPlanRender {
             initial_mode,
             target_mode,

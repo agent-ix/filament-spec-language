@@ -205,7 +205,7 @@ impl Transfer<'_> {
                     ),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(
                         error,
-                    ) => super::analyze::analyze_document_cause(error),
+                    ) => super::analyze::analyze_document_cause(*error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
                     }

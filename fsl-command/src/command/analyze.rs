@@ -665,7 +665,7 @@ fn run_package_with<R>(
 #[implements("FR-620-AC-21")]
 fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
+        PackageRunError::Input(refusal) => package_input_refusal(*refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
@@ -678,7 +678,7 @@ fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
             detail: pending.detail(),
             locus: pending.locus(),
         },
-        PackageRunError::Document(error) => document_cause(error),
+        PackageRunError::Document(error) => document_cause(*error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
@@ -2583,7 +2583,7 @@ fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     match failure {
         PackageRunError::Pending(_) => true,
         PackageRunError::Input(form) => !matches!(
-            form,
+            form.as_ref(),
             fsl_eval::simulation::model::PendingPackageForm::World(
                 fsl_package::BareSelectionFailure::NativeJoin(_)
             )

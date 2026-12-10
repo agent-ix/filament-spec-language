@@ -3122,7 +3122,7 @@ pub enum ConformanceReplay {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{code:?}/{cause}: {detail}")]
 pub struct ConformanceReplayRefusal {
-    code: CatalogCode,
+    code: Box<CatalogCode>,
     cause: String,
     position: Option<usize>,
     detail: String,
@@ -3134,7 +3134,7 @@ pub struct ConformanceReplayRefusal {
 impl ConformanceReplayRefusal {
     fn invalid(detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
-            code: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            code: Box::new(CatalogCode::new("invalid_runtime_input", "invalid-value")),
             cause: "invalid-value".to_owned(),
             position,
             detail: detail.into(),
@@ -3147,7 +3147,10 @@ impl ConformanceReplayRefusal {
     /// assessment reads source forms the package route does not carry yet.
     fn package_route() -> Self {
         Self {
-            code: CatalogCode::new("unknown_required_feature", "unsupported-feature"),
+            code: Box::new(CatalogCode::new(
+                "unknown_required_feature",
+                "unsupported-feature",
+            )),
             cause: "unsupported-feature".to_owned(),
             position: None,
             detail: "the recording assessment reads source checked forms".to_owned(),
@@ -3160,7 +3163,7 @@ impl ConformanceReplayRefusal {
     fn limit(bound: fsl_replay::BoundExceeded) -> Self {
         let code = bound.catalog_code();
         Self {
-            code,
+            code: Box::new(code),
             cause: code.cause().to_owned(),
             position: None,
             detail: bound.to_string(),
@@ -3182,7 +3185,7 @@ impl ConformanceReplayRefusal {
         };
         let detail = native.map_or_else(|| refusal.to_string(), ToString::to_string);
         Self {
-            code,
+            code: Box::new(code),
             cause,
             position: refusal.position(),
             detail,
@@ -3201,7 +3204,7 @@ impl ConformanceReplayRefusal {
 
     /// The FSpec catalog code for the refusal.
     pub fn code(&self) -> CatalogCode {
-        self.code
+        *self.code
     }
 
     /// The FSpec catalog cause.
@@ -3218,7 +3221,7 @@ impl ConformanceReplayRefusal {
 impl CatalogCoded for ConformanceReplayRefusal {
     #[implements("FR-531-AC-30")]
     fn catalog_code(&self) -> CatalogCode {
-        self.code
+        *self.code
     }
 
     #[implements("FR-531-AC-30")]

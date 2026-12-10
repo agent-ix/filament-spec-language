@@ -26,24 +26,24 @@ pub(super) enum Failure {
     Source(kernel::SourceError),
     Numerical(UnboundedError),
 }
-impl From<ProbabilityDocumentError> for Failure {
+impl From<ProbabilityDocumentError> for Box<Failure> {
     fn from(value: ProbabilityDocumentError) -> Self {
-        Self::Document(value)
+        Box::new(Failure::Document(value))
     }
 }
-impl From<kernel::SourceError> for Failure {
+impl From<kernel::SourceError> for Box<Failure> {
     fn from(value: kernel::SourceError) -> Self {
-        Self::Source(value)
+        Box::new(Failure::Source(value))
     }
 }
-impl From<UnboundedError> for Failure {
+impl From<UnboundedError> for Box<Failure> {
     fn from(value: UnboundedError) -> Self {
-        Self::Numerical(value)
+        Box::new(Failure::Numerical(value))
     }
 }
-impl From<ProductRefusal> for Failure {
+impl From<ProductRefusal> for Box<Failure> {
     fn from(value: ProductRefusal) -> Self {
-        Self::Source(kernel::SourceError::Product(value))
+        Box::new(Failure::Source(kernel::SourceError::Product(value)))
     }
 }
 
@@ -248,7 +248,7 @@ fn reset(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     output: &mut GeneralLongRunDocument,
-) -> Result<Rational, Failure> {
+) -> Result<Rational, Box<Failure>> {
     let product = &part.source.product;
     let post = part
         .solution
@@ -454,12 +454,12 @@ fn prepare(
     cancel: &Cancel,
     candidate: &mut CandidateBudget<'_>,
     accounting: &mut accounting::Capture,
-) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
+) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Box<Failure>> {
     let Some(value_type) = claim.activation().value_type() else {
-        return Err(Failure::Unavailable);
+        return Err(Box::new(Failure::Unavailable));
     };
     let filament_exact::ValueType::Reference(object) = value_type else {
-        return Err(Failure::Unavailable);
+        return Err(Box::new(Failure::Unavailable));
     };
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
@@ -490,7 +490,7 @@ fn prepare(
             bound: Bound::AtMost(_),
             ..
         } => UnboundedObjective::Max,
-        _ => return Err(Failure::Unavailable),
+        _ => return Err(Box::new(Failure::Unavailable)),
     };
     let mut originals = Vec::new();
     for (instance, reference) in bindings {
@@ -510,7 +510,7 @@ fn prepare(
                 candidate.admission(),
             )?;
             if source.product.initial.is_empty() {
-                return Err(Failure::Unavailable);
+                return Err(Box::new(Failure::Unavailable));
             }
             source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
             {
@@ -547,7 +547,7 @@ fn prepare(
                             .map_err(|error| admission.refusal(error))?
                             .map_err(kernel::SourceError::Timed)?;
                         if !quiescent {
-                            return Err(Failure::Unavailable);
+                            return Err(Box::new(Failure::Unavailable));
                         }
                     }
                 }
@@ -598,7 +598,7 @@ fn prepare(
                 cancel,
             )?;
             if !source.dead.is_empty() {
-                return Err(Failure::Unavailable);
+                return Err(Box::new(Failure::Unavailable));
             }
         }
         let components = source
@@ -701,7 +701,7 @@ fn prepare(
                 candidate,
                 cancel,
             )? {
-                return Err(Failure::Unavailable);
+                return Err(Box::new(Failure::Unavailable));
             }
             for (state, value) in &source.product.decided {
                 tick(candidate)?;
@@ -725,7 +725,7 @@ fn prepare(
                 .iter()
                 .any(|covered| !*covered)
             {
-                return Err(Failure::Unavailable);
+                return Err(Box::new(Failure::Unavailable));
             }
         }
         let can_activate = predecessors(&source.product, targets, candidate)?;
@@ -1029,7 +1029,7 @@ pub(super) fn run_in_scope(
         &mut candidate,
         accounting,
     );
-    let (parts, mut document) = match prepared {
+    let (parts, mut document) = match prepared.map_err(|failure| *failure) {
         Ok(prepared) => prepared,
         Err(Failure::Document(ProbabilityDocumentError::UndefinedPredicate(_)))
         | Err(Failure::Source(kernel::SourceError::Document(

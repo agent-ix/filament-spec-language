@@ -180,7 +180,7 @@ pub enum ModelCheckRefusal {
     #[error("graph stop retention refused: {failure:?}")]
     GraphStopRetention {
         /// The original stop, with its untouched native cause and limit.
-        original: fsl_replay::RunEnd,
+        original: Box<fsl_replay::RunEnd>,
         /// The actual originating request admission refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
