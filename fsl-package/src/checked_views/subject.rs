@@ -919,9 +919,9 @@ pub(crate) enum ClauseBodyRefusal {
     Unpaid,
 }
 
-impl From<fsl_semantics::check::wire_id::WireGraphPreparationError> for ClauseBodyRefusal {
-    fn from(error: fsl_semantics::check::wire_id::WireGraphPreparationError) -> Self {
-        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+impl From<crate::wire_id::WireGraphPreparationError> for ClauseBodyRefusal {
+    fn from(error: crate::wire_id::WireGraphPreparationError) -> Self {
+        use crate::wire_id::WireGraphPreparationError as Error;
         match error {
             Error::Denied => Self::Unpaid,
             Error::Allocation(source) => Self::Allocation(source),

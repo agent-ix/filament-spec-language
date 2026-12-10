@@ -40,7 +40,7 @@ pub(super) fn search_parameters(
         core.set_limit("max_candidates", simulation.expansion.max_candidates)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
-            core.set_constraint(fsl_semantics::check::wire_id::structural_id(&constraint))?;
+            core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
         }
         Ok(())
     });

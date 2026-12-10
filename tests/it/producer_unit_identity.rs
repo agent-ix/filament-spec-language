@@ -272,7 +272,7 @@ fn small_admitted_root_family_completes_exact_handoff() {
             .last()
             .is_some_and(|name| name.as_str().starts_with('r'))
     }) {
-        let id = fsl_semantics::check::wire_id::structural_id(root.node());
+        let id = fsl_package::wire_id::structural_id(root.node());
         assert!(
             admitted
                 .resolved_graph()

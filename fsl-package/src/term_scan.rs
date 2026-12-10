@@ -62,7 +62,7 @@ pub(crate) mod deep {
             ordinal,
         )
         .expect("a valid node key");
-        fsl_semantics::check::wire_id::structural_id(&key)
+        crate::wire_id::structural_id(&key)
     }
 
     /// `depth` bindings, each named `name`, around `leaf`.

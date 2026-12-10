@@ -33,7 +33,7 @@ fn bytes_slot(
             })
             .expect("the owner is declared");
         if &*declared.semantic_form == "compensation" {
-            fsl_semantics::check::wire_id::WireGraph::new(
+            fsl_package::wire_id::WireGraph::new(
                 v2.resolved_graph().nodes.iter().map(|node| &node.node_id),
             )
             .expect("wire ids")

@@ -6984,8 +6984,8 @@ impl OutcomeDocumentRead {
     #[implements("FR-621-AC-38")]
     pub fn validate_accounting_references(
         &self,
-        own: &fsl_semantics::check::wire_id::WireGraph,
-        dependencies: &BTreeMap<String, fsl_semantics::check::wire_id::WireGraph>,
+        own: &fsl_package::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_package::wire_id::WireGraph>,
     ) -> Result<(), OutcomeReadError> {
         for (position, accounting) in self.accounting.iter().enumerate() {
             let Some(accounting) = accounting else {
@@ -8754,7 +8754,7 @@ mod tests {
     #[trace("FR-621-AC-38")]
     fn accounting_references_resolve_in_the_named_dependency_graph() {
         use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-        use fsl_semantics::check::wire_id::WireGraph;
+        use fsl_package::wire_id::WireGraph;
 
         let constraint = CheckedNodeId {
             package: "dep".into(),

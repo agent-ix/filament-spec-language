@@ -1483,7 +1483,7 @@ impl<'a> AnalyzeReadContext<'a> {
         &self,
         item: &ReadItem,
         expected: &Value,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &fsl_package::wire_id::WireGraph,
         remaining: &mut u64,
     ) -> Result<fsl_analyze::value_check::ValueCounterexample, AnalyzeReadError> {
         let replay = item

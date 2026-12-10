@@ -182,6 +182,8 @@ mod reader_protocol_projection;
 #[cfg(feature = "std")]
 pub mod verification_plan;
 mod wire_form;
+#[cfg(feature = "std")]
+pub mod wire_id;
 
 #[cfg(feature = "std")]
 pub use bare::{

@@ -16,7 +16,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use fsl_foundation::setting::Setting;
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};

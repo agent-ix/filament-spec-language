@@ -1598,15 +1598,15 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
                 .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
-        fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+        fsl_package::wire_id::resolve_operand_slots(&mut wire)
             .expect("resolve node-held IDs through their actual operand rows");
         let mut roundtrip = wire.clone();
-        fsl_semantics::check::wire_id::write_operand_rows(&mut roundtrip);
+        fsl_package::wire_id::write_operand_rows(&mut roundtrip);
         assert_eq!(
             roundtrip, original,
             "the official conversion preserves every unedited wire fact"
         );
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire)
+        let graph = fsl_package::wire_id::WireGraph::of_package_value(&wire)
             .expect("the emitted identities");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
@@ -1677,7 +1677,7 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
             .as_array_mut()
             .expect("dependencies")
             .sort_by_key(|target| graph.key_of_value(target).expect("an emitted identity"));
-        fsl_semantics::check::wire_id::write_operand_rows(&mut wire);
+        fsl_package::wire_id::write_operand_rows(&mut wire);
         let event = if kind == "send" {
             channel_send("Inspected", "seen", "seen.n = handed.n")
         } else {

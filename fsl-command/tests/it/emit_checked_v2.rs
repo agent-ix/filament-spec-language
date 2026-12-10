@@ -201,7 +201,7 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     let mut command = strings(&["--package-name", PACKAGE_NAME, "--model"]);
     command.extend(args(&[model, program]));
     let bytes = emit(&Request::parse(&command).unwrap()).expect("the transition form emits");
-    let wire = fsl_semantics::check::wire_id::resolved_package_value(&bytes)
+    let wire = fsl_package::wire_id::resolved_package_value(&bytes)
         .expect("the original emitted graph's operand slots resolve");
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let claims: Vec<_> = wire["claim_names"]

@@ -309,7 +309,7 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
 
 fn json(root: &PlanRoot) -> serde_json::Value {
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_semantics::check::wire_id::resolved_package_value(root.emission().package().bytes())
+    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes())
         .unwrap()
 }
 
@@ -1265,7 +1265,7 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
 #[test]
 fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     use fsl_analyze::monitor_root::ModelStepOrderRefusalCode;
-    use fsl_semantics::check::wire_id::structural_id;
+    use fsl_package::wire_id::structural_id;
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).unwrap();
     let order = root
         .model_step_order(filament_canonical::Limits::new(1 << 20))
@@ -1304,7 +1304,7 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
 #[trace("TC-1081", "FR-251-AC-48")]
 #[test]
 fn model_step_order_retains_digital_operation_and_period_and_distinguishes_sources() {
-    use fsl_semantics::check::wire_id::structural_id;
+    use fsl_package::wire_id::structural_id;
     let dense = authored(ROOT_SHAPES[0]);
     let units = [
         dense.clone(),

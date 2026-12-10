@@ -652,7 +652,7 @@ fn root_wire_with(
 ) -> serde_json::Value {
     let (bytes, _) = root_bytes_with(formula, target, edit, edit_spec, tweak);
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_semantics::check::wire_id::resolved_package_value(&bytes).unwrap()
+    fsl_package::wire_id::resolved_package_value(&bytes).unwrap()
 }
 
 /// The bytes of the plan-root package of [`root_wire_with`], and the evidence

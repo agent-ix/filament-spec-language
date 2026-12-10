@@ -517,9 +517,9 @@ fn provider_validates_final_mode_candidate(
     else {
         return Ok(FinalModeCandidate::NotApplicable);
     };
-    let Ok(wire) = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
-        compiled.emitted.package().bytes(),
-    ) else {
+    let Ok(wire) =
+        fsl_package::wire_id::WireGraph::read_package_bytes(compiled.emitted.package().bytes())
+    else {
         return Ok(FinalModeCandidate::NotApplicable);
     };
     let checked_schedule = fsl_replay::HybridPlanSchedule {

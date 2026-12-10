@@ -706,8 +706,7 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
     )
     .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    crate::wire_id::resolve_operand_slots(&mut wire).expect("every operand slot names a row entry");
     wire
 }
 

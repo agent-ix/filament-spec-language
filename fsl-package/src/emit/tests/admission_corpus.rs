@@ -1614,7 +1614,7 @@ fn a_concrete_protocol_gives_a_model_refinement_its_class_catalog() {
         by_id(&catalog["concrete"][2]["node"])["semantic_form"],
         "channel"
     );
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&super::wire(&emission))
+    let graph = crate::wire_id::WireGraph::of_package_value(&super::wire(&emission))
         .expect("the emitted graph");
     let mut sorted = dependencies.clone();
     sorted.sort_by_key(|dependency| graph.key_of_value(dependency).expect("a node id"));
@@ -2322,8 +2322,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
     let local_node = refinement_node(&local_emission);
     assert_eq!(node["node_id"], local_node["node_id"]);
     let local_wire = wire(&local_emission);
-    let local_ids = fsl_semantics::check::wire_id::WireGraph::of_package_value(&local_wire)
-        .expect("local structural ids");
+    let local_ids =
+        crate::wire_id::WireGraph::of_package_value(&local_wire).expect("local structural ids");
     let local_protocol = local_checked
         .abstract_protocol()
         .expect("local protocol key");
@@ -2335,8 +2335,8 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         .expect("local dependencies")
         .contains(&local_protocol_id));
     let root_wire = wire(&root_emission);
-    let root_ids = fsl_semantics::check::wire_id::WireGraph::of_package_value(&root_wire)
-        .expect("root structural ids");
+    let root_ids =
+        crate::wire_id::WireGraph::of_package_value(&root_wire).expect("root structural ids");
     let external_model_root = dependency
         .graph()
         .model_roots()
@@ -4200,7 +4200,7 @@ fn a_refinement_row_or_header_key_of_the_wrong_kind_or_absent_refuses_at_its_mem
     );
 
     let mut absent = wire.clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
     let root = absent["semantic_graph"]["nodes"][position]["body"]["abstract"].clone();
     let foreign = |package: &str| {
         fsl_foundation::node_wire::node_key_to_json(

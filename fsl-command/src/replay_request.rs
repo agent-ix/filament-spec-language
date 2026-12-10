@@ -1160,7 +1160,7 @@ mod tests {
             0,
         )
         .unwrap();
-        let id = fsl_semantics::check::wire_id::structural_id(&key);
+        let id = fsl_package::wire_id::structural_id(&key);
         let graph = fsl_replay::WireGraph::new([&id]).unwrap();
         let declaration = graph.wire_value(&key).unwrap();
         let record = json!({"kind":"record", "declaration":declaration, "fields":[

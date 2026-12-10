@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::wire_id::StructuralIds;
 use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CapabilityKind, CheckedNodeId, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
@@ -13,7 +14,6 @@ use filament_contract_model::{
 };
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
@@ -1401,11 +1401,8 @@ pub(super) fn carry_rows(
     // A rename changes the structural key of every node holding the renamed
     // node as an operand (a call of a rekeyed entry), so the rows are put in
     // package order again by their final claim keys.
-    let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .map_err(|_| {
-                EmitRefusal::RequirementRowCarry("the writer's graph ids do not resolve")
-            })?;
+    let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .map_err(|_| EmitRefusal::RequirementRowCarry("the writer's graph ids do not resolve"))?;
     let keyed = rows
         .into_iter()
         .map(|row| {

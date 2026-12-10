@@ -4,6 +4,7 @@
 //! node and keys it; the writer orders the rows canonically and spells them
 //! in the Contract IR's terms.
 
+use crate::wire_id::{declared_id, structural_id};
 use filament_checked::model::refinement::{CheckedRefinement, RefinementEmissionFailure};
 use filament_contract_model::{
     CheckedArtifactRef, CheckedJson, CheckedTerm, LiteralKind, RefinementAbstractClass,
@@ -17,7 +18,6 @@ use filament_contract_model::{
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
-use fsl_semantics::check::wire_id::{declared_id, structural_id};
 use fsl_semantics::check::{
     quantity_spelling, AbstractSide, KeyedCatalogClass, KeyedClassCatalog, KeyedFairnessRow,
     KeyedHistoryRow, KeyedMemoryClass, KeyedObjectRow, KeyedPopulationRow, KeyedStepTarget,

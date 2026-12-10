@@ -38,9 +38,7 @@ fn attempt_contract_sets_are_structural_across_source_permutations() {
             .unwrap()
             .iter()
             .map(|reference| {
-                fsl_semantics::check::wire_id::structural_id(
-                    &graph.key_of_value(&reference["target"]).unwrap(),
-                )
+                crate::wire_id::structural_id(&graph.key_of_value(&reference["target"]).unwrap())
             })
             .collect();
         assert_eq!(structural.len(), 3, "all contracts survive emission");

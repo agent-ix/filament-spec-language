@@ -597,7 +597,7 @@ fn random_parameter_round_trips() {
     };
     let (_, read) = emit_and_read(&package, &document);
     let (admitted, source_map) = admitted_of(read);
-    let declaring = fsl_semantics::check::wire_id::structural_id(
+    let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             checked.operation().declaring_key().unwrap(),
         )
@@ -674,7 +674,7 @@ fn workload_round_trips() {
     let [(operation, _)] = checked.operations() else {
         panic!("one weighted operation");
     };
-    let model = fsl_semantics::check::wire_id::structural_id(
+    let model = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(operation.declaring_key().unwrap())
             .expect("the model type has a node key"),
     );
@@ -1064,7 +1064,7 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
     assert!(leaf.node.ends_with("/Leaf"), "{leaf:?}");
     let (_, read) = emit_and_read(&package, &document);
     let (admitted, _) = admitted_of(read);
-    let model = fsl_semantics::check::wire_id::structural_id(
+    let model = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(&leaf).expect("a node key"),
     );
     let reads = admitted.workloads(&model);
@@ -1747,7 +1747,7 @@ fn delay_round_trips() {
             .collect();
         assert_eq!(kinds, expected, "{family}");
         let unit = package.graph().time_sources()[0].unit_node.clone();
-        let unit = serde_json::to_value(fsl_semantics::check::wire_id::structural_id(&unit))
+        let unit = serde_json::to_value(crate::wire_id::structural_id(&unit))
             .expect("the unit has a wire id");
         for (kind, _, type_id) in &found {
             if kind == "quantity" {
@@ -1952,7 +1952,7 @@ fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
     let [delay] = package.graph().probabilistic_model().delays() else {
         panic!("one checked delay");
     };
-    let declaring = fsl_semantics::check::wire_id::structural_id(
+    let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             delay.operation().declaring_key().unwrap(),
         )
@@ -1963,7 +1963,7 @@ fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
     let source = package.graph().time_sources()[0].unit_node.clone();
     assert_eq!(
         unit,
-        fsl_semantics::check::wire_id::structural_id(&source),
+        crate::wire_id::structural_id(&source),
         "the unit is the source's"
     );
     assert_eq!(
@@ -2098,7 +2098,7 @@ fn reward_round_trips() {
     };
     let (wire, read) = emit_and_read(&package, &document);
     let (admitted, source_map) = admitted_of(read);
-    let declaring = fsl_semantics::check::wire_id::structural_id(
+    let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             checked.operation().declaring_key().unwrap(),
         )

@@ -56,7 +56,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::quantity_spelling;
-use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
+use crate::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
@@ -2086,7 +2086,7 @@ fn admitted(reference: &NodeRef) -> Result<NodeKey, EmitRefusal> {
 /// The structural kernel key of an id this emitter built, which holds no
 /// index segment, read through the task's key memo. An id read from a
 /// package resolves against that package's graph instead
-/// ([`fsl_semantics::check::wire_id::WireGraph::key`]).
+/// ([`crate::wire_id::WireGraph::key`]).
 fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
     keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
@@ -7862,7 +7862,7 @@ fn order_dependencies(
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| invariant("the writer's graph ids resolve"))?;
     for node in nodes.iter_mut() {
         let Ok(mut keyed) = node
@@ -8650,7 +8650,7 @@ fn emit_package_decoding(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn checked_node_id_of(key: &NodeKey) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key)
+    crate::wire_id::structural_id(key)
 }
 
 /// Whether IR's v2 vocabulary has the form `semantic_form` under `tag`.
@@ -9874,7 +9874,7 @@ fn retain_refused_graph(
         .iter()
         .map(|node| node.node_id.clone())
         .collect::<Vec<_>>();
-    let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
+    let wire = crate::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
         .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let mut final_unavailable = BTreeMap::new();
     for (key, cause) in std::mem::take(&mut retained.unavailable) {
@@ -13249,7 +13249,7 @@ fn operand_entries(
     bytes: &[u8],
     limits: EmitLimits,
 ) -> Result<Vec<CheckedOperandEntry>, EmitRefusal> {
-    fsl_semantics::check::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
+    crate::wire_id::canonical_operand_entries(bytes, limits.output_bytes)
         .map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
@@ -13451,7 +13451,7 @@ const MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Default)]
 struct ForeignNodes {
     positions: HashMap<NodeKey, Vec<(Box<str>, u64)>>,
-    graphs: BTreeMap<fsl_semantics::library::LibraryName, fsl_semantics::check::wire_id::WireGraph>,
+    graphs: BTreeMap<fsl_semantics::library::LibraryName, crate::wire_id::WireGraph>,
     graph_source_bytes: u64,
     graph_cache_limit: u64,
 }
@@ -13462,7 +13462,7 @@ impl ForeignNodes {
     fn retain_graph(
         &mut self,
         identity: fsl_semantics::library::LibraryName,
-        graph: fsl_semantics::check::wire_id::WireGraph,
+        graph: crate::wire_id::WireGraph,
         graph_source_bytes: u64,
     ) -> bool {
         if graph_source_bytes
@@ -13496,7 +13496,7 @@ impl ForeignNodes {
             // Read the dependency's wire order from its own bytes, held by the
             // link-time emission to `limits.output_bytes`.
             // Retain only the positions needed by composition operands.
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(
+            let graph = crate::wire_id::WireGraph::read_package_bytes(
                 emission.package().bytes(),
             )
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
@@ -13563,7 +13563,7 @@ impl ForeignNodes {
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
                 u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(graph_bytes)
+            let graph = crate::wire_id::WireGraph::read_package_bytes(graph_bytes)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?;
             let wire_id = graph
                 .wire_id(key)
@@ -13896,7 +13896,7 @@ struct IndexSegmentInput<'a> {
 /// id written by a composition node.
 #[implements("FSpec-FR-322-AC-137")]
 fn component_target_packages(
-    ids: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    ids: &mut crate::wire_id::StructuralKeys,
     node: &CheckedSemanticNodeV2,
 ) -> Result<HashMap<NodeKey, Box<str>>, EmitRefusal> {
     let CheckedTerm::ComponentComposition {
@@ -13953,7 +13953,7 @@ fn component_target_packages(
 /// substituted by one pass over the typed node. Original-root guards inspect
 /// direct fields only; no comparison walks two shared operand chains.
 ///
-/// [`StructuralKeys`]: fsl_semantics::check::wire_id::StructuralKeys
+/// [`StructuralKeys`]: crate::wire_id::StructuralKeys
 #[implements(
     "FSpec-FR-322-AC-278",
     "FR-869-AC-11",
@@ -14020,7 +14020,7 @@ fn write_index_segments(
         .enumerate()
         .map(|(at, key)| (key, at as u64))
         .collect();
-    let wire_of = |keys: &mut fsl_semantics::check::wire_id::StructuralKeys,
+    let wire_of = |keys: &mut crate::wire_id::StructuralKeys,
                    holder: &CheckedNodeId,
                    id: &CheckedNodeId,
                    preferred_package: Option<&str>,
@@ -14264,7 +14264,7 @@ fn read_index_segments(
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let is_index = |segment: &Segment| matches!(segment, Segment::Index(_));
     let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
     let structural = |id: &CheckedNodeId| {
         graph

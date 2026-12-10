@@ -18,6 +18,7 @@ use filament_contract_model::{
     CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion, CHECKED_PACKAGE_V2,
 };
 
+use crate::wire_id::{WireGraph, WireIdError};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -28,7 +29,6 @@ use fsl_foundation::source::provenance::{
     InvalidProvenance, PackageSourceMap, RawSourceRef, SourceRegion,
 };
 use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
-use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 use fsl_semantics::model::intake::ModelPackageInput;
 
@@ -551,7 +551,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
 pub(crate) fn wire_graph_with(
     package: &CheckedPackageV2,
     budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-) -> Result<WireGraph, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+) -> Result<WireGraph, crate::wire_id::WireGraphPreparationError> {
     #[cfg(test)]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();

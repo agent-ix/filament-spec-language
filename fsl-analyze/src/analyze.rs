@@ -1625,13 +1625,13 @@ pub struct AnalyzeOutcome {
 #[derive(Clone)]
 pub struct DocumentGraphs {
     /// The graph of the request's own admitted package.
-    pub own: Result<fsl_semantics::check::wire_id::WireGraph, GraphUnavailable>,
+    pub own: Result<fsl_package::wire_id::WireGraph, GraphUnavailable>,
     /// The graph of each admitted dependency package of the request, by its
     /// package identity text: the graph an item over that dependency, and
     /// every id that names one of its nodes, indexes (FSpec FR-322).
     pub dependencies: std::collections::BTreeMap<
         String,
-        Result<fsl_semantics::check::wire_id::WireGraph, GraphUnavailable>,
+        Result<fsl_package::wire_id::WireGraph, GraphUnavailable>,
     >,
     /// Unavailable declarations in a retained complete graph: `None` selects
     /// the request graph, `Some(identity)` its named dependency graph.
@@ -1694,8 +1694,8 @@ impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
     pub fn of_bytes(
         bytes: &[u8],
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, GraphUnavailable> {
-        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
+    ) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
+        fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
 
@@ -1716,7 +1716,7 @@ impl DocumentGraphs {
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
+    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeRefusal> {
         Self::of_package_with_temporal_selections(package, packages, emit, read, &[])
     }
 
@@ -1731,7 +1731,7 @@ impl DocumentGraphs {
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
         selections: &[fsl_package::TemporalClockSelection],
-    ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
+    ) -> Result<fsl_package::wire_id::WireGraph, AnalyzeRefusal> {
         let (read, retained) =
             crate::provider::read_package_with_graph(package, packages, emit, read, selections);
         match read {

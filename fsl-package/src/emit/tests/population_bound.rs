@@ -222,7 +222,7 @@ fn an_unbounded_walked_population_keeps_its_member_and_node_identity() {
     // FR-322: across two documents only the structural keys compare.
     let plain = super::reachability::lower(NO_LOOP);
     let key = |wire: &Value| {
-        fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+        crate::wire_id::WireGraph::of_package_value(wire)
             .unwrap()
             .key_of_value(&applications(wire, "filament.op.model.reaches")[0]["node_id"])
             .unwrap()

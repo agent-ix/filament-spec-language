@@ -20,7 +20,7 @@ fn emitted(stem: &str) -> Value {
         serde_json::from_slice(compiled.package_bytes()).expect("the emitted package is JSON");
     // FSpec FR-322: a node-held id names each operand by a slot of its holder's
     // own operand row; the resolved form names the graph index every id shares.
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut package)
+    fsl_package::wire_id::resolve_operand_slots(&mut package)
         .expect("every operand slot names a row entry");
     package
 }

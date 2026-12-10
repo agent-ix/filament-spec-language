@@ -1029,7 +1029,7 @@ impl<'p> BarePackage<'p> {
     fn select_protocol_node_using(
         &self,
         descriptor: &ProtocolSlotDescriptor,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &crate::wire_id::WireGraph,
         admission: &preparation::SlotAdmission<'_>,
     ) -> Result<(&Node, ControlOperation), preparation::SlotFailure> {
         let package = self.package();
@@ -1086,7 +1086,7 @@ impl<'p> BarePackage<'p> {
         &self,
         descriptor: &ProtocolSlotDescriptor,
         walker: &BareWalker<'_>,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &crate::wire_id::WireGraph,
         admission: &preparation::SlotAdmission<'_>,
         slot: (&Node, ControlOperation),
         checker: bool,

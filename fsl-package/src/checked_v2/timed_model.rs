@@ -560,7 +560,7 @@ impl TimedModelNodes {
 }
 
 fn checked_id(key: impl std::borrow::Borrow<filament_exact::NodeKey>) -> CheckedNodeId {
-    fsl_semantics::check::wire_id::structural_id(key.borrow())
+    crate::wire_id::structural_id(key.borrow())
 }
 
 impl TimedNodeMetadata {

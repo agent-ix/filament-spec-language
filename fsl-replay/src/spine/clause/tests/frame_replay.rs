@@ -143,7 +143,7 @@ fn identities(unit: &Unit) -> (NodeKey, NodeKey, OccurrenceKey) {
 fn emitted_node(unit: &Unit, form: &str) -> filament_exact::NodeKey {
     let mut package: serde_json::Value =
         serde_json::from_slice(unit.compiled.emitted.bytes()).expect("the emitted package is JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut package)
+    fsl_package::wire_id::resolve_operand_slots(&mut package)
         .expect("every operand slot names a row entry");
     let nodes: Vec<&serde_json::Value> = package["semantic_graph"]["nodes"]
         .as_array()

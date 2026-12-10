@@ -92,10 +92,6 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
-name = "native_slot_accounted"
-path = "tests/it/native_slot_accounted.rs"
-
-[[test]]
 name = "it_model_dispatch"
 path = "tests/it/model_dispatch.rs"
 required-features = ["allocation-counter-tests"]

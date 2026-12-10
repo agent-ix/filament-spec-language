@@ -18,6 +18,7 @@ paths = [
     "number",
     "obligation_identity",
     "term_scan",
+    "wire_id",
 ]
 
 [[crates]]

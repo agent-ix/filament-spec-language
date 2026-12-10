@@ -2903,7 +2903,9 @@ mod tests {
         let error = WireIdError::IndexOutOfRange { index: 2, len: 2 };
         assert_eq!(graph.resolved_in_row(0, &id), Err(error.clone()));
         assert_eq!(
-            graph.document_value_in_row(0, &serde_json::to_value(&id).unwrap()),
+            graph
+                .document_value_in_row(0, &serde_json::to_value(&id).unwrap())
+                .map_err(|found| found.to_string()),
             Err(error.to_string())
         );
     }

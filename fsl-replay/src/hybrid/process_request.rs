@@ -389,7 +389,7 @@ impl HybridProcessRequest {
         let package = admit_package(&package_bytes, context)?;
         let hybrids = read_hybrids(&package, context.limits.nodes)
             .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?;
-        let graph = fsl_semantics::check::wire_id::WireGraph::new(
+        let graph = fsl_package::wire_id::WireGraph::new(
             package
                 .resolved_graph()
                 .nodes
@@ -671,7 +671,7 @@ mod host_allocation_tests {
 /// Member and form names are wire vocabulary, so this is a string edge.
 #[ix_trace_rs::string_edge]
 fn claim_position(
-    graph: &fsl_semantics::check::wire_id::WireGraph,
+    graph: &fsl_package::wire_id::WireGraph,
     nodes: &Value,
     claim_node: &Value,
     claim_occurrence: &Value,
@@ -722,7 +722,7 @@ mod deep_package_tests {
 #[cfg(test)]
 mod claim_position_tests {
     use super::*;
-    use fsl_semantics::check::wire_id::WireGraph;
+    use fsl_package::wire_id::WireGraph;
     use serde_json::json;
 
     fn fixture() -> (Value, WireGraph) {

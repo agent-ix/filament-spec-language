@@ -124,7 +124,7 @@ impl Recipe {
                     })
             })
             .expect("compensation node");
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        fsl_package::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
             .expect("wire ids")
             .key(&node.node_id)
             .expect("key")
@@ -470,9 +470,8 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
         ))
         .expect("selects");
     let nodes = &recipe.package.resolved_graph().nodes;
-    let graph =
-        fsl_semantics::check::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .expect("wire ids");
+    let graph = fsl_package::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .expect("wire ids");
     let introduced = nodes
         .iter()
         .filter(|node| &*node.semantic_form == "parameter")

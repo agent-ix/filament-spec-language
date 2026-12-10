@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) struct Inputs<'a, 'p> {
     pub(super) nodes: &'a Nodes<'p>,
-    pub(super) graph: &'a fsl_semantics::check::wire_id::WireGraph,
+    pub(super) graph: &'a crate::wire_id::WireGraph,
     pub(super) root: &'a CheckedNodeId,
 }
 
@@ -904,7 +904,7 @@ mod tests {
             "package": "test", "path": ["claim"], "ordinal": 0
         }))
         .expect("node id");
-        let graph = fsl_semantics::check::wire_id::WireGraph::new([&root]).expect("graph");
+        let graph = crate::wire_id::WireGraph::new([&root]).expect("graph");
         let claim = OccurrenceKey::new(
             graph.key(&root).expect("key"),
             filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),

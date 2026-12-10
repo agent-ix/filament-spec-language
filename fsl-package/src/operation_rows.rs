@@ -5,13 +5,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::wire_id::structural_id;
 use filament_contract_model::{
     CheckedFieldScope, CheckedFrameModification, CheckedNodeId, CheckedOperationEffect,
     CheckedOperationEffectOrigin, CheckedOperationEffectProvenance, CheckedOperationEffectRow,
     CheckedScopedDeletion, CheckedSemanticNodeV2, OperationBody, OperationBodyRow,
 };
 use filament_exact::NodeKey;
-use fsl_semantics::check::wire_id::structural_id;
 use fsl_semantics::check::{FrameDeclaredIn, FrameWrite, OperationFrameFact};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One native body-location pairing policy for ordinary and paid readers.
 
+use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
     CheckedBodyLocations, CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId,
     CheckedOccurrence, CheckedPackageV2, CheckedTraversalBudget, CheckedTraversalCharge,
 };
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 use ix_trace_rs::implements;
 
 use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};

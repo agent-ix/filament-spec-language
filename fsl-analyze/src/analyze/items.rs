@@ -320,7 +320,7 @@ fn settle_model_item_inner(
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, owner)?;
                     if let Some(constraint) = &constraint {
-                        core.set_constraint(fsl_semantics::check::wire_id::structural_id(
+                        core.set_constraint(fsl_package::wire_id::structural_id(
                             constraint,
                         ))?;
                     }
@@ -491,7 +491,7 @@ pub(super) fn settle_protocol_item(
         super::accounting::update(&mut accounting, |core| {
             super::settlement::accounting::model_parameters(core, record, owner)?;
             if let Some(constraint) = &constraint_node {
-                core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
+                core.set_constraint(fsl_package::wire_id::structural_id(constraint))?;
             }
             if let Some(bytes) = spill {
                 core.set_spill_memory_ceiling(bytes)?;
