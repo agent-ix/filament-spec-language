@@ -6,7 +6,7 @@
 //! and odd request and source input.
 
 use crate::config_version_spine::spine as config_domain;
-use fsl_command::command::{RequestOverrides, CommandRunLimits};
+use fsl_command::command::{CommandRunLimits, RequestOverrides};
 use fsl_foundation::AccountingSetting;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
@@ -40,7 +40,11 @@ fn packing(function: &str, arguments: &[(&str, Value)]) -> (Case, std::path::Pat
 }
 
 fn plain(path: &std::path::Path) -> Outcome {
-    run(path, CommandRunLimits::default(), &RequestOverrides::default())
+    run(
+        path,
+        CommandRunLimits::default(),
+        &RequestOverrides::default(),
+    )
 }
 
 fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Outcome {
@@ -368,6 +372,41 @@ fn selecting_a_non_plan_declaration_refuses_with_its_form() {
             "{diagnostic}"
         );
     }
+}
+
+/// FSpec FR-805-AC-7: a source plan is independently certified before its
+/// optimal result is returned.
+#[test]
+#[trace("FSpec-FR-805-AC-7", "FSpec-FR-808-AC-1")]
+fn native_source_plan_synthesis_returns_an_accepted_certificate() {
+    let (case, mut job, _) = reference_call_world();
+    case.write(
+        "world.native",
+        format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             model Config = {:?};\n\
+             type Lengths = Int[0,0];\n\
+             synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {{ true }};\n",
+            config_domain::PACKAGE_IDENTITY
+        )
+        .as_bytes(),
+    );
+    job["request"].as_object_mut().unwrap().remove("call");
+    job["request"]["synthesis"] = json!({"declaration":"Reach", "initial":"current.json"});
+
+    let outcome = plain(&case.json("source-plan.json", &job));
+    assert_eq!(outcome.exit, 0, "{}", outcome.document);
+    assert_eq!(
+        outcome.document["result"]["synthesis"]["status"], "optimal",
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["result"]["synthesis"]["certificate"]["outcome"], "accepted",
+        "{}",
+        outcome.document
+    );
 }
 
 /// FSpec FR-824-AC-2: a named schedulability claim is a non-plan declaration.
