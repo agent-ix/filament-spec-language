@@ -39,7 +39,7 @@ paths = [
     "limits", "outcome", "proof_result", "reference_budget", "result",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
-    "exact_probabilistic", "product_action", "reference_codec",
+    "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
     "task_transition", "timed",
     "test_support", "outcome_selection_pair_test",
     "model_check::counterexample", "model_check::existential_outcome",
@@ -64,7 +64,7 @@ name = "engine"
 rank = 3
 paths = [
     "refinement_query",
-    "composite", "contract_check", "execute", "instance_records",
+    "composite", "contract_check", "execute", "instance_records", "outcome::engine::zone",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
@@ -93,7 +93,7 @@ paths = [
     "model_check::step_safety", "model_check::step_settle",
     "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
-    "result::wire", "outcome::engine", "settle",
+    "result::wire", "settle",
 ]
 
 [[crates]]

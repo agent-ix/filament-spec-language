@@ -27,13 +27,6 @@ ratchet_item = "TerminalValue"
 # their replay-side move in the follow-up settlement PR.
 max_lines = 73
 
-# ADR-040 D-9: the current plan certificate check still evaluates the
-# producer's PlanRules. QSL-4411 replaces it with an independent checked-
-# package reader; do not describe this temporary check as a core checker.
-[[settlement_vocabulary.checker_exceptions]]
-item = "plan_search::certificate::check"
-ticket = "QSL-4411"
-
 [ratchet]
 upward = 17
 sideways = 18

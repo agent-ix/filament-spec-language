@@ -1,40 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Engine outcome data read by replay-side settlement maps.
-
-use crate::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
-use crate::value_check::{ClaimForm, ReproducedViolation};
-use filament_exact::{CancelCause, Incomplete, ScalarLimits};
-use fsl_eval::simulation::ExpansionStop;
-use fsl_foundation::diagnostic::LimitExceeded;
-
-/// The FR-286 spelling of a reproduced operation-contract counterexample.
-pub type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
+//! Base-owned outcome frames read by replay-side settlement maps.
 
 pub mod zone;
-pub use zone::{
-    TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
-    TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
-    ZoneCheckRefusal, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
-};
 
-/// Why a value-validity engine evaluation stopped.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Stop {
-    /// A setting's configured bound was exceeded.
-    Limit(LimitExceeded),
-    /// A scalar accounting counter was denied.
-    Meter(Incomplete),
-    /// The caller cancelled, or its deadline ended the run.
-    Cancelled(CancelCause),
-}
-
-/// The value-validity engine's settlement input.
+/// The settlement frame for value-validity outcomes.
+///
+/// Producer-specific refusal, stop and form data are parameters so this
+/// base type does not depend on any producer's payload types.
 #[derive(Debug)]
-pub enum ValueOutcome {
+pub enum ValueOutcome<Refutation, StopReason, Form, Unsupported> {
     /// Every assignment established the goal.
     Proved { cases: u64 },
     /// Native replay reproduced a violation.
-    Refuted(Box<ReproducedViolation>),
+    Refuted(Refutation),
     /// Replay did not reproduce the candidate violation.
     ReplayParity,
     /// No assignment was decisive.
@@ -44,23 +22,26 @@ pub enum ValueOutcome {
     /// The configured case limit was reached.
     MaxCases(u64),
     /// Evaluation stopped.
-    Stopped(Stop),
+    Stopped(StopReason),
     /// The requested form is outside the value engine's supported profile.
     Unsupported {
         /// The claim form.
-        form: ClaimForm,
+        form: Form,
         /// Why the form is unsupported.
-        reason: crate::ValueCheckUnsupported,
+        reason: Unsupported,
     },
 }
 
-/// The operation-contract engine's settlement input.
+/// The settlement frame for operation-contract outcomes.
+///
+/// Producer-specific refusal, replay, cancellation and meter data are
+/// parameters so this base type does not depend on producer payloads.
 #[derive(Debug)]
-pub enum ContractOutcome {
+pub enum ContractOutcome<Refutation, Wire, Form, Unsupported, Cancelled, StopReason, Meter> {
     /// Every checked case held.
     Proved { cases: u64 },
     /// Native replay reproduced a violation.
-    Refuted(Box<ReproducedContractViolation>, Box<ContractWire>),
+    Refuted(Refutation, Wire),
     /// Replay did not reproduce the candidate violation.
     ReplayParity,
     /// No case satisfied the premises.
@@ -70,27 +51,27 @@ pub enum ContractOutcome {
     /// The case budget was reached before enumeration completed.
     MaxCases(u64),
     /// The caller cancelled or its deadline ended the run.
-    Cancelled(CancelCause),
+    Cancelled(Cancelled),
     /// Evaluation stopped under its meter or candidate limit.
     Stopped {
         /// The stop.
-        stop: ExpansionStop,
+        stop: StopReason,
         /// The evaluation meter limits.
-        meter: ScalarLimits,
+        meter: Meter,
         /// The per-expansion candidate bound.
         max_candidates: u64,
     },
     /// The requested form is outside the contract engine's supported profile.
     Unsupported {
         /// The contract form.
-        form: ContractForm,
+        form: Form,
         /// Why the form is unsupported.
-        reason: ContractCheckUnsupported,
+        reason: Unsupported,
     },
     /// A counterexample crosses model boundaries.
     CrossModelState {
         /// The contract form.
-        form: ContractForm,
+        form: Form,
         /// The model identities involved.
         models: Vec<String>,
     },

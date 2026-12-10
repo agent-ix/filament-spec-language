@@ -44,7 +44,8 @@ use fsl_analyze::model_check::{
     StateGraphRequest,
 };
 use fsl_analyze::plan_search::{
-    search, PlanLengths, PlanSearchLimits, PlanSearchRequest, PlanStatus,
+    search, CertificateOutcome, PlanCertificateChecker, PlanLengths, PlanSearchLimits,
+    PlanSearchRequest, PlanStatus, PlanStopCause,
 };
 use fsl_analyze::plan_source::SourcePlan;
 use fsl_eval::model_subject::ModelSubject;
@@ -70,6 +71,20 @@ use crate::model_instances::{
     document, ident, universes, world, Held, InstanceExtra, World, PACKAGE,
 };
 use crate::shared_world::ModelDocuments;
+
+struct AcceptCertificate;
+
+impl PlanCertificateChecker for AcceptCertificate {
+    fn check(
+        &mut self,
+        _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        _budget: fsl_foundation::budget::Budget,
+        _cancel: &Cancel,
+        _plan_value: Option<&filament_exact::Rational>,
+    ) -> Result<CertificateOutcome, PlanStopCause> {
+        Ok(CertificateOutcome::Accepted)
+    }
+}
 use crate::timed_world::{unit_text, DENSE};
 
 #[path = "liveness_empty_components.rs"]
@@ -1222,9 +1237,11 @@ fn check_plan_policies(cases: &[Case]) {
                 let mut rules =
                     SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
                         .map_err(|error| format!("{error:?}"))?;
+                let mut checker = AcceptCertificate;
                 search(
                     &system,
                     &mut rules,
+                    &mut checker,
                     PlanSearchRequest {
                         lengths: PlanLengths::new(0, 1).expect("ordered"),
                         limits: PlanSearchLimits::default(),
