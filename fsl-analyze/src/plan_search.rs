@@ -571,7 +571,6 @@ fn checker_stop_cause(stop: fsl_replay::PlanCertificateCheckStop) -> PlanStopCau
                 }
             }
         }
-        Stop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
     }
 }
 
