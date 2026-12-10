@@ -3023,7 +3023,7 @@ fn timed_mean_configuration(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
-    limits: &ExactProbLimits,
+    limits: &fsl_replay::ExactProbLimits,
     cancel: &Cancel,
     accounting: &mut accounting::Capture,
     subject: SubjectLimits<'_>,

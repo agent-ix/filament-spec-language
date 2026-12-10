@@ -709,7 +709,7 @@ fn route_configuration(
     system: &ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
-    limits: &ExactProbLimits,
+    limits: &fsl_replay::ExactProbLimits,
     cancel: &Cancel,
     subject: SubjectLimits<'_>,
 ) -> Result<(Option<super::timed_route::TimedRoute>, bool, bool), EngineReport> {
