@@ -87,8 +87,9 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::certificate::{CertificateLocus, CertificateRule};
-use crate::proof_result::verdict_label::ResultLabel;
 use crate::model_check::state_graph::WitnessSource;
+use crate::outcome::spine_stage::SpineStage;
+use crate::proof_result::verdict_label::ResultLabel;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
     InstanceBound, ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
@@ -96,12 +97,15 @@ use crate::proof_result::{
     PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
+use crate::shared_wire::bound::verdict::Decision;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
 use crate::spine::kernel_undefined_reason;
-use crate::outcome::spine_stage::{SpineStage};
-use crate::spine::{classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit, ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure, ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict};
-use crate::shared_wire::bound::verdict::Decision;
-use crate::statistical::verdict::{StatisticalVerdict};
+use crate::spine::{
+    classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
+    ClauseDisposition, ClauseRunReport, CompileRefusal, EmittedUnit, FrontEndFailure,
+    ParsedUnitSource, ReasonWire, RunRefusal, TemporalUndefinedCause, TemporalVerdict,
+};
+use crate::statistical::verdict::StatisticalVerdict;
 use crate::statistical::{self};
 use crate::ReplayRefusal;
 use filament_semantic_value::fairness::PropertyForm;
@@ -5286,9 +5290,13 @@ fn rational_wire(value: &filament_exact::Rational) -> serde_json::Value {
     crate::shared_wire::RationalObject::value(value)
 }
 
-fn statistical_method_wire(method: crate::statistical::claim::StatisticalMethod) -> serde_json::Value {
+fn statistical_method_wire(
+    method: crate::statistical::claim::StatisticalMethod,
+) -> serde_json::Value {
     match method {
-        crate::statistical::claim::StatisticalMethod::Okamoto => serde_json::json!({"type": "okamoto"}),
+        crate::statistical::claim::StatisticalMethod::Okamoto => {
+            serde_json::json!({"type": "okamoto"})
+        }
         crate::statistical::claim::StatisticalMethod::Sprt => serde_json::json!({"type": "sprt"}),
         crate::statistical::claim::StatisticalMethod::ClopperPearson => {
             serde_json::json!({"type": "clopper-pearson"})
@@ -5340,10 +5348,12 @@ fn statistical_estimate_wire(
                 crate::statistical::claim::MeasureHorizon::Steps(value) => serde_json::json!({
                     "value": {"numerator": value.to_string(), "denominator": "1"}
                 }),
-                crate::statistical::claim::MeasureHorizon::Time { value, unit } => serde_json::json!({
-                    "value": rational_wire(value),
-                    "unit": unit,
-                }),
+                crate::statistical::claim::MeasureHorizon::Time { value, unit } => {
+                    serde_json::json!({
+                        "value": rational_wire(value),
+                        "unit": unit,
+                    })
+                }
             };
             value.insert(
                 "quantile".to_owned(),
@@ -5411,7 +5421,12 @@ fn witnesses_beyond_limit(verdict: &StatisticalVerdict) -> Option<WitnessesBeyon
     let kept = verdict
         .witnesses
         .iter()
-        .filter(|witness| !matches!(&witness.value, crate::statistical::verdict::WitnessValue::Undefined(_)))
+        .filter(|witness| {
+            !matches!(
+                &witness.value,
+                crate::statistical::verdict::WitnessValue::Undefined(_)
+            )
+        })
         .count();
     let kept = u64::try_from(kept).unwrap_or(u64::MAX);
     (verdict.witnesses_found > kept).then(|| WitnessesBeyondLimit {
@@ -5489,7 +5504,9 @@ pub fn statistical_verdict_wire(
             }
             None if test.undefined.is_some()
                 || test.decision
-                    == Decision::Undecided(crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor) => {}
+                    == Decision::Undecided(
+                        crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
+                    ) => {}
             None => return Err(CounterexampleWireError::Unspelled("test estimate")),
         }
         if let Some(interval) = statistical_interval_wire(test.interval.as_ref()) {
@@ -5571,7 +5588,9 @@ pub fn statistical_verdict_wire(
         Some(estimate) => value["estimate"] = estimate,
         None if rejection.is_some()
             || verdict.decision
-                == Decision::Undecided(crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor) => {}
+                == Decision::Undecided(
+                    crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
+                ) => {}
         None => return Err(CounterexampleWireError::Unspelled("verdict estimate")),
     }
     if let Some(interval) = statistical_interval_wire(verdict.interval.as_ref()) {
@@ -9010,8 +9029,9 @@ mod tests {
             )
             .expect("nonzero denominator")
         };
-        let confidence = statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
-            .expect("valid confidence");
+        let confidence =
+            statistical::StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+                .expect("valid confidence");
         let estimate = match decision {
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
             Decision::Accepted | Decision::Rejected | Decision::Undecided(_) => Some(ratio(1, 2)),
@@ -12766,228 +12786,4 @@ pub fn native_allocation_details(
 }
 
 #[cfg(test)]
-mod shared_recording_publication_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-    use serde_json::json;
-    use std::sync::Arc;
-
-    // These are existing wire-owner values for representation checks. They
-    // establish no native coverage, provenance or summary eligibility.
-    fn raw() -> Arc<ProtocolConformanceOutput> {
-        Arc::new(ProtocolConformanceOutput {
-            obligations: vec![ConformanceObligationOutput {
-                obligation: json!({"kind":"compensation","node":"Pay::Refund"}),
-                verdict: "satisfied".into(),
-                cause: None,
-                basis: "observed".into(),
-                witness: Some(json!([1, 4, 5])),
-                attempt_outcomes: Some(vec![ConformanceAttemptOutcomeOutput {
-                    observation: 4,
-                    outcome: "successful".into(),
-                }]),
-                violations: vec![],
-                awaiting: vec![],
-            }],
-            closure: ConformanceClosureOutput {
-                state: "open".into(),
-                premises: vec![],
-                producer: "recording".into(),
-            },
-            global: None,
-            instance_recovery: None,
-            max_messages: None,
-            projections: None,
-            recording: Some(ConformanceRecordingIdentity {
-                authority: "test".into(),
-                identity: "recording".into(),
-            }),
-            replay: None,
-            prefixes: None,
-        })
-    }
-
-    fn summaries() -> Arc<Vec<ConformanceInstanceRecoveryOutput>> {
-        Arc::new(vec![ConformanceInstanceRecoveryOutput {
-            instance: fsl_foundation::WorkflowInstanceKey::try_new(
-                "test/runtime".into(),
-                vec![0, 255, 128],
-            )
-            .unwrap(),
-            outcome: ConformanceRecoveryOutcome::Recovered,
-        }])
-    }
-
-    #[test]
-    #[trace("FR-990-AC-19", "FR-1052-AC-9")]
-    fn shared_prefix_publication_borrows_original_rows_and_matches_ordinary_proof_policy() {
-        let raw_output = raw();
-        let summaries = summaries();
-        let terminal = TerminalRecord::proved(
-            RequestIndex::new(0),
-            fsl_foundation::BackendId::new("test"),
-            1,
-        );
-        let prefix = SharedConformancePrefixOutput::from_terminal(
-            6,
-            Arc::clone(&raw_output),
-            &terminal,
-            None,
-            None,
-            Some(Arc::clone(&summaries)),
-        )
-        .unwrap();
-        assert!(Arc::ptr_eq(&prefix.raw, &raw_output));
-        assert!(Arc::ptr_eq(prefix.summaries.as_ref().unwrap(), &summaries));
-        let ordinary_prefix = ConformancePrefixOutput {
-            observations: 6,
-            label: "proved".into(),
-            obligations: raw_output.obligations.clone(),
-            cause: None,
-            diagnostic: None,
-            instance_recovery: Some(summaries.as_ref().clone()),
-        };
-        assert_eq!(
-            serde_json::to_value(&prefix).unwrap(),
-            serde_json::to_value(&ordinary_prefix).unwrap()
-        );
-        let global = ConformanceGlobalOutput {
-            label: "proved".into(),
-            basis: "closed-scope".into(),
-            complete: true,
-            cause: None,
-        };
-        let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw_output))
-            .unwrap()
-            .with_complete_metadata(Arc::new(global.clone()), Arc::clone(&summaries))
-            .with_prefixes(Arc::new(vec![prefix]));
-        assert!(std::ptr::eq(
-            shared.prefixes().unwrap()[0].output(),
-            raw_output.as_ref()
-        ));
-        let mut ordinary = Arc::try_unwrap(raw()).expect("the ordinary fixture owns its rows");
-        ordinary.global = Some(global);
-        ordinary.instance_recovery = Some(summaries.as_ref().clone());
-        ordinary.prefixes = Some(vec![ordinary_prefix]);
-        assert_eq!(
-            serde_json::to_value(&shared).unwrap(),
-            serde_json::to_value(&ordinary).unwrap()
-        );
-        shared.withhold_proofs();
-        ordinary.withhold_proofs();
-        assert_eq!(
-            serde_json::to_value(&shared).unwrap(),
-            serde_json::to_value(&ordinary).unwrap()
-        );
-        assert_eq!(shared.global_label(), Some("inconclusive"));
-        assert_eq!(shared.global_basis(), Some("unsettled"));
-        assert_eq!(shared.global_complete(), Some(false));
-        assert_eq!(shared.global_cause(), Some(PROOF_NOT_CERTIFIED_KIND));
-        assert_eq!(
-            serde_json::to_value(shared.raw_only()).unwrap(),
-            serde_json::to_value(raw_output.as_ref()).unwrap()
-        );
-    }
-
-    #[test]
-    #[trace("FR-990-AC-19")]
-    fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_metadata() {
-        let raw = raw();
-        let catalog = filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "invalid-value",
-        );
-        let detail = json!({"member":"recording.lifecycle"})
-            .as_object()
-            .unwrap()
-            .clone();
-        let terminal = TerminalRecord::disposition_invalid_request(
-            RequestIndex::new(0),
-            catalog,
-            detail.clone(),
-        );
-        let diagnostic = ItemDiagnostic {
-            code: catalog.code(),
-            cause: catalog.cause(),
-            detail: ItemDiagnosticDetail::Ordinary(detail),
-        };
-        let prefix = SharedConformancePrefixOutput::from_terminal(
-            3,
-            Arc::clone(&raw),
-            &terminal,
-            Some(Box::new(ItemCause::kind(
-                crate::proof_result::ProofRefusalCause::InvalidInput.as_str(),
-            ))),
-            Some(diagnostic.clone()),
-            None,
-        )
-        .unwrap();
-        let wire = serde_json::to_value(&prefix).unwrap();
-        assert!(wire.get("label").is_none());
-        assert!(wire.get("cause").is_none());
-        assert!(wire.get("instance_recovery").is_none());
-        assert_eq!(
-            wire["diagnostic"],
-            serde_json::to_value(&diagnostic).unwrap()
-        );
-        assert_eq!(
-            wire["obligations"],
-            serde_json::to_value(&raw.obligations).unwrap()
-        );
-        assert!(SharedConformancePrefixOutput::from_terminal(
-            3,
-            raw,
-            &terminal,
-            None,
-            Some(diagnostic),
-            Some(summaries())
-        )
-        .is_none());
-
-        let catalog = filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "missing-member",
-        );
-        let terminal = TerminalRecord::declined_with(
-            RequestIndex::new(0),
-            fsl_foundation::BackendId::new("test"),
-            crate::proof_result::ProofRefusalCause::IncompleteInput,
-            crate::proof_result::DeclineCode::Fsl(Code::InvalidRuntimeInput),
-            catalog,
-        );
-        let cause = Box::new(ItemCause {
-            code: Some(Code::InvalidRuntimeInput.as_str().to_owned()),
-            ..ItemCause::kind(crate::proof_result::ProofRefusalCause::IncompleteInput.as_str())
-        });
-        let diagnostic = ItemDiagnostic {
-            code: catalog.code(),
-            cause: catalog.cause(),
-            detail: ItemDiagnosticDetail::Ordinary(serde_json::Map::new()),
-        };
-        let expected_cause = serde_json::to_value(&cause).unwrap();
-        let expected_diagnostic = serde_json::to_value(&diagnostic).unwrap();
-        let prefix = SharedConformancePrefixOutput::from_terminal(
-            2,
-            self::raw(),
-            &terminal,
-            Some(cause),
-            Some(diagnostic),
-            None,
-        )
-        .unwrap();
-        let wire = serde_json::to_value(prefix).unwrap();
-        assert_eq!(wire["label"], "declined");
-        assert_eq!(wire["cause"], expected_cause);
-        assert_eq!(wire["diagnostic"], expected_diagnostic);
-        assert!(wire.get("instance_recovery").is_none());
-        assert!(SharedConformancePrefixOutput::from_terminal(
-            2,
-            self::raw(),
-            &terminal,
-            None,
-            None,
-            Some(summaries()),
-        )
-        .is_none());
-    }
-}
+mod shared_recording_publication_tests;

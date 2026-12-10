@@ -4,7 +4,7 @@
 //! The scope borrows the invocation's existing meter and cancellation handle.
 //! It owns no quota, task plan, source model, trace or producer judgement.
 
-pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
+pub(crate) use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 use ix_trace_rs::implements;
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};

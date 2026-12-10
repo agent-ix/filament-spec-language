@@ -2,7 +2,7 @@
 //! ADR-020 RC-1 and FSpec FR-379: the failure a refinement counterexample
 //! names, and the verdict of one step check (FR-141).
 
-pub use crate::proof_result::refinement_values::{
+pub(crate) use crate::proof_result::refinement_values::{
     ObservationField, ObservationLabel, RefinementFailure, StepRejection, TerminalSuccessDirection,
 };
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};

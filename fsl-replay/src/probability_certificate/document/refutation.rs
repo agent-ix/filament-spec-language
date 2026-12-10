@@ -12,7 +12,7 @@
 //! qualitative set is read.
 
 use super::*;
-pub use crate::proof_result::claim_forms::SubsystemBoundKind;
+pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
 use ix_trace_rs::implements;
 
 type RandomizedSchedule = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;

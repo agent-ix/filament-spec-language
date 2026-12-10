@@ -9,7 +9,9 @@
 //! ([`SolverResult::settle`]), and a provider's own claim about its
 //! soundness is never read: [`SolverMethod`] has no such field.
 
-pub use crate::proof_result::solver_basis::{BoundDimension, NegativeHorizon, SolverHorizon};
+pub(crate) use crate::proof_result::solver_basis::{
+    BoundDimension, NegativeHorizon, SolverHorizon,
+};
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};

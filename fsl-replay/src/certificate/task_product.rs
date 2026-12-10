@@ -7,9 +7,9 @@ use filament_semantic_value::model_transition::ModelTransition;
 mod key;
 mod wire;
 
+pub(crate) use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 pub use key::{
-    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductKeyRefusal,
-    TaskSchedulerControl,
+    TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskSchedulerControl,
 };
 pub(crate) use wire::same_source_transition;
 pub(crate) use wire::{

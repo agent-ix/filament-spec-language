@@ -46,7 +46,7 @@ pub enum FenceCheckCause {
 
 impl FenceCheckCause {
     /// Stable catalog code of the document's extraction failure.
-    pub fn code(&self) -> Code {
+    pub(crate) fn code(&self) -> Code {
         match self {
             Self::Extraction(diagnostic) => diagnostic.code,
         }

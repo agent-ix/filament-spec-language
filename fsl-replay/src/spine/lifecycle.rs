@@ -88,7 +88,7 @@
 //! ```
 
 pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
-pub use crate::outcome::front_end_values::ParseReport;
+pub(crate) use crate::outcome::front_end_values::ParseReport;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};

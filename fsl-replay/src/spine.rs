@@ -64,6 +64,7 @@ mod lifecycle;
 #[cfg(feature = "filament-extraction")]
 mod native_fences;
 mod relationships;
+pub use crate::outcome::front_end_values::FenceCheckCause;
 /// FR-527's TL mapping table and the native valuation a TL cross-evaluation
 /// reads (FR-757, FR-931), for the command adapter's correspondence stage.
 pub use crate::spine_eval_api::{
@@ -87,8 +88,8 @@ pub use fsl_package::checked_views::{
 pub use fsl_package::TemporalClockSelection;
 #[cfg(feature = "filament-extraction")]
 pub use native_fences::{
-    check_native_fences, CheckLimits, FenceCheckCause, NativeFenceDiagnostic, NativeFenceReport,
-    NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
+    check_native_fences, CheckLimits, NativeFenceDiagnostic, NativeFenceReport, NativeFenceRequest,
+    NativeFenceResult, NativeFenceUnit,
 };
 pub use relationships::package_selection as relationship_package_selection;
 pub use relationships::{
@@ -96,6 +97,7 @@ pub use relationships::{
     unknown_snapshot_relationship, RelationshipSelection,
 };
 mod subject;
+pub use crate::outcome::front_end_values::ParseReport;
 #[cfg(feature = "test-support")]
 pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
@@ -104,9 +106,9 @@ pub use lifecycle::{
     parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
     parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
     AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
-    FrontEndFailurePayload, ObligationState, ParseReport, ParseRequest, ParsedUnitSource,
-    PendingObligation, ProfileCatalogInput, ProfileCheckFailure, ProtocolCheckSite,
-    TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
+    FrontEndFailurePayload, ObligationState, ParseRequest, ParsedUnitSource, PendingObligation,
+    ProfileCatalogInput, ProfileCheckFailure, ProtocolCheckSite, TypeDeclaration, TypeReport,
+    TypeRequirement, UnitCheckOptions,
 };
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
@@ -311,6 +313,9 @@ pub(crate) use native_result::fairness_wire;
 mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;
+pub use crate::shared_wire::model_step::ModelStepRead;
+pub use crate::shared_wire::model_step::ModelTransitionRead;
+pub use crate::shared_wire::model_step::StepTag;
 #[cfg(test)]
 pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
 pub(crate) use native_result::undefined_cause;
@@ -323,12 +328,12 @@ pub use native_result::{
     CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
     DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
-    Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits,
-    NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
-    OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
-    ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
-    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
-    TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
+    Located, ModelBindingRead, NativeRunLimits, NativeRunOutcome, NativeRunReadError,
+    NativeRunResult, NativeRunResultError, OutcomeDiagnosticRead, ProgressValueRead,
+    ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolIncompleteCause,
+    ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
+    RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord, UndefinedLocusRead,
+    UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{

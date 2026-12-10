@@ -218,7 +218,7 @@ pub enum TerminalSuccessDirection {
 impl RefinementFailure {
     /// The position the failure is at: 0 for a failed initial state, and
     /// `None` for a liveness failure, which is a lasso and no one position.
-    pub fn position(&self) -> Option<u64> {
+    pub(crate) fn position(&self) -> Option<u64> {
         match self {
             Self::InitialNotAbstract { .. } => Some(0),
             Self::StutterChanged { position }

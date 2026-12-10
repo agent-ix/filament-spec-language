@@ -27,7 +27,7 @@ impl ClaimForm {
     /// The `type` of the FR-413 claim-bound object a verdict of this form
     /// carries.
     #[must_use]
-    pub const fn bound_type(self) -> &'static str {
+    pub(crate) const fn bound_type(self) -> &'static str {
         match self {
             Self::Probability => "probability",
             Self::Quantile => "quantile",
@@ -167,7 +167,7 @@ impl IdleTailUndecided {
 
 impl IdleTailReason {
     /// The wire spelling.
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::ClockPredicate => "clock-predicate",
             Self::TimedFormula => "timed-formula",

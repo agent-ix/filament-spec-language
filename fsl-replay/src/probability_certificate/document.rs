@@ -105,6 +105,7 @@ pub use reset_long_run::{
 };
 mod partial;
 pub(super) mod refutation;
+pub(crate) use crate::proof_result::claim_forms::SubsystemBoundKind;
 #[cfg(feature = "test-support")]
 pub use long_run::LongRunProbabilityPhase;
 #[cfg(feature = "test-support")]
@@ -118,7 +119,6 @@ pub use long_run::{
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
 };
-pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]

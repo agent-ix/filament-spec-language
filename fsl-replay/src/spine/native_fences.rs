@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-662, FR-767: check verified native fences under one caller selection.
 
-pub use crate::outcome::front_end_values::FenceCheckCause;
+pub(crate) use crate::outcome::front_end_values::FenceCheckCause;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};

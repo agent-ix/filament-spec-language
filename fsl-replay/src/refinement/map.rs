@@ -18,7 +18,7 @@
 //! outranks every row outcome; of the row outcomes the first undefined one
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
-pub use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
+pub(crate) use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
 use super::read::{FieldMapping, ObjectMapping, PopulationMapping, RefinementRead};

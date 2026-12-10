@@ -16,7 +16,7 @@
 //! An SMT temporal proof settles through [`settle_smt_proof`], which invokes
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
-pub use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
+pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
