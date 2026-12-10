@@ -695,7 +695,7 @@ mod tests {
 
     /// ADR-013 T-1's four new stage outputs and the file that owns each.
     const STAGE_TYPES: [(&str, &str); 4] = [
-        ("FslCheckedGraph", "fsl-semantics/src/check/mod.rs"),
+        ("SourceCheckedGraph", "fsl-semantics/src/check/mod.rs"),
         ("CheckedPackage", "fsl-package/src/checked.rs"),
         ("EmittedPackage", "fsl-package/src/checked.rs"),
         ("ImportView", "fsl-semantics/src/library/mod.rs"),
@@ -778,16 +778,16 @@ mod tests {
             "check_retaining_protocols",
         ),
         // S3: the protocol continuation's refusals reported on the graph the
-        // checker returned; it takes an owned `FslCheckedGraph`, hands the same
+        // checker returned; it takes an owned `SourceCheckedGraph`, hands the same
         // one back and never clears its refusals, so it forges none.
         (
             S3_CONSTRUCTOR.file,
-            Some("FslCheckedGraph"),
+            Some("SourceCheckedGraph"),
             "with_unit_refusals",
         ),
         (
             S3_CONSTRUCTOR.file,
-            Some("FslCheckedGraph"),
+            Some("SourceCheckedGraph"),
             "try_map_unit_refusals",
         ),
         // S3 (QSL-4184): the last stage of `check_retaining_protocols`, split
@@ -898,7 +898,7 @@ mod tests {
     }
 
     /// FR-087-AC-1's constructor half and FR-087-AC-2 (TC-244 step 0): in
-    /// the FSL crates, the only items returning an owned `FslCheckedGraph`,
+    /// the FSL crates, the only items returning an owned `SourceCheckedGraph`,
     /// `CheckedPackage`, `EmittedPackage` or
     /// `ImportView` are the named stage constructors; a `From` impl, decoder or other
     /// conversion into one fails here. Out-parameters are not seen.
