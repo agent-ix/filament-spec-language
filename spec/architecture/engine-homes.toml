@@ -37,7 +37,7 @@ ticket = "QSL-4411"
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 13
+scc_modules = 10
 
 [[crates]]
 name = "fsl-engine-kernel"
@@ -117,4 +117,62 @@ paths = [
     "shared_world", "test_support", "native_allocation_location_fixture",
     "test_ids", "letters", "counter", "units", "timed_world",
     "timed_hand_models", "zone_search", "zone_orbits",
+]
+
+# ADR-040 D-3: each module name that `fsl-analyze` and `fsl-replay` both hold,
+# with the crates that may hold it. An owner with `source` is an existing
+# crate; the others are planned crates of this file.
+
+[[mirrored_modules]]
+name = "model_check"
+owners = [
+    { crate = "fsl-engine-explicit", role = "engine" },
+    { crate = "fsl-engine-kernel", role = "kernel" },
+    { crate = "fsl-analyze", role = "adapter" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "protocol_analysis"
+owners = [
+    { crate = "fsl-engine-protocol", role = "engine" },
+    { crate = "fsl-analyze", role = "adapter" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "exact_probabilistic"
+owners = [
+    { crate = "fsl-engine-probabilistic", role = "engine" },
+    { crate = "fsl-engine-kernel", role = "kernel" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "statistical"
+owners = [
+    { crate = "fsl-engine-statistical", role = "engine" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "contract_check"
+owners = [
+    { crate = "fsl-engine-arms", role = "engine" },
+    { crate = "fsl-engine-kernel", role = "kernel" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "value_check"
+owners = [
+    { crate = "fsl-engine-arms", role = "engine" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "monitor_plan"
+owners = [
+    { crate = "fsl-monitor", role = "producer" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
 ]
