@@ -476,7 +476,7 @@ pub(super) fn evaluate(
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     evaluate_checked(
         package,
-        collect(package.graph().evaluator_scope().types(), observations)?,
+        collect(package.checked().scope().types(), observations)?,
         meter,
         owner,
     )
@@ -493,7 +493,7 @@ pub(crate) fn evaluate_current(
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     evaluate_checked(
         package,
-        collect_current(package.graph().evaluator_scope().types(), current)?,
+        collect_current(package.checked().scope().types(), current)?,
         meter,
         owner,
     )
@@ -510,7 +510,7 @@ pub(crate) fn evaluate_selection(
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
     evaluate_checked(
         package,
-        collect_selection(package.graph().evaluator_scope().types(), observations)?,
+        collect_selection(package.checked().scope().types(), observations)?,
         meter,
         owner,
     )
@@ -573,7 +573,7 @@ fn evaluate_checked(
     meter: &mut Meter,
     owner: &mut OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, ValueInvariantEvaluationFailure> {
-    let graph = package.graph();
+    let graph = package.checked();
     let no_reads = std::collections::BTreeMap::new();
     evaluate_values(
         graph.type_invariants(),
@@ -583,13 +583,14 @@ fn evaluate_checked(
         |invariant, task, meter| {
             let empty = ObjectEnvironment::default();
             Machine::with_pre(
-                graph.evaluator_scope(),
+                graph.scope(),
                 graph,
+                Some(package.clock_declaration_table()),
                 task.environment.unwrap_or(&empty),
                 None,
                 Some(&no_reads),
                 meter,
-                graph.evaluator_dispatch_tables(),
+                graph.dispatch_tables(),
             )
             .run(
                 invariant.body(),

@@ -5,13 +5,13 @@ use ix_trace_rs::implements;
 
 use std::cell::{Cell, RefCell};
 
+use filament_checked::CheckedGraph;
 use filament_exact::{Charge, ChargePoint, Integer, NodeKey, Origin};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_package::{BareWorld, ReaderProtocolProjection};
-use fsl_semantics::CheckedGraph;
 
 /// Original native location and occurrence products for one admitted context.
 ///
@@ -71,7 +71,7 @@ impl PreparedDiagnosticSelection<'_, '_> {
 }
 
 impl<'a> PreparedDiagnosticPoints<'a> {
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-400-AC-66")]
     pub(crate) fn prepare(
         owner: Owner<'a>,
         budget: &'a DiagnosticBudget,
@@ -86,7 +86,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
                     break;
                 };
                 work(budget, 1)?;
-                let mut imports = graph.imported_graphs();
+                let mut imports = graph.scope().imported_graphs();
                 loop {
                     work(budget, 1)?;
                     let Some(imported) = imports.next() else {
@@ -374,9 +374,10 @@ impl<'a> PreparedDiagnosticPoints<'a> {
             // Admit the original native equality algorithm for the worst case
             // of matching this row. This original owner helper never builds a
             // path or invokes ExpressionLocation::Ord.
-            fsl_semantics::model::footprint::admit_location_match_with_work(row.location, &mut |units| {
-                work(budget, units)
-            })?;
+            fsl_semantics::model::footprint::admit_location_match_with_work(
+                row.location,
+                &mut |units| work(budget, units),
+            )?;
         }
         self.lookup_admitted.set(true);
         Ok(())
@@ -509,3 +510,7 @@ fn fault(invariant: &'static str) -> DiagnosticFrameError {
         invariant,
     ))
 }
+
+#[cfg(test)]
+#[path = "points_imports_tests.rs"]
+mod imports_tests;

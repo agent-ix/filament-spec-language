@@ -2,7 +2,7 @@
 //! FR-1000: resolve subject-independent reference literals at FR-120 subject
 //! admission, without changing the checked graph.
 
-use filament_checked::model::protocol::{CheckedLifetime};
+use filament_checked::model::protocol::CheckedLifetime;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -13,10 +13,10 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::state::{StateModel, StatePopulation};
 
-use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::ModelSimState;
@@ -247,19 +247,19 @@ impl ReferenceBindings {
             for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
                 if matches!(formula_node, FormulaNode::Holds { .. }) {
                     if let Some((condition, _)) = clause
-                .conditions()
-                .get(&index)
-                .map(|(body, slots)| (body.root(), *slots))
-            {
+                        .conditions()
+                        .get(&index)
+                        .map(|(body, slots)| (body.root(), *slots))
+                    {
                         collect_literals(graph, condition, &mut literals);
                     }
                 }
                 if matches!(formula_node, FormulaNode::Aggregate { .. }) {
                     if let Some(aggregate) = clause
-                .aggregates()
-                .get(&index)
-                .map(|conditions| conditions.read())
-            {
+                        .aggregates()
+                        .get(&index)
+                        .map(|conditions| conditions.read())
+                    {
                         if let Some((value, _)) = aggregate.value {
                             collect_literals(graph, value, &mut literals);
                         }
@@ -308,7 +308,7 @@ impl ReferenceBindings {
                     pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                     if let NodeKind::Call { function, .. } = node.kind() {
                         if visited_functions.insert((*function, indexed)) {
-                            if let Some(function) = graph.function_state(*function) {
+                            if let Some(function) = graph.functions().function_state(*function) {
                                 pending.push((function.body(), indexed));
                             }
                         }
@@ -332,9 +332,13 @@ impl ReferenceBindings {
             let slots = &protocol.slots();
             for body in slots.bodies() {
                 collect_literals(graph, body.body().root(), &mut literals);
-                if protocol.controls().control(body.node()).is_some_and(|control| {
-                    control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
-                }) {
+                if protocol
+                    .controls()
+                    .control(body.node())
+                    .is_some_and(|control| {
+                        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    })
+                {
                     collect_literals(graph, body.body().root(), &mut barred);
                 }
             }
@@ -431,7 +435,7 @@ impl ReferenceBindings {
                 pending.extend(node.children().into_iter().map(|child| (child, indexed)));
                 if let NodeKind::Call { function, .. } = node.kind() {
                     if visited_functions.insert((*function, indexed)) {
-                        if let Some(function) = graph.function_state(*function) {
+                        if let Some(function) = graph.functions().function_state(*function) {
                             let mut function_literals = BTreeSet::new();
                             collect_literals(graph, function.body(), &mut function_literals);
                             if !indexed {
@@ -711,7 +715,7 @@ fn literal_refs<'a>(
                 budget.growth(&mut visited, 1)?;
                 visited.push(*function);
                 budget.work(1)?;
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     budget.growth(&mut pending, 1)?;
                     pending.push(function.body());
                 }
@@ -1044,7 +1048,7 @@ pub(super) fn collect_literals(
         pending.extend(node.children());
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     pending.push(function.body());
                 }
             }
@@ -1076,7 +1080,7 @@ pub(super) fn collect_hyper_literals(
         pending.extend(node.children());
         if let NodeKind::Call { function, .. } = node.kind() {
             if visited_functions.insert(*function) {
-                if let Some(function) = graph.function_state(*function) {
+                if let Some(function) = graph.functions().function_state(*function) {
                     collect_literals(graph, function.body(), literals);
                 }
             }

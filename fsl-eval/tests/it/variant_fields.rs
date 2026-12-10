@@ -233,7 +233,7 @@ fn variant_type(package: &CheckedPackage, alias: &str, name: &str) -> ValueType 
     let wanted = format!("{alias}::{name}");
     ValueType::Enum(
         package
-            .graph()
+            .checker_record()
             .scope()
             .variant_types()
             .iter()
@@ -280,7 +280,7 @@ fn evaluate_as(
     expected: Option<&ValueType>,
 ) -> Value {
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             parameters
                 .iter()
@@ -324,7 +324,7 @@ fn settings(package: &CheckedPackage, tier: Value, size: i64) -> Value {
 }
 
 fn settings_in(package: &CheckedPackage, alias: &str, tier: Value, size: i64) -> Value {
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let wanted = format!("{alias}::Settings");
     let declaration = types
         .composites()
@@ -385,7 +385,7 @@ fn equality_over_a_variant_type_is_by_case_in_either_order() {
 fn a_cross_type_equality_refuses_at_check_and_never_evaluates() {
     let package = package();
     let refusal = package
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &equal(case("Level::Gold"), case("Tier::Gold")),
@@ -411,7 +411,7 @@ fn changing_a_model_variant_case_changes_only_its_member_identity() {
         name: &str,
     ) -> &'a fsl_semantics::check::VariantTypeDeclaration {
         package
-            .graph()
+            .checker_record()
             .scope()
             .variant_types()
             .iter()
@@ -493,7 +493,7 @@ fn a_case_read_from_a_field_equals_the_literal() {
         "s",
         ValueType::Composite(
             package
-                .graph()
+                .checked()
                 .scope()
                 .types()
                 .composites()
@@ -528,7 +528,7 @@ fn records_compare_their_variant_fields_by_case() {
     let standard = evaluate(&package, &[], Vec::new(), &case("Tier::Standard"));
     let settings_type = ValueType::Composite(
         package
-            .graph()
+            .checked()
             .scope()
             .types()
             .composites()
@@ -772,7 +772,7 @@ fn equality_over_non_identifier_cases_is_by_the_exact_name() {
     );
     let odd = variant_type(&package, "Config", "Odd");
     let declared = package
-        .graph()
+        .checker_record()
         .scope()
         .variant_types()
         .iter()
@@ -832,7 +832,7 @@ fn non_identifier_variant_set_uses_utf8_case_order() {
     );
     let odd = variant_type(&package, "Config", "Odd");
     let declaration = package
-        .graph()
+        .checker_record()
         .scope()
         .variant_types()
         .iter()
@@ -1068,7 +1068,7 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
 /// data position; the Clock is recorded by the selected union row instead.
 fn phase_case(package: &CheckedPackage, case: &str) -> Value {
     use filament_semantic_value::declaration::CompositeShape;
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let declaration = types
         .composites()
         .find(|declared| declared.name() == "M::Phase")

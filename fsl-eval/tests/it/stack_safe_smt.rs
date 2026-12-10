@@ -208,7 +208,7 @@ fn world(formula: &str) -> World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let clause = graph.temporal_clauses()[0].clause().clone();
+    let clause = graph.checked().temporal_clauses()[0].clause().clone();
     let header = json!({"identity": PACKAGE});
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",

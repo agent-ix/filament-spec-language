@@ -20,10 +20,11 @@ fn boolean_package() -> CheckedPackage {
 fn activation(package: &CheckedPackage) -> ProtocolSlot {
     ProtocolSlot {
         node: package
-            .graph()
+            .checked()
             .protocol_node_keys("P")
             .expect("P exists")
-            .clause().cloned()
+            .clause()
+            .cloned()
             .expect("P has a clause"),
         member: "activation.guard".to_owned(),
         index: None,
@@ -31,8 +32,8 @@ fn activation(package: &CheckedPackage) -> ProtocolSlot {
 }
 
 fn booleans(package: &CheckedPackage, values: [bool; 3]) -> ProtocolSupply<'static> {
-    let keys = package.graph().protocol_node_keys("P").expect("P exists");
-    let types = package.graph().scope().types();
+    let keys = package.checked().protocol_node_keys("P").expect("P exists");
+    let types = package.checked().scope().types();
     let bits = types
         .composites()
         .find(|ty| ty.name() == "Bits")
@@ -135,7 +136,7 @@ fn a_structured_activation_source_refuses_wrong_shape_before_helper_execution() 
 #[test]
 fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
     let package = compensation_package();
-    let keys = package.graph().protocol_node_keys("P").expect("P exists");
+    let keys = package.checked().protocol_node_keys("P").expect("P exists");
     let node = keys.compensations()[&0].clone();
     let binder = |name: &str| {
         keys.binders()

@@ -87,9 +87,12 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
     let invocations = BTreeMap::new();
     let mut clauses = Vec::new();
     for name in ["AlphaFalse", "BetaTrue"] {
-        let clause = graph.state_clause(name).expect("original checked clause");
+        let clause = graph
+            .checked()
+            .state_clause(name)
+            .expect("original checked clause");
         let observed = admit_observations(
-            graph.model_selections(),
+            graph.checked().model_selections(),
             graph.scope().types(),
             &ClauseFacts {
                 identity: clause.identity().clone(),
@@ -271,7 +274,7 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             let complete = run_group(
                 &host,
                 &group,
-                package.graph().scope().types(),
+                package.checked().scope().types(),
                 &mut || Meter::new(limits),
                 true,
                 &mut results,
@@ -322,7 +325,7 @@ fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
         assert!(run_group(
             &host,
             &group,
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             &mut || Meter::new(SCALAR_LIMITS_UNLIMITED),
             true,
             &mut results,
@@ -362,7 +365,7 @@ fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
         assert!(run_group(
             &host,
             &group,
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             &mut || Meter::new(SCALAR_LIMITS_UNLIMITED),
             false,
             &mut results,

@@ -1509,18 +1509,18 @@ fn enum_member<'t, S: ValueSink>(
     for declared in typing.variants {
         sink.visit()?;
         for case in declared.cases() {
-            if sink.variant(declared.node_ref(), case.name(), value)? {
-                return Ok(Some((declared.node(), case.name())));
+            if sink.variant(declared.node(), case.name(), value)? {
+                return Ok(Some((declared.node().clone(), case.name())));
             }
         }
     }
     for binding in typing.enums {
         sink.visit()?;
-        let declared = binding.declaration.declaration();
-        let owner = declared.key();
-        for case in declared.members() {
-            if sink.variant(&owner, case, value)? {
-                return Ok(Some((owner, case)));
+        let owner = binding.declaration();
+        for member in binding.members() {
+            let case = member.case();
+            if sink.variant(owner, case, value)? {
+                return Ok(Some((owner.clone(), case)));
             }
         }
     }

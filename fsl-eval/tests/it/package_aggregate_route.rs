@@ -70,6 +70,7 @@ fn with_routes<R>(
         )
         .expect("the aggregate clause checks");
     let selection = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())

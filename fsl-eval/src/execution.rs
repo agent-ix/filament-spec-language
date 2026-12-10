@@ -99,7 +99,7 @@
 //! prepared value borrows the package it was prepared from; the interpreter
 //! is that case.
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -778,7 +778,7 @@ pub fn execute(
         ExecuteSelection::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
         ExecuteSelection::Expression { expression, .. } => EntrySelection::expression(
             package
-                .graph()
+                .checked()
                 .node_key(expression.term().body().root())
                 .cloned(),
         ),

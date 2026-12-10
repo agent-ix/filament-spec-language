@@ -30,7 +30,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
     let source_observations = observations(
         clause,
         &package,
-        package.graph().scope().types(),
+        package.checked().scope().types(),
         &checked.packages,
         &snapshots,
     );
@@ -45,7 +45,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
 
     let read = fsl_package::read_evaluation_package(
         &package,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(package.checked().package_name())
             .expect("actual library name"),
         &checked.packages,
         V2ReadLimits::fixture(),
@@ -108,7 +108,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
         operations: input.operations.clone(),
         named_populations: fsl_semantics::source::state_clause_named_reads(
             package
-                .graph()
+                .checked()
                 .state_clause(clause)
                 .expect("checked clause"),
         ),
@@ -137,7 +137,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
     );
 
     let mut pending = vec![package
-        .graph()
+        .checked()
         .state_clause(clause)
         .expect("checked clause")
         .body()

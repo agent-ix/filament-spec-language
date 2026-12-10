@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use filament_checked::node::{
     Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
 };
+use filament_checked::CheckedGraph;
+use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::ArithmeticOperator;
 use filament_exact::{OrderingOperator, ValueType};
@@ -13,8 +15,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
-use filament_checked::CheckedNode;
-use fsl_semantics::CheckedGraph;
 
 use super::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntryKind,
@@ -44,7 +44,7 @@ pub fn first_outside(
     entry: &str,
     coverage: &BackendCoverage,
 ) -> Result<Option<OutsideCoverage>, InternalFault> {
-    let graph = package.graph();
+    let graph = package.checked();
     let (parameters, body) = function_entry(graph, entry)?;
     first_outside_body(graph, parameters, body, coverage)
 }
@@ -93,7 +93,7 @@ pub fn entry_within_coverage(
     entry: &EntrySelection,
     coverage: &BackendCoverage,
 ) -> Result<bool, InternalFault> {
-    let graph = package.graph();
+    let graph = package.checked();
     let Some(name) = entry.name() else {
         return Ok(false);
     };
@@ -126,15 +126,15 @@ pub fn entry_within_coverage(
         {
             if visited.insert(*callee) {
                 let (Some(function), Some(identity)) = (
-                    graph.function_state(*callee),
-                    graph.function_identity_at(*callee),
+                    graph.functions().function_state(*callee),
+                    graph.functions().function_identity_at(*callee),
                 ) else {
                     return Err(InternalFault::new(
                         "execution-coverage",
                         "called-function-state-is-retained",
                     ));
                 };
-                let Some(callable) = graph.callable_by_identity(identity) else {
+                let Some(callable) = graph.functions().callable_by_identity(identity) else {
                     return Ok(false);
                 };
                 if first_outside_body(graph, callable.parameters(), function.body(), coverage)?
@@ -158,14 +158,15 @@ fn function_entry<'g>(
     graph: &'g CheckedGraph,
     entry: &str,
 ) -> Result<EntryBody<'g>, InternalFault> {
-    let callable = graph.callable(entry).ok_or_else(|| {
+    let callable = graph.functions().callable(entry).ok_or_else(|| {
         InternalFault::new(
             "execution-coverage",
             "selected-function-exists-in-checked-package",
         )
     })?;
     let function = graph
-        .function_by_identity(callable.identity().clone())
+        .functions()
+        .function_by_identity(&callable.identity().clone())
         .ok_or_else(|| {
             InternalFault::new("execution-coverage", "callable-function-state-is-retained")
         })?;
@@ -520,10 +521,10 @@ fn order_operator(operator: &OrderingOperator) -> CoverageOperator {
 mod walk_tests {
     use std::collections::BTreeSet;
 
+    use filament_checked::CheckedGraph;
     use filament_exact::{CollectionKind, CollectionType, NodeKey, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::CompositeShape;
-    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
 
     use super::{coverage_type, lists_type_inner, CoverageValueType};
@@ -567,7 +568,7 @@ mod walk_tests {
 
     /// Two records that hold each other through sequences, a tuple over
     /// one of them, and the graph they check into.
-    fn graph() -> CheckedGraph {
+    fn graph() -> std::sync::Arc<CheckedGraph> {
         let context = fsl_cst::ParserContext::new();
         let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
@@ -598,6 +599,8 @@ mod walk_tests {
             &crate::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the records check: {refusals:?}"))
+        .checked()
+        .clone()
     }
 
     struct Rng(u64);

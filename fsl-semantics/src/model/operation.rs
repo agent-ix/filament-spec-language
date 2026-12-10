@@ -69,6 +69,20 @@ mod tests {
     }
 }
 
+/// The authored operation member of an operation clause, such as
+/// `Operation.pre[0]`.
+pub fn operation_clause_member(
+    clause: &filament_checked::model::operation_clause::CheckedOperationClause,
+) -> crate::model::refusal::MemberPath {
+    use filament_semantic_value::location::OperationClauseKind;
+    crate::model::refusal::MemberPath::new(crate::model::refusal::MemberRoot::Operation)
+        .name(match clause.kind() {
+            OperationClauseKind::Requires => "pre",
+            OperationClauseKind::Ensures => "post",
+        })
+        .index(clause.position())
+}
+
 /// The operation text a transition of `operation` carries
 /// (`ModelTransition::operation`): the RFC 8785 text of the identity of the
 /// operation declaration, which `node` of its declaring type extends with the

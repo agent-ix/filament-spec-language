@@ -100,7 +100,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
+        _graph: Option<&'arena filament_checked::CheckedGraph>,
         function: usize,
     ) -> Option<Callee<'arena, Self>> {
         let function = self.projection.function(function)?;
@@ -291,8 +291,7 @@ pub(crate) fn package_constraint_reads(
     clause: &ProjectedClause,
 ) -> Result<BodyReads, fsl_semantics::model::footprint::FootprintRefusal> {
     let body = clause_body(clause, None)?;
-    let reads =
-        fsl_semantics::model::footprint::derive_constraint_reads_over(types, model, &body)?;
+    let reads = fsl_semantics::model::footprint::derive_constraint_reads_over(types, model, &body)?;
     Ok(BodyReads {
         reads,
         literals: fsl_semantics::model::footprint::reference_literals_of(body.root),
@@ -383,9 +382,7 @@ pub(crate) fn package_node_reads_diagnostic(
         reads: fsl_semantics::model::footprint::derive_node_reads_over_with_budget(
             types, model, None, name, parameters, receivers, root, budget,
         )?,
-        literals: fsl_semantics::model::footprint::reference_literals_of_with_budget(
-            root, budget,
-        )?,
+        literals: fsl_semantics::model::footprint::reference_literals_of_with_budget(root, budget)?,
     })
 }
 
@@ -448,9 +445,7 @@ pub(crate) fn package_operation_footprint_diagnostic_selecting(
     fsl_semantics::model::footprint::FootprintDerivationError,
 > {
     use filament_checked::model::observation::Observation;
-    use fsl_semantics::model::footprint::{
-        ClauseBody, FootprintDerivationError, FootprintRefusal,
-    };
+    use fsl_semantics::model::footprint::{ClauseBody, FootprintDerivationError, FootprintRefusal};
     let mut retained = Vec::new();
     for clause in clauses {
         budget

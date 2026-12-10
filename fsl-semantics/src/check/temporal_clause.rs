@@ -124,7 +124,7 @@ pub use timed::{
     TimeNominalOrigin,
 };
 pub use view::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    claim_domain_kinds, claim_requirements, claim_requirements_over,
     duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
     position_counting_operator, reads_at_activation, timed_interval_key,
 };

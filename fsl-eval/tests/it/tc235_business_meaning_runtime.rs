@@ -407,7 +407,7 @@ pub(crate) fn lifecycle_selection_with(
     input: ClauseSelectionInput,
     limits: ObservationLimits,
 ) -> Result<AdmittedObservations, AdmissionFailure> {
-    let checked = package.graph().state_clause(clause).expect("M15 clause");
+    let checked = package.checked().state_clause(clause).expect("M15 clause");
     let facts = ClauseFacts {
         identity: checked.identity().clone(),
         kind: checked.kind(),
@@ -416,12 +416,12 @@ pub(crate) fn lifecycle_selection_with(
             declaring: operation.declaring().clone(),
             declaration: operation.declaration().clone(),
         }),
-        operations: package.graph().scope().operations().clone(),
+        operations: package.checked().scope().operations().clone(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
-        package.graph().model_selections(),
-        package.graph().scope().types(),
+        package.checked().model_selections(),
+        package.checked().scope().types(),
         &facts,
         packages,
         ModelNormalizationLimits::default(),
@@ -623,7 +623,7 @@ fn tc235_m02_record_values_compare_every_field_at_runtime() {
     )
     .expect("M02 checks");
 
-    let types = package.graph().scope().types();
+    let types = package.checked().scope().types();
     let declaration = |node: &str| filament_checked::key::DeclarationKey {
         package: crate::tc235_k2::PACKAGE.to_owned(),
         node: crate::tc235_k2::id(node),
@@ -871,7 +871,7 @@ fn unresolved_object_reference_refuses_at_input_admission() {
         ObjectId::new("event-absent").unwrap(),
     );
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             vec![("self".to_owned(), ValueType::Reference(event))],
             &Expression::binary(
@@ -968,7 +968,7 @@ fn tc235_m15_lifecycle_invariant_keeps_receiver_context() {
     ));
     // The model guard is no checked clause, so `NotYetPlaced` can be neither
     // looked up nor evaluated against the run's observations.
-    assert!(package.graph().state_clause("NotYetPlaced").is_none());
+    assert!(package.checked().state_clause("NotYetPlaced").is_none());
     let not_yet_placed = |observations: &AdmittedObservations| {
         package.evaluate_clause(
             &QualifiedName::unqualified("NotYetPlaced").unwrap(),
@@ -1321,7 +1321,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
     );
     let objects = ObjectEnvironment::new(
         ObjectClosure::new(
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             [(
                 receiver.clone(),
                 vec![
@@ -1334,7 +1334,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
         .unwrap(),
     );
     let checked = package
-        .graph()
+        .checker_record()
         .check_clause_expression(
             vec![
                 ("self".to_owned(), ValueType::Reference(lifecycle)),
@@ -1488,7 +1488,7 @@ fn process_observation(
                 ],
             )
         });
-    let closure = ObjectClosure::new(package.graph().scope().types(), objects, &[])
+    let closure = ObjectClosure::new(package.checked().scope().types(), objects, &[])
         .expect("the runs close over the type");
     (
         fsl_semantics::model::observation::Observation {
@@ -1515,7 +1515,7 @@ fn process_observations(
     AdmittedObservations {
         usage: Default::default(),
         clause: package
-            .graph()
+            .checked()
             .state_clause(clause)
             .expect("the unit declares the clause")
             .identity()
@@ -2041,7 +2041,7 @@ fn lifecycle_pre_call(
     clause: &str,
     input: ClauseSelectionInput,
 ) -> AdmittedObservations {
-    let checked = package.graph().state_clause(clause).expect("clause");
+    let checked = package.checked().state_clause(clause).expect("clause");
     let facts = ClauseFacts {
         identity: checked.identity().clone(),
         kind: checked.kind(),
@@ -2054,8 +2054,8 @@ fn lifecycle_pre_call(
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
-        package.graph().model_selections(),
-        package.graph().scope().types(),
+        package.checked().model_selections(),
+        package.checked().scope().types(),
         &facts,
         packages,
         ModelNormalizationLimits::default(),

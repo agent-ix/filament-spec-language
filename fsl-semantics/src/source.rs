@@ -35,7 +35,7 @@ pub use crate::check::{
     PackageMatchConjunct,
 };
 pub use crate::check::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    claim_domain_kinds, claim_requirements, claim_requirements_over,
     duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
     package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
     reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
@@ -47,14 +47,14 @@ pub use crate::check::{
     PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
-pub use crate::check::{operation_clause_member, operation_clause_origin};
+pub use crate::check::operation_clause_origin;
 pub use crate::check::{
     package_probabilistic_model, PackageClauseRefusal, PackageProbabilistic,
     PackageProbabilisticRefusal,
 };
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{
-    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, ClauseStepReads, EnumBinding,
+    AggregateComparison, ApplicationTerm, AssemblyRefusal, BodyTerm, EnumBinding,
     ModelTimeSource, PackageStateGraphForm, RefinementV2EncodingError, Scope, TimeUnitCause,
     VariantTypeDeclaration,
 };

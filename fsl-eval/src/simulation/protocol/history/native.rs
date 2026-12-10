@@ -698,7 +698,7 @@ impl Native<'_, '_, '_> {
                 .checked_add(1)
                 .ok_or_else(driver::overflow)?,
         )?;
-        
+
         match self.program.control(node)?.step {
             ControlStep::Attempt => {
                 super::operation::attempt(self, configuration, thread, node, producers, candidates)
@@ -1153,9 +1153,7 @@ impl Native<'_, '_, '_> {
                 for access in protocol.memory().accesses() {
                     driver::work(self.owner, 1)?;
                     if access.node() == node {
-                        return Ok(access
-                            .ordering()
-                            .map(fsl_semantics::evaluator::access_ordering));
+                        return Ok(access.ordering());
                     }
                 }
                 // CheckedMemory contains ordering rows for attempts inside a

@@ -1441,3 +1441,40 @@ mod tests {
         assert_eq!(emitted.bytes(), [1, 2, 3]);
     }
 }
+
+/// A footprint derivation over a linked package reads its checker-side
+/// record, which holds the dispatch producer decisions.
+impl fsl_semantics::model::footprint::FootprintGraph for CheckedPackage {
+    fn footprint_types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
+        self.graph.footprint_types()
+    }
+
+    fn footprint_state_clauses(
+        &self,
+    ) -> &[filament_checked::model::state_clause::CheckedStateClause] {
+        self.graph.footprint_state_clauses()
+    }
+
+    #[implements("FR-155-AC-2")]
+    fn footprint_function_body(&self, index: usize) -> Option<filament_checked::CheckedNode<'_>> {
+        self.graph.footprint_function_body(index)
+    }
+
+    #[implements("FR-155-AC-2")]
+    fn footprint_dispatch_functions(
+        &self,
+        application: filament_checked::CheckedNode<'_>,
+    ) -> Option<Vec<usize>> {
+        self.graph.footprint_dispatch_functions(application)
+    }
+
+    #[implements("FR-155-AC-2", "FR-226-AC-13")]
+    fn footprint_dispatch_functions_with_budget(
+        &self,
+        application: filament_checked::CheckedNode<'_>,
+        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+    ) -> Result<Option<Vec<usize>>, fsl_semantics::model::footprint::FootprintDerivationError> {
+        self.graph
+            .footprint_dispatch_functions_with_budget(application, budget)
+    }
+}

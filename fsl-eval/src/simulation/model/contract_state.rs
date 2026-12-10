@@ -349,16 +349,10 @@ impl<'a> ModelSystem<'a> {
         let Some(package) = self.input.source else {
             return Ok(self.held_populations());
         };
-        match package.graph().item_elements(claim) {
+        match package.checked().claim_populations(claim) {
             None => Ok(self.held_populations()),
             Some(Err(_)) => Err(ContractStateError::Unspelled),
-            Some(Ok(elements)) => Ok(elements
-                .into_iter()
-                .filter_map(|element| match element {
-                    fsl_semantics::source::AbstractionKey::Population(key) => Some(key),
-                    _ => None,
-                })
-                .collect()),
+            Some(Ok(populations)) => Ok(populations.iter().cloned().collect()),
         }
     }
 
@@ -376,7 +370,7 @@ impl<'a> ModelSystem<'a> {
             return Ok(self.held_populations());
         };
         let claim = package
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|checked| *checked.identity() == *clause)

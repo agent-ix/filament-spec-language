@@ -846,7 +846,7 @@ fn a_source_models_clause_function_is_named_alike_on_both_routes() {
         .unwrap_or_else(|refusal| panic!("{refusal:?}"));
     let mut source_names = Vec::new();
     let mut index = 0;
-    while let Some(state) = graph.function_state(index) {
+    while let Some(state) = graph.checked().functions().function_state(index) {
         if state.name().ends_with("/Order/measure.precondition") {
             source_names.push(state.name().to_owned());
         }
@@ -938,7 +938,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     );
 
     let source_clause = package
-        .graph()
+        .checked()
         .state_clause("sqrtPre")
         .expect("the authored operation precondition is checked");
     let reference = ObjectReference::new(
@@ -950,7 +950,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .operation()
         .expect("a precondition names its operation");
     let source_anchor = package
-        .graph()
+        .checker_record()
         .operation_anchor_of(
             source_operation.declaring().clone(),
             source_operation.declaration().name(),
@@ -958,7 +958,7 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .expect("the checked size operation has an anchor");
     let source_objects = ObjectEnvironment::new(
         ObjectClosure::new(
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             [(
                 reference.clone(),
                 vec![(
@@ -1288,14 +1288,14 @@ fn probe_a_source_field_read_on_both_routes() {
     )
     .expect("S4 emits the source-object package");
     let source_clause = package
-        .graph()
+        .checked()
         .state_clause("versioned")
         .expect("the field-read precondition is checked");
     let source_operation = source_clause
         .operation()
         .expect("the precondition names its source operation");
     let anchor = package
-        .graph()
+        .checker_record()
         .operation_anchor_of(
             source_operation.declaring().clone(),
             source_operation.declaration().name(),
@@ -1309,7 +1309,7 @@ fn probe_a_source_field_read_on_both_routes() {
     );
     let objects = ObjectEnvironment::new(
         ObjectClosure::new(
-            package.graph().scope().types(),
+            package.checked().scope().types(),
             [(
                 reference.clone(),
                 vec![(

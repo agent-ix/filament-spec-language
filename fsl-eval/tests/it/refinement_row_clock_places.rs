@@ -87,9 +87,9 @@ fn evaluate_row_outcome(
     receiver: &str,
     state: &ModelState,
 ) -> Evaluation {
-    let graph = package.graph();
+    let graph = package.checked();
     let (effective, universe) = declared_type_universe_for(
-        graph.model_inputs(),
+        package.model_inputs(),
         packages,
         ModelNormalizationLimits::default(),
         &key(CLOCKS, "Call"),
@@ -99,7 +99,7 @@ fn evaluate_row_outcome(
     let receiver =
         ObjectReference::new(universe, effective, ObjectId::new(receiver).expect("an id"));
     let observed = StateModel::new(
-        graph.model_inputs(),
+        package.model_inputs(),
         graph.scope().types(),
         packages,
         ModelNormalizationLimits::default(),
@@ -337,9 +337,9 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
 
     let checked = clock_reference_fixture(true);
     let package = CheckedPackage::link(checked.graph);
-    let graph = package.graph();
+    let graph = package.checked();
     let model = StateModel::new(
-        graph.model_inputs(),
+        package.model_inputs(),
         graph.scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
@@ -433,9 +433,9 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
     use fsl_semantics::model::clock_reference::{self, DeclaredClockPlaces};
     let checked = clock_reference_fixture_variant(true, false, true);
     let package = CheckedPackage::link(checked.graph);
-    let graph = package.graph();
+    let graph = package.checked();
     let model = StateModel::new(
-        graph.model_inputs(),
+        package.model_inputs(),
         graph.scope().types(),
         &checked.packages,
         ModelNormalizationLimits::default(),
@@ -451,9 +451,9 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         .find(|clock| clock.slots().any(|shape| shape.is_map()))
         .expect("actual map declaration");
     assert_eq!(map_clock.field(), &key(CLOCKS, "Call/mo"));
-    let declared = DeclaredClockPlaces::with_declaration_table(graph.clock_declaration_table());
+    let declared = DeclaredClockPlaces::with_declaration_table(package.clock_declaration_table());
     assert!(
-        graph.clock_declaration_table().entries().next().is_some(),
+        package.clock_declaration_table().entries().next().is_some(),
         "the actual non-map clock declarations remain present"
     );
     use serde_json::json;

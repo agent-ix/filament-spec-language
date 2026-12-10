@@ -37,9 +37,11 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::function::FormedUnits;
 use filament_checked::model::scope::CheckedScopeView as Scope;
+use filament_checked::model::semantic_graph::Operator;
 #[cfg(test)]
 use filament_checked::node::CheckedNode;
 use filament_checked::node::Slot;
+use filament_checked::CheckedGraph;
 use filament_eval::modulo as integer_modulo;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
@@ -92,13 +94,11 @@ use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
-use fsl_semantics::source::Operator;
 use fsl_semantics::value::divide as integer_divide;
-use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// The original independent protocol-expression invocation policy. Ordinary
@@ -1251,6 +1251,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Self {
         Self::build(
             World::Bytes(world),
+            None,
             objects,
             None,
             None,
@@ -1280,12 +1281,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     pub(crate) fn new(
         scope: &'a Scope,
         graph: &'a CheckedGraph,
+        clocks: Option<
+            &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        >,
         objects: &'a ObjectEnvironment,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
         Self::build(
             World::Checked { scope, graph },
+            clocks,
             objects,
             None,
             None,
@@ -1374,12 +1379,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     pub(crate) fn observing_applications(
         scope: &'a Scope,
         graph: &'a CheckedGraph,
+        clocks: Option<
+            &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        >,
         objects: &'a ObjectEnvironment,
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
         observation: super::ApplicationObserver<'m>,
     ) -> Self {
-        let mut machine = Self::new(scope, graph, objects, meter, dispatch_tables);
+        let mut machine = Self::new(scope, graph, clocks, objects, meter, dispatch_tables);
         machine.observed_applications = Some(observation.observed);
         machine.operation_capture = Some(observation.capture);
         machine.unavailable_imported_call = Some(observation.unavailable_imported_call);
@@ -1398,6 +1406,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     pub(crate) fn with_pre(
         scope: &'a Scope,
         graph: &'a CheckedGraph,
+        clocks: Option<
+            &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        >,
         objects: &'a ObjectEnvironment,
         pre_objects: Option<&'a ObjectEnvironment>,
         reads: Option<
@@ -1409,18 +1420,21 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         meter: &'m mut Meter,
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
-        Self::with_world(
+        Self::build(
             World::Checked { scope, graph },
+            clocks,
             objects,
             pre_objects,
             reads,
             meter,
             dispatch_tables,
+            EvaluationFamily::Protocol,
         )
     }
 
-    /// [`Self::with_pre`] over any package world: a checked package's, or the
-    /// world a bytes-only package gives (FR-533).
+    /// [`Self::with_pre`] over the world a bytes-only package gives (FR-533).
+    /// A caller that evaluates place references supplies the Clock
+    /// declarations with [`Self::with_clock_declarations`].
     pub(crate) fn with_world(
         world: World<'a>,
         objects: &'a ObjectEnvironment,
@@ -1436,6 +1450,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Self {
         Self::build(
             world,
+            None,
             objects,
             pre_objects,
             reads,
@@ -1447,6 +1462,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     fn build(
         world: World<'a>,
+        clocks: Option<
+            &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        >,
         objects: &'a ObjectEnvironment,
         pre_objects: Option<&'a ObjectEnvironment>,
         reads: Option<
@@ -1466,9 +1484,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             native_funding: Some(NativeFunding::OrdinaryNoQuota(
                 fsl_foundation::native_allocation::NoQuotaReservation,
             )),
-            clock_declarations: world
-                .graph()
-                .map(|graph| graph.clock_declaration_table().clone()),
+            clock_declarations: clocks.cloned(),
             pre_objects,
             diagnostic_points: None,
             diagnostic_copies: None,
@@ -5679,12 +5695,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let observed_site = self.observation_site(node);
                 let previous = self.enter(PackageContext {
                     world: World::Checked {
-                        scope: library.evaluator_scope(),
+                        scope: library.scope(),
                         graph: library,
                     },
-                    dispatch_tables: library.evaluator_dispatch_tables(),
-                    units: UnitScope::new(library.evaluator_scope().types().units()),
-                    enum_members: library.evaluator_scope().enum_member_index(),
+                    dispatch_tables: library.dispatch_tables(),
+                    units: UnitScope::new(library.scope().types().units()),
+                    enum_members: library.scope().enum_member_index(),
                 });
                 if self.diagnostic_points.is_some() && self.imported.is_empty() {
                     self.diagnostic_imported_world = Some(previous.world);
@@ -8105,7 +8121,7 @@ mod clock_reference_tests {
                 .expect("original admitted population authority")
                 .clone(),
         }]);
-        let graph = package.graph();
+        let graph = package.checked();
         let mut nodes = vec![graph
             .state_clause("Stored")
             .expect("checked invariant")
@@ -8122,11 +8138,12 @@ mod clock_reference_tests {
         };
         let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
         let mut machine = Machine::new(
-            graph.evaluator_scope(),
+            graph.scope(),
             graph,
+            Some(package.clock_declaration_table()),
             objects,
             &mut meter,
-            graph.evaluator_dispatch_tables(),
+            graph.dispatch_tables(),
         );
         let before = machine.meter.admitted_charges().to_vec();
         let live = (machine.live_occurrences, machine.peak_live_occurrences);

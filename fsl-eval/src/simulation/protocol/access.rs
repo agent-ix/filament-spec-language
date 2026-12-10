@@ -962,14 +962,7 @@ fn classify_with(
         None => protocol
             .into_iter()
             .flat_map(|protocol| protocol.memory().accesses().iter())
-            .map(|access| {
-                (
-                    access.node(),
-                    access
-                        .ordering()
-                        .map(fsl_semantics::evaluator::access_ordering),
-                )
-            })
+            .map(|access| (access.node(), access.ordering()))
             .collect(),
     };
     let mut attempts = BTreeMap::new();
@@ -1058,14 +1051,7 @@ pub(crate) fn classify_enabled_state(
         .memory()
         .accesses()
         .iter()
-        .map(|access| {
-            (
-                access.node(),
-                access
-                    .ordering()
-                    .map(fsl_semantics::evaluator::access_ordering),
-            )
-        })
+        .map(|access| (access.node(), access.ordering()))
         .collect();
     classify_enabled_with_orderings(
         model,

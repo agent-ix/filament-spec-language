@@ -12,7 +12,7 @@
 #[path = "support/cause_assertions.rs"]
 mod cause_assertions;
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::cell::Cell;
 use std::num::NonZeroU64;
 use std::sync::OnceLock;
@@ -291,7 +291,7 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
                 .unwrap(),
         );
         let checked = package
-            .graph()
+            .checker_record()
             .check_expression(
                 vec![
                     ("left".to_owned(), shape.clone()),
@@ -2301,7 +2301,7 @@ fn check_in(
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
-    package.graph().check_expression(
+    package.checker_record().check_expression(
         parameters,
         expression,
         expected,

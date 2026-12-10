@@ -916,8 +916,9 @@ fn conversion_to_a_bounded_result_checks_both_inclusive_endpoints() {
         assert_eq!(target.min().to_string(), "0/1");
         assert_eq!(target.max().to_string(), "2/1");
         assert_eq!(target.unit(), &metre);
-        let record = fsl_eval::value::refusal_record(&evaluation, |at| package.graph().region(at))
-            .expect("bounded quantity refusal has a record");
+        let record =
+            fsl_eval::value::refusal_record(&evaluation, |at| package.checker_record().region(at))
+                .expect("bounded quantity refusal has a record");
         assert_eq!(
             record.code(),
             CatalogCode::new("rational_out_of_domain", "outside-domain")

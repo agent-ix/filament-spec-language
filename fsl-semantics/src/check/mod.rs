@@ -696,7 +696,7 @@ use filament_semantic_value::location::{
 };
 pub use operation_body::OperationBodyDeclaration;
 pub use operation_clause::{
-    operation_clause_member, operation_clause_origin, OperationClauseDeclaration,
+    operation_clause_origin, OperationClauseDeclaration,
 };
 pub use region::DeclarationRegions;
 pub use settings::{
@@ -787,7 +787,7 @@ pub use lowering::{
     SourceClockMembers,
 };
 pub use temporal_clause::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over, clause_step_reads,
+    claim_domain_kinds, claim_requirements, claim_requirements_over,
     duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
     model_time_binding, package_clause, package_model_time_clause, package_run_clause,
     position_counting_operator, reads_at_activation, timed_interval_key, CheckedOperator,
@@ -1526,22 +1526,6 @@ pub struct ClauseSite {
     /// The span of the whole declaration (FSpec FR-322 "Clause declaration
     /// regions").
     pub span: fsl_foundation::Span,
-}
-
-/// The protocol control nodes a temporal clause reads an identity of, by
-/// field (FSpec FR-828).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ClauseStepReads {
-    /// Protocol declaration indices named by the reads. Node indices are
-    /// protocol-local, so this set is needed to distinguish equal control
-    /// ordinals in different protocols (FSpec FR-828-AC-6).
-    pub protocols: BTreeSet<usize>,
-    /// The `send` and `receive` nodes whose message identity is read.
-    pub message: BTreeSet<ProtocolNodeId>,
-    /// The `receive` nodes whose delivery identity is read.
-    pub delivery: BTreeSet<ProtocolNodeId>,
-    /// The `effect` nodes whose occurrence identity is read.
-    pub effect: BTreeSet<ProtocolNodeId>,
 }
 
 /// A family `check`'s stage limit as a checking refusal's cause (L6): `CheckingLimitKind::try_from(Setting)` is the named reverse of

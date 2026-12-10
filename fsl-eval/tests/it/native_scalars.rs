@@ -595,7 +595,11 @@ fn a_duration_parameter_is_the_seconds_quantity_in_equality_conversion_and_arith
          function before using v(d: Duration, e: Duration): Boolean pure {{ d < e }}\n"
     ));
     let parameter = |name: &str, index: usize| {
-        let callable = package.graph().callable(name).expect("a callable");
+        let callable = package
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("a callable");
         let ValueType::Quantity(unit) = &callable.parameters()[index].1 else {
             panic!("{name} takes a quantity");
         };

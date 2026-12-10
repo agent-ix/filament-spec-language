@@ -24,7 +24,7 @@ pub fn protocol_step_position(
     let protocol_index = match &definition {
         ProtocolDefinition::Source(_) => input
             .source_package()?
-            .graph()
+            .checked()
             .protocols()
             .iter()
             .position(|protocol| protocol.name() == protocol_name)?,

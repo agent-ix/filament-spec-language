@@ -14,19 +14,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::observation::Observation;
+use filament_checked::CheckedNode;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
-use filament_checked::model::observation::Observation;
-use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
-use fsl_semantics::model::observation::AdmittedObservations;
-use fsl_semantics::model::state::StateModel;
 use fsl_semantics::model::footprint::{
     derive_attempt_footprint_fallback_with_reference_literals,
     derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
     FootprintRefusal, SymbolicFootprint, SymbolicLocation,
 };
-use filament_checked::CheckedNode;
+use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
+use fsl_semantics::model::observation::AdmittedObservations;
+use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
 use crate::model_subject::ModelInstance;
@@ -715,7 +715,7 @@ impl<'a> ModelSystem<'a> {
                 let select = |clause| selected.as_ref().is_none_or(|set| set.contains(&clause));
                 let selected = if let Some(package) = self.source_package() {
                     derive_selected_footprint_with_reference_literals(
-                        package.graph(),
+                        package,
                         &self.model,
                         receiver.object_type().clone(),
                         application.declaring.clone(),
@@ -739,7 +739,7 @@ impl<'a> ModelSystem<'a> {
                     Err(FootprintRefusal::UnsupportedForm { .. }) => {
                         if let Some(package) = self.source_package() {
                             derive_attempt_footprint_fallback_with_reference_literals(
-                                package.graph(),
+                                package,
                                 &self.model,
                                 receiver.object_type().clone(),
                                 application.declaring.clone(),
@@ -1096,10 +1096,10 @@ impl<'a> ModelSystem<'a> {
     pub fn state_graph_reads(
         &self,
         claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
-        role: fsl_semantics::source::PredicateRole,
+        role: filament_checked::model::state_graph::PredicateRole,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        use fsl_semantics::source::PredicateRole;
-        let (from, target) = fsl_semantics::source::node_predicates(claim.form());
+        use filament_checked::model::state_graph::PredicateRole;
+        let (from, target) = claim.form().node_predicates();
         let predicate = match role {
             PredicateRole::From => from,
             PredicateRole::Target => Some(target),
@@ -1107,7 +1107,10 @@ impl<'a> ModelSystem<'a> {
         let Some(over) = claim.over() else {
             return Ok(BTreeSet::new());
         };
-        let parameter = (over.name().to_owned(), ValueType::Reference(over.object().clone()));
+        let parameter = (
+            over.name().to_owned(),
+            ValueType::Reference(over.object().clone()),
+        );
         match predicate {
             None => Ok(BTreeSet::new()),
             Some(predicate) if predicate.package().is_some() => {

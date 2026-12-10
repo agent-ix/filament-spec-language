@@ -1400,7 +1400,7 @@ mod tests {
         let world = World::with_profiles(&model, &[("p", "filament.protocol.finite-global/v1")]);
         let read = fsl_package::read_evaluation_package(
             &world.package,
-            fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+            fsl_semantics::library::LibraryName::new(world.package.checked().package_name())
                 .expect("library name"),
             world.packages(),
             V2ReadLimits::fixture(),
@@ -1451,7 +1451,7 @@ mod tests {
         assert!(std::ptr::eq(original_world, input.refinement_world()));
         let keys = world
             .package
-            .graph()
+            .checked()
             .protocol_node_keys("Frames")
             .expect("native protocol keys");
         let slot = bare

@@ -3,6 +3,7 @@
 //! evaluated value (FR-093 "Dimension equivalence", FR-093-AC-46; FSpec
 //! FR-142-AC-26).
 
+use filament_checked::model::semantic_graph::Operator;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
     ChargePoint, Integer, LimitKind, Meter, Outcome, Quantity as ExactQuantity, Rational, Value,
@@ -13,7 +14,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    BodyTerm, CheckCause, LeafTerm, LiteralValue, MemberTerm, Obligation, OperationMode, Operator,
+    BodyTerm, CheckCause, LeafTerm, LiteralValue, MemberTerm, Obligation, OperationMode,
     PackageDeclarations,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -111,7 +112,11 @@ fn fraction(numerator: i64, denominator: i64) -> Rational {
 /// The Boolean function `name` over its one quantity parameter =
 /// `magnitude` of that parameter's unit.
 fn truth_at(package: &CheckedPackage, name: &str, magnitude: Rational) -> bool {
-    let callable = package.graph().callable(name).expect("a callable");
+    let callable = package
+        .checked()
+        .functions()
+        .callable(name)
+        .expect("a callable");
     let ValueType::Quantity(unit) = &callable.parameters()[0].1 else {
         panic!("{name} takes a quantity");
     };
@@ -130,8 +135,16 @@ fn truth_at(package: &CheckedPackage, name: &str, magnitude: Rational) -> bool {
 }
 
 fn truth_at_many(package: &CheckedPackage, name: &str, magnitudes: &[Rational]) -> bool {
-    let callable = package.graph().callable(name).expect("a callable");
-    assert_eq!(callable.parameters().len(), magnitudes.len(), "{name} arity");
+    let callable = package
+        .checked()
+        .functions()
+        .callable(name)
+        .expect("a callable");
+    assert_eq!(
+        callable.parameters().len(),
+        magnitudes.len(),
+        "{name} arity"
+    );
     let arguments = callable
         .parameters()
         .iter()
@@ -174,7 +187,7 @@ fn equivalent_period_units_convert_and_evaluate_exactly() {
     ))
     .expect("each equivalent-class conversion package-checks and strict-reads");
     let conversions: Vec<_> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .filter_map(|node| match node.body() {
@@ -200,7 +213,7 @@ fn equivalent_period_units_convert_and_evaluate_exactly() {
         };
         assert_eq!(conversion.result_type.admitted(), Some(declaration));
         let target = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .node(declaration.clone())
             .expect("the result unit node");
@@ -314,7 +327,7 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
     ));
 
     let divisions: Vec<_> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .filter_map(|node| match node.body() {
@@ -329,7 +342,7 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
     assert_eq!(divisions.len(), 2, "a7's two quotients lower");
     assert_eq!(divisions[0].result_type, divisions[1].result_type);
     let dimensionless = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(
             divisions[0]
@@ -346,7 +359,7 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
     assert!(body.members.is_empty(), "the quotient is dimensionless");
 
     let products: Vec<_> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .filter_map(|node| match node.body() {
@@ -361,7 +374,7 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
     assert_eq!(products.len(), 2, "a8's two products lower");
     assert_eq!(products[0].result_type, products[1].result_type);
     let square = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(
             products[0]
@@ -388,7 +401,7 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
         panic!("the factor names its class-root unit");
     };
     let root = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .node(target.admitted().expect("an admitted root unit").clone())
         .expect("the root unit node");
@@ -422,7 +435,7 @@ fn division_by_quantity_literals_keeps_exact_units_and_values() {
         "{VELOCITY_UNITS}function p1 using v(d: Quantity<ms>, e: Quantity<ms>): Boolean pure {{ d / 3 ms = e / 3 ms }}"
     ))
     .expect("the p1 package checks and links through the v2 package reader");
-    let shared_graph = shared_literal_package.graph().semantic_graph();
+    let shared_graph = shared_literal_package.checker_record().semantic_graph();
     let p1_divisions: Vec<_> = shared_graph
         .nodes()
         .filter_map(|node| match node.body() {
@@ -478,7 +491,7 @@ fn division_by_quantity_literals_keeps_exact_units_and_values() {
     ))
     .expect("each AC-36 source package checks and links through the v2 package reader");
 
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let divisions: Vec<_> = graph
         .nodes()
         .filter_map(|node| match node.body() {
@@ -634,7 +647,7 @@ fn only_directly_negated_nonzero_quantity_literals_prove_divisors() {
          function z10 using v(d: Quantity<ms>): Boolean pure {{ d / -(-(3 ms)) = d / 3 ms }}\n"
     ))
     .expect("direct and nested negations of a nonzero quantity literal are proved");
-    let graph = positive.graph().semantic_graph();
+    let graph = positive.checker_record().semantic_graph();
     let divisions: Vec<_> = graph
         .nodes()
         .filter_map(|node| match node.body() {
@@ -719,7 +732,7 @@ const FUNCTIONS: &str = "\
 #[test]
 fn a_conversion_across_an_equivalence_class_is_exact() {
     let quarter = package_with(&format!("{}{FUNCTIONS}", units(QUARTER))).expect("checks");
-    let graph = quarter.graph().semantic_graph();
+    let graph = quarter.checker_record().semantic_graph();
     let conversions: Vec<_> = graph
         .nodes()
         .filter_map(|node| match node.body() {
@@ -824,7 +837,7 @@ fn a_quotient_across_an_equivalence_class_takes_the_class_root() {
         units(QUARTER)
     ))
     .expect("checks");
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let quotients: Vec<_> = graph
         .nodes()
         .filter_map(|node| match node.body() {
@@ -935,7 +948,10 @@ fn a_class_conversion_obeys_the_callers_meter() {
                 .as_ref()
                 .expect("the conversion is located");
             assert_eq!(location.depth(), 0, "the function's conversion root");
-            let region = package.graph().region(location).expect("the source span");
+            let region = package
+                .checker_record()
+                .region(location)
+                .expect("the source span");
             let expression = "convert<Quantity<s>>(1 beat)";
             assert_eq!(
                 region.end() - region.start(),
@@ -1040,7 +1056,12 @@ fn package_class_conversions_and_compound_operations_match_source() {
                 quantity(&source),
                 "{name}: value and unit"
             );
-            let expected_type = package.graph().callable(name).expect("the callable").result();
+            let expected_type = package
+                .checked()
+                .functions()
+                .callable(name)
+                .expect("the callable")
+                .result();
             assert_eq!(
                 expected_type,
                 &ValueType::Quantity(quantity(&bytes).unit().clone())

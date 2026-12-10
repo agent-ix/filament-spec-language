@@ -191,7 +191,7 @@ fn kernel_mode_evaluates_a_zero_base_under_a_negative_exponent_to_division_by_ze
     let package = package_with(UNITS).expect("the units check");
     let body = r2_body(&functions);
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             Vec::new(),
             &body,

@@ -12,7 +12,10 @@
 //! Every walk keeps its own explicit order (tree order, or its reverse), so a
 //! control tree of any depth is read without recursion.
 
-use filament_checked::model::protocol::{CheckedActivation, CheckedCommit, CheckedJoinPolicy, CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember, ControlStep, EdgeKind, Port};
+use filament_checked::model::protocol::{
+    CheckedActivation, CheckedCommit, CheckedJoinPolicy, CheckedLifetime, CheckedOrdering,
+    CheckedOutstanding, CheckedProtocol, CheckedTerminalMember, ControlStep, EdgeKind, Port,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
@@ -464,7 +467,9 @@ fn refuse_unsupported(
     refuse_unenumerable_records(
         model,
         protocol
-            .slots().scopes().binders()
+            .slots()
+            .scopes()
+            .binders()
             .iter()
             .filter(|binder| binder.ranged())
             .map(|binder| binder.value_type()),
@@ -755,7 +760,8 @@ fn replicated_roles(
     protocol: &CheckedProtocol,
 ) -> Result<Vec<(usize, Replicated<'_>)>, ProtocolRefusal> {
     protocol
-        .slots().replicated_roles()
+        .slots()
+        .replicated_roles()
         .iter()
         .map(|checked| {
             let role = protocol
@@ -916,7 +922,9 @@ impl<'a> Program<'a> {
         }
 
         let slots: Vec<Option<ProtocolNodeId>> = protocol
-            .slots().scopes().binders()
+            .slots()
+            .scopes()
+            .binders()
             .iter()
             .map(|binder| binder.node())
             .collect();
@@ -926,7 +934,9 @@ impl<'a> Program<'a> {
             .filter_map(|(slot, node)| node.map(|node| (node, slot)))
             .collect();
         let readers: Vec<BTreeSet<ProtocolNodeId>> = protocol
-            .slots().scopes().readers()
+            .slots()
+            .scopes()
+            .readers()
             .iter()
             .map(|readers| readers.1.iter().copied().collect())
             .collect();
@@ -952,7 +962,9 @@ impl<'a> Program<'a> {
             CheckedActivation::Origin => None,
             CheckedActivation::OnEach { binder, .. } => Some(
                 protocol
-                    .slots().scopes().binders()
+                    .slots()
+                    .scopes()
+                    .binders()
                     .iter()
                     .position(|candidate| candidate.node().is_none() && candidate.name() == *binder)
                     .ok_or_else(|| ProtocolRefusal::fault("an-activation-binder-has-a-slot"))?,
@@ -972,7 +984,9 @@ impl<'a> Program<'a> {
             .iter()
             .map(|capture| {
                 protocol
-                    .slots().scopes().binders()
+                    .slots()
+                    .scopes()
+                    .binders()
                     .iter()
                     .position(|candidate| {
                         candidate.node().is_none() && candidate.name() == capture.name
@@ -994,9 +1008,14 @@ impl<'a> Program<'a> {
             let node = ProtocolNodeId::new(attempt.declaration());
             let binder = binder_of.get(&node).copied();
             let binds = binder.filter(|slot| {
-                protocol.slots().scopes().binders().get(*slot).is_some_and(|binder| {
-                    attempt.operation().declaration().result() == Some(&binder.value_type())
-                })
+                protocol
+                    .slots()
+                    .scopes()
+                    .binders()
+                    .get(*slot)
+                    .is_some_and(|binder| {
+                        attempt.operation().declaration().result() == Some(&binder.value_type())
+                    })
             });
             attempts.insert(
                 node,
@@ -1059,7 +1078,9 @@ impl<'a> Program<'a> {
             protocol
                 .edges()
                 .iter()
-                .find(|edge| edge.kind() == kind && edge.from().node() == from && edge.from().port() == port)
+                .find(|edge| {
+                    edge.kind() == kind && edge.from().node() == from && edge.from().port() == port
+                })
                 .map(|edge| edge.to().node())
         };
         let child_of = |node: &ProtocolNodeId| controls.get(node).map(|c| c.children.clone());
@@ -1134,7 +1155,9 @@ impl<'a> Program<'a> {
                 .copied()
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-node-has-a-binder"))?;
             let record_type = protocol
-                .slots().scopes().binders()
+                .slots()
+                .scopes()
+                .binders()
                 .get(slot)
                 .map(|binder| binder.value_type().clone())
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-binder-has-a-type"))?;
@@ -1174,12 +1197,12 @@ impl<'a> Program<'a> {
 
         let mut channels = Vec::with_capacity(protocol.channels().len());
         for channel in protocol.channels() {
-            let capacity_value = fsl_semantics::evaluator::channel_capacity(&channel.capacity());
+            let capacity_value = channel.capacity().clone();
             let capacity = capacities
                 .resolve(&capacity_value)
                 .map_err(ProtocolRefusal::Capacity)?;
-            let overflow = fsl_semantics::evaluator::channel_overflow(channel.overflow());
-            let delivery = fsl_semantics::evaluator::channel_delivery(channel.delivery());
+            let overflow = channel.overflow();
+            let delivery = channel.delivery();
             channels.push(Channel {
                 name: format!("{}::{}", protocol.name(), channel.name()),
                 // A capacity past the address space admits every queue a run
@@ -1229,7 +1252,9 @@ impl<'a> Program<'a> {
             .copied()
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-has-a-binder"))?;
         let finish_type = protocol
-            .slots().scopes().binders()
+            .slots()
+            .scopes()
+            .binders()
             .get(finish_slot)
             .map(|binder| binder.value_type().clone())
             .ok_or_else(|| ProtocolRefusal::fault("a-finish-binder-has-a-type"))?;
@@ -1290,12 +1315,7 @@ impl<'a> Program<'a> {
                 .memory()
                 .fences()
                 .iter()
-                .map(|fence| {
-                    (
-                        fence.node(),
-                        fsl_semantics::evaluator::access_ordering(fence.ordering()),
-                    )
-                })
+                .map(|fence| (fence.node(), fence.ordering()))
                 .collect(),
             events,
             related,
@@ -1309,7 +1329,9 @@ impl<'a> Program<'a> {
             readers,
             binder_of,
             binder_types: protocol
-                .slots().scopes().binders()
+                .slots()
+                .scopes()
+                .binders()
                 .iter()
                 .map(|binder| binder.value_type().clone())
                 .collect(),
@@ -1563,10 +1585,13 @@ impl<'a> Program<'a> {
             binder_types.push(activation.value_type.clone());
             slot
         });
-        let activation = package.activation.as_ref().map(|activation| ProtocolActivation {
-            record_type: activation.value_type.clone(),
-            guard: activation.guard.clone().map(ActivationGuard::Package),
-        });
+        let activation = package
+            .activation
+            .as_ref()
+            .map(|activation| ProtocolActivation {
+                record_type: activation.value_type.clone(),
+                guard: activation.guard.clone().map(ActivationGuard::Package),
+            });
         let mut capture_slots = Vec::new();
         let captures = package
             .captures

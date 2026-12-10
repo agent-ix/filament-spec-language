@@ -67,7 +67,7 @@ mod tests {
             "profile ep = \"filament.temporal.event-position.false-extension/v1\";",
             extra,
         );
-        let clauses = checked.graph().temporal_clauses();
+        let clauses = checked.checked().temporal_clauses();
         assert_eq!(clauses.len(), 2);
         assert_eq!(clauses[0].identity(), clauses[1].identity());
         assert_ne!(clauses[0].claim(), clauses[1].claim());
@@ -76,8 +76,8 @@ mod tests {
             panic!("the actual checked over parameter names Sample");
         };
         let over = checked
-            .graph()
-            .evaluator_scope()
+            .checked()
+            .scope()
             .types()
             .record(
                 declaration.clone(),
@@ -308,7 +308,7 @@ mod tests {
         let read = fsl_package::read_evaluation_emission(
             &checked,
             &emission,
-            fsl_semantics::library::LibraryName::new(checked.graph().package_name().to_owned())
+            fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
                 .unwrap(),
             &packages,
             fsl_package::V2ReadLimits::bounded(16_777_216),
@@ -522,7 +522,7 @@ mod tests {
             )
             .unwrap();
         let owners = input.normalized_models().unwrap();
-        let source_package = &checked.graph().source_packages()[0];
+        let source_package = &checked.source_packages()[0];
         let source_owner = owners
             .iter()
             .find(|owner| owner.view().model_selection() == &source_package.model_selection)
@@ -550,7 +550,7 @@ mod tests {
             .any(|key| key.node.ends_with("/Call")));
         assert!(std::ptr::eq(
             input.clock_declarations.unwrap(),
-            checked.graph().clock_declaration_table()
+            checked.clock_declaration_table()
         ));
         assert!(input.reference_source_owner().is_some());
     }

@@ -36,7 +36,7 @@ pub(super) fn native_family(
     use super::super::super::source_tests::SESSION;
     let mut producers = diagnostics.producers.borrow_mut();
     let function = source
-        .graph()
+        .checker_record()
         .function_identity("refers")
         .expect("actual function");
     producers
@@ -44,7 +44,7 @@ pub(super) fn native_family(
         .unwrap_or_else(|_| panic!("actual input admission"))
         .expect("same constructor owner");
     let points = super::super::prepare_source_points(
-        source.graph(),
+        source.checked(),
         &[],
         diagnostics.owner,
         &mut producers,

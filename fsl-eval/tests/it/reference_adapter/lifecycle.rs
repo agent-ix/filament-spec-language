@@ -279,7 +279,10 @@ fn one_and_add() -> Vec<FunctionDeclaration> {
 fn with_expression(
     functions: Vec<FunctionDeclaration>,
     source: &Expression,
-) -> (CheckedPackage, fsl_semantics::ExpressionRecord) {
+) -> (
+    CheckedPackage,
+    filament_checked::model::expression::ExpressionRecord,
+) {
     let graph = declarations(functions)
         .check(
             CheckMode::Linked,
@@ -301,7 +304,7 @@ fn with_expression(
 
 fn run_expression(
     package: &CheckedPackage,
-    expression: &fsl_semantics::ExpressionRecord,
+    expression: &filament_checked::model::expression::ExpressionRecord,
     work_units: u64,
     stepped: bool,
 ) -> (Result<Evaluation, CallFailure>, Vec<ChargePoint>, u64) {
@@ -1073,15 +1076,17 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
     .expect("the dependency links");
     let f_key = identity(&root, "f");
     let own_root = root
-        .graph()
-        .function_by_identity(f_key.clone())
+        .checked()
+        .functions()
+        .function_by_identity(&f_key.clone())
         .expect("f is declared")
         .body()
         .location()
         .clone();
     let imported_root = dependency
-        .graph()
-        .function_by_identity(g.clone())
+        .checked()
+        .functions()
+        .function_by_identity(&g.clone())
         .expect("g is declared")
         .body()
         .location()
@@ -1143,14 +1148,16 @@ fn a_denied_root_call_is_located_at_the_declaring_graphs_body_root() {
         assert_eq!(meter.admission_count(), 0);
     }
     assert_ne!(
-        root.graph()
-            .function_by_identity(identity(&root, "f"))
+        root.checked()
+            .functions()
+            .function_by_identity(&identity(&root, "f"))
             .unwrap()
             .body()
             .location(),
         dependency
-            .graph()
-            .function_by_identity(identity(&dependency, "g"))
+            .checked()
+            .functions()
+            .function_by_identity(&identity(&dependency, "g"))
             .unwrap()
             .body()
             .location(),

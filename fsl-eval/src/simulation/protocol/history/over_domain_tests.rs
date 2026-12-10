@@ -193,7 +193,7 @@ fn fixture_source_using_snapshot(
         emit: fsl_package::EmitLimits::fixture(),
     };
     let original_protocol = source
-        .graph()
+        .checked()
         .protocol("Flow")
         .expect("actual source protocol");
     let source_model = ModelSystem::new(request.clone()).expect("actual source model admission");

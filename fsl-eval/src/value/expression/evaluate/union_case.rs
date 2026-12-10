@@ -27,7 +27,7 @@ fn object_type() -> filament_exact::EffectiveId {
 
 struct World {
     scope: Scope,
-    graph: CheckedGraph,
+    graph: std::sync::Arc<CheckedGraph>,
 }
 
 fn world() -> World {
@@ -52,7 +52,7 @@ fn world() -> World {
     .expect("the empty fixture package checks");
     World {
         scope: scope_with(fixture::types(object_type()), Vec::new()).evaluator_view(),
-        graph,
+        graph: std::sync::Arc::clone(graph.checked()),
     }
 }
 
@@ -199,9 +199,10 @@ fn run(
     let result = Machine::new(
         &world.scope,
         &world.graph,
+        None,
         &objects,
         &mut meter,
-        world.graph.evaluator_dispatch_tables(),
+        world.graph.dispatch_tables(),
     )
     .run(evaluator_body.root(), slots, Vec::new());
     (result, meter)

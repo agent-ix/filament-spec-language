@@ -448,7 +448,7 @@ impl<'a> ModelSystem<'a> {
                         })
                         .map(|clause| {
                             package
-                                .graph()
+                                .checked()
                                 .state_clause(&clause.name)
                                 .ok_or_else(|| SmtEncodingRefusal::fault("clause-resolves"))
                         })

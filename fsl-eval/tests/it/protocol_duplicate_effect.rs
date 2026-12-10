@@ -253,7 +253,7 @@ fn reachable_for_protocol(
     };
     let model = ModelSystem::new(request.clone()).expect("model subject built");
     let checked = package
-        .graph()
+        .checked()
         .protocol(protocol_name)
         .expect("protocol checked");
     let subject = ProtocolSubject {

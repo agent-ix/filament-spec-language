@@ -10,11 +10,11 @@
 //! [`crate::value::CheckedPackageEvaluation::evaluate`]'s expression path with
 //! that position's environment, which FR-106 already admitted.
 
+use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::ExpressionRecord;
 
 use super::observed::HoldsStop;
 use super::window::{WindowRead, WindowSource};

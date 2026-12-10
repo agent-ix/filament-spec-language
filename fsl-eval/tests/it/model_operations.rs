@@ -167,7 +167,7 @@ fn admit_invocation(
     let snapshots = BTreeMap::from([(pre, pre_bytes), (post, post_bytes)]);
     let invocations = BTreeMap::from([(invocation.clone(), invocation_bytes)]);
     let checked = package
-        .graph()
+        .checked()
         .state_clause("NoteBy")
         .expect("the NoteBy clause");
     let facts = ClauseFacts {
@@ -182,8 +182,8 @@ fn admit_invocation(
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     };
     admit_observations(
-        package.graph().model_selections(),
-        package.graph().scope().types(),
+        package.checked().model_selections(),
+        package.checked().scope().types(),
         &facts,
         &packages,
         ModelNormalizationLimits::default(),

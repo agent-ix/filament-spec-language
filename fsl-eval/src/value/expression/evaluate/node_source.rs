@@ -6,11 +6,11 @@ use filament_checked::node::CheckedChildren;
 use filament_checked::node::NodeChildIds;
 use filament_checked::node::NodeId;
 use filament_checked::node::{CheckedLiteral, CheckedNode as EvaluatorCheckedNode, NodeKind};
+use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// A handle to one checked node, from which its operands and the bodies of
@@ -195,7 +195,7 @@ impl<'a> NodeSource<'a> for EvaluatorCheckedNode<'a> {
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
         graph?
-            .evaluator_functions()
+            .functions()
             .function_state(function)
             .map(|state| Callee {
                 name: state.name(),

@@ -49,7 +49,7 @@ fn with_package(
         with_bare(source, &models, |bare, world, foreign| {
             let descriptor = ProtocolSlotDescriptor::new(
                 source
-                    .graph()
+                    .checked()
                     .protocol_node_keys("Frames")
                     .expect("actual checked protocol identities")
                     .clause()
@@ -80,7 +80,7 @@ fn with_bare_owners(
 ) {
     let read = fsl_package::read_evaluation_package(
         source,
-        fsl_semantics::library::LibraryName::new(source.graph().package_name())
+        fsl_semantics::library::LibraryName::new(source.checked().package_name())
             .expect("fixture library"),
         models,
         V2ReadLimits::fixture(),
@@ -567,7 +567,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
         with_bare(source, &models, |bare, world, _| {
             let descriptor = ProtocolSlotDescriptor::new(
                 source
-                    .graph()
+                    .checked()
                     .protocol_node_keys("Frames")
                     .expect("native protocol")
                     .clause()
@@ -672,7 +672,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             for capture in [0, 1] {
                 let descriptor = ProtocolSlotDescriptor::new(
                     source
-                        .graph()
+                        .checked()
                         .protocol_node_keys("Frames")
                         .expect("native checked protocol")
                         .clause()
@@ -848,7 +848,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             for capture in [0, 1] {
                 let descriptor = ProtocolSlotDescriptor::new(
                     source
-                        .graph()
+                        .checked()
                         .protocol_node_keys("Frames")
                         .expect("native checked protocol")
                         .clause()
@@ -1009,7 +1009,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             with_bare_owners(source, &models, |bare, world, other, _foreign| {
                 let descriptor = ProtocolSlotDescriptor::new(
                     source
-                        .graph()
+                        .checked()
                         .protocol_node_keys("Frames")
                         .expect("original protocol identities")
                         .clause()

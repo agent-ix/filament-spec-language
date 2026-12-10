@@ -26,7 +26,8 @@ function literal_root using v(): String pure { "héllo🌱" }
         &models,
         |source, _| {
             let function = source
-                .graph()
+                .checked()
+                .functions()
                 .function_state(0)
                 .expect("actual checked native function");
             run(function.body().body());
@@ -330,7 +331,7 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
             );
             let mut producers = Producers::new(&owner);
             let points = super::prepare_source_points(
-                source.graph(),
+                source.checked(),
                 &[],
                 &owner,
                 &mut producers,
@@ -372,7 +373,7 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
             );
             let mut producers = Producers::new(&owner);
             let points = super::prepare_source_points(
-                source.graph(),
+                source.checked(),
                 &[],
                 &owner,
                 &mut producers,

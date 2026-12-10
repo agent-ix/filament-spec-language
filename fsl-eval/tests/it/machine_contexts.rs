@@ -446,7 +446,7 @@ impl Orders {
         machine: &str,
         fields: &[&str],
     ) -> Vec<bool> {
-        let types = self.package.graph().scope().types();
+        let types = self.package.checked().scope().types();
         let owner = types
             .object_types()
             .find(|declared| declared.name() == format!("M::{machine}"))
@@ -1133,7 +1133,7 @@ fn the_post_state_range_witness_reaches_a_context() {
     assert!(!breach.range.contains(&filament_exact::Integer::from(6_i64)));
     let express = orders
         .package
-        .graph()
+        .checked()
         .scope()
         .types()
         .object_types()
@@ -1484,8 +1484,8 @@ fn a_context_reference_closes_against_the_snapshot() {
     let mut docs = Docs::default();
     let env = docs.snapshot(&environment);
     let Err(AdmissionFailure::Refused(record)) = admit_current_snapshot(
-        orders.package.graph().model_selections(),
-        orders.package.graph().scope().types(),
+        orders.package.checked().model_selections(),
+        orders.package.checked().scope().types(),
         &orders.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         &docs.snapshots,

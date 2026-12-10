@@ -17,11 +17,12 @@
 //! the object type's `EffectiveId` exactly as `fsl_semantics::model::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
-use fsl_semantics::ExpressionRecord;
+use filament_checked::model::expression::ExpressionRecord;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::NodeKey;
@@ -51,7 +52,6 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AdmittedModel, CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
     PopulationRecord, ValueTypeRef,
@@ -757,7 +757,7 @@ fn check(
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
     package
-        .graph()
+        .checker_record()
         .check_expression(
             parameters,
             expression,
@@ -781,7 +781,7 @@ fn check_refusal(
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
-    match package.graph().check_expression(
+    match package.checker_record().check_expression(
         parameters,
         expression,
         None,
@@ -812,7 +812,7 @@ fn check_postcondition(
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
     package
-        .graph()
+        .checker_record()
         .check_postcondition_expression(
             parameters,
             expression,
@@ -1001,7 +1001,7 @@ fn check_refusal_as_postcondition(
         .iter()
         .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
         .collect();
-    match package.graph().check_postcondition_expression(
+    match package.checker_record().check_postcondition_expression(
         parameters,
         expression,
         None,
@@ -1861,7 +1861,11 @@ fn l08_upcast_lookup_result_equals_the_subtype_reference() {
         Expression::name("r".to_owned()),
     );
     assert_eq!(
-        *check(&package, &parameters, &expression).term().body().root().value_type(),
+        *check(&package, &parameters, &expression)
+            .term()
+            .body()
+            .root()
+            .value_type(),
         ValueType::Boolean
     );
     let b1 = object_reference(&scenario.universe, &scenario.b, "b1");
@@ -2685,7 +2689,7 @@ fn lookup_expression_inside_a_set_literal_keeps_the_most_specific_element_type()
 
     let present_reference = object_reference(&scenario.universe, &scenario.b, "b1");
     let checked = package
-        .graph()
+        .checker_record()
         .check_expression(
             parameters
                 .iter()
@@ -4349,9 +4353,10 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
         )
         .expect("the call runs");
 
-    let record =
-        fsl_eval::value::refusal_record(&evaluation, |location| package.graph().region(location))
-            .expect("a family refusal builds a record");
+    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("a family refusal builds a record");
     assert_eq!(
         record.code(),
         filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input", "absent-key")
@@ -4375,9 +4380,10 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
         location: None,
         ..evaluation
     };
-    let record =
-        fsl_eval::value::refusal_record(&unlocated, |location| package.graph().region(location))
-            .expect("a family refusal builds a record");
+    let record = fsl_eval::value::refusal_record(&unlocated, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("a family refusal builds a record");
     assert_eq!(record.locus(), None);
 }
 
@@ -4423,9 +4429,10 @@ fn a_foreign_universe_lookup_builds_a_record_with_both_universes() {
         SCALAR_UNLIMITED,
         &object_world,
     );
-    let record =
-        fsl_eval::value::refusal_record(&evaluation, |location| package.graph().region(location))
-            .expect("foreign-universe has a key-table row");
+    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("foreign-universe has a key-table row");
     assert_eq!(
         record.code(),
         filament_semantic_value::catalog::CatalogCode::new("foreign_reference", "foreign-universe")
@@ -4467,9 +4474,10 @@ fn a_kernel_refusal_builds_a_record_only_where_the_catalog_has_a_code() {
         bound: CardinalityBound::new(1, 2).unwrap(),
         count: 3,
     });
-    let record =
-        fsl_eval::value::refusal_record(&cardinality, |location| package.graph().region(location))
-            .expect("cardinality_out_of_bound has a code");
+    let record = fsl_eval::value::refusal_record(&cardinality, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("cardinality_out_of_bound has a code");
     assert_eq!(
         record.code(),
         filament_semantic_value::catalog::CatalogCode::new(
@@ -4490,7 +4498,9 @@ fn a_kernel_refusal_builds_a_record_only_where_the_catalog_has_a_code() {
         cause: filament_exact::CheckedInvariantCause::CollectionElementNotAdmitted,
     });
     assert_eq!(
-        fsl_eval::value::refusal_record(&invariant, |location| package.graph().region(location)),
+        fsl_eval::value::refusal_record(&invariant, |location| package
+            .checker_record()
+            .region(location)),
         None
     );
 }
@@ -4516,9 +4526,10 @@ fn a_kernel_foreign_reference_builds_a_record_with_both_universes() {
         frame_depth: 0,
         peak_live_occurrences: 0,
     };
-    let record =
-        fsl_eval::value::refusal_record(&evaluation, |location| package.graph().region(location))
-            .expect("foreign_reference has a code");
+    let record = fsl_eval::value::refusal_record(&evaluation, |location| {
+        package.checker_record().region(location)
+    })
+    .expect("foreign_reference has a code");
     assert_eq!(
         record.code(),
         filament_semantic_value::catalog::CatalogCode::new("foreign_reference", "foreign-universe")
@@ -4955,7 +4966,13 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
         (5, unresolved, Err(RequestRefusal::NotAdmitted)),
     ] {
         let package = package_with_size_function(&scenario, declared);
-        let key = package.graph().callable("F").unwrap().identity().clone();
+        let key = package
+            .checked()
+            .functions()
+            .callable("F")
+            .unwrap()
+            .identity()
+            .clone();
         let closure = PackageClosure::<&CheckedPackage, &ExpressionRecord>::new(&package);
         assert_eq!(
             closure.admit_request(&key, &[Value::Population(argument)], &environment),

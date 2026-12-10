@@ -68,7 +68,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
 
-
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
@@ -93,7 +92,7 @@ pub use access::{
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
-pub use cycle::{CycleReads, EffectReads, StepReads};
+pub use cycle::{clause_step_reads, ClauseStepReads, CycleReads, EffectReads, StepReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,
@@ -1343,17 +1342,18 @@ pub fn protocol_domains(
         return Vec::new();
     };
     let binders = protocol
-        .slots().scopes().binders()
+        .slots()
+        .scopes()
+        .binders()
         .iter()
         .filter(|binder| binder.ranged())
         .filter_map(|binder| {
             // The admitted parameter node of the binder the introducing
             // node declares under this name.
             let introducing = binder.node()?;
-            let key = keys
-                .binders()
-                .iter()
-                .find(|key| key.introducing() == Some(introducing) && key.name() == binder.name())?;
+            let key = keys.binders().iter().find(|key| {
+                key.introducing() == Some(introducing) && key.name() == binder.name()
+            })?;
             Some((
                 key.node().clone(),
                 super::model::root_classification_type(binder.value_type()),
@@ -1643,7 +1643,9 @@ pub(crate) fn over_value(
     over: &ModelInstance,
 ) -> Result<Value, ProtocolRefusal> {
     let input = protocol
-        .slots().scopes().binders()
+        .slots()
+        .scopes()
+        .binders()
         .first()
         .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
@@ -1673,7 +1675,9 @@ fn over_values(
     over: &ModelInstance,
 ) -> Result<BoundedDomain, ProtocolRefusal> {
     let input = protocol
-        .slots().scopes().binders()
+        .slots()
+        .scopes()
+        .binders()
         .first()
         .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
@@ -2335,11 +2339,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
             // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
             // the protocol admits.
-            if let Some(unknown) = subject
-                .roles
-                .iter()
-                .find(|binding| !protocol.roles().iter().any(|role| role.name() == binding.role))
-            {
+            if let Some(unknown) = subject.roles.iter().find(|binding| {
+                !protocol
+                    .roles()
+                    .iter()
+                    .any(|role| role.name() == binding.role)
+            }) {
                 return Err(ProtocolRefusal::RoleMapping {
                     role: unknown.role.clone(),
                 });
@@ -2408,7 +2413,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, model) in governing {
                 if model.is_weak()
-                    && program.control(*node)?.step == filament_checked::model::protocol::ControlStep::Parallel
+                    && program.control(*node)?.step
+                        == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2720,7 +2726,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, resolved) in governing {
                 if resolved.is_weak()
-                    && program.control(*node)?.step == filament_checked::model::protocol::ControlStep::Parallel
+                    && program.control(*node)?.step
+                        == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2994,7 +3001,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .find(|control| control.path().join("/") == path)?;
             return Some(
                 protocol
-                    .slots().scopes().binders()
+                    .slots()
+                    .scopes()
+                    .binders()
                     .iter()
                     .filter(|binder| binder.node() == Some(control.node()))
                     .map(|binder| binder.name().to_owned())
@@ -3046,7 +3055,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 return Vec::new();
             };
             return protocol
-                .slots().scopes().binders()
+                .slots()
+                .scopes()
+                .binders()
                 .iter()
                 .filter(|binder| binder.node() == Some(control.node()))
                 .map(|binder| binder.value_type().clone())

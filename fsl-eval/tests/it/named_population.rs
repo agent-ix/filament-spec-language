@@ -15,15 +15,15 @@ use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::emit;
 use fsl_package::CheckedPackage;
-use fsl_semantics::model::footprint::{derive_footprint, SymbolicLocation};
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::footprint::{derive_footprint, SymbolicLocation};
 use fsl_semantics::model::observation::{
     admit_observations, admit_trace_snapshot, AdmissionFailure, AdmittedObservations, ClauseFacts,
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, OperationFacts,
     Provisions, SelectedAnchor, SelectedObject,
 };
 use fsl_semantics::model::state::StateModel;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -131,8 +131,8 @@ impl Unit {
         )
     }
 
-    fn graph(&self) -> &CheckedGraph {
-        self.package.graph()
+    fn graph(&self) -> &SourceCheckedGraph {
+        self.package.checker_record()
     }
 
     /// A snapshot `label` at `observation`: the counters `counters` (key and
@@ -215,7 +215,11 @@ impl Unit {
         name: &str,
         input: ClauseSelectionInput,
     ) -> Result<AdmittedObservations, AdmissionFailure> {
-        let clause = self.graph().state_clause(name).expect("the clause");
+        let clause = self
+            .graph()
+            .checked()
+            .state_clause(name)
+            .expect("the clause");
         let facts = ClauseFacts {
             identity: clause.identity().clone(),
             kind: clause.kind(),
@@ -228,7 +232,7 @@ impl Unit {
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
-            self.graph().model_selections(),
+            self.graph().checked().model_selections(),
             self.graph().scope().types(),
             &facts,
             &self.packages,
@@ -447,7 +451,7 @@ fn footprint(
 ) -> fsl_semantics::model::footprint::SymbolicFootprint {
     let graph = unit.graph();
     let model = StateModel::new(
-        graph.model_selections(),
+        graph.checked().model_selections(),
         graph.scope().types(),
         &unit.packages,
         ModelNormalizationLimits::default(),
@@ -595,13 +599,13 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
     // `C`'s trace: each snapshot requires the populations its `holds` atoms
     // name, so a trace over this one is `Incomplete` too.
     let complete = unit.snapshot("trace-now", "current", counters, true);
-    let [clause] = unit.graph().temporal_clauses() else {
+    let [clause] = unit.graph().checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     assert_eq!(named_populations(clause), [ident("counters")]);
     let trace = |snapshot: &DocumentRef| {
         admit_trace_snapshot(
-            unit.graph().model_selections(),
+            unit.graph().checked().model_selections(),
             unit.graph().scope().types(),
             &unit.packages,
             ModelNormalizationLimits::default(),
@@ -656,7 +660,7 @@ fn holds_atom_metered(
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
     meter: &mut Meter,
 ) -> FamilyOutcome<Value> {
-    let [clause] = unit.graph().temporal_clauses() else {
+    let [clause] = unit.graph().checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let atom = clause
@@ -991,10 +995,10 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     let larger = Unit::new(false,
         "temporal C using t over (w: M::Watch) clock \"model-steps\" on origin { eventually always eventually holds(true) }");
     let snapshot = unit.snapshot("holds-handles", "current", &[], true);
-    let [clause] = unit.graph().temporal_clauses() else {
+    let [clause] = unit.graph().checked().temporal_clauses() else {
         panic!("one temporal clause")
     };
-    let [larger_clause] = larger.graph().temporal_clauses() else {
+    let [larger_clause] = larger.graph().checked().temporal_clauses() else {
         panic!("one larger clause")
     };
     let formula = clause.clause().formula();
@@ -1016,7 +1020,7 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         .map(filament_checked::model::temporal::FormulaNodeId::from_arena_index)
         .expect("one holds atom");
     let (objects, _) = admit_trace_snapshot(
-        unit.graph().model_selections(),
+        unit.graph().checked().model_selections(),
         unit.graph().scope().types(),
         &unit.packages,
         ModelNormalizationLimits::default(),

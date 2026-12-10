@@ -519,7 +519,7 @@ fn add_package_projection_points<'a>(
 /// Replicated role Until and all compensation stages retain their own bodies.
 #[implements("FR-226-AC-13")]
 pub(super) fn prepare_program_source_points<'a>(
-    graph: &'a fsl_semantics::CheckedGraph,
+    graph: &'a filament_checked::CheckedGraph,
     program: &super::super::program::Program<'a>,
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
@@ -1059,7 +1059,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             let mut function_index = 0usize;
             loop {
                 super::driver::work(owner, 1)?;
-                let Some(function) = graph.function_state(function_index) else {
+                let Some(function) = graph.functions().function_state(function_index) else {
                     break;
                 };
                 self.source_body(function.body().body(), producers)?;

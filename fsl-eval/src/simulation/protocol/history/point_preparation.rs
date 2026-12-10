@@ -15,13 +15,12 @@ use super::producer::Producers;
 /// Tests use this same preparation path and the same Producers ledger.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn prepare_source_points<'a>(
-    graph: &'a fsl_semantics::CheckedGraph,
+    graph: &'a filament_checked::CheckedGraph,
     bodies: &[&'a filament_checked::CheckedBody],
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
 ) -> Result<crate::value::PreparedDiagnosticPoints<'a>, super::native::Stop> {
-
     if !producers.shares_owner_with(owner) {
         return Err(point_fault(
             "point-preparation-shares-the-request-producer-owner",
@@ -42,7 +41,7 @@ pub(super) fn prepare_source_points<'a>(
         let mut function = 0usize;
         loop {
             super::driver::work(owner, 1)?;
-            let Some(callable) = source.function_state(function) else {
+            let Some(callable) = source.functions().function_state(function) else {
                 break;
             };
             add_source_body_points(
@@ -89,7 +88,7 @@ pub(super) fn prepare_source_points<'a>(
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn add_recorded_source_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
-    graph: &'a fsl_semantics::CheckedGraph,
+    graph: &'a filament_checked::CheckedGraph,
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
 ) -> Result<(), super::native::Stop> {
@@ -100,16 +99,19 @@ fn add_recorded_source_points<'a>(
     let built = producers.construct_value(
         &mut |_meter, _session, admission| {
             graph
-                .try_for_each_diagnostic_point(admission, &mut |location, occurrence, admission| {
-                    if let Some((node, _)) = occurrence {
-                        admission.retain_node_input(node)?;
-                    }
-                    if let Err(original) = points.push_source(graph, location, occurrence) {
-                        point_failure = Some(original);
-                        return Err(ReservationDenied);
-                    }
-                    Ok(())
-                })
+                .try_for_each_diagnostic_point(
+                    &mut fsl_semantics::model::footprint::GraphFootprint(admission),
+                    &mut |location, occurrence, adapter| {
+                        if let Some((node, _)) = occurrence {
+                            adapter.0.retain_node_input(node)?;
+                        }
+                        if let Err(original) = points.push_source(graph, location, occurrence) {
+                            point_failure = Some(original);
+                            return Err(ReservationDenied);
+                        }
+                        Ok::<(), ReservationDenied>(())
+                    },
+                )
                 .map_err(|_| ModelKeyError::Denied)?;
             Ok(None)
         },
@@ -124,7 +126,7 @@ fn add_recorded_source_points<'a>(
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn add_source_body_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
-    graph: &'a fsl_semantics::CheckedGraph,
+    graph: &'a filament_checked::CheckedGraph,
     body: &'a filament_checked::CheckedBody,
     owner: &DiagnosticBudget,
     producers: &mut Producers<'_>,
@@ -164,8 +166,10 @@ pub(super) fn add_source_body_points<'a>(
                 &mut |units| admission.borrow_mut().work(units),
                 &mut |location| -> Result<(), ReservationDenied> {
                     let mut admission = admission.borrow_mut();
-                    let occurrence =
-                        graph.diagnostic_point_at_with_budget(location, &mut **admission)?;
+                    let occurrence = graph.diagnostic_point_at_with_budget(
+                        location,
+                        &mut fsl_semantics::model::footprint::GraphFootprint(&mut **admission),
+                    )?;
                     if let Some((node, _)) = occurrence {
                         admission.retain_node_input(node)?;
                     }

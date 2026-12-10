@@ -23,6 +23,7 @@ use fsl_eval::value::{CheckedPackageEvaluation, ValueInvariantEvaluation, ValueI
 use fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
@@ -34,7 +35,6 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
 use fsl_semantics::model::type_invariant::ClauseRole;
-use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
 use crate::tc235_business_meaning_runtime::{lifecycle_document_ref, lifecycle_identity};
@@ -306,7 +306,7 @@ fn a_clause_an_operation_names_is_a_contract_not_an_invariant() {
 
 /// What compiling a K2-derived document through the driver's steps gives.
 enum Compiled {
-    Checked(Box<CheckedGraph>),
+    Checked(Box<SourceCheckedGraph>),
     Refused(Vec<SemanticCheckRefusal>),
     /// The parser refused the text of the clause, at the member.
     Unparsed(DeclarationKey, MemberPath),
@@ -352,11 +352,19 @@ fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     })
     .expect("the kept operation clauses parse");
     let models = match models.with_parsed_type_invariants(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     }) {
         Ok(models) => models,
         Err(failure) => return Compiled::Unparsed(failure.clause, failure.member),
@@ -428,12 +436,12 @@ fn an_invariant_is_checked_and_a_pre_read_refuses_at_its_clause() {
     let Compiled::Checked(graph) = compile(&money("self.amount_minor >= 0")) else {
         panic!("a Boolean invariant checks");
     };
-    let [checked] = graph.type_invariants() else {
+    let [checked] = graph.checked().type_invariants() else {
         panic!("one checked invariant");
     };
     assert_eq!(checked.clause(), &key("Money/NonNegative"));
     assert_eq!(checked.owner(), &key("Money"));
-    assert!(graph.state_clauses().is_empty());
+    assert!(graph.checked().state_clauses().is_empty());
 
     let refusal = sole_refusal(compile(&money("pre(self.amount_minor) >= 0")));
     assert!(matches!(
@@ -464,7 +472,7 @@ fn an_invariant_is_checked_and_a_pre_read_refuses_at_its_clause() {
         panic!("an event invariant checks");
     };
     assert_eq!(
-        graph.type_invariants()[0].clause(),
+        graph.checked().type_invariants()[0].clause(),
         &key("OrderPlaced/Occurred")
     );
     let refusal = sole_refusal(compile(&event("pre(self.order_id) = self.order_id")));
@@ -506,7 +514,7 @@ fn an_invariant_must_be_boolean_parse_and_name_its_position() {
     let Compiled::Checked(graph) = compile(&money(vec![ocl])) else {
         panic!("an `ocl` text is never parsed");
     };
-    assert!(graph.type_invariants().is_empty());
+    assert!(graph.checked().type_invariants().is_empty());
 
     // Step 8: the second clause of a type is located at position 1.
     let second = compile(&money(vec![
@@ -692,7 +700,7 @@ fn invocation_doc(
 
 fn clause_facts(package: &CheckedPackage, name: &str) -> ClauseFacts {
     let checked = package
-        .graph()
+        .checked()
         .state_clause(name)
         .unwrap_or_else(|| panic!("the unit declares {name}"));
     ClauseFacts {
@@ -703,7 +711,7 @@ fn clause_facts(package: &CheckedPackage, name: &str) -> ClauseFacts {
             declaring: operation.declaring().clone(),
             declaration: operation.declaration().clone(),
         }),
-        operations: package.graph().scope().operations().clone(),
+        operations: package.checked().scope().operations().clone(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
     }
 }
@@ -725,8 +733,8 @@ impl Documents {
 
     fn admit(&self, clause: &str, input: ClauseSelectionInput) -> AdmittedObservations {
         admit_observations(
-            self.package.graph().model_selections(),
-            self.package.graph().scope().types(),
+            self.package.checked().model_selections(),
+            self.package.checked().scope().types(),
             &clause_facts(&self.package, clause),
             &self.packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -1254,7 +1262,7 @@ fn an_event_value_is_evaluated_at_the_parameter_binding_it_is_bound_to() {
         "requote",
         json!({"amount": money_json(7)}),
     );
-    let types = documents.package.graph().scope().types();
+    let types = documents.package.checked().scope().types();
     let placed = types
         .composites()
         .find(|declaration| declaration.name().ends_with("OrderPlaced"))
