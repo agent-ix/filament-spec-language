@@ -18,7 +18,7 @@ Scope: FR-651-AC-3.
 
 Run FR-651-AC-3's three `call` selections.
 
-Tag the tests `#[trace("TC-1710", "FR-651-AC-3")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1710", "FR-651-AC-3")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

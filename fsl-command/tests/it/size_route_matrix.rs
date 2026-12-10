@@ -8,7 +8,7 @@ use std::{
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, RequestOverrides, RunLimits};
+use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
 use fsl_foundation::{Setting, SettingName};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -296,9 +296,9 @@ fn analyze_package_read_refuses_naming_the_callers_i2_input_bytes() {
         .expect("request size fits usize");
     let error = command::analyze_with_providers_and_limits(
         &path,
-        RunLimits {
+        CommandRunLimits {
             request_bytes,
-            ..RunLimits::default()
+            ..CommandRunLimits::default()
         },
         &limits,
         &FslNegotiate,
@@ -584,7 +584,7 @@ fn compile_with_model_limit(
         ..RequestOverrides::default()
     };
     command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -621,7 +621,7 @@ fn compile_at_setting(
         ..RequestOverrides::default()
     };
     command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(path)
     })
@@ -741,7 +741,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         ..RequestOverrides::default()
     };
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -754,7 +754,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         ..RequestOverrides::default()
     };
     let error = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -908,7 +908,7 @@ fn compile_admits_one_hundred_thousand_sequence_values_when_model_limit_is_raise
         ..RequestOverrides::default()
     };
     let error = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides: source_overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -955,7 +955,7 @@ fn compile_admits_one_hundred_thousand_sequence_values_when_model_limit_is_raise
         ..RequestOverrides::default()
     };
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
@@ -1011,7 +1011,7 @@ fn compile_has_bounded_operand_rewrite_candidates_at_ten_thousand() {
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
     let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         probe: Some(&std::cell::RefCell::new(probe)),
         ..fsl_command::command::CompileRequest::new(&path)
@@ -1086,7 +1086,7 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
     repeated_probe.force_repeated_compile_index_rewrites();
     repeated_probe.force_repeated_read_index_rewrite();
     let repeated_outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         probe: Some(&std::cell::RefCell::new(repeated_probe)),
         ..fsl_command::command::CompileRequest::new(&path)
@@ -1120,7 +1120,7 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
     let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
     let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
+        limits: Some(CommandRunLimits::default()),
         overrides,
         probe: Some(&std::cell::RefCell::new(probe)),
         ..fsl_command::command::CompileRequest::new(&path)

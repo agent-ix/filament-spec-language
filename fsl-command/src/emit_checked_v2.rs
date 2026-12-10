@@ -32,10 +32,10 @@ use fsl_foundation::source::MAX_SOURCE_BYTES;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_replay::{
     spine::{
-        self, CheckedUnit, DependencyInput, DependencyInputRefusal, EmittedUnit, ParseRequest,
-        SpineLimits, StateClauseExecutionPoints, SuppliedLibrary,
+        self, CheckedUnit, DependencyInput, DependencyInputRefusal, ParseRequest, SpineLimits,
+        StateClauseExecutionPoints, SuppliedLibrary,
     },
-    ReplayRefusal,
+    EmittedUnit, ReplayRefusal,
 };
 use fsl_semantics::library::LibraryName;
 
@@ -533,7 +533,7 @@ pub(crate) fn compile(
 /// Run the spine over `inputs`.
 ///
 /// This is the spine pipeline `fsl_replay::compile_package` runs
-/// (`tests/it/emit_checked_v2.rs` compares the two byte for byte), split at the
+/// (`fsl-command/tests/it/emit_checked_v2.rs` compares the two byte for byte), split at the
 /// checked unit so the writer can keep it. The unit-owner check
 /// (`DependencyInput::check_unit_owner`) runs inside the check stage. A
 /// clock selection joins only to a clause of the unit itself: a library's

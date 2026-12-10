@@ -440,7 +440,7 @@ fn checked(variant: &Variant) -> Admission {
         fsl_foundation::SourceIdentity::new("test", "tc-1035"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit")
     .source()

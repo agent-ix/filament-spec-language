@@ -18,7 +18,7 @@ Scope: FR-652-AC-1.
 
 Run FR-652-AC-1's `context` selections over TC-1045's `Orders` fixture.
 
-Tag the tests `#[trace("TC-1714", "FR-652-AC-1")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1714", "FR-652-AC-1")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

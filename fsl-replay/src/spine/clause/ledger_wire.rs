@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::shared_wire::LocatedReason;
+
 use super::progress::{
     LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
     ProgressLedger, ProgressLedgerEntry,
@@ -15,21 +17,8 @@ use super::progress::{
 pub(super) const LEDGER_FORMAT: &str =
     fsl_foundation::wire_format::WireFormat::ProgressLedger.as_str();
 
-/// A ledger document that cannot be read.
-#[derive(Debug, thiserror::Error)]
-#[error("{member}: {reason}")]
-pub struct LedgerReadError {
-    /// The member at fault.
-    pub member: String,
-    /// What is wrong with it.
-    pub reason: String,
-}
-
-fn invalid(member: impl Into<String>, reason: impl Into<String>) -> LedgerReadError {
-    LedgerReadError {
-        member: member.into(),
-        reason: reason.into(),
-    }
+fn invalid(member: impl Into<String>, reason: impl Into<String>) -> LocatedReason {
+    LocatedReason::new(member, reason)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -137,7 +126,7 @@ impl From<ProgressClosure> for Closure {
 /// # Errors
 ///
 /// A clause identity that has no text spelling.
-pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, LedgerReadError> {
+pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, LocatedReason> {
     let entries = ledger
         .entries()
         .map(|(binding, entry)| {
@@ -170,7 +159,7 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Ledger
                     .collect(),
             })
         })
-        .collect::<Result<Vec<_>, LedgerReadError>>()?;
+        .collect::<Result<Vec<_>, LocatedReason>>()?;
     serde_json::to_value(Document {
         format: LEDGER_FORMAT.to_owned(),
         entries,
@@ -186,7 +175,7 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Ledger
 /// entries are out of binding order or repeat a binding, or whose `covered`
 /// positions are out of order.
 #[ix_trace_rs::string_edge]
-pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LedgerReadError> {
+pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
     // The canonical reader refuses duplicate members before serde sees them.
     filament_canonical::read(bytes, u64::MAX)
         .map_err(|error| invalid("ledger", error.to_string()))?;
@@ -319,7 +308,7 @@ mod tests {
         read_ledger(&bytes(&[("a", 0), ("b", 1)])).expect("distinct identities are read");
         let refused =
             read_ledger(&bytes(&[("a", 0), ("a", 1)])).expect_err("one identity at two stamps");
-        assert_eq!(refused.member, "ledger.entries[0].covered");
+        assert_eq!(refused.at, "ledger.entries[0].covered");
         assert!(
             refused.reason.contains("each identity held once"),
             "{refused}"

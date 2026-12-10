@@ -631,7 +631,14 @@ fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect>
             ),
             // This value-only reader constructs only the Recording variant; byte,
             // schema and accounting errors belong to the enclosing document reader.
-            _ => unreachable!("recording subtree reader returned a document-level error"),
+            crate::outcome::OutcomeReadError::Diagnostics(_)
+            | crate::outcome::OutcomeReadError::Canonical(_)
+            | crate::outcome::OutcomeReadError::Encoding(_)
+            | crate::outcome::OutcomeReadError::Schema(_)
+            | crate::outcome::OutcomeReadError::SchemaDefinition(_)
+            | crate::outcome::OutcomeReadError::Member { .. } => {
+                unreachable!("recording subtree reader returned a document-level error")
+            }
         })?;
     }
     // Step 6.

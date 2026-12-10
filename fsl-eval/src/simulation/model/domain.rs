@@ -4694,7 +4694,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "clock-reference-domain"),
             "clock-domain.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

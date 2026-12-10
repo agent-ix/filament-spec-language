@@ -3,7 +3,7 @@
 //! `task`, `signed-quantity` and `schedulability-clause` (FSpec FR-419). The
 //! grammar admits an empty task set, a negative time value and a `lo` task
 //! with a `wcet_hi`, so the recognizer accepts each and S3 refuses it.
-use fsl_cst::{Limits, ParsedSource, Production};
+use fsl_cst::{SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 
@@ -23,7 +23,7 @@ fn parse(text: &str) -> ParsedSource {
         },
         "taskset.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
 }

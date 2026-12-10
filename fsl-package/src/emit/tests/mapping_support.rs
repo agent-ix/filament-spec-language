@@ -778,7 +778,7 @@ fn a_profile_outside_the_admitted_identities_is_refused_at_check() {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:profile"),
             "program.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 admits the unit");
         let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
@@ -800,7 +800,7 @@ fn a_profile_outside_the_admitted_identities_is_refused_at_check() {
             fsl_foundation::SourceIdentity::new("agent-ix", "test:profile"),
             "program.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 admits the unit");
         let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

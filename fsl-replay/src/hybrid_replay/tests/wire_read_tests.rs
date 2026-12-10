@@ -233,8 +233,9 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
         crate::ReplayLimits::default(),
     ))
     .expect("the unit compiles");
-    let wire = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(compiled.bytes())
-        .expect("the emitted graph");
+    let wire =
+        fsl_semantics::check::wire_id::WireGraph::read_package_bytes(compiled.package().bytes())
+            .expect("the emitted graph");
     let index = unit
         .claims
         .iter()

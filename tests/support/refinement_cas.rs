@@ -701,7 +701,7 @@ pub fn check_with_internals_mode(
         SourceIdentity::new("agent-ix", "refinement"),
         "refinement.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
@@ -716,7 +716,7 @@ pub fn check_with_internals_mode(
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("the operation clauses parse");

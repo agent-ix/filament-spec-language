@@ -22,7 +22,7 @@ the correspondence. Scope: FR-931-AC-9 and FR-931-AC-10.
 4. Lower `C` with a weak fairness constraint over an observed lasso.
 5. Through the `fsl-command` library entry, cross-evaluate `C` over step 1's lasso with the faithful atom table and with `p0` mapped to the negated leaf.
 
-Tests: `tests/it/mltl_differential.rs` `an_infinite_trace_past_clause_lowers_to_the_infinite_trace_correspondence`, `a_trace_form_must_match_the_correspondence` and `a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss`.
+Tests: `fsl-command/tests/it/mltl_differential.rs` `an_infinite_trace_past_clause_lowers_to_the_infinite_trace_correspondence`, `a_trace_form_must_match_the_correspondence` and `a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss`.
 
 ## Expected Results
 

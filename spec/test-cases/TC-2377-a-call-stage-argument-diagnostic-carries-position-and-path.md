@@ -16,7 +16,7 @@ Scope: FR-286-AC-17.
 
 ## Test Procedure
 
-Build the `execute` outcome documents of `id_rec` with `fields` lacking `y` and of `id_set` with a repeated element, and read the command-error envelope of each request. Test: `tests/it/outcome_diagnostic_details.rs` `argument_diagnostics_carry_position_and_path`.
+Build the `execute` outcome documents of `id_rec` with `fields` lacking `y` and of `id_set` with a repeated element, and read the command-error envelope of each request. Test: `fsl-command/tests/it/outcome_diagnostic_details.rs` `argument_diagnostics_carry_position_and_path`.
 
 Tag the tests `#[trace("TC-2377", "FR-286-AC-17")]`.
 

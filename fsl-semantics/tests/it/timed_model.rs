@@ -373,7 +373,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
         fsl_forms::parse_clause_text(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
     })
     .expect("kept clauses parse");
@@ -382,7 +382,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
         fsl_foundation::SourceIdentity::new("test", "tc-1334"),
         "unit.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit")
     .source()
@@ -1451,7 +1451,7 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
             fsl_foundation::SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the source unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1532,7 +1532,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
             fsl_foundation::SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the source unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

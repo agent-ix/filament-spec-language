@@ -1234,7 +1234,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
     // `nodes_used` below) accumulates across every declaration in the
     // package against that bound and stops at the node whose entry
     // crosses it. `input_bytes` reads `CheckingLimits`' own dedicated
-    // knob (`with_input_bytes`). `work_budget` has no `StageLimits`
+    // knob (`with_input_bytes`). `work_budget` has no `FamilyContractStageLimits`
     // field at all (PR #302 review finding 3): it is charged against
     // `contract_meter`'s own `work_units` bound instead, read from
     // `CheckingLimits::work_budget`. All three are NFR-011's finite
@@ -1242,7 +1242,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
     // (`CheckContext::check_input_bytes` and a `cx.meter` charge for
     // `work_budget`) and is exercised directly against tight fixtures in
     // `fsl-eval/src/value/expression/family.rs`'s `family_contract_tests`.
-    let contract_limits = crate::family::StageLimits {
+    let contract_limits = crate::family::FamilyContractStageLimits {
         input_bytes: limits.input_bytes(),
         node_count: limits.nodes(),
     };

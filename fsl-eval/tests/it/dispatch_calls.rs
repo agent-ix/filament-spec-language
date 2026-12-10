@@ -2502,7 +2502,7 @@ profile v = "filament.value.complete/v1";
 object A {}
 invariant I using v on A at current { true }
 "#,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the invariant source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

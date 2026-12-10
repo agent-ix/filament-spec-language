@@ -18,7 +18,7 @@ Scope: FR-650-AC-8.
 
 Serialize the `execute` outcome of `seven` and of `id_rec` through FR-286.
 
-Tag the tests `#[trace("TC-1707", "FR-650-AC-8")]`; they live in `tests/it/run_values.rs`.
+Tag the tests `#[trace("TC-1707", "FR-650-AC-8")]`; they live in `fsl-command/tests/it/run_values.rs`.
 
 ## Expected Results
 

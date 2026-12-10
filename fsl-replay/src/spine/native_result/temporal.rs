@@ -1833,7 +1833,7 @@ pub(super) fn decode(value: &serde_json::Value) -> Result<TemporalRecord, Native
 }
 
 fn invalid(member: &'static str, reason: &'static str) -> NativeRunReadError {
-    NativeRunReadError::Invalid { member, reason }
+    NativeRunReadError::invalid(member, reason)
 }
 
 /// FSpec FR-364's checks before replay, and FR-267's `trace_position` rule.

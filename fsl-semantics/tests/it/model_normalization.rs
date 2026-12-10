@@ -2067,7 +2067,7 @@ fn n10_unsorted_derivation_refuses_by_the_semantic_check() {
     );
     mutated.derivation.swap(0, 1);
     let DerivationDefect { cause, .. } = mutated
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("a derivation whose ordinals no longer match array position must be refused");
     assert_eq!(
         cause,
@@ -2108,12 +2108,12 @@ fn n01_type_b_preimage_validates_then_rejects_swapped_facts() {
         DeclarationKey::fixture("ix://test/orders/B")
     );
     assert_eq!(type_b.preimage.derivation, expected);
-    assert_eq!(type_b.preimage.validate_derivation(), Ok(()));
+    assert_eq!(type_b.preimage.validate_derivation_detail(), Ok(()));
 
     let mut swapped = type_b.preimage.clone();
     swapped.derivation.swap(0, 1);
     let DerivationDefect { cause, .. } = swapped
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("swapping N01's fact rows leaves the old ordinals invalid");
     assert_eq!(
         cause,
@@ -2140,7 +2140,7 @@ fn n10_duplicate_path_refuses_by_the_semantic_check() {
     let duplicate_inputs = mutated.derivation[0].inputs.clone();
     mutated.derivation[1].inputs = duplicate_inputs;
     let DerivationDefect { cause, detail } = mutated
-        .validate_derivation()
+        .validate_derivation_detail()
         .expect_err("a derivation retaining the same input path twice must be refused");
     assert_eq!(
         cause,
@@ -2183,13 +2183,13 @@ fn derivation_duplicate_comparison_includes_the_rule() {
         },
     ];
     assert_eq!(
-        preimage.validate_derivation(),
+        preimage.validate_derivation_detail(),
         Ok(()),
         "distinct rules may retain identical inputs"
     );
     preimage.derivation[1].rule = RULE_REDEFINE;
     assert_eq!(
-        preimage.validate_derivation(),
+        preimage.validate_derivation_detail(),
         Err(DerivationDefect {
             cause: ModelRefusalCause::DuplicatePath {
                 original: preimage.original.clone(),

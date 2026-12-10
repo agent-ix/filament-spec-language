@@ -12,7 +12,7 @@ use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, ClauseLimits, Counterexample,
+    analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, ClauseExplorationLimits, Counterexample,
     DeadlineSupply, Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem,
     SubjectBinding, TemporalItem,
 };
@@ -46,7 +46,7 @@ fn world(domain: Domain) -> World {
     )
 }
 
-fn work(world: &World, backend: &str, run: ClauseLimits) -> NegotiatedItem {
+fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> NegotiatedItem {
     let node = &world.package.graph().temporal_clauses()[0];
     let candidate = Candidate::new(BackendId::new(backend));
     NegotiatedItem {
@@ -139,8 +139,14 @@ fn through_run_with_counterexamples(
 fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
     let world = world(model_world::counter());
     for (record, counterexamples) in [
-        through_analyze_with_counterexamples(&world, work(&world, "en-1", ClauseLimits::default())),
-        through_run_with_counterexamples(&world, work(&world, "en-1", ClauseLimits::default())),
+        through_analyze_with_counterexamples(
+            &world,
+            work(&world, "en-1", ClauseExplorationLimits::default()),
+        ),
+        through_run_with_counterexamples(
+            &world,
+            work(&world, "en-1", ClauseExplorationLimits::default()),
+        ),
     ] {
         assert!(matches!(record.value(), TerminalValue::Refuted));
         assert_eq!(record.value().category(), Category::Violation);
@@ -168,12 +174,12 @@ fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
 #[test]
 fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
     let world = world(model_world::counter());
-    let run = ClauseLimits {
+    let run = ClauseExplorationLimits {
         limits: ExplorationLimits {
             max_states: 1,
             ..ExplorationLimits::default()
         },
-        ..ClauseLimits::default()
+        ..ClauseExplorationLimits::default()
     };
     let record = through_analyze(&world, work(&world, "en-1", run));
     assert!(matches!(
@@ -201,8 +207,14 @@ fn an_unbounded_extent_clause_settles_unsupported_through_the_provider_entry() {
         ..model_world::counter()
     });
     for record in [
-        through_run(&world, work(&world, "en-1", ClauseLimits::default())),
-        through_analyze(&world, work(&world, "en-1", ClauseLimits::default())),
+        through_run(
+            &world,
+            work(&world, "en-1", ClauseExplorationLimits::default()),
+        ),
+        through_analyze(
+            &world,
+            work(&world, "en-1", ClauseExplorationLimits::default()),
+        ),
     ] {
         assert!(matches!(
             record.value(),
@@ -263,7 +275,7 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     )
     .expect("integer fields take integer-range proof bounds");
 
-    let mut bounded = work(&world, "en-1", ClauseLimits::default());
+    let mut bounded = work(&world, "en-1", ClauseExplorationLimits::default());
     bounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
         finite_bound_available: true,
     };
@@ -319,7 +331,7 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         provider_result.value()
     );
 
-    let mut unbounded = work(&world, "en-1", ClauseLimits::default());
+    let mut unbounded = work(&world, "en-1", ClauseExplorationLimits::default());
     unbounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
         finite_bound_available: true,
     };
@@ -391,7 +403,10 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
 #[test]
 fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
     let world = world(model_world::counter());
-    let off = through_analyze(&world, work(&world, "en-4", ClauseLimits::default()));
+    let off = through_analyze(
+        &world,
+        work(&world, "en-4", ClauseExplorationLimits::default()),
+    );
     assert!(
         matches!(
             off.value(),
@@ -411,7 +426,7 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
     );
     assert!(off.backend().is_none());
 
-    let mut absent = work(&world, "en-1", ClauseLimits::default());
+    let mut absent = work(&world, "en-1", ClauseExplorationLimits::default());
     absent.item.claim = OccurrenceKey::new(
         world.package.graph().temporal_clauses()[0].identity().clone(),
         Origin::new(Role::new("claim"), 99),
@@ -445,7 +460,10 @@ fn a_non_en1_backend_advertising_the_temporal_pair_never_runs_the_clause_adapter
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let record = through_analyze(&world, work(&world, "en-6", ClauseLimits::default()));
+    let record = through_analyze(
+        &world,
+        work(&world, "en-6", ClauseExplorationLimits::default()),
+    );
     assert!(
         matches!(record.value(), TerminalValue::Unsupported(_)),
         "{record:?}"

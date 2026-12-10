@@ -36,7 +36,7 @@ fn check(declarations: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> 
         SourceIdentity::new("test", "literals"),
         "literals.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1119,7 +1119,7 @@ fn refused_in_any_stage(declarations: &str) -> CatalogCode {
         SourceIdentity::new("test", "literals"),
         "literals.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = build_unit(&parsed).expect("S2 builds the unit");

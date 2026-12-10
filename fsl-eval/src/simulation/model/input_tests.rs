@@ -26,7 +26,7 @@ mod tests {
             fsl_foundation::SourceIdentity::new("test", "owner-retention"),
             "owner-retention.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

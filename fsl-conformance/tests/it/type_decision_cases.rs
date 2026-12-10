@@ -19,7 +19,7 @@ fn assemble(name: &str, bytes: &[u8]) -> Result<PackageDeclarations, AssemblyRef
         SourceIdentity::new("fsl-conformance", name),
         name,
         bytes,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{name}: {:?}", parsed.diagnostics());

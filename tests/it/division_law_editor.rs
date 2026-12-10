@@ -2,7 +2,7 @@
 //! FR-670-AC-7 and FR-110-AC-12: the editor's production header catalog
 //! admits the three integer-division law identities.
 use filament_spec_language::complete;
-use fsl_cst::Limits;
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -30,7 +30,7 @@ fn the_header_profile_catalog_admits_each_integer_division_law() {
             "law.native",
             source.as_bytes(),
             &catalog,
-            Limits::default(),
+            SyntaxLimits::default(),
         )
         .expect("the source is readable");
         assert!(parsed.is_admissible(), "{law}: {:?}", parsed.diagnostics());

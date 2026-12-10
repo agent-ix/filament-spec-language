@@ -1316,6 +1316,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
         | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ClosedFormRetentionInvariant { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)

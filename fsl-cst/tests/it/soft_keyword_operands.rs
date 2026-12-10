@@ -2,7 +2,7 @@
 //! Names that spell or start with the keyword of a guarded `Primary` or
 //! `CollectionCall` alternative (QSL-4242): a non-reserved name stays an
 //! ordinary operand, and a bare keyword keeps its refusal.
-use fsl_cst::{CstElement, Limits, ParsedSource, Production};
+use fsl_cst::{CstElement, SyntaxLimits, ParsedSource, Production};
 use fsl_foundation::SourceIdentity;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile Complete = \"filament.value.complete/v1\";\n";
@@ -19,7 +19,7 @@ fn parse(body: &str) -> ParsedSource {
         },
         "soft.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("within the default ceilings")
 }

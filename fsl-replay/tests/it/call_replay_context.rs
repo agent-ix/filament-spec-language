@@ -161,7 +161,7 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     )
     .expect("checks")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("packages")
         .into_value();
     let source_invocation = invocation_ref("source");
@@ -270,7 +270,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         ReplayLimits::default(),
     ))
     .expect("compiles");
-    assert_eq!(result.package_id(), compiled.package_id());
+    assert_eq!(result.package_id().identity(), compiled.package().name());
 }
 
 /// The node of `function`'s first parameter in `source`, read through a

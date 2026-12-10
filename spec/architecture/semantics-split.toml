@@ -1,0 +1,33 @@
+# QSL-4438: the accepted ADR-041 split of `fsl-semantics`, checked by
+# `arch-lint crate-split spec/architecture/semantics-split.toml --fsl .`.
+#
+# Ranks and owners follow ADR-041. The ratchet is the current crate-split
+# census; it may only fall as cuts are made.
+
+version = 1
+source = "fsl-semantics/src"
+
+[ratchet]
+upward = 19
+sideways = 0
+scc_modules = 5
+
+[[crates]]
+name = "value"
+rank = 0
+paths = ["value", "fault"]
+
+[[crates]]
+name = "model"
+rank = 1
+paths = ["model"]
+
+[[crates]]
+name = "library"
+rank = 2
+paths = ["library"]
+
+[[crates]]
+name = "check"
+rank = 3
+paths = ["check", "family", "source"]

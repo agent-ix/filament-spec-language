@@ -20,7 +20,7 @@ fn package(source: &str, mode: CheckMode) -> CheckedPackage {
         SourceIdentity::new("test", "narrowing"),
         "narrowing.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

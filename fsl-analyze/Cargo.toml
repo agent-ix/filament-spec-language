@@ -148,10 +148,12 @@ path = "tests/it/state_graph_binary.rs"
 [[test]]
 name = "it_timed"
 path = "tests/it/timed_binary.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "it_zone"
 path = "tests/it/zone_binary.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "it_protocol"

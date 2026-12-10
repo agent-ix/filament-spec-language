@@ -75,7 +75,7 @@ fn compile_limited(
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1170,7 +1170,7 @@ fn a_float_converts_to_no_decimal() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
@@ -1217,7 +1217,7 @@ fn a_unit_declarations_scale_is_limited_by_the_assembly_setting() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
@@ -1258,7 +1258,7 @@ fn an_ambiguous_comparison_is_refused_at_its_first_literal() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

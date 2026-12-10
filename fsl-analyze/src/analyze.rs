@@ -33,7 +33,9 @@
 //! with the cancellation cause kept.
 
 pub(crate) mod accounting;
+test_support_public!(pub(crate), mod settlement;);
 mod clause_item;
+pub(crate) const DEFAULT_CLAUSE_MAX_CANDIDATES: u64 = clause_item::DEFAULT_MAX_CANDIDATES;
 mod derived_item;
 pub(crate) mod diagnostics;
 mod digital_item;
@@ -106,7 +108,8 @@ pub(crate) use clause_item::{
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
 pub use clause_item::{
-    ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
+    ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
+    CLAUSE_TRANSCRIPT,
 };
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};
@@ -155,11 +158,11 @@ pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 pub use state_graph_item::AlterEvidence;
 pub use state_graph_item::PackageStateGraphSubject;
 
+use crate::analyze::settlement::zone_check::ZoneCheckRecord;
 use crate::provider::{
     ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
     ProviderReport,
 };
-use crate::zone_check::ZoneCheckRecord;
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
 
 pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
@@ -2004,6 +2007,23 @@ pub enum AnalyzeRefusal {
         /// Original request admission failure.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// Retention returned a terminal value that cannot represent a closed-form stop.
+    #[error("closed-form source retention returned a non-stop terminal: {terminal:?}")]
+    ClosedFormRetentionInvariant {
+        /// Original checked scheduling subject.
+        subject: fsl_replay::ScheduleSubject,
+        /// Unexpected terminal returned by retention.
+        terminal: fsl_replay::TerminalValue,
+        /// Native miss projection established before source retention.
+        miss: Option<serde_json::Value>,
+        /// Native accounting retained without substituting a successful record.
+        accounting: Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    },
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
@@ -2391,7 +2411,8 @@ impl AnalyzeRefusal {
             }
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
-            | Self::FiniteReplaySourcePhase(_) => {
+            | Self::FiniteReplaySourcePhase(_)
+            | Self::ClosedFormRetentionInvariant { .. } => {
                 let code = fsl_foundation::Code::RuntimeInvariant;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -5689,7 +5710,7 @@ fn settle_finished_report(
                 *cancelled.accounting = Ok(owner);
             }
         }
-        accounting::finish(&mut cancelled, engine, output_admission);
+        settlement::accounting::finish(&mut cancelled, engine, output_admission);
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
@@ -5697,7 +5718,7 @@ fn settle_finished_report(
         diagnostic_route,
         ..settle(index, kind, engine, report, output_admission)?
     };
-    accounting::finish(&mut record, engine, output_admission);
+    settlement::accounting::finish(&mut record, engine, output_admission);
     Ok(record)
 }
 
@@ -6092,7 +6113,7 @@ fn settle(
             fallible_arm(|| settle_model_record(model, index, backend, output_admission))?
         }
         EngineReport::Value(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = value_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::value(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.value_check = counterexample.map(Box::new);
             settled
@@ -6123,7 +6144,7 @@ fn settle(
             settled
         }),
         EngineReport::Contract(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = contract_check::settle(*report, index, backend);
+            let (settled_record, counterexample) = settlement::contract(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
                 found: Box::new(found),

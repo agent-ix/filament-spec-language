@@ -38,7 +38,7 @@ fn hyper_fixture(
         fsl_foundation::SourceIdentity::new("test", "fr-120"),
         "fr-120.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 parses the hyper clause");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());

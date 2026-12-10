@@ -16,7 +16,7 @@ Scope: FR-981-AC-4.
 
 ## Test Procedure
 
-Run FR-981-AC-4's function claim, its sequence bound by an annotated `let`, through `command::run` over the ConfigVersion spine; then run the claim with the literal as the bare `size` argument. Test: `tests/it/typed_size_run.rs`.
+Run FR-981-AC-4's function claim, its sequence bound by an annotated `let`, through `command::run` over the ConfigVersion spine; then run the claim with the literal as the bare `size` argument. Test: `fsl-command/tests/it/typed_size_run.rs`.
 
 ## Expected Results
 

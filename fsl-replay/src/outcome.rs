@@ -25,6 +25,7 @@
 
 pub use crate::proof_result::RecordingObservationStorage;
 pub mod accounting;
+pub mod engine;
 use filament_semantic_value::catalog::CatalogCoded;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
@@ -93,7 +94,7 @@ use crate::proof_result::{
     PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
-use crate::shared_wire::{StateLocus, TransitionIdentity};
+use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity};
 use crate::spine::kernel_undefined_reason;
 use crate::spine::{
     classify_clause_run, item_record, CallIncomplete, CallOutcome, CallRefusal, CheckedUnit,
@@ -6980,28 +6981,29 @@ impl OutcomeDocumentRead {
                 continue;
             };
             let item = &self.items[position];
-            let graph =
-                match item.get("package") {
-                    Some(serde_json::Value::String(package)) => dependencies
-                        .get(package)
-                        .ok_or_else(|| OutcomeReadError::Schema {
-                            pointer: format!("/items/{position}/package"),
-                            message: "accounting names an unknown dependency graph".to_owned(),
-                        })?,
-                    Some(_) => {
-                        return Err(OutcomeReadError::Schema {
-                            pointer: format!("/items/{position}/package"),
-                            message: "an item package names a dependency".to_owned(),
-                        });
-                    }
-                    None => own,
-                };
-            accounting
-                .validate_references_in(graph)
-                .map_err(|error| OutcomeReadError::Schema {
-                    pointer: format!("/items/{position}/accounting"),
-                    message: error.to_string(),
-                })?;
+            let graph = match item.get("package") {
+                Some(serde_json::Value::String(package)) => {
+                    dependencies.get(package).ok_or_else(|| {
+                        OutcomeReadError::Schema(LocatedReason::new(
+                            format!("/items/{position}/package"),
+                            "accounting names an unknown dependency graph".to_owned(),
+                        ))
+                    })?
+                }
+                Some(_) => {
+                    return Err(OutcomeReadError::Schema(LocatedReason::new(
+                        format!("/items/{position}/package"),
+                        "an item package names a dependency".to_owned(),
+                    )));
+                }
+                None => own,
+            };
+            accounting.validate_references_in(graph).map_err(|error| {
+                OutcomeReadError::Schema(LocatedReason::new(
+                    format!("/items/{position}/accounting"),
+                    error.to_string(),
+                ))
+            })?;
         }
         Ok(())
     }
@@ -7011,10 +7013,10 @@ impl OutcomeDocumentRead {
     #[ix_trace_rs::string_edge]
     pub fn prove(value: serde_json::Value) -> Result<Self, OutcomeReadError> {
         if value.get("operation").and_then(serde_json::Value::as_str) != Some("prove") {
-            return Err(OutcomeReadError::Schema {
-                pointer: "/operation".to_owned(),
-                message: "the prove document builder requires operation `prove`".to_owned(),
-            });
+            return Err(OutcomeReadError::Schema(LocatedReason::new(
+                "/operation".to_owned(),
+                "the prove document builder requires operation `prove`".to_owned(),
+            )));
         }
         let bytes = fsl_foundation::canonical_json::encode(&value)?;
         read_outcome_document(&bytes)
@@ -7104,13 +7106,8 @@ pub enum OutcomeReadError {
     #[error("invalid outcome JSON: {0}")]
     Encoding(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
     /// The JSON value does not satisfy the published outcome schema.
-    #[error("outcome schema violation at {pointer}: {message}")]
-    Schema {
-        /// The JSON pointer of the first invalid instance.
-        pointer: String,
-        /// The schema validator's reason for rejection.
-        message: String,
-    },
+    #[error("outcome schema violation at {0}")]
+    Schema(LocatedReason),
     /// The embedded published schema could not be compiled.
     #[error("the published outcome schema could not be compiled: {0}")]
     SchemaDefinition(String),
@@ -7231,10 +7228,10 @@ fn read_outcome_document_owned_in_context(
             .into_iter()
             .next()
             .expect("a failed validation has at least one error");
-        return Err(OutcomeReadError::Schema {
-            pointer: error.instance_path.to_string(),
-            message: error.to_string(),
-        });
+        return Err(OutcomeReadError::Schema(LocatedReason::new(
+            error.instance_path.to_string(),
+            error.to_string(),
+        )));
     }
 
     let items = wire
@@ -7258,9 +7255,11 @@ fn read_outcome_document_owned_in_context(
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|index| usize::try_from(index).ok())
                 .map(RequestIndex::new)
-                .ok_or_else(|| OutcomeReadError::Schema {
-                    pointer: format!("/items/{position}/request_index"),
-                    message: "request index is outside the native domain".into(),
+                .ok_or_else(|| {
+                    OutcomeReadError::Schema(LocatedReason::new(
+                        format!("/items/{position}/request_index"),
+                        "request index is outside the native domain",
+                    ))
                 })?;
             if !context.items.iter().any(|item| item.request_index == index) {
                 return Err(crate::DiagnosticReadError::ItemContext(index).into());
@@ -7308,12 +7307,12 @@ fn read_outcome_document_owned_in_context(
                         path: format!("/items/{index}/replay"),
                         source,
                     })?;
-                replay
-                    .validate_shape()
-                    .map_err(|error| OutcomeReadError::Schema {
-                        pointer: format!("/items/{index}/replay"),
-                        message: error.to_string(),
-                    })?;
+                replay.validate_shape().map_err(|error| {
+                    OutcomeReadError::Schema(LocatedReason::new(
+                        format!("/items/{index}/replay"),
+                        error.to_string(),
+                    ))
+                })?;
             }
         }
     }
@@ -7335,10 +7334,8 @@ fn read_outcome_document_owned_in_context(
                 return Ok(None);
             }
             let pointer = format!("/items/{position}/accounting");
-            let failure = |message| OutcomeReadError::Schema {
-                pointer: pointer.clone(),
-                message,
-            };
+            let failure =
+                |message| OutcomeReadError::Schema(LocatedReason::new(pointer.clone(), message));
             let value = item.get("accounting").cloned();
             let Some(value) = value else {
                 if accounting_omissions.get(position) == Some(&true) {
@@ -8713,7 +8710,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::UnfairLasso { .. }
         | ReplayRefusal::MissingFairnessPremise { .. }
         | ReplayRefusal::ObservedTemporalMismatch { .. }
-        | ReplayRefusal::ObservedTemporalInput { .. }
+        | ReplayRefusal::ObservedTemporalInput(_)
         | ReplayRefusal::ObservedTemporalRefusal(_)
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
         ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
@@ -8825,14 +8822,14 @@ mod tests {
             .expect_err("the own graph has no node at the held index");
         assert!(matches!(
             own_scope,
-            OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/accounting"
+            OutcomeReadError::Schema(ref located) if located.at == "/items/0/accounting"
         ));
         let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
             .validate_accounting_references(&own, &dependencies)
             .expect_err("an unnamed dependency graph is refused");
         assert!(matches!(
             unknown,
-            OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/package"
+            OutcomeReadError::Schema(ref located) if located.at == "/items/0/package"
         ));
     }
 
@@ -8928,7 +8925,7 @@ mod tests {
             .expect("the malformed role remains canonical JSON");
         assert!(matches!(
             read_outcome_document(&bad_role_bytes),
-            Err(OutcomeReadError::Schema { .. })
+            Err(OutcomeReadError::Schema(_))
         ));
 
         let mut extra_detail = wire.clone();
@@ -8937,7 +8934,7 @@ mod tests {
             .expect("the extra detail remains canonical JSON");
         assert!(matches!(
             read_outcome_document(&extra_detail_bytes),
-            Err(OutcomeReadError::Schema { .. })
+            Err(OutcomeReadError::Schema(_))
         ));
 
         let non_generate = OutcomeDocument::new(Operation::Check, None, Category::Unsupported)
@@ -8945,7 +8942,7 @@ mod tests {
         let non_generate_bytes = non_generate.to_bytes().expect("the document serializes");
         assert!(matches!(
             read_outcome_document(&non_generate_bytes),
-            Err(OutcomeReadError::Schema { .. })
+            Err(OutcomeReadError::Schema(_))
         ));
     }
 
@@ -9192,7 +9189,7 @@ mod tests {
         extra_member["unexpected"] = json!(true);
         assert!(matches!(
             statistical::read_statistical_verdict(&extra_member, &expected),
-            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+            Err(statistical::StatisticalVerdictReadError::Schema(_))
         ));
 
         let mut invalid_decision_shape = wire_for(Decision::Accepted);
@@ -9202,7 +9199,7 @@ mod tests {
             .remove("estimate");
         assert!(matches!(
             statistical::read_statistical_verdict(&invalid_decision_shape, &expected),
-            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+            Err(statistical::StatisticalVerdictReadError::Schema(_))
         ));
 
         // A hand-built schema-valid witness is read without losing its full
@@ -9575,7 +9572,7 @@ mod tests {
     };
     use crate::spine::{
         check, default_accounting, package, parse, run, select, Call, CallLocus, DependencyInput,
-        PackageLimits, ParseRequest, SpineLimits,
+        PackageEmissionLimits, ParseRequest, SpineLimits,
     };
 
     /// One unit of the `fixture` package.
@@ -9631,7 +9628,7 @@ mod tests {
         let emitted = checked
             .as_ref()
             .ok()
-            .map(|staged| package(staged.value(), PackageLimits::default(), &cancel));
+            .map(|staged| package(staged.value(), PackageEmissionLimits::default(), &cancel));
         (checked, emitted)
     }
 
@@ -9754,7 +9751,7 @@ mod tests {
             .expect("the malformed document is canonical JSON");
         assert!(matches!(
             read_outcome_document(&malformed),
-            Err(OutcomeReadError::Schema { .. })
+            Err(OutcomeReadError::Schema(_))
         ));
     }
 
@@ -12193,7 +12190,7 @@ mod tests {
                     assert_eq!(actual, document);
                     assert!(matches!(
                         read_outcome_document(&bytes),
-                        Err(OutcomeReadError::Schema { .. })
+                        Err(OutcomeReadError::Schema(_))
                     ));
                 }
                 assert_eq!(document["category"], code.category().as_str());

@@ -717,7 +717,13 @@ impl SeparatingWitnessRecord {
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
         crate::model_check::replay::project_native_protocol_recording_witness(
-            system, original, cancel, self, locus,
+            system,
+            original,
+            cancel,
+            self,
+            locus,
+            ProtocolWitnessWire::recording,
+            |wire, writer| wire.encode_recording_into(writer),
         )
     }
 

@@ -340,8 +340,7 @@ baseline	file	fsl-analyze/src/analyze/exact.rs	-	8868
 baseline	file	fsl-analyze/src/analyze/items.rs	-	3131
 baseline	file	fsl-analyze/src/exact_probabilistic/digital.rs	-	11164
 baseline	file	fsl-analyze/src/exact_probabilistic/elapsed_region/long_run/source.rs	-	5786
-baseline	file	fsl-analyze/src/exact_probabilistic/residual.rs	-	3188
-baseline	file	fsl-analyze/src/exact_probabilistic/unbounded.rs	-	6222
+baseline	file	fsl-analyze/src/exact_probabilistic/unbounded.rs	-	4305
 baseline	file	fsl-analyze/src/model_check/check.rs	-	7767
 baseline	file	fsl-analyze/src/model_check/hyper.rs	-	3152
 baseline	file	fsl-analyze/src/model_check/liveness.rs	-	5290
@@ -441,7 +440,7 @@ baseline	file	fsl-semantics/src/model/normalize.rs	-	5627
 baseline	file	fsl-semantics/src/model/observation.rs	-	5589
 baseline	file	fsl-semantics/src/model/observation/document.rs	-	7490
 baseline	file	fsl-semantics/src/model/state.rs	-	3997
-baseline	file	xtask/src/merge_gate_recipe.rs	-	7259
+baseline	file	xtask/src/merge_gate_recipe.rs	-	4344
 baseline	file	xtask/src/test_suites.rs	-	4448
 baseline	function	fsl-analyze/src/analyze.rs	settle#1	838
 baseline	function	fsl-analyze/src/analyze/document.rs	item_document#1	323

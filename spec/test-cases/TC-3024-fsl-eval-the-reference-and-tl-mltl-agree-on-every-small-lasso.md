@@ -20,7 +20,7 @@ pre-origin regression cases. Scope: FR-932-AC-4 and FR-932-AC-5.
 2. Run each case through `tl_lowering` with `cross_evaluate.trace` set to that lasso.
 3. Over the lasso with no prefix and loop `0`, evaluate `once[1,1] not p` and `historically[0,2] p` at position 0 in all three, and in a reference that clips the past window at the origin.
 
-Tests: `fsl-eval/tests/it/mltl_differential.rs` `fsl_eval_agrees_with_the_reference_on_every_lasso`; `tests/it/mltl_differential.rs` `tl_mltl_agrees_on_every_lasso`.
+Tests: `fsl-eval/tests/it/mltl_differential.rs` `fsl_eval_agrees_with_the_reference_on_every_lasso`; `fsl-command/tests/it/mltl_differential.rs` `tl_mltl_agrees_on_every_lasso`.
 
 ## Expected Results
 

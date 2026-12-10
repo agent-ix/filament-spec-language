@@ -573,8 +573,8 @@ fn every_scheduler(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     use crate::exact_probabilistic::{
-        decide_fair_long_run_mdp_with_meter, deterministic_policy_is_fair, induced_chain,
-        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        decide_fair_long_run_mdp_with_budget_and_meter, deterministic_policy_is_fair,
+        induced_chain, policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
@@ -591,6 +591,8 @@ fn every_scheduler(
         subject,
         cancel,
     } = request;
+    let policy_budget =
+        fsl_foundation::budget::Budget::from_settings(limits, *subject.meter, cancel);
     let ProbForm::LongRunFraction { bound, .. } = &claim.form() else {
         return not_yet(NOT_YET);
     };
@@ -610,7 +612,7 @@ fn every_scheduler(
         _ => None,
     };
     let (values, policy, solution, fair_witness) = if claim.fairness().is_empty() {
-        match crate::exact_probabilistic::decide_long_run_mdp_with_meter(
+        match crate::exact_probabilistic::decide_long_run_mdp_with_budget_and_meter(
             product,
             predicate,
             weight,
@@ -618,6 +620,7 @@ fn every_scheduler(
             limits,
             cancel,
             &mut candidate.meter,
+            &policy_budget,
         ) {
             Ok(solution) => (
                 solution.values.clone(),
@@ -629,7 +632,7 @@ fn every_scheduler(
         }
     } else {
         let mut refinement_meter = candidate.work_scope().meter().with_cancel(cancel.clone());
-        match decide_fair_long_run_mdp_with_meter(
+        match decide_fair_long_run_mdp_with_budget_and_meter(
             product,
             predicate,
             None,
@@ -637,6 +640,7 @@ fn every_scheduler(
             limits,
             cancel,
             &mut refinement_meter,
+            &policy_budget,
         ) {
             Ok(solution) => {
                 let fair_witness = solution.witness.clone();

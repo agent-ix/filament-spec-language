@@ -27,11 +27,12 @@ use std::path::{Component, Path, PathBuf};
 
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{AccountingSetting, Setting, SettingLimits, Source, SourceIdentity};
+use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
     classify_clause_run, read_clause_run_request, AnchorWire, Classification, ClauseRequestParts,
-    ClauseRequestReadError, ClauseRunRefusal, ClauseRunRequest, ClauseRunSelectionWire,
-    ClauseRunSource, ClauseRunStage, DependencyInput, ObservationLimitsWire, RefinementClass,
-    SpineLimits, SuppliedLibrary, SuppliedObservation,
+    ClauseRunRefusal, ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage,
+    DependencyInput, ObservationLimitsWire, RefinementClass, SpineLimits, SuppliedLibrary,
+    SuppliedObservation,
 };
 use fsl_replay::AccountingLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -383,9 +384,9 @@ fn case_requests(
         member: member.to_owned(),
         reason,
     };
-    let limits = match Limits::of(case) {
+    let limits = match QualificationCaseLimits::of(case) {
         Ok(limits) => limits,
-        Err(error) => return Ok(Err(at(&error.member, error.reason))),
+        Err(error) => return Ok(Err(at(&error.at, error.reason))),
     };
     let mut observations = BTreeMap::new();
     for (key, path) in &case.observations {
@@ -410,13 +411,13 @@ fn case_requests(
             selection: case
                 .selection
                 .into_parts()
-                .map_err(|error| at(&error.member, error.reason))?,
+                .map_err(|error| at(&error.at, error.reason))?,
             limits: limits.spine,
             observation_limits: limits.observation,
             accounting: limits.accounting(),
             ledger: None,
         })
-        .map_err(|error| at(&error.member, error.reason))
+        .map_err(|error| at(&error.at, error.reason))
     };
     let [prior, superseding] = revisions;
     Ok(build(prior).and_then(|before| Ok((before, build(superseding)?))))
@@ -502,20 +503,17 @@ fn dependencies(roots: &Roots, files: &[DependencyFile]) -> Result<DependencyInp
 }
 
 /// The limit sets one case states, each resolved against the setting table.
-struct Limits {
+struct QualificationCaseLimits {
     spine: SpineLimits,
     observation: ObservationLimits,
     accounting: Vec<(AccountingSetting, u64)>,
 }
 
-impl Limits {
+impl QualificationCaseLimits {
     /// Resolve the four limit sets of `case`; a set the case does not state
     /// keeps its published default. Refuses with the member at fault.
-    fn of(case: &CaseFile) -> Result<Self, ClauseRequestReadError> {
-        let refused = |member: &str, reason: String| ClauseRequestReadError {
-            member: member.to_owned(),
-            reason,
-        };
+    fn of(case: &CaseFile) -> Result<Self, LocatedReason> {
+        let refused = |member: &str, reason: String| LocatedReason::new(member, reason);
         let mut spine = SpineLimits::default();
         for (name, bound) in &case.limits {
             let setting = Setting::from_name(name)

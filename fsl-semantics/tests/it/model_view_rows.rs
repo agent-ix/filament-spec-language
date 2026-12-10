@@ -225,7 +225,7 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     prop_assert!(view.validate_order().is_ok());
     for (position, entry) in owned.iter().enumerate() {
         prop_assert_eq!(&entry.effective_id, &entry.preimage.identity());
-        prop_assert!(entry.preimage.validate_derivation().is_ok());
+        prop_assert!(entry.preimage.validate_derivation_detail().is_ok());
         let got = declarations.get(position).map(|found| found.to_entry());
         prop_assert_eq!(got.as_ref(), Some(entry));
     }

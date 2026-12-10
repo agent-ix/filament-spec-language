@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Run, replay and size-limit routes of the command API, moved from the root crate.
+//! The modules moved here from the root crate's `it` binary (QSL-4402) keep
+//! their names, so every test keeps its `module::test` path.
+
+#[allow(
+    dead_code,
+    reason = "only some root binaries load a module that names it"
+)]
+const TEST_PACKAGE_NAME: &str = "root-integration-tests";
+
+#[allow(
+    dead_code,
+    reason = "each binary uses the part of the shared harness its modules need"
+)]
+#[path = "../../../tests/it/command_harness.rs"]
+mod command_harness;
+#[path = "../../../tests/it/examples.rs"]
+pub(crate) mod examples;
+#[path = "negotiation.rs"]
+pub(crate) mod negotiation;
+#[path = "../support/run_support.rs"]
+pub(crate) mod support;
+
+mod clock_derivation;
+mod clock_selection;
+mod compile_command;
+mod formal_source;
+mod function_claim_selection;
+mod mltl_differential;
+mod model_conformance_locus;
+mod native_run_relationships;
+mod native_run_result_root;
+mod outcome_diagnostic_details;
+mod replay_request_file;
+mod run_items;
+mod run_value_spellings;
+mod run_values;
+mod run_wire;
+mod spine_run;
+mod temporal_capture_run;
+mod typed_size_run;
+mod value_invariants_run;
+mod verb_limits;
+mod workflow_population_aggregates;
+mod workflow_relationship_navigation;

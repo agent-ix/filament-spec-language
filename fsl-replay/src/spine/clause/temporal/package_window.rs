@@ -71,9 +71,11 @@ impl<'a, 'p> Context<'a, 'p> {
             .unwrap_or_default()
             .iter()
             .find(|row| row.name.as_ref() == name)
-            .ok_or_else(|| PackageSelectionNotRead::Selection {
-                member: "clause.selection.name",
-                reason: "the selected clause has no admitted name row".to_owned(),
+            .ok_or_else(|| {
+                PackageSelectionNotRead::selection(
+                    "clause.selection.name",
+                    "the selected clause has no admitted name row",
+                )
             })?;
         let selected = claim(row.occurrence);
         let declaration_node = package.temporal_clause_node(key).map_err(|_| {
@@ -166,12 +168,12 @@ impl<'a, 'p> Context<'a, 'p> {
     pub(super) fn budget_owner(
         &self,
     ) -> Result<&std::sync::Mutex<fsl_package::NativeJoinBudget>, PackageSelectionNotRead> {
-        self.native_join_budget
-            .as_deref()
-            .ok_or_else(|| PackageSelectionNotRead::Selection {
-                member: "clause.selection.native_join_budget",
-                reason: "the caller did not supply its original native join budget".to_owned(),
-            })
+        self.native_join_budget.as_deref().ok_or_else(|| {
+            PackageSelectionNotRead::selection(
+                "clause.selection.native_join_budget",
+                "the caller did not supply its original native join budget",
+            )
+        })
     }
 
     pub(super) fn use_failure(&self, reason: UseSourceRefusal) -> PackageSelectionNotRead {
@@ -232,13 +234,12 @@ impl<'a, 'p> Context<'a, 'p> {
                 self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot)
             });
         }
-        let mut budget =
-            self.budget_owner()?
-                .lock()
-                .map_err(|_| PackageSelectionNotRead::Selection {
-                    member: "clause.selection.native_join_budget",
-                    reason: "the caller's original native join budget is unavailable".to_owned(),
-                })?;
+        let mut budget = self.budget_owner()?.lock().map_err(|_| {
+            PackageSelectionNotRead::selection(
+                "clause.selection.native_join_budget",
+                "the caller's original native join budget is unavailable",
+            )
+        })?;
         let result = match slot {
             Slot::Holds { formula_ordinal } => {
                 let position = usize::try_from(*formula_ordinal)
@@ -339,19 +340,18 @@ impl<'a, 'p> Context<'a, 'p> {
             }
             return Ok(count);
         }
-        let budget =
-            self.native_join_budget
-                .as_ref()
-                .ok_or_else(|| PackageSelectionNotRead::Selection {
-                    member: "clause.selection.native_join_budget",
-                    reason: "the caller did not supply its original native join budget".to_owned(),
-                })?;
-        let mut budget = budget
-            .lock()
-            .map_err(|_| PackageSelectionNotRead::Selection {
-                member: "clause.selection.native_join_budget",
-                reason: "the caller's original native join budget is unavailable".to_owned(),
-            })?;
+        let budget = self.native_join_budget.as_ref().ok_or_else(|| {
+            PackageSelectionNotRead::selection(
+                "clause.selection.native_join_budget",
+                "the caller did not supply its original native join budget",
+            )
+        })?;
+        let mut budget = budget.lock().map_err(|_| {
+            PackageSelectionNotRead::selection(
+                "clause.selection.native_join_budget",
+                "the caller's original native join budget is unavailable",
+            )
+        })?;
         self.package
             .visit_temporal_atom_sources_with_budget(&self.claim, atom, &mut budget, &mut visit)
             .map_err(|reason| self.attribution(atom, reason))
@@ -912,10 +912,10 @@ pub(super) fn run(
             },
         )?
     } else {
-        return Err(PackageSelectionNotRead::Selection {
-            member: "clause.selection.trace",
-            reason: "the window route reads a progressed or timestamped trace".to_owned(),
-        });
+        return Err(PackageSelectionNotRead::selection(
+            "clause.selection.trace",
+            "the window route reads a progressed or timestamped trace",
+        ));
     };
     let (mut disposition, mut counterexample) =
         super::with_counterexample(context.clause, trace, window.disposition, window.undefined);
@@ -927,12 +927,12 @@ pub(super) fn run(
         )
     {
         if let PackagePositions::Objects { environments, over } = positions {
-            let shape = trace
-                .shape()
-                .ok_or_else(|| PackageSelectionNotRead::Selection {
-                    member: "clause.selection.trace",
-                    reason: "the progressed trace has a finite shape".to_owned(),
-                })?;
+            let shape = trace.shape().ok_or_else(|| {
+                PackageSelectionNotRead::selection(
+                    "clause.selection.trace",
+                    "the progressed trace has a finite shape",
+                )
+            })?;
             let mut observed = if let Some(budget) = context.native_join_budget.as_ref() {
                 fsl_eval::temporal::evaluate_package_positions_decisive_for_use(
                     context.evaluator,

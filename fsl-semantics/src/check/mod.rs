@@ -227,7 +227,7 @@ pub mod test_support {
     }
 
     /// Test-only limits for direct family checks.
-    pub struct StageLimits(crate::family::StageLimits);
+    pub struct StageLimits(crate::family::FamilyContractStageLimits);
 
     /// Unbounded stage limits used by direct family contract tests.
     pub fn limits() -> StageLimits {
@@ -4068,7 +4068,7 @@ impl CheckedGraph {
         let mut meter = filament_exact::Meter::new(family::SCALAR_LIMITS_UNLIMITED);
         let mut diagnostics = crate::family::DiagnosticSink::default();
         let mut scopes = crate::family::ScopeStack::default();
-        let stage_limits = crate::family::StageLimits {
+        let stage_limits = crate::family::FamilyContractStageLimits {
             input_bytes: limits.input_bytes(),
             node_count: limits.nodes(),
         };

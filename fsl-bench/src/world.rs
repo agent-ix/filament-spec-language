@@ -400,7 +400,7 @@ impl World {
                 fsl_foundation::SourceIdentity::new("bench", "mc"),
                 "mc.native",
                 unit.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .map_err(|e| refused("S1", e))?;
         if !parsed.is_admissible() {
@@ -427,7 +427,7 @@ impl World {
             )
             .map_err(|e| refused("model selection", e))?
             .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_text(parser, text, fsl_cst::Limits::default())
+                fsl_forms::parse_clause_text(parser, text, fsl_cst::SyntaxLimits::default())
             })
             .map_err(|e| refused("operation clauses", e))?;
             if let Some(cache) = cache {

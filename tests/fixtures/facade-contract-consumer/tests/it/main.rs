@@ -91,7 +91,7 @@ mod code_generation {
             source.clone(),
             "unit.native",
             UNIT.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("unit parses");
         let formatted = fsl_cst::format::format(&parsed).expect("unit formats");
@@ -109,6 +109,7 @@ mod code_generation {
                 fsl_replay::ReplayLimits::default(),
             ))
             .expect("unit compiles")
+            .package()
             .bytes()
             .to_vec()
         };
@@ -478,9 +479,9 @@ mod ir {
             fsl_replay::ReplayLimits::default(),
         ))
         .expect("unit compiles");
-        let evidence = evidence_for(emitted.bytes(), None);
+        let evidence = evidence_for(emitted.package().bytes(), None);
         let result = filament_contract_model::read_checked_package(
-            emitted.bytes(),
+            emitted.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         );
@@ -512,9 +513,9 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
             fsl_replay::ReplayLimits::default(),
         ))
         .expect("schedulability unit compiles");
-        let evidence = evidence_for(emitted.bytes(), None);
+        let evidence = evidence_for(emitted.package().bytes(), None);
         let package = match filament_contract_model::read_checked_package(
-            emitted.bytes(),
+            emitted.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
@@ -551,9 +552,9 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
             fsl_replay::ReplayLimits::default(),
         ))
         .expect("schedulability unit compiles");
-        let evidence = evidence_for(emitted.bytes(), None);
+        let evidence = evidence_for(emitted.package().bytes(), None);
         let package = match filament_contract_model::read_checked_package(
-            emitted.bytes(),
+            emitted.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
@@ -591,7 +592,7 @@ function increment using v(x: Integer): Integer pure { x + 1 }\n";
             source,
             "library.native",
             source_text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("library parses");
         let raw_source = parsed.source().reference().clone();

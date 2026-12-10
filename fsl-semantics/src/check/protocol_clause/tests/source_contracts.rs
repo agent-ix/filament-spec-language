@@ -269,7 +269,7 @@ fn replicated_role_selects_the_declared_population_and_rejects_an_absent_one() {
             fsl_foundation::SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("source admitted");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

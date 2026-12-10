@@ -99,7 +99,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
         fsl_foundation::SourceIdentity::new("agent-ix", "example"),
         "program.native",
         unit.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 admits the unit");
     assert_eq!(parsed.diagnostics(), []);

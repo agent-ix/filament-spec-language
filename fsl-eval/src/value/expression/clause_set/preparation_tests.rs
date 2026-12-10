@@ -45,7 +45,7 @@ model M = "example/config-version";
 invariant AlphaFalse using v on M::ConfigVersion at current { self.versionNumber < 0 }
 invariant BetaTrue using v on M::ConfigVersion at current { true }
 "#,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("authored clauses parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

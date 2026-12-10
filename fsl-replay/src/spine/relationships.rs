@@ -2,7 +2,7 @@
 //! FR-1045: decode an explicit native-run relationship selection and hand it
 //! to filament-observation without adding correlation semantics here.
 
-use crate::shared_wire::identity_octets;
+use crate::shared_wire::{identity_octets, LocatedReason};
 use filament_observation::{
     admit, AdmissionOutcome, AdmissionRequest, AdmittedBundleKey, AdmittedRecord,
     AdmittedStaticBundle, Anchor, ClockRange, Digest, Identity, Member, ObservationBinding,
@@ -14,16 +14,7 @@ use filament_observation::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// A malformed FR-1045 request member and its full JSON Pointer.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReadError {
-    /// Pointer to the malformed or absent member.
-    pub path: String,
-    /// Stable structural explanation for the command adapter.
-    pub reason: String,
-}
-
-type ReadResult<T> = Result<T, ReadError>;
+type ReadResult<T> = Result<T, LocatedReason>;
 
 /// Fully decoded caller selection, ready to combine with admitted snapshot
 /// relationship extents and the selected checked-package context.
@@ -114,15 +105,14 @@ impl RelationshipSelection {
         )?;
 
         let producer_value = member(root, "producer", "/call/relationships")?;
-        let producer_bytes = serde_json::to_vec(producer_value).map_err(|_| ReadError {
-            path: "/call/relationships/producer".to_owned(),
-            reason: "expected a Producer interface 1.2 bundle".to_owned(),
+        let producer_bytes = serde_json::to_vec(producer_value).map_err(|_| {
+            error(
+                "/call/relationships/producer",
+                "expected a Producer interface 1.2 bundle",
+            )
         })?;
-        let producer =
-            StaticProducerBundle::admit_json(&producer_bytes).map_err(|error| ReadError {
-                path: "/call/relationships/producer".to_owned(),
-                reason: error.to_string(),
-            })?;
+        let producer = StaticProducerBundle::admit_json(&producer_bytes)
+            .map_err(|cause| error("/call/relationships/producer", cause.to_string()))?;
 
         let binding_path = "/call/relationships/binding";
         let binding_value = object(
@@ -1219,11 +1209,8 @@ fn valid_decimal(value: &str, signed: bool) -> bool {
             || (digits.as_bytes()[0] != b'0' && digits.bytes().all(|byte| byte.is_ascii_digit())))
         && (!signed || value != "-0")
 }
-fn error(path: &str, reason: impl Into<String>) -> ReadError {
-    ReadError {
-        path: path.to_owned(),
-        reason: reason.into(),
-    }
+fn error(path: &str, reason: impl Into<String>) -> LocatedReason {
+    LocatedReason::new(path, reason)
 }
 
 /// Build the package identity and digest passed to relationship admission.

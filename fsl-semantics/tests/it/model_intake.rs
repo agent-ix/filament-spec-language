@@ -511,7 +511,7 @@ fn assemble_model_document(
         fsl_foundation::SourceIdentity::new("test", source_name),
         format!("{source_name}.native"),
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -2366,7 +2366,7 @@ fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
             fsl_foundation::SourceIdentity::new("test", "rational-map-key"),
             "rational-map-key.native",
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -3109,7 +3109,7 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
         fsl_foundation::SourceIdentity::new("test", "bare-native-model-members"),
         "bare-native-model-members.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

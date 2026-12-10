@@ -87,7 +87,7 @@ fn declarations_over(
         fsl_foundation::SourceIdentity::new("test", "child-composite"),
         "child-composite.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the source unit");
     assert!(
@@ -239,7 +239,7 @@ fn linked_ledger_clause(
         fsl_foundation::SourceIdentity::new("test", "hyper-linked-ledger"),
         "hyper-linked-ledger.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the hyper fixture");
     assert!(

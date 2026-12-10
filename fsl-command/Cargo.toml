@@ -82,6 +82,16 @@ syn = { version = "2.0.119", features = ["full", "visit"] }
 name = "it"
 path = "tests/it/main.rs"
 
+# QSL-4402: modules moved from the root crate's `it` binary, one binary per
+# area, so the root binary stays under the 60,000-line limit.
+[[test]]
+name = "it_run"
+path = "tests/it/run_binary.rs"
+
+[[test]]
+name = "it_export"
+path = "tests/it/export_binary.rs"
+
 [[test]]
 name = "replay_size_matrix"
 path = "tests/replay_size_matrix.rs"

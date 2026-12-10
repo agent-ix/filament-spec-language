@@ -164,7 +164,7 @@ fn compile_with(
         identity,
         PATH,
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the unit parses");
     let selections = selections(&cst);

@@ -44,13 +44,16 @@ fn usage() -> Error {
         "arch-lint direction --fsl <path> --ir <path> --rt <path> --cg <path>\n\
          arch-lint api-surface --fsl <path> [--cg <path> | --fsl-only]\n\
          arch-lint layering --fsl <path>\n\
+         arch-lint default-feature-lib --fsl <path>\n\
          arch-lint fault-helpers --fsl <path> --base <revision>\n\
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint test-binary-size --fsl <path> [--list | --files]\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
+         arch-lint duplicate-limits --fsl <path>\n\
          arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
@@ -58,6 +61,7 @@ fn usage() -> Error {
          arch-lint limit-literals --fsl <path>\n\
          arch-lint string-edge --fsl <path>\n\
          arch-lint string-errors --fsl <path>\n\
+         arch-lint read-errors --fsl <path>\n\
          arch-lint import-graph --fsl <path>\n\
          arch-lint evaluator-imports --fsl <path>\n\
          arch-lint checked-input --fsl <path>\n\
@@ -409,6 +413,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             arch_lint::string_errors::run(&root)
         }
+        "read-errors" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::read_errors::run(&root)
+        }
         "import-graph" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -453,6 +465,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         }
         "direction" => run_direction(args),
         "api-surface" => run_api_surface(args),
+        "default-feature-lib" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::default_feature_lib::run(&root)
+        }
         "layering" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -501,6 +521,42 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 .map(|report| (report, true))
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
         }
+        "test-binary-size" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            let list = take_bool(&mut args, "--list");
+            let files = take_bool(&mut args, "--files");
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            if files {
+                let mut report = String::new();
+                for binary in arch_lint::test_binary_size::measure(&root)
+                    .map_err(|message| Error::new(Code::SizeRatchet, message))?
+                {
+                    for path in &binary.paths {
+                        report
+                            .push_str(&format!("{}::{}\t{path}\n", binary.package, binary.target));
+                    }
+                }
+                return Ok((report, true));
+            }
+            if list {
+                let mut report = String::new();
+                for binary in arch_lint::test_binary_size::measure(&root)
+                    .map_err(|message| Error::new(Code::SizeRatchet, message))?
+                {
+                    report.push_str(&format!(
+                        "{}::{}\t{}\t{}\t{}\n",
+                        binary.package, binary.target, binary.lines, binary.files, binary.root
+                    ));
+                }
+                return Ok((report, true));
+            }
+            arch_lint::test_binary_size::run(&root)
+                .map(|report| (report, true))
+                .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
         "panic-ratchet" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -533,6 +589,22 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             arch_lint::discarded_error_ratchet::run(&root)
                 .map_err(|message| Error::new(Code::SizeRatchet, message))
+        }
+        "duplicate-limits" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            let check = || arch_lint::duplicate_limits::run(&root);
+            let (report, passed) = if arch_lint::workspace::has_shared_index(&root) {
+                check().map_err(|error| Error::new(Code::DuplicateLimits, error.to_string()))?
+            } else {
+                arch_lint::workspace::with_shared_walk(&root, |_| check())
+                    .map_err(|error| Error::new(Code::SourceParse, error.to_string()))?
+                    .map_err(|error| Error::new(Code::DuplicateLimits, error.to_string()))?
+            };
+            Ok((report, passed))
         }
         _ => Err(usage()),
     }
@@ -631,6 +703,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["default-feature-lib", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["qualified-core", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -652,7 +728,15 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["test-binary-size", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["panic-ratchet", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["duplicate-limits", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),
@@ -684,6 +768,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        vec!["read-errors", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         vec!["import-graph", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
@@ -702,10 +790,11 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
         );
     }
 
-    const SLOW_GUARDS: [&str; 5] = [
+    const SLOW_GUARDS: [&str; 6] = [
         "api-surface",
         "trusted-base",
         "size-ratchet",
+        "test-binary-size",
         "public-surface",
         "discarded-error-ratchet",
     ];

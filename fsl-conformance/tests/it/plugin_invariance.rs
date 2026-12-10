@@ -162,7 +162,7 @@ fn guarded_package() -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("filament", "guarded.native"),
         "guarded.native",
         GUARDED.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");

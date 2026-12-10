@@ -1281,7 +1281,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         SourceIdentity::new("a", "temporal-rulings-occurrence-index"),
         "temporal-rulings.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the twin clauses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

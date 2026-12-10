@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Every [`Limits`] field is enforced as the caller supplies it,
-//! above or below [`Limits::default`] (NFR-001: an implementation ceiling is
+//! Every [`SyntaxLimits`] field is enforced as the caller supplies it,
+//! above or below [`SyntaxLimits::default`] (NFR-001: an implementation ceiling is
 //! not a domain bound), and [`fsl_cst::ParsedSource::effective_limits`]
 //! records exactly the limits the parse was checked against. Each test goes
 //! through the public [`fsl_cst::parse`]/[`fsl_cst::parse_source`] entry
@@ -9,7 +9,7 @@
 //! Bracket nesting has no ceiling of its own: the lexer and the parser keep
 //! explicit stacks, so the deep-nesting test below runs on a 512 KiB thread.
 use fsl_cst::diagnostic::read_source;
-use fsl_cst::{CompleteCode, CompleteDiagnostic, Limits, ParsedSource};
+use fsl_cst::{CompleteCode, CompleteDiagnostic, SyntaxLimits, ParsedSource};
 use fsl_foundation::{SourceIdentity, SyntaxLimit};
 use ix_trace_rs::trace;
 
@@ -27,18 +27,18 @@ fn identity(id: &str) -> SourceIdentity {
     }
 }
 
-/// Limits large enough that no ceiling is reached, for measuring a source.
-fn unbounded() -> Limits {
-    Limits {
+/// SyntaxLimits large enough that no ceiling is reached, for measuring a source.
+fn unbounded() -> SyntaxLimits {
+    SyntaxLimits {
         source_bytes: usize::MAX,
         tokens: usize::MAX,
         nodes: usize::MAX,
         work_units: usize::MAX,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     }
 }
 
-fn parse(id: &str, text: &str, limits: Limits) -> Result<ParsedSource, CompleteCode> {
+fn parse(id: &str, text: &str, limits: SyntaxLimits) -> Result<ParsedSource, CompleteCode> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     fsl_cst::parse(
         &qsl3309_parser_context,
@@ -79,19 +79,19 @@ fn a_caller_raised_source_byte_ceiling_admits_past_the_default() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut text = comment_padded(0);
     text.push_str("// ");
-    text.push_str(&"a".repeat(Limits::default().source_bytes));
+    text.push_str(&"a".repeat(SyntaxLimits::default().source_bytes));
     text.push('\n');
     assert_eq!(
-        parse("bytes-default", &text, Limits::default()).unwrap_err(),
+        parse("bytes-default", &text, SyntaxLimits::default()).unwrap_err(),
         // `source_bytes` is a `SyntaxLimit` kind the catalog
         // admits, so it now reports `stage_limit_exceeded`.
         CompleteCode::StageLimitExceeded,
         "the default source-byte ceiling must refuse a source past it"
     );
 
-    let raised = Limits {
+    let raised = SyntaxLimits {
         source_bytes: text.len(),
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let parsed = parse("bytes-raised", &text, raised)
         .expect("a caller-raised source-byte ceiling must admit a source at it");
@@ -103,9 +103,9 @@ fn a_caller_raised_source_byte_ceiling_admits_past_the_default() {
         identity("bytes-past"),
         "limits.native",
         text.as_bytes(),
-        Limits {
+        SyntaxLimits {
             source_bytes: text.len() - 1,
-            ..Limits::default()
+            ..SyntaxLimits::default()
         },
     )
     .unwrap_err();
@@ -125,21 +125,21 @@ fn a_caller_raised_source_byte_ceiling_admits_past_the_default() {
 #[test]
 fn a_caller_raised_token_ceiling_admits_past_the_default_and_refuses_one_less() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let text = comment_padded(Limits::default().tokens / 2 + 10);
+    let text = comment_padded(SyntaxLimits::default().tokens / 2 + 10);
     let leaves = parse("tokens-measure", &text, unbounded())
         .unwrap()
         .cst()
         .tokens()
         .len();
-    assert!(leaves > Limits::default().tokens);
+    assert!(leaves > SyntaxLimits::default().tokens);
     assert_eq!(
-        parse("tokens-default", &text, Limits::default()).unwrap_err(),
+        parse("tokens-default", &text, SyntaxLimits::default()).unwrap_err(),
         CompleteCode::StageLimitExceeded,
     );
 
-    let raised = Limits {
+    let raised = SyntaxLimits {
         tokens: leaves,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let parsed = parse("tokens-raised", &text, raised)
         .expect("a caller-raised token ceiling must admit a unit at it");
@@ -151,9 +151,9 @@ fn a_caller_raised_token_ceiling_admits_past_the_default_and_refuses_one_less() 
         identity("tokens-past"),
         "limits.native",
         text.as_bytes(),
-        Limits {
+        SyntaxLimits {
             tokens: leaves - 1,
-            ..Limits::default()
+            ..SyntaxLimits::default()
         },
     )
     .unwrap_err();
@@ -174,23 +174,23 @@ fn a_caller_raised_token_ceiling_admits_past_the_default_and_refuses_one_less() 
 fn a_caller_raised_node_ceiling_admits_past_the_default_and_refuses_one_less() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     // Each `+x` operand adds five syntax nodes and two leaves.
-    let text = plus_chain(Limits::default().nodes / 5 + 100);
+    let text = plus_chain(SyntaxLimits::default().nodes / 5 + 100);
     let measured = parse("nodes-measure", &text, unbounded()).unwrap();
     let nodes = measured.cst().nodes().len();
-    assert!(nodes > Limits::default().nodes, "{nodes} nodes");
-    assert!(measured.cst().tokens().len() <= Limits::default().tokens);
+    assert!(nodes > SyntaxLimits::default().nodes, "{nodes} nodes");
+    assert!(measured.cst().tokens().len() <= SyntaxLimits::default().tokens);
 
     let source = || {
         read_source(
             identity("nodes"),
             "limits.native",
             text.as_bytes(),
-            Limits::default().source_bytes,
+            SyntaxLimits::default().source_bytes,
         )
         .unwrap()
     };
     assert_eq!(
-        fsl_cst::parse_source(&qsl3309_parser_context, source(), Limits::default())
+        fsl_cst::parse_source(&qsl3309_parser_context, source(), SyntaxLimits::default())
             .unwrap_err()
             .code,
         // The node ceiling is a `SyntaxLimit` kind the catalog
@@ -198,9 +198,9 @@ fn a_caller_raised_node_ceiling_admits_past_the_default_and_refuses_one_less() {
         CompleteCode::StageLimitExceeded,
     );
 
-    let raised = Limits {
+    let raised = SyntaxLimits {
         nodes,
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     let parsed = fsl_cst::parse_source(&qsl3309_parser_context, source(), raised)
         .expect("a caller-raised node ceiling must admit a unit at it");
@@ -210,9 +210,9 @@ fn a_caller_raised_node_ceiling_admits_past_the_default_and_refuses_one_less() {
     let refusal = fsl_cst::parse_source(
         &qsl3309_parser_context,
         source(),
-        Limits {
+        SyntaxLimits {
             nodes: nodes - 1,
-            ..Limits::default()
+            ..SyntaxLimits::default()
         },
     )
     .unwrap_err();
@@ -231,9 +231,9 @@ fn a_caller_raised_node_ceiling_admits_past_the_default_and_refuses_one_less() {
 #[test]
 fn the_whitespace_fast_path_records_only_limits_it_enforced() {
     let text = comment_padded(3);
-    let raised = Limits {
-        tokens: Limits::default().tokens + 1,
-        ..Limits::default()
+    let raised = SyntaxLimits {
+        tokens: SyntaxLimits::default().tokens + 1,
+        ..SyntaxLimits::default()
     };
     let parsed = parse("fast-path", &text, raised).unwrap();
     let at = text.len() - 1;
@@ -247,7 +247,7 @@ fn the_whitespace_fast_path_records_only_limits_it_enforced() {
                 at,
                 " ",
                 edited.as_bytes(),
-                Limits::default()
+                SyntaxLimits::default()
             )
             .unwrap()
             .is_none(),
@@ -295,7 +295,7 @@ fn nested_options(depth: usize) -> String {
 }
 
 /// `outcome` is admitted, with exactly `limits` recorded.
-fn assert_admitted_under(outcome: Result<ParsedSource, Box<CompleteDiagnostic>>, limits: Limits) {
+fn assert_admitted_under(outcome: Result<ParsedSource, Box<CompleteDiagnostic>>, limits: SyntaxLimits) {
     let parsed = outcome.unwrap_or_else(|refusal| panic!("expected admission, got {refusal:?}"));
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.effective_limits(), limits);
@@ -311,7 +311,7 @@ fn deep_brackets_parse_under_raised_ceilings_with_the_limits_recorded() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     on_bounded_stack(move || {
         const DEPTH: usize = 6_000;
-        let limits = Limits::default()
+        let limits = SyntaxLimits::default()
             .with_tokens(10_000_000)
             .with_nodes(10_000_000);
 
@@ -352,17 +352,17 @@ fn a_zero_source_byte_allowance_refuses_a_non_empty_source() {
         identity("bytes-zero"),
         "limits.native",
         text.as_bytes(),
-        Limits {
+        SyntaxLimits {
             source_bytes: 0,
-            ..Limits::default()
+            ..SyntaxLimits::default()
         },
     )
     .unwrap_err();
     assert_eq!(refusal.code, CompleteCode::StageLimitExceeded);
     assert_eq!(refusal.limit(), Some(SyntaxLimit::SourceBytes { bound: 0 }));
-    let exact = Limits {
+    let exact = SyntaxLimits {
         source_bytes: text.len(),
-        ..Limits::default()
+        ..SyntaxLimits::default()
     };
     assert!(parse("bytes-exact", text, exact).is_ok());
 }

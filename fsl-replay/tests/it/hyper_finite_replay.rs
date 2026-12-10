@@ -80,7 +80,7 @@ impl Native {
         spine::package_with_temporal_selections(
             &checked,
             &selections,
-            spine::PackageLimits::default(),
+            spine::PackageEmissionLimits::default(),
             &cancel,
         )
         .expect("the finite native package emits with its actual clock binding");

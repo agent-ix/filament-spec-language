@@ -102,7 +102,7 @@ fn package_of(declarations: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default()
+        fsl_cst::SyntaxLimits::default()
             .with_tokens(1 << 24)
             .with_nodes(1 << 24)
             .with_source_bytes(1 << 26)

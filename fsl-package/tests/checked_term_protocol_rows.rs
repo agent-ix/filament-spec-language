@@ -24,7 +24,7 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:protocol-rows"),
         "program.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);

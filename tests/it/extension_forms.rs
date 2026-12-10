@@ -9,12 +9,13 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     admission_evidence, check, core_vocabulary, package, parse_selecting_extensions, select,
-    AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, PackageLimits,
-    ParseRequest, ProfileCatalogInput, SpineLimits,
+    AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit,
+    PackageEmissionLimits, ParseRequest, ProfileCatalogInput, SpineLimits,
 };
 use fsl_semantics::check::{CheckCause, ExtensionCause, NamedDeclaration};
 use fsl_semantics::library::bundle::{
-    Definition, DefinitionCatalog, DefinitionRole, PackageLimits as CatalogLimits, ReaderAuthority,
+    Definition, DefinitionCatalog, DefinitionRole, ReaderAuthority,
+    ResolvedPackageLimits as CatalogLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -126,7 +127,7 @@ fn compile_parts(
     )
     .map_err(refusal)?
     .into_value();
-    let emitted = package(&checked, PackageLimits::default(), &cancel)
+    let emitted = package(&checked, PackageEmissionLimits::default(), &cancel)
         .map_err(refusal)?
         .into_value();
     Ok((models, checked, emitted))

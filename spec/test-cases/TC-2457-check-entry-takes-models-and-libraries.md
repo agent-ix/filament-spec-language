@@ -28,4 +28,4 @@ Verify `fsl_command::command::check_outcome` and the `missing_import` message. S
 - Step 4: `invalid-request` naming `--model` or `--library` and the identity; no model file is read.
 - Step 5: the `Eligible` check succeeds at S4 with no diagnostic; both checks at `N` succeed at S4; at `N - 1` the document is `incomplete`, `last_stage` `null`, one `resource_exhausted` diagnostic naming `dependent_bytes` and `N - 1`, never success.
 
-Test: `tests/it/check_imports.rs`.
+Test: `fsl-command/tests/it/check_imports_root.rs`.

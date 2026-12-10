@@ -169,7 +169,7 @@ fn source_package_for_debug(body: &str) -> CheckedPackage {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source parses");
     assert!(parsed.is_admissible(), "the source is admissible");

@@ -290,7 +290,7 @@ fn accepted_execution_points_are_keyed_to_authored_state_clauses_and_emitted() {
         points.insert(clause.to_owned(), point);
         let checked = compile_with_execution_points(&document, declaration, &points, limits)
             .unwrap_or_else(|refusal| panic!("the accepted point checks: {refusal:?}"));
-        let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+        let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
             .expect("the point-bearing package emits")
             .into_value();
         let bytes = emitted.package().bytes();
@@ -925,8 +925,8 @@ fn a_unit_with_linked_dispatch_emits_a_package() {
         .unwrap_or_else(|refusal| panic!("the linked unit emits, got {refusal:?}"))
     };
     let (first, second) = (emit(), emit());
-    assert!(!first.bytes().is_empty());
-    assert_eq!(first.bytes(), second.bytes());
+    assert!(!first.package().bytes().is_empty());
+    assert_eq!(first.package().bytes(), second.package().bytes());
 }
 
 /// `document` with the object type `name` declared abstract.
@@ -1652,7 +1652,7 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
     )
     .expect("checks")
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
         .expect("packages")
         .into_value();
     let context = fsl_replay::PluginReplayContext::new(

@@ -18,7 +18,7 @@ Scope: FR-651-AC-4.
 
 Run FR-651-AC-4's violation plus zero-budget `seven` request, then the per-item budget request.
 
-Tag the tests `#[trace("TC-1711", "FR-651-AC-4")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1711", "FR-651-AC-4")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

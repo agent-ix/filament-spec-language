@@ -1346,7 +1346,7 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
     let fixture = fixture();
     let raised = 1 << 25;
     let mut limits = CallerLimits::default();
-    limits.spine.package = crate::spine::PackageLimits::default().with_output_bytes(raised);
+    limits.spine.package = crate::spine::PackageEmissionLimits::default().with_output_bytes(raised);
     let context = context(&fixture, limits);
     let (p, p_x) = declaration(&fixture, "p");
     let mut wire = context

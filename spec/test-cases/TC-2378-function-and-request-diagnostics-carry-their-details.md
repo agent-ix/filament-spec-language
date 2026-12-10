@@ -16,7 +16,7 @@ Scope: FR-286-AC-18.
 
 ## Test Procedure
 
-Build the `execute` outcome documents of `nope`, of `id_rec` with an argument naming `zz`, and of `id_big` with `"7"`. Test: `tests/it/outcome_diagnostic_details.rs` `function_and_request_diagnostics_carry_details`.
+Build the `execute` outcome documents of `nope`, of `id_rec` with an argument naming `zz`, and of `id_big` with `"7"`. Test: `fsl-command/tests/it/outcome_diagnostic_details.rs` `function_and_request_diagnostics_carry_details`.
 
 Tag the tests `#[trace("TC-2378", "FR-286-AC-18")]`.
 

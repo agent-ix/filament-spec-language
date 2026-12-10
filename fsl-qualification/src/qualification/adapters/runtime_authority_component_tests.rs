@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Component reference controls; no generated expected artifact is published.
 
-#[path = "../../../../fsl-conformance/tests/it/runtime_authority/input.rs"]
+#[path = "../../../../fsl-qualification/tests/it/runtime_authority/input.rs"]
 mod owner_input;
 
 use filament_contract_model::{

@@ -16,7 +16,7 @@ Scope: FR-650-AC-11.
 
 ## Test Procedure
 
-Call `id_map` with entries `b` then `a`, then with a repeated key, three entries, an entry without `value` and an entry with `extra`. Test: `tests/it/run_value_spellings.rs` `a_map_round_trips_in_key_order`.
+Call `id_map` with entries `b` then `a`, then with a repeated key, three entries, an entry without `value` and an entry with `extra`. Test: `fsl-command/tests/it/run_value_spellings.rs` `a_map_round_trips_in_key_order`.
 
 Tag the tests `#[trace("TC-2372", "FR-650-AC-11")]`.
 

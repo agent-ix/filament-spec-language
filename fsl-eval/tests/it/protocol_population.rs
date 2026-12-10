@@ -148,7 +148,7 @@ fn package(
         fsl_foundation::SourceIdentity::new("qsl-2216", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -519,7 +519,7 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
             fsl_foundation::SourceIdentity::new("qsl-2216", format!("{name}-guard.native")),
             format!("{name}-guard.native"),
             source.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

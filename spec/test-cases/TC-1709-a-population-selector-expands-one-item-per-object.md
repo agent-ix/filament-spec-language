@@ -18,7 +18,7 @@ Scope: FR-651-AC-2.
 
 Run FR-651-AC-2's `each` clause selection and `sameIdentity` call selection.
 
-Tag the tests `#[trace("TC-1709", "FR-651-AC-2")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1709", "FR-651-AC-2")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

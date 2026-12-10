@@ -55,7 +55,7 @@ use ix_trace_rs::implements;
 
 /// The caller-owned ceiling of one `filament.checked-package/v2` emission
 /// (FR-255 `emit.output_bytes`, FR-264 Behavior 5). It has no `Default`: the
-/// outer configuration (`PackageLimits`) states the published default.
+/// outer configuration (`PackageEmissionLimits`) states the published default.
 #[cfg(feature = "std")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EmitLimits {

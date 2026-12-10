@@ -12,7 +12,7 @@ pub(super) enum RewardProfile {
     CyclicMdp,
 }
 
-test_support_public!(pub(super),
+test_support_public!(pub(crate),
 /// Actual independently checked cyclic reward stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RewardProbabilityPhase {

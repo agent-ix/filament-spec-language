@@ -42,7 +42,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         unit().as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -118,7 +118,7 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         unit().as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

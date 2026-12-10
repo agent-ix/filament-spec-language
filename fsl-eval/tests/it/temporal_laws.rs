@@ -198,7 +198,7 @@ fn parse_diagnostics(body: &str) -> Vec<fsl_cst::CompleteDiagnostic> {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit")
     .diagnostics()

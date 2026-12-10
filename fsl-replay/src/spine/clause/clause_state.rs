@@ -106,10 +106,9 @@ impl ClauseTraceKind {
     }
 }
 
-/// The limits each evaluation of a carried clause state runs under, as the
-/// batch request carries them.
+/// The limits each evaluation of a carried clause state runs under.
 #[derive(Clone, Copy, Debug)]
-pub struct ClauseLimits {
+pub struct CarriedClauseLimits {
     /// The limits admission re-normalizes the domain packages under.
     pub model: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// FR-106's observation limits.
@@ -147,7 +146,7 @@ pub struct ClauseOpen<'a> {
     /// The object a model-subject clause's `over` parameter names.
     pub over: Option<OverObject>,
     /// The limits of each run.
-    pub limits: ClauseLimits,
+    pub limits: CarriedClauseLimits,
 }
 
 /// One position the caller admitted once (FR-106, FR-641).

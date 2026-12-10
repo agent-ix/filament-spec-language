@@ -472,7 +472,7 @@ fn hybrid_replay_request_for(
     fsl_replay::ReplayRequestWire {
         certificate: None,
         package: fsl_replay::ReplayPackage::read(
-            compiled.bytes(),
+            compiled.package().bytes(),
             fsl_replay::ReplayLimits::default().input_bytes,
         )
         .expect("the emitted package is a replay package"),

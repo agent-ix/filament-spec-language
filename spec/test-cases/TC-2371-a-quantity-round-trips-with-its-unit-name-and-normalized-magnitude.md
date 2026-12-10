@@ -16,7 +16,7 @@ Scope: FR-650-AC-10.
 
 ## Test Procedure
 
-Call `id_q` with a Decimal magnitude and with the unit `s`; call `id_bq` with magnitudes `10` and `11`. Test: `tests/it/run_value_spellings.rs` `a_quantity_round_trips_normalized`.
+Call `id_q` with a Decimal magnitude and with the unit `s`; call `id_bq` with magnitudes `10` and `11`. Test: `fsl-command/tests/it/run_value_spellings.rs` `a_quantity_round_trips_normalized`.
 
 Tag the tests `#[trace("TC-2371", "FR-650-AC-10")]`.
 

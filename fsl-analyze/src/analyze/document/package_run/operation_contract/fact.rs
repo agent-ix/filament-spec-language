@@ -90,7 +90,7 @@ pub enum OperationContractFact {
 impl OperationContractFact {
     /// The missing fact's name.
     #[must_use]
-    pub const fn fact(self) -> &'static str {
+    pub(crate) const fn fact(self) -> &'static str {
         match self {
             Self::RelationModelInputOwner => "relation model input owner",
             Self::RelationExecutionOrder => "relation execution order",
@@ -136,6 +136,42 @@ impl OperationContractFact {
             Self::SimulationClauseProjection => "simulation clause projection",
             Self::SimulationOperationTypePosition => "simulation operation type position",
             Self::SimulationOperationTypeExtent => "simulation operation type extent",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OperationContractFact as Fact;
+
+    #[test]
+    fn a_missing_relation_fact_keeps_its_note_text() {
+        for (fact, note) in [
+            (Fact::RelationModelInputOwner, "relation model input owner"),
+            (Fact::AbstractionBindings, "abstraction bindings"),
+            (Fact::RelationExecutionOrder, "relation execution order"),
+            (
+                Fact::SourceOwnedOperationContractRecord,
+                "source-owned operation-contract record",
+            ),
+            (
+                Fact::EffectiveOperationContractOwner,
+                "effective operation-contract owner",
+            ),
+            (
+                Fact::RelationOperationDeclaringType,
+                "relation operation declaring type",
+            ),
+            (
+                Fact::RelationOperationSignature,
+                "relation operation signature",
+            ),
+            (
+                Fact::RelationOperationContractExtent,
+                "relation operation-contract extent",
+            ),
+        ] {
+            assert_eq!(fact.fact(), note);
         }
     }
 }

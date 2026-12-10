@@ -50,7 +50,7 @@ fn assemble(
     let (text, assembled) = assemble_selected_as(owner, &packages(), body);
     (
         text,
-        assembled.map_err(|refusal| refusal.into_errors().into_vec()),
+        assembled.map_err(|refusal| refusal.into_errors().into_iter().collect()),
     )
 }
 
@@ -805,7 +805,8 @@ fn package_units_and_dimensions_resolve_in_source_unit_graphs() {
         assembled
             .expect_err("this package-unit form is refused")
             .into_errors()
-            .into_vec()
+            .into_iter()
+            .collect::<Vec<_>>()
     };
     let errors = refusal("unit bad : M::Rate = rational(1, 2) * s;");
     let [error] = errors.as_slice() else {

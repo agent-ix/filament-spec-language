@@ -91,7 +91,7 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
         fsl_foundation::SourceIdentity::new("protocol-delivery", "unit.native"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("unit parsed");
     assert!(

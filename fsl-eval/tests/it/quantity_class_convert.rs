@@ -73,7 +73,7 @@ fn refusal_region_text(functions: &str) -> (CheckCause, String) {
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the refusal fixture");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the refusal fixture");

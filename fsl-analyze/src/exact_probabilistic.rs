@@ -51,6 +51,7 @@ mod residual;
 mod reward_interval;
 mod route;
 mod rows;
+#[cfg(test)]
 mod settle;
 pub(crate) mod store;
 mod tail;
@@ -243,7 +244,10 @@ pub use fair::{
     FairExpectedRewardResult, FairLongRunResult, FairProductError, FairRandomizedWitness,
     FairUnboundedResult, SchedulerChoice,
 };
-pub(crate) use fair::{decide_fair_long_run_mdp_with_meter, decide_fair_reachability_with_meter};
+pub(crate) use fair::{
+    decide_fair_long_run_mdp_with_budget_and_meter, decide_fair_long_run_mdp_with_meter,
+    decide_fair_reachability_with_budget, decide_fair_reachability_with_meter,
+};
 pub use fair_interval::decide_fair_reachability_threshold;
 pub(crate) use finite_horizon::round as round_probability;
 pub use finite_horizon::ResetProcess;
@@ -282,7 +286,6 @@ pub(crate) use route::{
     TimedRoute,
 };
 pub use rows::free_delays_choice;
-pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;
@@ -294,8 +297,11 @@ pub use unbounded::{
     UnboundedResult,
 };
 pub(crate) use unbounded::{
-    charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_meter, decide_proper_terminal, Graph,
+    charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
+    decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
+    decide_long_run_mdp_with_budget_and_meter,
+    decide_long_run_mdp_with_meter, decide_proper_terminal, decide_reachability_with_budget,
+    decide_until_with_budget, Graph,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,

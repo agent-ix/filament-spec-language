@@ -2,7 +2,7 @@
 //! Executable numeric, query, object, state, time and temporal parser cases.
 
 use fsl_cst::{
-    CompleteCause, CompleteCode, CstElement, CstNode, Limits, ParsedSource, Production, TokenKind,
+    CompleteCause, CompleteCode, CstElement, CstNode, SyntaxLimits, ParsedSource, Production, TokenKind,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
@@ -24,7 +24,7 @@ fn parse(source: &str) -> ParsedSource {
         SourceIdentity::new("test", "test:production-source-forms"),
         "production-source-forms.native",
         source.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("authored UTF-8 and source metadata")
 }

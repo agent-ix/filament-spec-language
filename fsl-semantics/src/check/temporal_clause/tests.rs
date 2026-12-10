@@ -19,7 +19,7 @@ use crate::family::requirements::Requirements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::temporal::TemporalNodeId;
 use fsl_foundation::bound::IntervalKey;
-use crate::family::{DiagnosticSink, ScopeStack, StageLimits};
+use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 
 const VALUE: &str = "filament.value.complete/v1";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -61,7 +61,7 @@ fn assemble(text: &str) -> PackageDeclarations {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -164,7 +164,7 @@ fn check(package: &PackageDeclarations) -> Outcome {
     let mut scopes = ScopeStack::default();
     let mut cx = CheckContext::new(
         &declarations,
-        StageLimits {
+        FamilyContractStageLimits {
             input_bytes: u64::MAX,
             node_count: u64::MAX,
         },
@@ -709,7 +709,7 @@ record Counter",
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("S1 reads the unit");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

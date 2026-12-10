@@ -1516,7 +1516,7 @@ pub(crate) fn run_package_temporal_over(
         // FR-516: the capacity is the system setting
         // `progress.covered_positions` (FR-255), not a request member.
         progress_capacity: request.bounds.covered_positions,
-        emit: crate::spine::PackageLimits::default().emit(),
+        emit: crate::spine::PackageEmissionLimits::default().emit(),
     };
     run_temporal_meter(
         &run,
@@ -1565,7 +1565,8 @@ pub struct PackageSampledRequest<'a> {
     /// `package`'s own.
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    pub native_join_budget:
+        Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     /// The evaluation meter's accounting limits.
     pub accounting: filament_exact::ScalarLimits,
 }
@@ -1829,10 +1830,7 @@ fn bind_admitted(
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
     let mut binding = super::RunBinding::of_admitted(package, name).ok_or_else(|| {
-        PackageSelectionNotRead::Selection {
-            member: "clause.selection",
-            reason: "an admitted clause node has a key".to_owned(),
-        }
+        PackageSelectionNotRead::selection("clause.selection", "an admitted clause node has a key")
     })?;
     binding.claim = binding.claim.filter(|claim| driven == Some(claim.node()));
     report.binding = Some(Box::new(binding));
@@ -1910,10 +1908,10 @@ fn evaluate_sampled(
                 progress, window, ..
             } = &screened.trace
             else {
-                return Err(PackageSelectionNotRead::Selection {
-                    member: "clause.selection.trace",
-                    reason: "screening retains the timestamped trace kind".to_owned(),
-                });
+                return Err(PackageSelectionNotRead::selection(
+                    "clause.selection.trace",
+                    "screening retains the timestamped trace kind",
+                ));
             };
             kept = TraceInput::Timestamped {
                 observations: screened

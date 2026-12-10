@@ -26,4 +26,4 @@ FR-644-AC-7.
 
 - Step 1: records 0 and 1 give events with `settled` `false` and no `settlement`; record 2 gives an event with `settled` `true`, a `disposition` equal to step 2's (category `success`, basis `closed-scope`, no `finite_window`), and `settlement` `{"step": "3", "trigger": "decided", "basis": "decisive-witness", "horizon": "2", "position": "2"}`; the summary entry carries the same `settlement`; the summary has no `ledger`.
 
-Test: `tests/it/run_wire.rs`.
+Test: `fsl-command/tests/it/run_wire.rs`.

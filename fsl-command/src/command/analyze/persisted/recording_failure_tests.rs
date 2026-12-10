@@ -2,7 +2,7 @@
 //! Real original Source/package acquisition failures, finalized by their private owner.
 
 use super::*;
-use crate::command::{self, CommandLimits, RunLimits};
+use crate::command::{self, CommandLimits, CommandRunLimits};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::provider::ProviderOptions;
 use ix_trace_rs::trace;
@@ -108,7 +108,7 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
         let mut executions = 0;
         command::with_analyze_execution(
             &directory.path().join("analyze.json"),
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &caller_limits(),
             &NativeOnly,
             Vec::new(),
@@ -338,7 +338,7 @@ fn genuine_source_and_package_partial_ok_accounting_cannot_use_err_omission() {
         let mut executions = 0;
         command::with_analyze_execution(
             &directory.path().join("analyze.json"),
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &caller_limits(),
             &NativeOnly,
             Vec::new(),

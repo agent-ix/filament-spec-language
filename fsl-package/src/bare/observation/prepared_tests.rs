@@ -56,7 +56,7 @@ fn with_bare(
         fsl_foundation::SourceIdentity::new("test", name),
         "prepared.native",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the authored source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

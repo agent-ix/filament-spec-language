@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 use super::check::NamedScope;
 use super::source_facts::PlanFacts;
 use super::{CheckCause, Scope, SemanticCheckRefusal, Signatures, Typer};
-use crate::family::{CheckContext, DiagnosticSink, ScopeStack, StageLimits};
+use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 use filament_checked::model::plan::CheckedPlan;
 use filament_checked::CheckedBody;
 
@@ -599,7 +599,7 @@ fn check_expression(
     let mut scopes = ScopeStack::default();
     let mut typer = typer.with_context(CheckContext::new(
         context.scope,
-        StageLimits {
+        FamilyContractStageLimits {
             input_bytes: context.limits.input_bytes(),
             node_count: context.limits.nodes(),
         },

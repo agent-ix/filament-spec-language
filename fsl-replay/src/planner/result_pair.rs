@@ -165,7 +165,10 @@ impl PlannerResultPair {
     /// Compare complete request values by RFC 8785 canonical JSON bytes.
     #[implements("FR-530-AC-15")]
     #[implements("FSpec-FR-492-AC-20", "FSpec-FR-492-AC-22")]
-    pub fn same_request(&self, current_request: &Value) -> Result<bool, PlannerResultPairError> {
+    pub fn same_request(
+        &self,
+        current_request: &Value,
+    ) -> Result<bool, PlannerResultPairError> {
         Ok(encode_value(&self.request)? == encode_value(current_request)?)
     }
 

@@ -71,7 +71,7 @@ fn original_effective_identity_reaches_native_requests() {
         SourceIdentity::new("agent-ix", "test:model.fsl"),
         "model.fsl",
         model.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .unwrap();
     let packages =
@@ -247,7 +247,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
             model.as_bytes(),
-            fsl_cst::Limits::default().source_bytes,
+            fsl_cst::SyntaxLimits::default().source_bytes,
         )
         .unwrap();
         let packages =
@@ -494,7 +494,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
             model.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
         let errors = fsl_model_intake::compile_model_unit_with_causes(
@@ -554,7 +554,7 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 SourceIdentity::new("agent-ix", "test:plant.fsl"),
                 "plant.fsl",
                 model.as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .unwrap();
             let errors = fsl_model_intake::compile_model_unit_with_causes(
@@ -853,7 +853,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
         SHOP.as_bytes(),
-        fsl_cst::Limits::default().source_bytes,
+        fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the model source metadata is admitted");
     let packages = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
@@ -1104,7 +1104,7 @@ fn analyze_package_request_honors_model_format_without_content_sniffing() {
             "native-analyze/1",
             request,
         );
-        let error = command::prepare_analyze(&path, command::RunLimits::default())
+        let error = command::prepare_analyze(&path, command::CommandRunLimits::default())
             .err()
             .expect("the selected format must be enforced");
         assert_selected_model_format_refusal(&error, Operation::Analyze, &file, reason);
@@ -1132,7 +1132,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
             request,
         );
         let error = command::prepare_run(&fsl_command::command::RunRequest {
-            limits: command::RunLimits::default(),
+            limits: command::CommandRunLimits::default(),
             ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
         })
         .err()
@@ -1168,7 +1168,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         "native-analyze/1",
         request,
     );
-    let error = command::prepare_analyze(&path, command::RunLimits::default())
+    let error = command::prepare_analyze(&path, command::CommandRunLimits::default())
         .err()
         .expect("duplicate selected package identities refuse");
     let outcome: Value = serde_json::from_slice(
@@ -1209,7 +1209,7 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
         SHOP.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the model unit parses");
     let expected = compile_model_unit(&parsed, ModelNormalizationLimits::default())

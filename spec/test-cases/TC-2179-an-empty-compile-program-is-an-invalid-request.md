@@ -16,7 +16,7 @@ Scope: FR-480-AC-19.
 
 ## Test Procedure
 
-1. Send a `native-compile/1` request with `program` `[]`. Test: `tests/it/compile_command.rs` `compile_empty_program_is_invalid_request`.
+1. Send a `native-compile/1` request with `program` `[]`. Test: `fsl-command/tests/it/compile_command.rs` `compile_empty_program_is_invalid_request`.
 2. Call `PackageDeclarations::assemble_units` with an empty unit list. Test: `fsl-semantics/tests/it/dimension_equivalence.rs` `an_empty_unit_list_breaks_the_assemblers_invariant`.
 
 Tag the tests `#[trace("TC-2179", "FR-480-AC-19")]`.

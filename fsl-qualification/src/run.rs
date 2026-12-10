@@ -24,7 +24,7 @@ use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_replay::spine::{
     check, package, parse, run, select, AdmittedModels, Call, CallArgument, CheckedUnit,
-    DependencyInput, FrontEndFailure, OverObject, PackageLimits, ParseRequest, ParsedUnitSource,
+    DependencyInput, FrontEndFailure, OverObject, PackageEmissionLimits, ParseRequest, ParsedUnitSource,
     SpineLimits,
 };
 use fsl_replay::{
@@ -375,9 +375,9 @@ fn front_end(
         }
     };
     let limits = match input.limit {
-        FrontEndLimit::OutputBytes(bytes) => PackageLimits::default().with_output_bytes(bytes),
+        FrontEndLimit::OutputBytes(bytes) => PackageEmissionLimits::default().with_output_bytes(bytes),
         FrontEndLimit::OutputBytesOneBelowEmitted => one_below_emitted(&checked),
-        FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageLimits::default(),
+        FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageEmissionLimits::default(),
     };
     let emitted = package(&checked, limits, cancel);
     Ok(Report::Document(Box::new(OutcomeDocument::from_package(
@@ -391,21 +391,21 @@ fn front_end(
 /// bounds (FR-255, FR-277-AC-1). When the unlimited emission or the read-back
 /// fails the limits stay at their defaults, so the case reports that failure.
 #[implements("FR-564-AC-2")]
-fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
-    let Ok(emitted) = package(checked, PackageLimits::default(), &Cancel::new()) else {
-        return PackageLimits::default();
+fn one_below_emitted(checked: &CheckedUnit) -> PackageEmissionLimits {
+    let Ok(emitted) = package(checked, PackageEmissionLimits::default(), &Cancel::new()) else {
+        return PackageEmissionLimits::default();
     };
     let emitted = emitted.into_value();
     let Ok(document) = filament_canonical::read(emitted.package().bytes(), u64::MAX) else {
-        return PackageLimits::default();
+        return PackageEmissionLimits::default();
     };
     let Ok(encoded) =
         filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
     else {
-        return PackageLimits::default();
+        return PackageEmissionLimits::default();
     };
     let canonical = u64::try_from(encoded.len()).unwrap_or(u64::MAX);
-    PackageLimits::default().with_output_bytes(canonical.saturating_sub(1))
+    PackageEmissionLimits::default().with_output_bytes(canonical.saturating_sub(1))
 }
 
 /// `execute` over the case's unit: the typed result of

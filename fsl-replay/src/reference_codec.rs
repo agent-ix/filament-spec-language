@@ -4347,7 +4347,9 @@ pub(crate) fn written_native_json_with_budget(
     admission.finish(result)
 }
 
-/// Clone an already-owned original result through the same admitted JSON walker.
+pub(crate) use json::RecordingJsonBuildError;
+
+/// Copy the original JSON result through the admitted representation walker.
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub(crate) fn clone_recording_json_with_budget(
     value: &Value,
@@ -4358,8 +4360,6 @@ pub(crate) fn clone_recording_json_with_budget(
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
-
-pub(crate) use json::RecordingJsonBuildError;
 
 /// Materialize one already-admitted canonical document with privately held
 /// original number ownership hints. Hints confer no result/native authority.

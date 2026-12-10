@@ -6993,8 +6993,7 @@ fn rebuild_model_trace(
                     return Ok(None);
                 }
                 let state_findings = view.findings_at_stop(&current);
-                if let Ok(state_findings) =
-                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
                     let (_, state_key) = system
                         .state_key(

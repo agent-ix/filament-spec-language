@@ -153,7 +153,7 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
 #[test]
 #[trace("FR-1022-AC-3", "FR-1022-AC-8")]
 fn an_assembled_package_reaches_the_typed_evidence_result() {
-    use fsl_command::command::{run, ExportSelection, RunLimits};
+    use fsl_command::command::{run, ExportSelection, CommandRunLimits};
 
     let (case, path) = braking(COUNTER.as_bytes(), member());
     let ordinary = plain(&path);
@@ -175,7 +175,7 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
     );
     let result = run(&fsl_command::command::RunRequest {
         export: Some(ExportSelection::Evidence),
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         overrides: RequestOverrides::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
@@ -208,7 +208,7 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
 #[test]
 #[trace("TC-104")]
 fn explicit_export_selection_preserves_bounds_and_output_overrides() {
-    use fsl_command::command::{run, ExportSelection, RunLimits};
+    use fsl_command::command::{run, ExportSelection, CommandRunLimits};
 
     let (case, path) = braking(COUNTER.as_bytes(), member());
     let target = case.path("selected.tla");
@@ -218,9 +218,9 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
     };
     let limited = run(&fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
-        limits: RunLimits {
+        limits: CommandRunLimits {
             dependent_bytes: 1,
-            ..RunLimits::default()
+            ..CommandRunLimits::default()
         },
         overrides,
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
@@ -232,7 +232,7 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
     let spine = std::collections::BTreeMap::from([(fsl_foundation::Setting::ExportOutputBytes, 1)]);
     let exhausted = run(&fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         overrides: RequestOverrides {
             limits: Some(&spine),
             ..overrides
@@ -245,7 +245,7 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
 
     let result = run(&fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
-        limits: RunLimits::default(),
+        limits: CommandRunLimits::default(),
         overrides,
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })

@@ -1035,7 +1035,7 @@ fn reference_refuses_state_dependent_hybrid_rates() {
         fsl_foundation::SourceIdentity::new("false-claim-corpus", "hybrid-rate"),
         "unit.native",
         source.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the source is within parser limits");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
@@ -1151,7 +1151,7 @@ fn the_parser_refuses_a_non_literal_probability_weight() {
             fsl_foundation::SourceIdentity::new("test", "weight"),
             "weight.native",
             unit.as_bytes(),
-            fsl_cst::Limits::default(),
+            fsl_cst::SyntaxLimits::default(),
         )
         .expect("the parser runs")
         .is_admissible()

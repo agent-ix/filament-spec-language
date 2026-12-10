@@ -5565,7 +5565,7 @@ mod tests {
     /// The data literal that the clause text `text` spells.
     fn literal(parser: &fsl_cst::ParserContext, text: &str) -> (DataLiteral, bool) {
         let expression =
-            parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
+            parse_clause_text(parser, text, fsl_cst::SyntaxLimits::default()).expect("one clause");
         let spans = ExpressionSpans::at_point(&expression, 0).expect("spans fit");
         (
             DataLiteral::EmptyCollection(ExpressionForm { expression, spans }),

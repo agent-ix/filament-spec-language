@@ -18,7 +18,7 @@ Scope: FR-651-AC-5.
 
 Run each malformed request FR-651-AC-5 lists, and the syntax-error program.
 
-Tag the tests `#[trace("TC-1712", "FR-651-AC-5")]`; they live in `tests/it/run_items.rs`.
+Tag the tests `#[trace("TC-1712", "FR-651-AC-5")]`; they live in `fsl-command/tests/it/run_items.rs`.
 
 ## Expected Results
 

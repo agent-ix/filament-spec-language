@@ -3,18 +3,16 @@
 //! emits (FR-060 T12-A). A consumer that reaches FSL only through this crate
 //! compiles through [`compile_package`] and never names [`crate::spine`].
 
-use fsl_foundation::SourceIdentity;
-use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::ModelPackageInput;
-use ix_trace_rs::implements;
-
 use crate::bounds::ReplayLimits;
 use crate::execute::{
     request_limits, run_spine_with_temporal_selections_and_execution_points, Recompiled,
     ReplayRefusal, SpineUnit,
 };
 use crate::request::StageLimits;
-use crate::spine::{self, DependencyInput};
+use crate::spine::{self, DependencyInput, EmittedUnit};
+use fsl_foundation::SourceIdentity;
+use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
 
 /// The one source unit a compile reads: its source identity, the package
 /// manifest's top-level name its nodes are keyed under (it has no default),
@@ -29,30 +27,6 @@ pub struct CompileUnit<'a> {
     pub path: &'a str,
     /// The unit's bytes.
     pub bytes: &'a [u8],
-}
-
-/// One source unit compiled and emitted: its `filament.checked-package/v2`
-/// bytes.
-#[derive(Clone, Debug)]
-pub struct CompiledPackage {
-    emitted: spine::EmittedUnit,
-}
-
-impl CompiledPackage {
-    pub(crate) fn new(emitted: spine::EmittedUnit) -> Self {
-        Self { emitted }
-    }
-
-    /// The emitted `filament.checked-package/v2` bytes.
-    pub fn bytes(&self) -> &[u8] {
-        self.emitted.package().bytes()
-    }
-
-    /// The checked package's identity and document-type contract version.
-    #[implements("FR-404-AC-1")]
-    pub fn package_id(&self) -> crate::PackageId {
-        crate::PackageId::from_identity(self.emitted.package().name())
-    }
 }
 
 /// What one compile reads: the source unit, I1's package input, the
@@ -86,7 +60,8 @@ pub struct CompileRequest<'a> {
     /// separately owned imported libraries, and never changes `mod`'s
     /// Euclidean semantics. A demanded law that is absent is the checker's
     /// typed missing-selection refusal.
-    pub integer_division: Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
+    pub integer_division:
+        Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
     /// The stage limits.
     pub limits: StageLimits,
     /// The replay limits.
@@ -126,8 +101,8 @@ impl<'a> CompileRequest<'a> {
 /// [`ReplayRefusal::DependencyInput`] for a library that shares the unit's
 /// owner, and [`ReplayRefusal::LimitAboveReader`] for an S1 limit above the
 /// reader limit.
-pub fn compile_package(request: CompileRequest<'_>) -> Result<CompiledPackage, ReplayRefusal> {
-    Ok(CompiledPackage::new(recompile_request(request)?.emitted))
+pub fn compile_package(request: CompileRequest<'_>) -> Result<EmittedUnit, ReplayRefusal> {
+    Ok(recompile_request(request)?.emitted)
 }
 
 /// The one compile [`compile_package`] and [`crate::compile_admitted`] both

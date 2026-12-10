@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2198: syntax errors use bounded, user-facing descriptions.
-use fsl_cst::{CompleteCode, Limits};
+use fsl_cst::{CompleteCode, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
@@ -14,7 +14,7 @@ fn messages(text: &str) -> Vec<String> {
         SourceIdentity::new("test", "test:qsl-2198-syntax-messages"),
         "messages.native",
         text.as_bytes(),
-        Limits::default(),
+        SyntaxLimits::default(),
     )
     .expect("source is valid UTF-8");
     assert!(!parsed.is_admissible(), "{text}");

@@ -43,7 +43,7 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 format!("{header}{text}").as_bytes(),
-                fsl_cst::Limits::default(),
+                fsl_cst::SyntaxLimits::default(),
             )
             .expect("the source parses");
             assert_eq!(parsed.diagnostics(), []);

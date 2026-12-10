@@ -53,7 +53,7 @@ fn enum_fixture() -> (String, Vec<u8>) {
         fsl_foundation::SourceIdentity::new("test", "link/spec"),
         "spec.fspec",
         enum_source,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .expect("the enum model source parses");
     let compiled =

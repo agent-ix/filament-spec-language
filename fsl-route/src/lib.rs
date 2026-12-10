@@ -4,8 +4,8 @@
 //! X-9) -- the `#185` capability-backend registry and router (ADR-012 §6,
 //! §7). Among the workspace crates it depends only on `fsl-semantics`
 //! (layer 3) and `fsl-foundation` (layer F), and on the layer-SV leaf
-//! `filament-semantic-value` for the [`deadlock`] item's property form; its one
-//! other dependencies are `serde` and `thiserror`.
+//! `filament-semantic-value` for the [`deadlock`] item's property form; its
+//! third-party dependency is `thiserror`.
 //!
 //! `route` answers one question -- **which registered backends, if any,
 //! advertise the capability kind a requested item needs** -- and nothing
@@ -77,7 +77,6 @@ use fsl_foundation::{Code, EmptyBackendIdentity};
 use fsl_semantics::check::capability_from_wire;
 pub use fsl_semantics::check::{NegotiationCause, NegotiationOutcome};
 use ix_trace_rs::implements;
-use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// FR-331 backend-provider envelope version. FSL layer R owns the version
@@ -91,8 +90,7 @@ pub const BACKEND_PROVIDER_CONTRACT: &str = "filament.backend-provider/v1";
 /// comparison is `negotiate_*`'s work, after candidates are computed
 /// (FR-075 "Candidate computation matches on capability kind alone"; an
 /// advertised mode never excludes a registrant from a candidate set).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Mode {
     /// The backend admits only a finite, bounded domain.
     Bounded,
@@ -130,8 +128,7 @@ impl Mode {
 /// A probabilistic evidence kind (FR-290 "Evidence kinds"): what a
 /// `probabilistic-satisfaction` provider produces and what an item asks for.
 /// The two are never substituted for each other (FR-075-AC-13).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum EvidenceKind {
     /// A measured result with an error guarantee (EN-4).
     Statistical,
@@ -245,18 +242,9 @@ impl ItemEvidence {
 /// a registered backend"), which is also the ADR-013 O-19 `backend` value.
 ///
 /// Candidates order bytewise by identity, as FR-290 orders them.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Candidate {
-    #[serde(rename = "identity", serialize_with = "serialize_backend_id")]
     id: BackendId,
-}
-
-#[implements("FR-075-AC-6")]
-fn serialize_backend_id<S: serde::Serializer>(
-    identity: &BackendId,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(identity.as_str())
 }
 
 impl Candidate {
@@ -2345,8 +2333,8 @@ mod tests {
             " Kani/1 "
         );
         assert_eq!(
-            serde_json::to_value(&original).expect("candidate serialization is infallible"),
-            serde_json::json!({ "identity": " Kani/1 " })
+            BackendId::from_wire(original.id().as_str()).unwrap(),
+            *original.id()
         );
     }
 

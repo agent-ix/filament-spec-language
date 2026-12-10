@@ -30,7 +30,7 @@ fn parse_complete(text: &str) -> ParsedSource {
         },
         "boundary.quire",
         text.as_bytes(),
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
     )
     .unwrap()
 }
