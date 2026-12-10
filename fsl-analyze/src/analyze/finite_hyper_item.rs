@@ -478,7 +478,7 @@ fn population_header_is_valid(document: &PopulationDocument, expected_record_typ
         && document.record_type == expected_record_type
 }
 
-fn finite_quantifiers(form: &FiniteHyperItem) -> Vec<FiniteQuantifier> {
+fn finite_quantifiers(form: &FiniteHyperItem) -> Vec<(FiniteQuantifier, String)> {
     form.clause
         .quantifiers()
         .iter()
