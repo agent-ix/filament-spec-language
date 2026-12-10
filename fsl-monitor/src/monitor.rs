@@ -493,7 +493,7 @@ impl MonitorRefusal {
                 format!("trace document defect at `{pointer}`"),
             ),
             Self::Admission { position, failure } => {
-                crate::engine_kernel::refusal_document::refusal_document(
+                fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
                     Operation::Monitor,
                     failure,
                     format!(
@@ -503,7 +503,7 @@ impl MonitorRefusal {
                 )
             }
             Self::ClauseRefused { clause, failure } => {
-                crate::engine_kernel::refusal_document::refusal_document(
+                fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
                     Operation::Monitor,
                     failure,
                     format!(
@@ -528,7 +528,7 @@ impl MonitorRefusal {
                 refusal.record.catalog,
                 "the supplied progress contradicts the retained ledger".to_owned(),
             ),
-            Self::State { failure } => crate::engine_kernel::refusal_document::refusal_document(
+            Self::State { failure } => fsl_engine_kernel::engine_kernel::refusal_document::refusal_document(
                 Operation::Monitor,
                 failure,
                 "the checkpoint does not fit the package and request".to_owned(),
@@ -640,7 +640,7 @@ impl Runs<'_> {
     /// The temporal clause named `name`, when the package declares it.
     fn node(&self, name: &str) -> Option<&CheckedTemporalClauseNode> {
         self.package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
@@ -753,7 +753,7 @@ impl Runs<'_> {
     /// earlier clause's verdict never hides an admission failure.
     #[implements("FR-641-AC-9")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
-        let graph = self.package.graph();
+        let graph = self.package.checker_record();
         for clause in &self.request.clauses {
             // A clause the package does not declare admits nothing here: its
             // run reports the missing name.

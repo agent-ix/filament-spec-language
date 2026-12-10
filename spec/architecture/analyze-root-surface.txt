@@ -4,11 +4,11 @@ mod exact_probabilistic
 mod hybrid_plan_adapter
 mod hybrid_plan_rendering
 mod model_check
-mod monitor
-mod monitor_entries
-mod monitor_plan
+use monitor
+use monitor_entries
+use monitor_plan
 mod monitor_root
-mod monitor_session
+use monitor_session
 mod plan
 mod plan_adapter
 mod plan_search

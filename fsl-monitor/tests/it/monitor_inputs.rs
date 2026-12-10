@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Rational, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
-use fsl_analyze::monitor::{
+use fsl_monitor::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
@@ -243,8 +243,8 @@ fn limits(max_window_values: u64) -> MonitorLimits {
         normalization: ModelNormalizationLimits::default(),
         accounting: UNLIMITED,
         max_window_values,
-        retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
-        retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+        retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+        retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
     }
 }
 

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "fsl-monitor"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-040 layer A1: runtime monitor engine."
+
+[dependencies]
+filament-canonical = { workspace = true }
+filament-checked = { workspace = true }
+filament-exact = { workspace = true }
+filament-observation = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-walk = { workspace = true }
+fsl-engine-kernel = { path = "../fsl-engine-kernel" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-replay = { path = "../fsl-replay" }
+fsl-semantics = { path = "../fsl-semantics" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+num-bigint = "0.4.8"
+num-integer = "0.1.47"
+num-traits = "0.2.19"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.20"
+
+[dev-dependencies]
+fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+
+[[test]]
+name = "it_monitor"
+path = "tests/it/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

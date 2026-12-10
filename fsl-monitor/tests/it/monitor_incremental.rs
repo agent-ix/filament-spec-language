@@ -6,10 +6,10 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
-use fsl_analyze::monitor::{
+use fsl_monitor::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
 };
-use fsl_analyze::monitor_session::{
+use fsl_monitor::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
     MonitorTraceKind,
 };
@@ -181,7 +181,7 @@ fn limits(retained_positions: u64) -> MonitorLimits {
         accounting: UNLIMITED,
         max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
         retained_positions,
-        retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+        retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
     }
 }
 
@@ -853,7 +853,7 @@ fn a_progressed_aggregate_session_holds_only_its_position_window() {
 #[test]
 #[trace("FR-194-AC-3", "FR-820-AC-1", "FR-820-AC-3")]
 fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
-    use fsl_analyze::monitor::{monitor, MonitorRequest, MonitorTrace};
+    use fsl_monitor::monitor::{monitor, MonitorRequest, MonitorTrace};
     let source = format!("{UNIT}\ntemporal Limited using e over (r: Reading) clock \"events\" on origin {{ always[2,2] (count over past[0,2] <= 3) }}\ntemporal LimitedStamped using w over (r: Reading) clock \"plant-ms\" on origin {{ always[2,2] (count over past[0 ms,2 ms] <= 3) }}\n");
     let world = world_source(&source);
     let cancel = Cancel::new();
@@ -1083,7 +1083,7 @@ fn a_resumed_checkpoint_continues_as_the_original_does() {
         let observed = text(*level);
         let original = whole.step(sample(&observed), &cancel).expect("steps");
         let again = resumed.step(sample(&observed), &cancel).expect("steps");
-        let verdicts = |step: &fsl_analyze::monitor_session::MonitorStep| {
+        let verdicts = |step: &fsl_monitor::monitor_session::MonitorStep| {
             step.statuses
                 .iter()
                 .map(|(_, status)| {
@@ -1113,7 +1113,7 @@ fn a_resumed_checkpoint_continues_as_the_original_does() {
         other.err().map(refusal),
         Some(MonitorRefusal::State { .. })
     ));
-    let garbled = fsl_analyze::monitor_session::MonitorState::from_bytes(b"{}".to_vec());
+    let garbled = fsl_monitor::monitor_session::MonitorState::from_bytes(b"{}".to_vec());
     assert!(matches!(
         MonitorSession::resume(
             world.unit.package(),
@@ -1178,7 +1178,7 @@ fn a_checkpoint_holding_a_u64_max_window_bound_resumes() {
     let observed = text(2);
     let original = whole.step(sample(&observed), &cancel).expect("steps");
     let again = resumed.step(sample(&observed), &cancel).expect("steps");
-    let verdicts = |step: &fsl_analyze::monitor_session::MonitorStep| {
+    let verdicts = |step: &fsl_monitor::monitor_session::MonitorStep| {
         step.statuses
             .iter()
             .map(|(_, status)| (status.record().verdict, status.is_settled()))
@@ -1216,7 +1216,7 @@ fn a_kind_the_profile_does_not_read_refuses_at_open() {
 }
 
 fn category(
-    step: &fsl_analyze::monitor_session::MonitorStep,
+    step: &fsl_monitor::monitor_session::MonitorStep,
     index: usize,
 ) -> filament_semantic_value::catalog::Category {
     step.statuses[index].1.record().category
@@ -1363,10 +1363,10 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
                 assert!(report.ledger.is_none(), "no ledger on a Finite trace");
                 assert_eq!(
                     status.settlement(),
-                    Some(&fsl_analyze::monitor::MonitorSettlement {
+                    Some(&fsl_monitor::monitor::MonitorSettlement {
                         step: 3,
-                        trigger: fsl_analyze::monitor::SettleTrigger::Decided,
-                        reading: Some(fsl_analyze::monitor::DecidingReading {
+                        trigger: fsl_monitor::monitor::SettleTrigger::Decided,
+                        reading: Some(fsl_monitor::monitor::DecidingReading {
                             basis,
                             horizon: MonitorStamp::Tick(2),
                             position: Some(position),
@@ -1391,9 +1391,9 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
     let outcome = session.finish(&cancel).expect("ends");
     assert_eq!(
         outcome.settlements,
-        vec![fsl_analyze::monitor::MonitorSettlement {
+        vec![fsl_monitor::monitor::MonitorSettlement {
             step: 2,
-            trigger: fsl_analyze::monitor::SettleTrigger::Finish,
+            trigger: fsl_monitor::monitor::SettleTrigger::Finish,
             reading: None,
         }]
     );
@@ -1530,7 +1530,7 @@ fn a_resumed_timestamped_session_keeps_the_pending_window_report() {
         .assert_progress(progress(2), &cancel)
         .expect("asserts");
     let step = original.step(stamped(&text(0), 3), &cancel).expect("step");
-    let expected = |step: &fsl_analyze::monitor_session::MonitorStep| {
+    let expected = |step: &fsl_monitor::monitor_session::MonitorStep| {
         matches!(
             step.statuses[0].1.record().report().disposition,
             ClauseDisposition::Temporal(TemporalVerdict::PendingWindow { at: 0, deadline: 5 })
@@ -1667,9 +1667,9 @@ fn recent_reports_incomplete_at_the_retained_positions_limit() {
     assert_eq!(category(&step, 0), Category::Incomplete);
     assert_eq!(
         step.statuses[0].1.settlement(),
-        Some(&fsl_analyze::monitor::MonitorSettlement {
+        Some(&fsl_monitor::monitor::MonitorSettlement {
             step: 3,
-            trigger: fsl_analyze::monitor::SettleTrigger::Limit,
+            trigger: fsl_monitor::monitor::SettleTrigger::Limit,
             reading: None,
         })
     );
@@ -1879,11 +1879,11 @@ fn a_progressed_finish_returns_the_batch_report_under_the_latest_assertion() {
 }
 
 /// For each clause, whether it settled before the end of the trace.
-fn settled_before_end(outcome: &fsl_analyze::monitor::MonitorOutcome) -> Vec<bool> {
+fn settled_before_end(outcome: &fsl_monitor::monitor::MonitorOutcome) -> Vec<bool> {
     outcome
         .settlements
         .iter()
-        .map(|settlement| settlement.trigger != fsl_analyze::monitor::SettleTrigger::Finish)
+        .map(|settlement| settlement.trigger != fsl_monitor::monitor::SettleTrigger::Finish)
         .collect()
 }
 
@@ -2554,7 +2554,7 @@ fn a_long_stream_keeps_only_the_values_its_clauses_read() {
             assert_eq!(category(&step, 2), Category::Success);
             assert_eq!(
                 step.statuses[2].1.settlement().map(|s| (s.step, s.trigger)),
-                Some((10, fsl_analyze::monitor::SettleTrigger::Decided))
+                Some((10, fsl_monitor::monitor::SettleTrigger::Decided))
             );
         }
         if k < 9 {
@@ -3047,7 +3047,7 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
 #[trace("TC-2628", "FR-643-AC-12", "FR-267-AC-43")]
 fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
     use filament_semantic_value::catalog::Category;
-    use fsl_analyze::monitor::SettleTrigger;
+    use fsl_monitor::monitor::SettleTrigger;
     let world = world();
     let cancel = Cancel::new();
     let levels = [0, 1, 1];
@@ -5524,7 +5524,7 @@ fn qsl_2750_report_fields(report: &ClauseRunReport) -> String {
 }
 
 fn qsl_2750_assert_status(
-    status: &fsl_analyze::monitor_session::ClauseStatus,
+    status: &fsl_monitor::monitor_session::ClauseStatus,
     current: &ClauseRunReport,
     frozen: &mut Option<String>,
 ) {
@@ -5554,7 +5554,7 @@ fn qsl_2750_assert_status(
 }
 
 fn qsl_2750_assert_finished(
-    record: &fsl_analyze::monitor::MonitorRecord,
+    record: &fsl_monitor::monitor::MonitorRecord,
     current: &ClauseRunReport,
     frozen: &Option<String>,
 ) {
