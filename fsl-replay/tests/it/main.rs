@@ -79,6 +79,7 @@ mod native_result_v2_contract;
 mod native_run_result_reader;
 mod outcome_facade;
 mod parse_outcome_facade;
+mod plan_certificate;
 mod probability_certificate;
 mod protocol_round_trip;
 mod quantity_namespace_source;
