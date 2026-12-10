@@ -3,7 +3,7 @@
 //! `symbolic(<name>)` capacity takes its value only from the subject's
 //! binding of that name; the package carries the name and no value.
 
-use filament_checked::model::protocol::{CheckedProtocol};
+use filament_checked::model::protocol::CheckedProtocol;
 use std::collections::BTreeMap;
 
 use filament_semantic_value::protocol::ChannelCapacity;
@@ -102,10 +102,11 @@ impl Capacities {
         for channel in protocol.channels() {
             let capacity = fsl_semantics::evaluator::channel_capacity(channel.capacity());
             if let ChannelCapacity::Symbolic(name) = capacity {
-                names
-                    .entry(name)
-                    .or_default()
-                    .push(format!("{}::{}", protocol.name(), channel.name()));
+                names.entry(name).or_default().push(format!(
+                    "{}::{}",
+                    protocol.name(),
+                    channel.name()
+                ));
             }
         }
         Self::bind(names, bindings)

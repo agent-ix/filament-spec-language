@@ -194,6 +194,10 @@ pub(super) fn send(
 /// This is the same count loop as the original native interval send: partial
 /// progress keeps its payload/message and following delivery index until all
 /// requested copies have completed. It consumes no different model observation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+)]
 fn count(
     native: &Native<'_, '_, '_>,
     configuration: &Configuration,

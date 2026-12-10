@@ -87,10 +87,7 @@ pub(in crate::simulation::model) trait Provision {
     fn text_order(&self, left: &str, right: &str) -> Result<Ordering, Self::Error>;
     fn extent(&self, keys: &[&DeclarationKey], system: &ModelSystem<'_>)
         -> Result<(), Self::Error>;
-    fn sort(
-        &self,
-        rows: &mut [(String, &DeclarationKey)],
-    ) -> Result<(), Self::Error> {
+    fn sort(&self, rows: &mut [(String, &DeclarationKey)]) -> Result<(), Self::Error> {
         for position in 1..rows.len() {
             let mut at = position;
             while at > 0 {
@@ -167,10 +164,7 @@ impl Provision for Legacy {
     fn text_order(&self, left: &str, right: &str) -> Result<Ordering, Self::Error> {
         Ok(left.cmp(right))
     }
-    fn sort(
-        &self,
-        rows: &mut [(String, &DeclarationKey)],
-    ) -> Result<(), Self::Error> {
+    fn sort(&self, rows: &mut [(String, &DeclarationKey)]) -> Result<(), Self::Error> {
         rows.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(())
     }

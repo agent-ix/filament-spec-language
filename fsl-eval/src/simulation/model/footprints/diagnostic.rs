@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The original static footprint owner under one actual diagnostic constructor.
 
-use filament_checked::model::protocol::{CheckedProtocol};
+use filament_checked::model::protocol::CheckedProtocol;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]

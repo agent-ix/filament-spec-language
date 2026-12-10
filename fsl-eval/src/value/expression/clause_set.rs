@@ -159,6 +159,10 @@ pub(crate) trait ClauseSetPolicy {
 
     /// An already produced undecided result keeps its original owner while
     /// later native row preparation runs. Ordinary hosts have no such loan.
+    #[expect(
+        clippy::type_complexity,
+        reason = "keeps the runner's host-specific entry type and call failure visible at the public trait boundary"
+    )]
     fn with_prior_results<T>(
         &self,
         results: &mut Vec<Self::Entry>,

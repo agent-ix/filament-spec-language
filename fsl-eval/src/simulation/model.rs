@@ -112,9 +112,8 @@ mod terminal;
 mod timed;
 mod walk;
 pub(crate) use walk::{
-    DiagnosticNodeBuild, DiagnosticOutcome,
-    DiagnosticRecommendation, DiagnosticValueAdmission,
-    DiagnosticValueBuild, DiagnosticValueConstructor,
+    DiagnosticOutcome, DiagnosticRecommendation, DiagnosticValueAdmission, DiagnosticValueBuild,
+    DiagnosticValueConstructor,
 };
 
 use ix_trace_rs::implements;
@@ -664,7 +663,7 @@ pub enum ClauseOutcome {
     FamilyRefused(CatalogCode),
     /// The family reported a semantic incomplete cause, distinct from a
     /// kernel meter denial.
-    FamilyIncomplete(SemanticIncomplete),
+    FamilyIncomplete(Box<SemanticIncomplete>),
     /// A charge was unavailable.
     Incomplete(Incomplete),
     /// The clause completed a value that is no Boolean.
@@ -683,7 +682,7 @@ impl ClauseOutcome {
     pub(crate) fn from_incomplete_cause(
         cause: Box<dyn filament_semantic_value::incomplete::IncompleteCoded>,
     ) -> Self {
-        Self::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
+        Self::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause)))
     }
 
     /// Map a semantic family incomplete into a route-specific result.
@@ -694,7 +693,7 @@ impl ClauseOutcome {
     #[implements("FR-090-AC-27")]
     pub fn into_family_incomplete<T>(self, map: impl FnOnce(SemanticIncomplete) -> T) -> Option<T> {
         match self {
-            Self::FamilyIncomplete(cause) => Some(map(cause)),
+            Self::FamilyIncomplete(cause) => Some(map(*cause)),
             Self::KernelUndefined(_)
             | Self::KernelRefused(_)
             | Self::FamilyUndefined(_)
@@ -6995,7 +6994,8 @@ fn rebuild_model_trace(
                     return Ok(None);
                 }
                 let state_findings = view.findings_at_stop(&current);
-                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
                     let (_, state_key) = system
                         .state_key(

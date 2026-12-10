@@ -13,6 +13,10 @@ use fsl_foundation::budget::{
 };
 use ix_trace_rs::trace;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+)]
 fn query(
     types: &TypeEnvironment,
     sub: &EffectiveId,

@@ -70,9 +70,7 @@ pub(super) fn owned_text_bytes(text: &Text) -> u64 {
 }
 
 use super::Values;
-use crate::simulation::model::{
-    DiagnosticNodeBuild, DiagnosticValueAdmission, ModelKeyError, ModelKeyExpansionError,
-};
+use crate::simulation::model::{DiagnosticValueAdmission, ModelKeyError, ModelKeyExpansionError};
 use filament_exact::{
     Charge, ChargePoint, EffectiveId, Integer, IntegerDecimalBudget, NodeKey,
     NodeKeyConstructionError, Reservation, ReservationDenied, UnitId, ValueType,
@@ -211,24 +209,6 @@ impl DiagnosticValueAdmission for CopyAdmission<'_> {
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
-    fn retain_state_population_input(
-        &mut self,
-        _original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
-    fn retain_state_object_input(
-        &mut self,
-        _original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
-    fn retain_state_object_key_input(
-        &mut self,
-        _original: &std::sync::Arc<str>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
     fn adopt_constructed_state(
         &mut self,
         _original: &fsl_semantics::model::state::ModelState,
@@ -345,12 +325,6 @@ impl DiagnosticValueAdmission for CopyAdmission<'_> {
     }
     fn nodes_equal(&mut self, _: &NodeKey, _: &NodeKey) -> Result<bool, ModelKeyExpansionError> {
         panic!("Text clone compares no nodes")
-    }
-    fn construct_node(
-        &mut self,
-        _: &mut DiagnosticNodeBuild<'_>,
-    ) -> Result<NodeKey, ModelKeyExpansionError> {
-        panic!("Text clone constructs no node")
     }
     fn borrowed_value(&mut self, _: &Value) -> Result<(), ModelKeyExpansionError> {
         panic!("Text owns inline string buffers, no shared Value backing")

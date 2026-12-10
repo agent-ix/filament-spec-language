@@ -68,7 +68,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
 
-
 use crate::fairness::{Constraint, Identity};
 use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
@@ -1343,17 +1342,18 @@ pub fn protocol_domains(
         return Vec::new();
     };
     let binders = protocol
-        .slots().scopes().binders()
+        .slots()
+        .scopes()
+        .binders()
         .iter()
         .filter(|binder| binder.ranged())
         .filter_map(|binder| {
             // The admitted parameter node of the binder the introducing
             // node declares under this name.
             let introducing = binder.node()?;
-            let key = keys
-                .binders()
-                .iter()
-                .find(|key| key.introducing() == Some(introducing) && key.name() == binder.name())?;
+            let key = keys.binders().iter().find(|key| {
+                key.introducing() == Some(introducing) && key.name() == binder.name()
+            })?;
             Some((
                 key.node().clone(),
                 super::model::root_classification_type(binder.value_type()),
@@ -1643,7 +1643,9 @@ pub(crate) fn over_value(
     over: &ModelInstance,
 ) -> Result<Value, ProtocolRefusal> {
     let input = protocol
-        .slots().scopes().binders()
+        .slots()
+        .scopes()
+        .binders()
         .first()
         .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
@@ -1673,7 +1675,9 @@ fn over_values(
     over: &ModelInstance,
 ) -> Result<BoundedDomain, ProtocolRefusal> {
     let input = protocol
-        .slots().scopes().binders()
+        .slots()
+        .scopes()
+        .binders()
         .first()
         .filter(|binder| binder.node().is_none())
         .ok_or_else(|| ProtocolRefusal::fault("a-protocol-has-an-over-input"))?;
@@ -2335,11 +2339,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
             // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
             // the protocol admits.
-            if let Some(unknown) = subject
-                .roles
-                .iter()
-                .find(|binding| !protocol.roles().iter().any(|role| role.name() == binding.role))
-            {
+            if let Some(unknown) = subject.roles.iter().find(|binding| {
+                !protocol
+                    .roles()
+                    .iter()
+                    .any(|role| role.name() == binding.role)
+            }) {
                 return Err(ProtocolRefusal::RoleMapping {
                     role: unknown.role.clone(),
                 });
@@ -2408,7 +2413,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, model) in governing {
                 if model.is_weak()
-                    && program.control(*node)?.step == filament_checked::model::protocol::ControlStep::Parallel
+                    && program.control(*node)?.step
+                        == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2720,7 +2726,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let mut weak_parallel_paths = BTreeSet::new();
             for (node, resolved) in governing {
                 if resolved.is_weak()
-                    && program.control(*node)?.step == filament_checked::model::protocol::ControlStep::Parallel
+                    && program.control(*node)?.step
+                        == filament_checked::model::protocol::ControlStep::Parallel
                 {
                     weak_parallel_paths.insert(program.text(*node)?.to_owned());
                 }
@@ -2979,7 +2986,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .find(|control| control.path().join("/") == path)?;
             return Some(
                 protocol
-                    .slots().scopes().binders()
+                    .slots()
+                    .scopes()
+                    .binders()
                     .iter()
                     .filter(|binder| binder.node() == Some(control.node()))
                     .map(|binder| binder.name().to_owned())
@@ -3031,7 +3040,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 return Vec::new();
             };
             return protocol
-                .slots().scopes().binders()
+                .slots()
+                .scopes()
+                .binders()
                 .iter()
                 .filter(|binder| binder.node() == Some(control.node()))
                 .map(|binder| binder.value_type().clone())
@@ -4896,7 +4907,6 @@ impl BorrowedKeyPart<'_> {
     fn write<M: MemoryModel, S: Sink + ?Sized>(
         &self,
         system: &ProtocolSystem<'_, M>,
-        state: &ProtocolState<M>,
         scope: &ProtocolKeyScope<'_>,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
@@ -4944,14 +4954,14 @@ impl BorrowedKeyPart<'_> {
                 }
                 for (name, value) in members {
                     writer.name(name)?;
-                    value.write(system, state, scope, writer)?;
+                    value.write(system, scope, writer)?;
                 }
                 writer.end_object()
             }
             Self::Array(items) => {
                 writer.begin_array()?;
                 for item in items {
-                    item.write(system, state, scope, writer)?;
+                    item.write(system, scope, writer)?;
                 }
                 writer.end_array()
             }
@@ -4960,7 +4970,7 @@ impl BorrowedKeyPart<'_> {
                 for (at, (key, _)) in entries.iter().enumerate() {
                     scope.work(1).map_err(|error| scope.fail(error))?;
                     let bytes = scope
-                        .canonical(|writer| key.write(system, state, scope, writer))
+                        .canonical(|writer| key.write(system, scope, writer))
                         .map_err(|error| scope.fail(error))?;
                     scope
                         .push(&mut keys, (bytes, at))
@@ -4980,9 +4990,9 @@ impl BorrowedKeyPart<'_> {
                 for (_, at) in keys {
                     writer.begin_object()?;
                     writer.name("key")?;
-                    entries[at].0.write(system, state, scope, writer)?;
+                    entries[at].0.write(system, scope, writer)?;
                     writer.name("value")?;
-                    entries[at].1.write(system, state, scope, writer)?;
+                    entries[at].1.write(system, scope, writer)?;
                     writer.end_object()?;
                 }
                 writer.end_array()?;
@@ -5028,7 +5038,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             writer.begin_object()?;
             for (name, value) in &members {
                 writer.name(name)?;
-                value.write(self, state, &scope, writer)?;
+                value.write(self, &scope, writer)?;
             }
             writer.name(Envelope::<M::Component>::MEMORY)?;
             self.memory
@@ -5490,6 +5500,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-205-AC-9")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     fn borrowed_state_members<'p, A: KeyPartsAdmission>(
         &self,
         state: &'p ProtocolState<M>,
@@ -5584,8 +5598,6 @@ impl PackageProgramRefusal {
         }
     }
 }
-
-include!("protocol_tests.rs");
 
 #[implements("FR-895-AC-54")]
 fn own_bound(
@@ -5828,3 +5840,36 @@ fn own_finding(
         }
     }
 }
+
+// Original protocol owner: all fields are borrowed before their row transfer.
+impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
+    /// Admit the authentic state/optional transition's shallow logical ownership.
+    ///
+    /// This currently supports the actual selected Sc owner only. It does not
+    /// encode memory, substitute a memory model, or inspect shared descendants.
+    /// Physical engine, identity and retained-exploration policies are separate.
+    #[implements("FR-895-AC-54", "FR-895-AC-59")]
+    pub fn admit_prefix_ownership(
+        &self,
+        state: &ProtocolState<M>,
+        transition: Option<&ProtocolTransition>,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        let scope = crate::simulation::model::OwnershipScope::new(budget, cancel);
+        scope.visit()?;
+        let Some(memory) = (self.memory() as &dyn std::any::Any).downcast_ref::<Sc>() else {
+            return Err(crate::simulation::model::ModelKeyError::Unsupported(
+                "native prefix memory ownership",
+            ));
+        };
+        state.admit_prefix_ownership(&scope)?;
+        memory.admit_prefix_ownership(&scope)?;
+        if let Some(transition) = transition {
+            transition.admit_prefix_ownership(&scope)?;
+        }
+        Ok(())
+    }
+}
+
+include!("protocol_tests.rs");

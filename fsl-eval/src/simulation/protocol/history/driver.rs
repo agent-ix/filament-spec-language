@@ -112,13 +112,25 @@ pub(super) enum Trace {
     },
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "preserves native typed refusals through the private driver until settlement maps the original cause"
+    )
+)]
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Control(ControlStop),
-    Native(super::native::Stop),
+    Native(Box<super::native::Stop>),
     Invariant(ProtocolRefusal),
     Witness(witness::WitnessStop),
     Queue(super::queue::QueueStop),
+}
+impl Stop {
+    pub(super) fn native(original: super::native::Stop) -> Self {
+        Self::Native(Box::new(original))
+    }
 }
 impl From<ProjectionStop> for Stop {
     fn from(v: ProjectionStop) -> Self {
@@ -132,7 +144,7 @@ impl From<ControlStop> for Stop {
 }
 impl From<super::native::Stop> for Stop {
     fn from(v: super::native::Stop) -> Self {
-        Self::Native(v)
+        Self::Native(Box::new(v))
     }
 }
 
@@ -242,14 +254,19 @@ fn return_dependency(
 fn dependency_unvisited(stop: &Stop) -> bool {
     matches!(
         stop,
-        Stop::Native(super::native::Stop::Evaluation(
-            fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                cause: fsl_foundation::budget::DiagnosticStop::ContextUnavailable(
-                    fsl_foundation::budget::DiagnosticContextUnavailable::DependencyUnvisited
-                ),
-                ..
-            }
-        ))
+        Stop::Native(native) if matches!(
+            native.as_ref(),
+            super::native::Stop::Evaluation(evaluation)
+                if matches!(
+                    evaluation.as_ref(),
+                    fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                        cause: fsl_foundation::budget::DiagnosticStop::ContextUnavailable(
+                            fsl_foundation::budget::DiagnosticContextUnavailable::DependencyUnvisited
+                        ),
+                        ..
+                    }
+                )
+        )
     )
 }
 
@@ -559,9 +576,7 @@ pub(super) fn run_into<'program>(
                     .map_err(super::native::Stop::Expansion)?;
                 if previous.same_delivery_projection(
                     &next.queues,
-                    native
-                        .delivery_reads
-                        .is_none_or(|reads| !reads.is_empty()),
+                    native.delivery_reads.is_none_or(|reads| !reads.is_empty()),
                     owner,
                 )? {
                     known = true;

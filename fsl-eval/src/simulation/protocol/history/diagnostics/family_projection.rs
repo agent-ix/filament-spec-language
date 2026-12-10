@@ -22,12 +22,33 @@ use crate::simulation::model::ModelKeyError;
 /// a substitute diagnostic cause and cannot be serialized as that cause.
 /// No failure branch clones, boxes, formats or polls the original cause.
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "preserves the original typed projection cause while the outer report retains its semantic failure"
+    )
+)]
 pub(super) enum FamilyProjectionError {
     /// The original request owner's first recorded projection denial.
     Owner(ProjectionStop),
     /// The native projector's original physical/caller error.
+    #[cfg_attr(
+        test,
+        expect(
+            dead_code,
+            reason = "preserves the native typed projection failure for the outer report route"
+        )
+    )]
     Native(ValueFundingError<ModelKeyError>),
     /// The original funded path/location preparation failure.
+    #[cfg_attr(
+        test,
+        expect(
+            dead_code,
+            reason = "preserves the original path preparation failure for the outer report route"
+        )
+    )]
     Path(PathProjectionError<ModelKeyError>),
     /// The native cause did not supply its controlled owner hook.
     Unavailable(ProjectionUnavailable),

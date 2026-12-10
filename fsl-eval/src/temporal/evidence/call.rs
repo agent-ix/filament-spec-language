@@ -2156,7 +2156,7 @@ fn evaluate(
         }
         WindowVerdict::FamilyIncomplete(cause) => {
             outcome.activation = ActivationState::Unavailable;
-            outcome.incomplete = Some(EvidenceIncomplete::Family(cause));
+            outcome.incomplete = Some(EvidenceIncomplete::Family(*cause));
             outcome.settlement = None;
         }
         WindowVerdict::ActivationIncomplete { .. }

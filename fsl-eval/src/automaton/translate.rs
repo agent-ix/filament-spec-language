@@ -883,6 +883,10 @@ enum Selection {
     Itself,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+)]
 fn translate_formula(
     formula: &CheckedFormula,
     profile: TemporalProfile,

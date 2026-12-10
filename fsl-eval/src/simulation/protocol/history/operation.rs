@@ -127,7 +127,7 @@ pub(super) fn visit_applications<'owner>(
         remember(
             &failed,
             match evaluation {
-                Ok(original) => Stop::Evaluation(original),
+                Ok(original) => Stop::evaluation(original),
                 Err(original) => Stop::Call(original),
             },
         );
@@ -175,7 +175,7 @@ pub(super) fn visit_applications<'owner>(
         return Err(original);
     }
     if let Some(original) = native.model.take_diagnostic_stop() {
-        return Err(Stop::Evaluation(
+        return Err(Stop::evaluation(
             fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
                 cause: original,
                 location: None,
@@ -218,10 +218,10 @@ pub(super) fn with_clause_storage(
             ),
         ));
     }
-    *failed.borrow_mut() = Some(Stop::Evaluation(original));
+    *failed.borrow_mut() = Some(Stop::evaluation(original));
     ready()?;
     match failed.borrow_mut().take() {
-        Some(Stop::Evaluation(original)) => Ok(original),
+        Some(Stop::Evaluation(original)) => Ok(*original),
         _ => Err(filament_eval::CallFailure::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "diagnostic-clause-storage",
@@ -231,6 +231,10 @@ pub(super) fn with_clause_storage(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+)]
 fn admit(
     native: &Native<'_, '_, '_>,
     configuration: &Configuration,

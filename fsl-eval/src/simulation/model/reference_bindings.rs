@@ -2,7 +2,7 @@
 //! FR-1000: resolve subject-independent reference literals at FR-120 subject
 //! admission, without changing the checked graph.
 
-use filament_checked::model::protocol::{CheckedLifetime};
+use filament_checked::model::protocol::CheckedLifetime;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::FormulaNodeId;
@@ -13,8 +13,8 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::state::{StateModel, StatePopulation};
 
-use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -196,6 +196,10 @@ impl ReferenceBindings {
 
     /// Extend the model's decisions with the admitted literals of one package clause.
     #[implements("FR-487-AC-13", "FR-1000-AC-10")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     pub(super) fn with_literals(
         &self,
         literals: Vec<(EffectiveId, Vec<u8>)>,
@@ -247,19 +251,19 @@ impl ReferenceBindings {
             for (index, formula_node) in clause.clause().formula().nodes().iter().enumerate() {
                 if matches!(formula_node, FormulaNode::Holds) {
                     if let Some((condition, _)) = clause
-                .conditions()
-                .get(&index)
-                .map(|(body, slots)| (body.root(), *slots))
-            {
+                        .conditions()
+                        .get(&index)
+                        .map(|(body, slots)| (body.root(), *slots))
+                    {
                         collect_literals(graph, condition, &mut literals);
                     }
                 }
                 if matches!(formula_node, FormulaNode::Aggregate) {
                     if let Some(aggregate) = clause
-                .aggregates()
-                .get(&index)
-                .map(|conditions| conditions.read())
-            {
+                        .aggregates()
+                        .get(&index)
+                        .map(|conditions| conditions.read())
+                    {
                         if let Some((value, _)) = aggregate.value {
                             collect_literals(graph, value, &mut literals);
                         }
@@ -332,9 +336,13 @@ impl ReferenceBindings {
             let slots = &protocol.slots();
             for body in slots.bodies() {
                 collect_literals(graph, body.body().root(), &mut literals);
-                if protocol.controls().control(body.node()).is_some_and(|control| {
-                    control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
-                }) {
+                if protocol
+                    .controls()
+                    .control(body.node())
+                    .is_some_and(|control| {
+                        control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    })
+                {
                     collect_literals(graph, body.body().root(), &mut barred);
                 }
             }

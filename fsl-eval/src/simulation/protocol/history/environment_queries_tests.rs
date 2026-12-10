@@ -174,19 +174,19 @@ fn original_native_reference_query_keeps_zero_exact_work_storage_and_cancel_pref
             exact.push(result.usage);
         }
     });
-    for route in 0..2 {
+    for (route, expected) in exact.iter().enumerate() {
         for bytes in [
             0,
-            exact[route].retained_bytes - 1,
-            exact[route].retained_bytes,
-            exact[route].retained_bytes + 1,
+            expected.retained_bytes - 1,
+            expected.retained_bytes,
+            expected.retained_bytes + 1,
         ] {
             super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
                 let actual = if route == 0 { source } else { package };
                 let result = attempt(actual, bytes, 10_000_000, false, false);
                 let completed =
                     result.result.is_ok() && result.first.is_none() && result.native.is_none();
-                assert_eq!(completed, bytes >= exact[route].retained_bytes);
+                assert_eq!(completed, bytes >= expected.retained_bytes);
                 assert!(result.usage.retained_bytes <= bytes);
                 if !completed {
                     assert!(result.first.is_some() || result.native.is_some());
@@ -195,16 +195,16 @@ fn original_native_reference_query_keeps_zero_exact_work_storage_and_cancel_pref
         }
         for work in [
             0,
-            exact[route].work_units - 1,
-            exact[route].work_units,
-            exact[route].work_units + 1,
+            expected.work_units - 1,
+            expected.work_units,
+            expected.work_units + 1,
         ] {
             super::over_domain_tests::fixture("M::ConfigVersion", |source, package| {
                 let actual = if route == 0 { source } else { package };
                 let result = attempt(actual, 100_000_000, work, false, false);
                 let completed =
                     result.result.is_ok() && result.first.is_none() && result.native.is_none();
-                assert_eq!(completed, work >= exact[route].work_units);
+                assert_eq!(completed, work >= expected.work_units);
                 assert!(result.usage.work_units <= work);
                 if !completed {
                     assert!(result.first.is_some() || result.native.is_some());

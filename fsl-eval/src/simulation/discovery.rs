@@ -174,6 +174,10 @@ fn is_choice<T, S>(
 where
     T: filament_canonical::Encode,
 {
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
+    )]
     let mut seen: HashSet<(Vec<u8>, &StateKey)> = HashSet::new();
     for successor in successors {
         seen.insert((
@@ -437,6 +441,10 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
 }
 
 /// The position of `key` among `keys`, interning it on first sight.
+#[expect(
+    clippy::mutable_key_type,
+    reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
+)]
 fn index(key: &StateKey, keys: &mut HashMap<StateKey, usize>) -> usize {
     let next = keys.len();
     *keys.entry(key.clone()).or_insert(next)
@@ -457,6 +465,10 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
     identity: IdentityLimits,
 ) -> Result<Coverage, NotSimulated> {
     let initial = sorted_initial(system, identity)?;
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
+    )]
     let mut keys: HashMap<StateKey, usize> = HashMap::new();
     let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut edges: HashSet<(usize, usize, usize)> = HashSet::new();

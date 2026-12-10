@@ -126,13 +126,6 @@ impl<'owner> NativeValues<'owner> {
 
     /// Called only by the controlled chooser construction adapter, after
     /// that same request owner funded the actual original native P-node.
-    pub(super) fn adopt_constructed_origin_node(
-        &mut self,
-        node: &NodeKey,
-    ) -> Result<(), ProjectionStop> {
-        self.retained.adopt_constructed_origin_node(node)
-    }
-
     /// Borrow the SAME original input ledger for synchronous origin/index
     /// ownership operations. No owner, scope, pin or counter is duplicated.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
@@ -301,6 +294,7 @@ impl<'owner> NativeValues<'owner> {
     /// A real clone after adoption pays for every new unshared scalar buffer
     /// and root/reference; dropping the raw constructor value makes these two
     /// distinct allocations, rather than billing one allocation twice.
+    #[cfg(test)]
     pub(super) fn construct_value(
         &mut self,
         build: &mut crate::simulation::model::DiagnosticValueBuild<'_>,
@@ -378,13 +372,6 @@ impl<'owner> NativeValues<'owner> {
         self.with_admission(|admission| build(admission))
     }
 
-    pub(super) fn retain_prepared_enum_members(
-        &mut self,
-        index: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), ProjectionStop> {
-        self.retained.retain_enum_members(index)
-    }
-
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn with_admission<T>(
         &mut self,
@@ -460,6 +447,7 @@ impl<'owner> NativeValues<'owner> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn admit_value_copy(&mut self, value: &Value) -> Result<(), ProjectionStop> {
         self.retained.retain_copy(value)
     }
@@ -882,36 +870,6 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         let result = self.retained.retain_state_inputs(original);
         self.borrowed(result)
     }
-    fn retain_state_population_input(
-        &mut self,
-        original: &Arc<fsl_semantics::model::state::StateObjects>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        let result = self.retained.retain_state_population_input(original);
-        self.borrowed(result)
-    }
-    fn retain_state_object_input(
-        &mut self,
-        original: &Arc<fsl_semantics::model::state::StateObject>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        let result = self.retained.retain_state_object_input(original);
-        self.borrowed(result)
-    }
-    fn retain_state_object_key_input(
-        &mut self,
-        original: &Arc<str>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        let result = self.retained.retain_state_object_key_input(original);
-        self.borrowed(result)
-    }
     fn adopt_constructed_state(
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
@@ -1106,23 +1064,6 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
     ) -> crate::simulation::model::ModelKeyExpansionError {
         self.remember(ProjectionStop::EmptyObjectIdentity(original));
         ModelKeyError::Denied.into()
-    }
-
-    fn construct_node(
-        &mut self,
-        build: &mut crate::simulation::model::DiagnosticNodeBuild<'_>,
-    ) -> Result<NodeKey, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        // This private capability accepts only the original native new-node
-        // factory, never a closure returning a pre-existing borrowed key.
-        let node = build(self)?;
-        if let Err(original) = self.retained.adopt_constructed_node(&node) {
-            self.remember(original);
-            return Err(ModelKeyError::Denied.into());
-        }
-        Ok(node)
     }
 
     fn nodes_equal(

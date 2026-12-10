@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Diagnostic structural cursor over the original checked native program.
 
-use filament_checked::model::protocol::{ControlStep};
+use filament_checked::model::protocol::ControlStep;
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
@@ -9,7 +9,6 @@ use std::ops::ControlFlow;
 
 use filament_checked::model::protocol::ProtocolNodeId;
 use fsl_foundation::budget::DiagnosticBudget;
-
 
 use super::admission::ProjectionStop;
 use crate::simulation::protocol::program::{Cursor, Program, Rest};
@@ -38,11 +37,14 @@ pub(super) struct Control {
     compensation: Option<Rest>,
     counters: BTreeMap<ProtocolNodeId, u64>,
     message_ordinals: BTreeMap<ProtocolNodeId, u64>,
-    effect_ordinals: BTreeMap<ProtocolNodeId, u64>,
 }
 
 pub(super) enum ControlStop {
     Admission(ProjectionStop),
+    #[expect(
+        dead_code,
+        reason = "preserves the original native refusal payload through the control-to-driver typed error path"
+    )]
     Native(ProtocolRefusal),
 }
 
@@ -64,7 +66,6 @@ impl Control {
             compensation: None,
             counters: BTreeMap::new(),
             message_ordinals: BTreeMap::new(),
-            effect_ordinals: BTreeMap::new(),
         }
     }
 
@@ -88,7 +89,6 @@ impl Control {
             .counters
             .len()
             .checked_add(self.message_ordinals.len())
-            .and_then(|n| n.checked_add(self.effect_ordinals.len()))
             .ok_or_else(super::driver::overflow)?;
         super::driver::work(owner, entries)?;
         let bytes = u64::try_from(entries)
@@ -102,7 +102,6 @@ impl Control {
             compensation: self.compensation,
             counters: self.counters.clone(),
             message_ordinals: self.message_ordinals.clone(),
-            effect_ordinals: self.effect_ordinals.clone(),
         })
     }
 
@@ -128,19 +127,15 @@ impl Control {
         if !cursor {
             return Ok(false);
         }
-        for (left, right) in [
-            (&self.counters, &other.counters),
-            (&self.effect_ordinals, &other.effect_ordinals),
-        ] {
-            super::driver::work(
-                owner,
-                left.len()
-                    .checked_add(right.len())
-                    .ok_or_else(super::driver::overflow)?,
-            )?;
-            if left != right {
-                return Ok(false);
-            }
+        super::driver::work(
+            owner,
+            self.counters
+                .len()
+                .checked_add(other.counters.len())
+                .ok_or_else(super::driver::overflow)?,
+        )?;
+        if self.counters != other.counters {
+            return Ok(false);
         }
         if keep_messages {
             super::driver::work(
@@ -212,12 +207,10 @@ impl Control {
             .counters
             .len()
             .checked_add(self.message_ordinals.len())
-            .and_then(|n| n.checked_add(self.effect_ordinals.len()))
             .ok_or_else(super::driver::overflow)?;
         super::driver::work(owner, entries)?;
         self.counters.clear();
         self.message_ordinals.clear();
-        self.effect_ordinals.clear();
         Ok(())
     }
 
@@ -227,14 +220,6 @@ impl Control {
         owner: &DiagnosticBudget,
     ) -> Result<u64, ProjectionStop> {
         ordinal(&self.message_ordinals, node, owner)
-    }
-
-    pub(super) fn effect_ordinal(
-        &self,
-        node: ProtocolNodeId,
-        owner: &DiagnosticBudget,
-    ) -> Result<u64, ProjectionStop> {
-        ordinal(&self.effect_ordinals, node, owner)
     }
 
     pub(super) fn advance_message(
@@ -261,21 +246,6 @@ impl Control {
         }
         self.message_ordinals.insert(node, next);
         Ok(())
-    }
-
-    pub(super) fn advance_effect(
-        &mut self,
-        node: ProtocolNodeId,
-        expected: u64,
-        owner: &DiagnosticBudget,
-    ) -> Result<(), ControlStop> {
-        advance(
-            &mut self.effect_ordinals,
-            node,
-            expected,
-            "a-business-effect-ordinal-does-not-overflow",
-            owner,
-        )
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
@@ -429,26 +399,4 @@ fn ordinal(
 ) -> Result<u64, ProjectionStop> {
     super::driver::work(owner, counters.len().saturating_add(1))?;
     Ok(counters.get(&node).copied().unwrap_or(0))
-}
-
-fn advance(
-    counters: &mut BTreeMap<ProtocolNodeId, u64>,
-    node: ProtocolNodeId,
-    expected: u64,
-    overflow: &'static str,
-    owner: &DiagnosticBudget,
-) -> Result<(), ControlStop> {
-    let current = ordinal(counters, node, owner)?;
-    if current != expected {
-        return Err(ProtocolRefusal::fault("an-occurrence-counter-is-current").into());
-    }
-    let next = current
-        .checked_add(1)
-        .ok_or_else(|| ProtocolRefusal::fault(overflow))?;
-    super::driver::work(owner, counters.len().saturating_add(1).saturating_mul(2))?;
-    if !counters.contains_key(&node) {
-        owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
-    }
-    counters.insert(node, next);
-    Ok(())
 }

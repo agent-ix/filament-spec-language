@@ -64,7 +64,6 @@ impl Frame<'_> {
         }
         Ok(frame)
     }
-
 }
 
 fn reserve_frame(slots: usize, owner: &DiagnosticBudget) -> Result<Vec<Binding>, ProjectionStop> {

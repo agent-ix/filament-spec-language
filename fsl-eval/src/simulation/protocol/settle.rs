@@ -11,7 +11,7 @@
 //! evaluator does not decide ends the settling with its finding instead of
 //! a rest point, and the step that caused it is not taken.
 
-use filament_checked::model::protocol::{ControlStep};
+use filament_checked::model::protocol::ControlStep;
 use std::ops::ControlFlow;
 
 use filament_checked::model::protocol::ProtocolNodeId;

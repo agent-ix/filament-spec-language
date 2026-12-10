@@ -546,6 +546,10 @@ pub(crate) fn explore<S: TransitionSystem>(
         });
     }
 
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
+    )]
     let mut visited: HashSet<StateKey> = initial.iter().map(|item| item.key.clone()).collect();
     let mut queue: VecDeque<Queued<S::State>> = initial
         .into_iter()

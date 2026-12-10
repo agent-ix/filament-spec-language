@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use filament_checked::node::{
     Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
 };
+use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::ArithmeticOperator;
 use filament_exact::{OrderingOperator, ValueType};
@@ -13,7 +14,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
-use filament_checked::CheckedNode;
 use fsl_semantics::CheckedGraph;
 
 use super::{

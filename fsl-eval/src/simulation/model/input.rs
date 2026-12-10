@@ -36,15 +36,15 @@ use fsl_package::{
     TerminalResolveRefusal, UnreadModelForm,
 };
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
-use fsl_semantics::model::state::StateModel;
 use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
     derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
     FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
+use fsl_semantics::model::state::StateModel;
 
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::CheckedBody;
@@ -1220,6 +1220,10 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[implements("FR-630-AC-13")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     fn of_trace_input_for_refinements(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1894,6 +1898,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     ///
     /// # Errors
     ///
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     /// An unresolved claim or an inconsistent predicate projection.
     fn evaluate_probability_predicate(
         &self,
@@ -2218,6 +2226,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// # Errors
     ///
     /// As [`CheckedPackageEvaluation::evaluate_clause`].
+    #[expect(
+        clippy::type_complexity,
+        reason = "keeps the caller-owned nested meter loan explicit without requiring a static callback"
+    )]
     fn evaluate_post_targets(
         &self,
         clause: &QualifiedName,
@@ -3788,17 +3800,16 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
     what: "source checked form on the package route",
 };
 
+type HyperLiteralRestrictions = (
+    Vec<(EffectiveId, Vec<u8>)>,
+    BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+);
+
 #[implements("FR-487-AC-13", "FR-1000-AC-10")]
 fn package_hyper_literal_restrictions(
     package: &BarePackage<'_>,
     clause: &CheckedHyperClause,
-) -> Result<
-    (
-        Vec<(EffectiveId, Vec<u8>)>,
-        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
-    ),
-    super::LettersRefusal,
-> {
+) -> Result<HyperLiteralRestrictions, super::LettersRefusal> {
     let claim = clause
         .occurrence()
         .ok_or(super::LettersRefusal::HyperClauseOccurrenceMissing)?;

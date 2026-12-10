@@ -77,7 +77,7 @@ pub(super) fn visit<'owner>(
         return Err(original);
     }
     if let Some(original) = native.model.take_diagnostic_stop() {
-        return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+        return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
             cause: original,
             location: None,
             locus: None,

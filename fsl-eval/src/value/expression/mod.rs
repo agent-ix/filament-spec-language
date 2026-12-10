@@ -39,9 +39,7 @@ pub use causes::{
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
-pub(crate) use clause_set::{
-    evaluate_policy as evaluate_clause_set_policy, ClauseSetPolicy,
-};
+pub(crate) use clause_set::{evaluate_policy as evaluate_clause_set_policy, ClauseSetPolicy};
 
 mod closure;
 pub(super) mod collection_write;
@@ -117,9 +115,7 @@ pub use consequent::{
 };
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, refusal_record};
-pub(crate) use filament_semantic_value::value_path::{
-    ObservationIdentity, RuntimeValuePath,
-};
+pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 pub use protocol_slot::{
     BinderCharges, ChargeAmounts, ProtocolReferenceOccurrence, ProtocolSlot,
     ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
@@ -493,10 +489,7 @@ pub fn evaluate_history_update(
 ) -> Result<Evaluation, InternalFault> {
     let reads: std::collections::BTreeMap<_, _> = row
         .reads()
-        .map(|(location, observation)| {
-            let observation = observation;
-            (location.clone(), observation)
-        })
+        .map(|(location, observation)| (location.clone(), observation))
         .collect();
     Machine::with_pre(
         package.graph().evaluator_scope(),
@@ -700,9 +693,9 @@ pub(crate) fn settle_model_relation_evaluation(
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::FamilyIncomplete(
+                crate::simulation::model::ClauseOutcome::FamilyIncomplete(Box::new(
                     crate::semantic_incomplete::snapshot(cause),
-                ),
+                )),
             ))
         }
         #[cfg(seam_probe)]
@@ -863,10 +856,7 @@ pub fn evaluate_operation_contract<
     let reads = (clause.kind() == OperationClauseKind::Ensures).then(|| {
         clause
             .reads()
-            .map(|(location, observation)| {
-                let observation = observation;
-                (location.clone(), observation)
-            })
+            .map(|(location, observation)| (location.clone(), observation))
             .collect()
     });
     Machine::with_pre(
@@ -890,10 +880,7 @@ fn operation_contract_context<
 >(
     kind: filament_semantic_value::location::OperationClauseKind,
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
-) -> (
-    &ObjectEnvironment,
-    Option<&ObjectEnvironment>,
-) {
+) -> (&ObjectEnvironment, Option<&ObjectEnvironment>) {
     use filament_semantic_value::location::OperationClauseKind;
     match kind {
         OperationClauseKind::Requires => (&observations.pre.borrow().environment, None),
@@ -4940,6 +4927,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
 ///
 /// Refuses as [`CheckedPackageEvaluation::evaluate_clause`] does for an
 /// unknown clause or mismatched observations; a fault of an evaluation.
+#[expect(
+    clippy::type_complexity,
+    reason = "keeps the caller-owned nested meter loan explicit without requiring a static callback"
+)]
 pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,

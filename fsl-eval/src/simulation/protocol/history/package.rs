@@ -45,10 +45,26 @@ pub(super) struct Expressions<'a> {
     pub(super) owner: &'a DiagnosticBudget,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "retains the original typed package refusal until the history caller settles it"
+    )
+)]
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Frame(DiagnosticFrameError),
-    Invariant(ProtocolRefusal),
+    Invariant(
+        #[cfg_attr(
+            test,
+            expect(
+                dead_code,
+                reason = "preserves the typed package protocol refusal through diagnostic settlement"
+            )
+        )]
+        ProtocolRefusal,
+    ),
 }
 impl From<ProjectionStop> for Stop {
     fn from(value: ProjectionStop) -> Self {

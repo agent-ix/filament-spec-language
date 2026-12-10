@@ -72,7 +72,7 @@ pub(super) fn produce(
         remember(
             &failed,
             match evaluation {
-                Ok(original) => Stop::Evaluation(original),
+                Ok(original) => Stop::evaluation(original),
                 Err(original) => Stop::Call(original),
             },
         );
@@ -82,7 +82,7 @@ pub(super) fn produce(
         |original, ready: &mut dyn FnMut() -> Result<(), filament_eval::CallFailure>| {
             super::operation::with_clause_storage(&failed, original, ready)
         };
-    let visit = |_: DiagnosticRecommendation<'_>| {
+    let visit = |_: DiagnosticRecommendation| {
         let result = (|| -> Result<(), Stop> {
             let producers = &mut *producers.borrow_mut();
             if !native.constraint(node, recommendation.constraint, &frame, producers)? {
@@ -138,7 +138,7 @@ pub(super) fn produce(
         return Err(original);
     }
     if let Some(cause) = native.model.take_diagnostic_stop() {
-        return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+        return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
             cause,
             location: None,
             locus: None,

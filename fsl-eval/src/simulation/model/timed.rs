@@ -4354,6 +4354,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Raw identity/storage/cancellation refusal remains separate from the
     /// existing timed expansion or invariant stop.
     #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    #[expect(
+        clippy::type_complexity,
+        reason = "keeps the timed expansion's refusal, finding and candidate result owners distinct"
+    )]
     pub fn steps_with_budget_and_findings(
         &self,
         state: &TimedState,

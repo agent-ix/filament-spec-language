@@ -170,7 +170,8 @@ pub(super) fn extend(
                     let mut next = configuration.copy(native.owner)?;
                     let state = lifecycle::get_mut(&mut next.lifecycle, *instance, native.owner)?;
                     driver::work(native.owner, state.roles.len().saturating_add(1))?;
-                    if let std::collections::btree_map::Entry::Vacant(e) = state.roles.entry(index) {
+                    if let std::collections::btree_map::Entry::Vacant(e) = state.roles.entry(index)
+                    {
                         native.owner.retain(256).map_err(ProjectionStop::Owned)?;
                         e.insert(std::collections::BTreeMap::new());
                     }

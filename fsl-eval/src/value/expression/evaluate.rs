@@ -26,13 +26,13 @@ use super::consequent::{
     OccurrenceParts,
 };
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
-use super::s6a::separation::{
-    locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
-    InvocationBinding, Provenance, RuntimeValuePath, Separation,
-    SeparationStep, StopReport, Trail, ValuePathStep, ValuePathSubject, WitnessClaim,
-};
 #[cfg(test)]
 use super::s6a::separation::InvocationIdentity;
+use super::s6a::separation::{
+    locatable, occurrence_at, occurrence_at_ref, runtime_value_paths_match, ComparisonReport,
+    InvocationBinding, Provenance, RuntimeValuePath, Separation, SeparationStep, StopReport, Trail,
+    ValuePathStep, ValuePathSubject, WitnessClaim,
+};
 use super::slot_admission;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
 use filament_checked::key::DeclarationKey;
@@ -94,12 +94,12 @@ use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::source::Operator;
 use fsl_semantics::value::divide as integer_divide;
-use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -5728,7 +5728,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::Map { map_type, entries } => {
                 let operands = self.pop_many(entries.len() * 2)?;
                 let values = operands
-                    .as_chunks::<2>().0.iter()
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| (pair[0].clone(), pair[1].clone()))
                     .collect();
                 let value = match filament_exact::from_admitted_map(map_type.clone(), values) {

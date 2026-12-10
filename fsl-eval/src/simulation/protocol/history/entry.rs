@@ -66,7 +66,7 @@ pub(super) fn run_into(
             },
         ),
     };
-    generated.map_err(driver::Stop::Native)?;
+    generated.map_err(driver::Stop::native)?;
     // The original domain visitor releases its unique counter loan before
     // guards/captures and dependencies extend that SAME expansion.
     let mut seeds = Vec::new();
@@ -80,7 +80,7 @@ pub(super) fn run_into(
             .copied()
             .try_for_each(|roots| seed(native, roots, producers, candidates, &mut seeds))
     };
-    generated.map_err(driver::Stop::Native)?;
+    generated.map_err(driver::Stop::native)?;
     driver::run_into(
         native,
         seeds,

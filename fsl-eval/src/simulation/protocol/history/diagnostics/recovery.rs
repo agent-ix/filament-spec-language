@@ -136,7 +136,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                 &mut producers,
                 self.owner,
             )
-            .map_err(|original| (original, None, None))?;
+            .map_err(|original| (Box::new(original), None, None))?;
             let protocol_name = match (execution.protocol, execution.package_subject) {
                 (Some(protocol), None) => protocol.name(),
                 (None, Some(subject)) => subject.protocol.as_str(),
@@ -225,17 +225,17 @@ fn constructing<T>(
         Err(ValueConstructionStop::Expansion(original)) => Err(original),
     });
     if let Some(original) = first.into_inner() {
-        return Err(SetupStop::Native(native::Stop::Projection(original)));
+        return Err(SetupStop::native(native::Stop::Projection(original)));
     }
     if let Some(cause) = model.take_diagnostic_stop() {
         return Err(native_cause(cause));
     }
-    result.map_err(|original| SetupStop::Native(native::Stop::Expansion(original)))
+    result.map_err(|original| SetupStop::native(native::Stop::Expansion(original)))
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn native_cause(cause: fsl_foundation::budget::DiagnosticStop) -> SetupStop {
-    SetupStop::Native(native::Stop::Evaluation(DiagnosticEvaluation::Stopped {
+    SetupStop::native(native::Stop::evaluation(DiagnosticEvaluation::Stopped {
         cause,
         location: None,
         locus: None,
@@ -323,7 +323,7 @@ impl crate::simulation::protocol::preparation::RoleUniverseProvision for PaidRol
             |construct| model.written_reference_with_constructor(declared, instance, construct),
         )?
         .map_err(|original| {
-            SetupStop::Native(native::Stop::Frame(DiagnosticFrameError::Fault(original)))
+            SetupStop::native(native::Stop::Frame(DiagnosticFrameError::Fault(original)))
         })
     }
     #[implements("FR-226-AC-13")]

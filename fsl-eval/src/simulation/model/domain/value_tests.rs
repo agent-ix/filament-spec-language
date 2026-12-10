@@ -197,24 +197,6 @@ impl DiagnosticValueAdmission for Admission<'_> {
     ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
         panic!("this scalar fixture invokes no state/type constructor")
     }
-    fn retain_state_population_input(
-        &mut self,
-        _original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
-    fn retain_state_object_input(
-        &mut self,
-        _original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
-    fn retain_state_object_key_input(
-        &mut self,
-        _original: &std::sync::Arc<str>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        panic!("this scalar fixture invokes no state/type constructor")
-    }
     fn adopt_constructed_state(
         &mut self,
         _original: &fsl_semantics::model::state::ModelState,
@@ -335,12 +317,6 @@ impl DiagnosticValueAdmission for Admission<'_> {
         _: &filament_exact::NodeKey,
     ) -> Result<bool, ModelKeyExpansionError> {
         panic!("Boolean Option fixture compares no identity nodes")
-    }
-    fn construct_node(
-        &mut self,
-        _: &mut super::super::walk::DiagnosticNodeBuild<'_>,
-    ) -> Result<filament_exact::NodeKey, ModelKeyExpansionError> {
-        panic!("the Boolean Option fixture constructs no identity node")
     }
     fn borrowed_value(&mut self, value: &Value) -> Result<(), ModelKeyExpansionError> {
         let (Value::Option(actual), Value::Option(source)) = (value, self.source) else {

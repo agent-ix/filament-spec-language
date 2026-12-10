@@ -17,7 +17,7 @@
 //! probability is one of FR-120's successors and every such successor gets
 //! one (PM-6).
 
-use filament_checked::model::probabilistic::{CheckedReward};
+use filament_checked::model::probabilistic::CheckedReward;
 use std::collections::BTreeMap;
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;

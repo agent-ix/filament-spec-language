@@ -109,11 +109,11 @@ pub enum AtomStop {
     Incomplete(Incomplete),
     /// The clause produced a semantic incomplete result rather than a meter
     /// denial (FR-090-AC-27).
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// The `holds` evaluation was refused, or completed no Boolean, with
     /// none undefined: for example an authored population bound exceeded
     /// (FR-380) or a population a snapshot does not list complete.
-    Refused(ClauseOutcome),
+    Refused(Box<ClauseOutcome>),
     /// The state cannot be observed.
     Unobservable(ExpansionStop),
     /// An invariant of the letters broke: the atom is no `holds` atom of the
@@ -154,7 +154,9 @@ impl From<AtomStop> for LetterStop {
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
-            AtomStop::Refused(outcome @ ClauseOutcome::Allocation { .. }) => {
+            AtomStop::Refused(outcome)
+                if matches!(outcome.as_ref(), ClauseOutcome::Allocation { .. }) =>
+            {
                 Self::NativeConstruction(outcome)
             }
             AtomStop::Refused(outcome) => Self::Fault(InternalFault::new(
@@ -164,10 +166,10 @@ impl From<AtomStop> for LetterStop {
             AtomStop::Unobservable(ExpansionStop {
                 allocation_requested: Some(requested),
                 ..
-            }) => Self::NativeConstruction(ClauseOutcome::Allocation {
+            }) => Self::NativeConstruction(Box::new(ClauseOutcome::Allocation {
                 requested,
                 location: None,
-            }),
+            })),
             AtomStop::Unobservable(stop) => Self::Fault(InternalFault::new(
                 "model-letters",
                 if stop.is_internal_failure() {

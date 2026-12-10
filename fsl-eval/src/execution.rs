@@ -396,6 +396,10 @@ pub trait PreparedEntries {
     /// `limits.accounting` and bounded by `limits.session`. An entry listed
     /// by [`Self::unsupported`] returns [`CallFailure::Unsupported`] with its
     /// [`UnsupportedEntry`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     fn call(
         &self,
         entry: &QualifiedName,

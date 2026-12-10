@@ -2039,6 +2039,10 @@ pub(crate) fn evaluate_state_graph_predicate(
 }
 
 #[implements("FR-940-AC-39")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+)]
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -2131,6 +2135,10 @@ pub(crate) enum StateGraphOver {
 /// # Errors
 ///
 /// As [`evaluate_state_clause`].
+#[expect(
+    clippy::type_complexity,
+    reason = "keeps the caller-owned nested meter loan explicit without requiring a static callback"
+)]
 pub(crate) fn post_targets(
     package: &BarePackage<'_>,
     name: &QualifiedName,

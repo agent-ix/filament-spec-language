@@ -282,7 +282,6 @@ type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, 
 /// The actual typed call accepted by the original recommendations-only
 /// precondition branch, before any result or post-state is generated.
 pub(crate) struct DiagnosticRecommendation;
-}
 
 /// Consume an original accepted call while its native frame remains borrowed.
 /// The caller funds any actual retained data before promoting those originals.
@@ -337,13 +336,6 @@ pub(crate) type DiagnosticClauseStorage<'s> = dyn Fn(
         filament_eval::CallFailure,
     > + 's;
 
-/// The original new-node factory, invoked once by its actual construction
-/// owner with the same work/storage admission before adopting that root.
-pub(crate) type DiagnosticNodeBuild<'build> = dyn FnMut(
-        &mut dyn filament_exact::IntegerDecimalBudget,
-    ) -> Result<filament_exact::NodeKey, super::ModelKeyExpansionError>
-    + 'build;
-
 /// Construction authority for the actual borrowed inputs of the native
 /// chooser. These hooks retain original shared backing before a real clone;
 /// they grant no independent counters or caller-claimed paid status.
@@ -357,18 +349,6 @@ pub(crate) trait DiagnosticValueAdmission:
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), super::ModelKeyExpansionError>;
-    fn retain_state_population_input(
-        &mut self,
-        original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-    fn retain_state_object_input(
-        &mut self,
-        original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-    fn retain_state_object_key_input(
-        &mut self,
-        original: &std::sync::Arc<str>,
-    ) -> Result<(), super::ModelKeyExpansionError>;
     /// Immediate successful ORIGINAL first-generator return, after all mutable
     /// construction. Only newly constructed parent pins/inspection are new.
     fn adopt_constructed_state(
@@ -378,6 +358,10 @@ pub(crate) trait DiagnosticValueAdmission:
     ) -> Result<(), super::ModelKeyExpansionError>;
     /// The original optional-field descriptor factory pays its real copy and
     /// new std Arc under this same budget, then pins that exact output once.
+    #[expect(
+        clippy::type_complexity,
+        reason = "preserves the actual funding callback at the constructor boundary without a widened callback lifetime"
+    )]
     fn construct_type_arc(
         &mut self,
         build: &mut dyn FnMut(
@@ -426,6 +410,10 @@ pub(crate) trait DiagnosticValueAdmission:
     /// Only the original typed state's funded mask writer supplies this
     /// synchronous build. Its actual returned root is pinned immediately;
     /// known inputs and constructor-paid owned fields are never rebilled.
+    #[expect(
+        clippy::type_complexity,
+        reason = "preserves the original state writer callback and its borrowed funding owner"
+    )]
     fn construct_state_origin_writes(
         &mut self,
         original: Option<
@@ -513,10 +501,6 @@ pub(crate) trait DiagnosticValueAdmission:
         left: &filament_exact::NodeKey,
         right: &filament_exact::NodeKey,
     ) -> Result<bool, super::ModelKeyExpansionError>;
-    fn construct_node(
-        &mut self,
-        build: &mut DiagnosticNodeBuild<'_>,
-    ) -> Result<filament_exact::NodeKey, super::ModelKeyExpansionError>;
     fn borrowed_value(&mut self, value: &Value) -> Result<(), super::ModelKeyExpansionError>;
     fn borrowed_type(
         &mut self,

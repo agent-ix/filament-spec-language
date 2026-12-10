@@ -702,7 +702,7 @@ fn evaluate_window_over(
         }
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, meter)
-        .map(super::finite_window::WindowEvaluationView::Owned);
+        .map(|evaluation| super::finite_window::WindowEvaluationView::Owned(Box::new(evaluation)));
     // As `evaluate_observed`: a refusal the result passed over is dropped.
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
@@ -1096,7 +1096,7 @@ impl ObservedLetters<'_> {
                 evaluation.location.as_ref(),
             );
             if outcome.allocation_stop().is_some() {
-                return Err(LetterStop::NativeConstruction(outcome));
+                return Err(LetterStop::NativeConstruction(Box::new(outcome)));
             }
         }
         let refused = matches!(
@@ -1126,7 +1126,7 @@ impl ObservedLetters<'_> {
                 Err(LetterStop::Incomplete(incomplete))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
+                LetterStop::FamilyIncomplete(Box::new(crate::semantic_incomplete::snapshot(cause))),
             ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
@@ -2740,7 +2740,7 @@ fn evaluate_package_finite_window_with_context(
         }
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, meter)
-        .map(super::finite_window::WindowEvaluationView::Owned);
+        .map(|evaluation| super::finite_window::WindowEvaluationView::Owned(Box::new(evaluation)));
     let stopped = match (letters.inner.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,

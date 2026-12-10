@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native checked-body production from the exact correlated readable frame.
 
-use filament_checked::model::protocol::{CheckedProtocolNodeKeys};
+use filament_checked::model::protocol::CheckedProtocolNodeKeys;
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
@@ -23,6 +23,13 @@ use crate::simulation::protocol::ProtocolRefusal;
 use crate::simulation::EncodingRefusal;
 
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "retains the original typed source refusal until the history caller settles it"
+    )
+)]
 pub(super) enum SourceStop {
     Projection(ProjectionStop),
     Invariant(ProtocolRefusal),
@@ -146,7 +153,10 @@ impl Source<'_> {
                         owner,
                         unavailable.len().checked_add(1).ok_or_else(overflow)?,
                     )?;
-                    unavailable.insert(binder.level(), (binder.node().clone(), unavailable_marker()));
+                    unavailable.insert(
+                        binder.level(),
+                        (binder.node().clone(), unavailable_marker()),
+                    );
                 }
             }
         }

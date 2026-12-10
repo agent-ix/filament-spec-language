@@ -22,6 +22,13 @@ pub(super) struct Admission<'a> {
 }
 
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "carries the first original typed refusal across private projection layers without replacing its diagnostic payload"
+    )
+)]
 pub(super) enum ProjectionStop {
     Owned(BudgetStop),
     /// Original native Vec reservation failure. The actual argument is an

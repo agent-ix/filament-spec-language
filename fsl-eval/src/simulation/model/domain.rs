@@ -3160,6 +3160,10 @@ impl Domain {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     #[implements("FR-226-AC-9")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     pub(super) fn of_attributed(
         value_type: &ValueType,
         references: &ReferenceDomains<'_>,
@@ -4077,9 +4081,7 @@ fn nfd_suffix_counts(
     }
     value_payload(&mut origins)?;
     let counts = Arc::new(counts);
-    if let Some(mut values) = origins
-        .map(|origins| origins.values.borrow_mut())
-    {
+    if let Some(mut values) = origins.map(|origins| origins.values.borrow_mut()) {
         values.storage(256)?;
     }
     cache.decomposed_counts[slot].insert(max, Arc::clone(&counts));
@@ -4398,9 +4400,7 @@ fn composed_suffix_counts(
     }
     value_payload(&mut origins)?;
     let counts = Arc::new(counts);
-    if let Some(mut values) = origins
-        .map(|origins| origins.values.borrow_mut())
-    {
+    if let Some(mut values) = origins.map(|origins| origins.values.borrow_mut()) {
         values.storage(256)?;
     }
     cache.composed_counts[slot].insert(max, Arc::clone(&counts));

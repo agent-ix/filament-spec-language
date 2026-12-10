@@ -413,9 +413,8 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
             } else {
                 assert!(matches!(
                     result,
-                    Err(super::SetupStop::Native(Stop::Projection(
-                        ProjectionStop::Owned(BudgetStop::Limit(_))
-                    )))
+                    Err(super::SetupStop::Native(native))
+                        if matches!(native.as_ref(), Stop::Projection(ProjectionStop::Owned(BudgetStop::Limit(_))))
                 ));
                 assert_eq!(owner.usage().retained_bytes, prefix + child_bytes);
             }

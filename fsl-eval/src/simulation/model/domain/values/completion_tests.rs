@@ -301,18 +301,20 @@ fn actual_remaining_integer_buffers_keep_native_allocation_before_late_cancel() 
     assert_eq!(routes, 2);
 }
 
-fn domain_attempt(
-    domain: &super::super::Domain,
-    retained: u64,
-    work: u64,
-    cancelled: bool,
-) -> (
+type DomainAttempt = (
     Result<(u128, Value), crate::simulation::ExpansionStop>,
     Option<ModelKeyExpansionError>,
     Option<BudgetStop>,
     DiagnosticUsage,
     Option<DiagnosticStop>,
-) {
+);
+
+fn domain_attempt(
+    domain: &super::super::Domain,
+    retained: u64,
+    work: u64,
+    cancelled: bool,
+) -> DomainAttempt {
     use crate::simulation::model::DiagnosticValueBuild;
     let cancel = Cancel::new();
     let _polls = cancel.count_charges();

@@ -26,6 +26,10 @@ impl Operation {
         }
     }
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+)]
 fn invoke(
     operation: Operation,
     left: &Integer,

@@ -4128,6 +4128,10 @@ fn shortest_partition_path(
         }
     };
     let mut queue = VecDeque::new();
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
+    )]
     let mut visited = HashSet::new();
     for item in initial {
         if visited.insert(item.key.clone()) {
@@ -5005,12 +5009,7 @@ pub fn read_clause(
                 meter,
             )?
         } else {
-            crate::temporal::evaluate_open_prefix(
-                node.clause(),
-                len,
-                &mut temporal_letters,
-                meter,
-            )?
+            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
         };
         if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
             return Ok(ClauseReading::Incomplete {

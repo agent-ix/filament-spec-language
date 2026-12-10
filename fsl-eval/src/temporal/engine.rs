@@ -109,9 +109,9 @@ impl Tri {
 
 /// Why evaluation stopped before a value.
 pub(super) enum Stop {
-    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     Incomplete(Incomplete),
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// A condition the clause reads was refused at this position.
     ConditionRefused(TemporalPosition),
     WindowLimit(WindowLimitReached),
@@ -406,11 +406,11 @@ pub struct DecisiveAtom {
 #[derive(Debug)]
 pub enum DecisiveStop {
     /// The original native failure encountered by the actual descent.
-    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// The descent's visits exhausted the run's meter.
     Incomplete(Incomplete),
     /// The atom returned a semantic family incomplete result.
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// Canonical identity encoding refused the selected caller allowance.
     Encoding(crate::simulation::EncodingRefusal),
     /// The descent broke an evaluator invariant.

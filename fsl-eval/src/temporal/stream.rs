@@ -303,7 +303,7 @@ enum Reading {
 #[derive(Debug)]
 pub enum StreamStop {
     /// The stream is unchanged after this original physical allocation failure.
-    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// The meter ran out or the caller cancelled.
     Incomplete(filament_exact::Incomplete),
 }
@@ -515,14 +515,14 @@ impl ClauseStream {
             Err(Stop::NativeConstruction(outcome)) => Err(StreamStop::NativeConstruction(outcome)),
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
-                self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::new(cause)));
+                self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::from(cause)));
                 self.len = self.len.saturating_add(1);
                 Ok(())
             }
             Err(stop) => {
                 self.ended = Some(match stop {
                     Stop::FamilyIncomplete(cause) => {
-                        Ended::FamilyIncomplete(std::sync::Arc::new(cause))
+                        Ended::FamilyIncomplete(std::sync::Arc::from(cause))
                     }
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))

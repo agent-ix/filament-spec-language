@@ -277,6 +277,10 @@ where
     // State identity is the full canonical key, so equality cannot collapse
     // distinct states through a key hash collision; an ordered map compares
     // keys with `memcmp` rather than hashing every byte of every key.
+    #[expect(
+        clippy::mutable_key_type,
+        reason = "StateKey equality and hashing use stable semantic identity; its OnceLock only memoizes canonical encoding and does not change a key while it is resident"
+    )]
     let mut known: BTreeMap<StateKey, usize> = BTreeMap::new();
     let nodes: RwLock<Vec<Node<S, T, R>>> = RwLock::new(Vec::new());
     let mut frontier = Vec::new();

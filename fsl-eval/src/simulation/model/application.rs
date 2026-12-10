@@ -323,6 +323,10 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Returns the first original expansion, construction or visitor stop;
     /// undecided preconditions retain their native ordered findings.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     pub(crate) fn visit_diagnostic_recommendations(
         &self,
         observed: &ModelSimState,
@@ -422,6 +426,10 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Returns the original native expansion or visitor stop. Undecided
     /// selected contracts retain their original findings in clause order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     #[implements("FR-226-AC-7", "FR-226-AC-13", "FR-226-AC-16")]
     pub(crate) fn visit_diagnostic_operation(
         &self,
@@ -468,6 +476,10 @@ impl<'a> ModelSystem<'a> {
     /// Values remain borrowed during the callback and are not accumulated.
     ///
     /// # Errors
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "keeps independent domain inputs and their budget owners explicit at this boundary instead of introducing an artificial parameter bundle"
+    )]
     /// Returns the first original candidate, construction or visitor stop.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(crate) fn visit_diagnostic_values(
