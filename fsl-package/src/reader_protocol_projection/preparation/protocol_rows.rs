@@ -447,8 +447,7 @@ impl<'a> OriginRows<'a> {
                         }
                         None => key.clone(),
                     };
-                    let role =
-                        admission.text(crate::checked_v2::role_spelling(&row.occurrence.role))?;
+                    let role = admission.text(row.occurrence.role.as_wire())?;
                     let node = &mut projection.nodes[position];
                     node.location = Some(location);
                     node.occurrence =

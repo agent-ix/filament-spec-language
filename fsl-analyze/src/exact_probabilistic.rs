@@ -30,6 +30,8 @@ mod class_rows;
 pub(crate) use class_rows::target as race_class_target;
 mod digital;
 pub(crate) mod digital_grid;
+pub(crate) mod model_constraints;
+pub(crate) mod not_markov;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(
@@ -49,9 +51,8 @@ mod region;
 pub(crate) mod reset_long_run;
 mod residual;
 mod reward_interval;
-mod route;
+pub(crate) mod route;
 mod rows;
-mod settle;
 pub(crate) mod store;
 mod tail;
 mod unbounded;
@@ -234,7 +235,6 @@ pub(crate) use digital::symbolic_elapsed_claim;
 pub use digital::WindowKeyProbe;
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use digital::{is_window_claim, is_window_mean, is_window_quantile};
-pub(crate) use digital::{model_constraint_sites, model_constraints};
 pub(crate) use fair::bottom_components;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
@@ -280,12 +280,8 @@ pub fn decide_reset_process_for_test(
 }
 pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{
-    every_delay_free, every_delay_given, fairness_free_route, region_product, timed_route,
-    TimedRoute,
-};
+pub(crate) use route::{every_delay_free, every_delay_given};
 pub use rows::free_delays_choice;
-pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
 pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;

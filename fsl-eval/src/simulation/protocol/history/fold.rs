@@ -164,7 +164,7 @@ fn capture(
         DiagnosticEvaluation::Completed { value, origins } => Ok(Binding::Produced(
             producers.promote(site, Some(value), origins, frame)?,
         )),
-        original => Err(Stop::Evaluation(original)),
+        original => Err(Stop::evaluation(original)),
     }
 }
 

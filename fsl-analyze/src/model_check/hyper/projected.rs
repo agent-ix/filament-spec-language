@@ -14,9 +14,10 @@ use fsl_replay::{
 };
 
 use super::{
-    exhausted, fault, tree_path, widen, InstanceRun, ModelCheckRefusal, Positions, ProductStateId,
-    RetainedEdge, Run, Totals,
+    exhausted, fault, tree_path, widen, InstanceRun, Positions, ProductStateId, RetainedEdge, Run,
+    Totals,
 };
+use crate::model_check::refusal::ModelCheckRefusal;
 
 impl<'a> Run<'_, 'a> {
     /// Decide an HP-6 item (FR-178), one instance at a time: its first

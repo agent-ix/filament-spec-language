@@ -21,7 +21,6 @@ use crate::simulation::model::ModelKeyError;
 /// This is a projection failure beside the ORIGINAL semantic stop. It is not
 /// a substitute diagnostic cause and cannot be serialized as that cause.
 /// No failure branch clones, boxes, formats or polls the original cause.
-#[derive(Debug)]
 pub(super) enum FamilyProjectionError {
     /// The original request owner's first recorded projection denial.
     Owner(ProjectionStop),
@@ -31,6 +30,20 @@ pub(super) enum FamilyProjectionError {
     Path(PathProjectionError<ModelKeyError>),
     /// The native cause did not supply its controlled owner hook.
     Unavailable(ProjectionUnavailable),
+}
+
+impl core::fmt::Debug for FamilyProjectionError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Owner(original) => formatter.debug_tuple("Owner").field(original).finish(),
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+            Self::Path(original) => formatter.debug_tuple("Path").field(original).finish(),
+            Self::Unavailable(original) => formatter
+                .debug_tuple("Unavailable")
+                .field(original)
+                .finish(),
+        }
+    }
 }
 
 /// Materialize only through the actual family owner's object-safe native hook.

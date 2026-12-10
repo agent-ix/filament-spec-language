@@ -22,18 +22,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::CheckedNode;
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_checked::model::state_graph::StatePredicate;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
@@ -149,6 +149,8 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
     }
 }
 
+type ObservedCache = RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>;
+
 /// The `holds` atoms of one checked temporal clause, read at the states of a
 /// [`ModelSystem`].
 ///
@@ -164,7 +166,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
 pub struct ClauseLetters<'s, 'a> {
     preparation: Preparation<'s, 'a>,
     /// The last observation, keyed by the state and protocol position.
-    observed: RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>,
+    observed: ObservedCache,
     /// The protocol position the next clause readings observe.
     step: RefCell<Option<Arc<StepPosition>>>,
     /// How many states have been observed (not read from `observed`).
@@ -459,18 +461,18 @@ impl<'a> ModelSystem<'a> {
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
             (ClauseSource::Package { clause, key, .. }, _) => {
-                let (literals, barred) = self
-                    .evaluator()
-                    .temporal_reference_literals(&clause, key);
+                let (literals, barred) = self.evaluator().temporal_reference_literals(clause, key);
                 self.reference_bindings
                     .with_literals(
                         literals,
                         barred,
-                        &self.model,
-                        self.types,
-                        &self.populations,
-                        &self.universes,
-                        &self.initial_base,
+                        super::reference_bindings::ReferenceLiteralContext {
+                            model: &self.model,
+                            types: self.types,
+                            populations: &self.populations,
+                            universes: &self.universes,
+                            initial: &self.initial_base,
+                        },
                     )
                     .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
@@ -478,9 +480,9 @@ impl<'a> ModelSystem<'a> {
         };
         let capture_reads = match node {
             ClauseSource::Source(_) => Vec::new(),
-            ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
-                .evaluator()
-                .package_captured_reads(&clause, key)?,
+            ClauseSource::Package { clause, key, .. } if !clause.captures().is_empty() => {
+                self.evaluator().package_captured_reads(clause, key)?
+            }
             ClauseSource::Package { .. } => Vec::new(),
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
@@ -723,7 +725,7 @@ impl ClauseLetters<'_, '_> {
             None => self.key_reference(instance)?,
         };
         let mut values: Vec<Value> = Vec::new();
-        for (index, (name, _)) in clause.captures().into_iter().enumerate() {
+        for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.preparation.node {
                 ClauseSource::Package { key, use_claim, .. } => {
                     let shared = self.preparation.system.input().reference_budget();
@@ -756,7 +758,9 @@ impl ClauseLetters<'_, '_> {
                 }
                 ClauseSource::Source(node) => {
                     let (body, slots) = node
-                        .captures().get(index).map(|(body, slots)| (body.root(), *slots))
+                        .captures()
+                        .get(index)
+                        .map(|(body, slots)| (body.root(), *slots))
                         .ok_or_else(|| fault("engine-reads-the-typed-captures-of-a-clause"))?;
                     let capture = Condition { body, slots };
                     let mut arguments = vec![Value::Reference(object.clone()); binders];
@@ -802,7 +806,7 @@ impl ClauseLetters<'_, '_> {
                     } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                         return Err(AtomStop::FamilyIncomplete(cause));
                     } else {
-                        return Err(AtomStop::Refused(outcome));
+                        return Err(AtomStop::Refused(Box::new(outcome)));
                     }
                 }
                 ClauseEvaluationVerdict::True | ClauseEvaluationVerdict::False => {
@@ -1040,7 +1044,7 @@ fn reading(
             } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
                 Err(AtomStop::FamilyIncomplete(cause))
             } else {
-                Err(AtomStop::Refused(outcome))
+                Err(AtomStop::Refused(Box::new(outcome)))
             }
         }
     }
@@ -1354,12 +1358,18 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 .map(|(name, value_type)| (name.to_owned(), value_type.clone())),
         );
         if let Some((guard, _)) = node.guard() {
-            reads.extend(self.preparation.system.guard_reads(guard.root(), &binders)?);
+            reads.extend(
+                self.preparation
+                    .system
+                    .guard_reads(guard.root(), &binders)?,
+            );
             self.add_reference_literal_reads(guard.root(), &mut reads);
         }
-        for (index, (name, declared)) in clause.captures().into_iter().enumerate() {
+        for (index, (name, declared)) in clause.captures().iter().enumerate() {
             let (initializer, _) = node
-                .captures().get(index).map(|(body, slots)| (body.root(), *slots))
+                .captures()
+                .get(index)
+                .map(|(body, slots)| (body.root(), *slots))
                 .ok_or(FootprintRefusal::Unresolved { what: "capture" })?;
             reads.extend(self.preparation.system.guard_reads(initializer, &binders)?);
             self.add_reference_literal_reads(initializer, &mut reads);

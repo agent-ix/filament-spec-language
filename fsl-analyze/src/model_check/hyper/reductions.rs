@@ -20,7 +20,6 @@ use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_foundation::ReductionKind;
 use fsl_replay::HyperReductionCause;
 
-
 use fsl_route::reductions::Reductions;
 
 /// The forms EN-1 decides here, with the rows of ADR-023 §5 that read their

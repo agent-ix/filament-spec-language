@@ -7,7 +7,7 @@
 //! so no input that leaves the node out is built.
 
 use filament_contract_model::{
-    ApplicationOperator, CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOperationMember,
+    ApplicationOperator, CheckedNodeId, CheckedNodeKind, CheckedOperationMember,
     CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ModelForm, ScalarTypeForm, StateForm,
 };
 use ix_trace_rs::implements;
@@ -51,8 +51,7 @@ impl UnreadModelForm {
 
 #[implements("FR-940-AC-39", "FR-940-AC-30")]
 fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<UnreadModelForm> {
-    let kind = CheckedNodeTag::from_wire(&node.node_tag)
-        .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))?;
+    let kind = package.package().node_kind(&node.node_id)?;
     match kind {
         CheckedNodeKind::State(
             StateForm::StateClause | StateForm::Frame | StateForm::OperationAnchor,

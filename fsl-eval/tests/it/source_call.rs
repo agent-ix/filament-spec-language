@@ -15,9 +15,11 @@ use fsl_eval::execution::{ExecuteLimits, ExecuteRequest, ExecuteSelection, Suppl
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{BodyTerm, CheckCause, LawRole, PackageDeclarations};
+use fsl_semantics::check::{
+    admit_integer_division, BodyTerm, CheckCause, LawRole, PackageDeclarations,
+};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::value::DefinitionRole;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 

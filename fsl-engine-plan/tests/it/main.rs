@@ -3,15 +3,15 @@
 
 #[path = "../../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
-#[path = "../../../fsl-analyze/tests/it/counter.rs"]
+#[path = "../../../fsl-analyze/tests/support/counter.rs"]
 #[allow(
     dead_code,
     reason = "the shared counter fixture serves several integration binaries; this plan binary uses only a subset"
 )]
 mod counter;
-#[path = "../../../fsl-analyze/tests/it/letters.rs"]
+#[path = "../../../fsl-analyze/tests/support/letters.rs"]
 mod letters;
 mod model_world;
-#[path = "../../../fsl-analyze/tests/it/units.rs"]
+#[path = "../../../fsl-analyze/tests/support/units.rs"]
 mod units;
 mod plan_search;

@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 
 use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::spill::{Frontier, SeenSet, SpillStorageError};
-use super::ModelCheckRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 
 /// The successors a state is expanded through under partial-order reduction.
@@ -594,9 +594,9 @@ impl StateRebuildError {
             | Self::Canonicalization(_)
             | Self::MissingRoot
             | Self::MissingParentEdge
-            | Self::MissingTransition => {
-                super::check::fault("a-retained-state-restores-from-its-captured-metadata")
-            }
+            | Self::MissingTransition => crate::model_check::refusal::fault(
+                "a-retained-state-restores-from-its-captured-metadata",
+            ),
         }
     }
 }
@@ -1601,7 +1601,7 @@ mod frontier_payload_tests {
 
 #[cfg(test)]
 mod discovery_admission_tests {
-    use super::{admit_candidate, CandidateAdmission};
+    use crate::model_check::graph::{admit_candidate, CandidateAdmission};
     use crate::model_check::spill::SeenSet;
     use ix_trace_rs::trace;
 

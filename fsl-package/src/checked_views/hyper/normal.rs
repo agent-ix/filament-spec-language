@@ -4,7 +4,7 @@
 use super::{malformed, pending, Nodes, FORMULA_VISITS};
 use crate::BareClauseRefusal;
 use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
-use filament_contract_model::{CheckedNodeId, CheckedTerm};
+use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedTerm, ValueForm};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{PackageFormulaNode, PackageHyperQuantifier};
 use ix_trace_rs::implements;
@@ -14,6 +14,8 @@ pub(super) struct Inputs<'a, 'p> {
     pub(super) nodes: &'a Nodes<'p>,
     pub(super) graph: &'a crate::wire_id::WireGraph,
     pub(super) root: &'a CheckedNodeId,
+    /// The admitted kind of a package node.
+    pub(super) kind: &'a dyn Fn(&CheckedNodeId) -> Option<CheckedNodeKind>,
 }
 
 /// Cumulative admission: bytes are never refunded, so repeated encodings and
@@ -272,11 +274,11 @@ fn expression(
                     continue;
                 }
                 let node = inputs.nodes.get(id).ok_or_else(|| malformed(claim))?;
-                if node.node_tag.as_ref() == "expression"
+                if matches!((inputs.kind)(id), Some(CheckedNodeKind::Expression(_)))
                     || matches!(node.body, CheckedTerm::Literal { .. })
                 {
                     pending_work.push(Work::Term(&node.body));
-                } else if node.semantic_form.as_ref() == "parameter" {
+                } else if (inputs.kind)(id) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
                     let level = super::group_member(&node.body, "level")
                         .and_then(super::integer)
                         .ok_or_else(|| malformed(claim))?;
@@ -459,7 +461,9 @@ fn expression(
                             return Err(malformed(claim));
                         };
                         let declared = inputs.nodes.get(binder).ok_or_else(|| malformed(claim))?;
-                        if declared.semantic_form.as_ref() != "parameter" {
+                        if (inputs.kind)(binder)
+                            != Some(CheckedNodeKind::Value(ValueForm::Parameter))
+                        {
                             return Err(malformed(claim));
                         }
                         let level = super::group_member(&declared.body, "level")
@@ -934,6 +938,7 @@ mod tests {
                     nodes: &nodes,
                     graph: &graph,
                     root: &root,
+                    kind: &|_| None,
                 },
                 &formula,
                 &[],

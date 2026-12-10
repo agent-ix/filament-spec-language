@@ -72,13 +72,51 @@ pub(super) enum Stop {
     Source(SourceStop),
     Expansion(ExpansionStop),
     Invariant(ProtocolRefusal),
-    Evaluation(DiagnosticEvaluation<ReferenceOrigins>),
+    Evaluation(Box<DiagnosticEvaluation<ReferenceOrigins>>),
     Package(super::package::Stop),
     Frame(fsl_foundation::diagnostic::DiagnosticFrameError),
+
     Call(filament_eval::CallFailure),
-    Finding(crate::simulation::model::ModelFinding),
+
+    Finding(Box<crate::simulation::model::ModelFinding>),
+
     Footprint(crate::simulation::model::FootprintError),
     Observation(fsl_semantics::model::observation::ObservationPreparationError),
+}
+impl core::fmt::Debug for Stop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Source(original) => formatter.debug_tuple("Source").field(original).finish(),
+            Self::Expansion(original) => {
+                formatter.debug_tuple("Expansion").field(original).finish()
+            }
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+            Self::Evaluation(original) => {
+                formatter.debug_tuple("Evaluation").field(original).finish()
+            }
+            Self::Package(original) => formatter.debug_tuple("Package").field(original).finish(),
+            Self::Frame(original) => formatter.debug_tuple("Frame").field(original).finish(),
+            Self::Call(original) => formatter.debug_tuple("Call").field(original).finish(),
+            Self::Finding(original) => formatter.debug_tuple("Finding").field(original).finish(),
+            Self::Footprint(original) => {
+                formatter.debug_tuple("Footprint").field(original).finish()
+            }
+            Self::Observation(original) => formatter
+                .debug_tuple("Observation")
+                .field(original)
+                .finish(),
+        }
+    }
+}
+impl Stop {
+    pub(super) fn evaluation(original: DiagnosticEvaluation<ReferenceOrigins>) -> Self {
+        Self::Evaluation(Box::new(original))
+    }
 }
 impl From<ProjectionStop> for Stop {
     fn from(value: ProjectionStop) -> Self {
@@ -152,7 +190,7 @@ pub(super) fn prepare_precheck_observation(
             // scalar result before returning the generic expansion unwind.
             // Move that owner now, while this exact model still exists.
             if let Some(cause) = model.take_diagnostic_stop() {
-                return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                     cause,
                     location: None,
                     locus: None,
@@ -227,9 +265,9 @@ impl Native<'_, '_, '_> {
             .iter()
             .any(|channel| channel.key.is_none());
         let pending = left.queues.has_pending() || right.queues.has_pending();
-        let delivery_read = self.delivery_reads.map_or(true, |reads| !reads.is_empty());
+        let delivery_read = self.delivery_reads.is_none_or(|reads| !reads.is_empty());
         let messages = crate::simulation::protocol::cycle::identity_is_concrete(
-            self.message_reads.map_or(true, |reads| !reads.is_empty()) || delivery_read,
+            self.message_reads.is_none_or(|reads| !reads.is_empty()) || delivery_read,
             pending,
         );
         let deliveries =
@@ -293,7 +331,7 @@ impl Native<'_, '_, '_> {
             return Err(Stop::Projection(original));
         }
         if let Some(cause) = self.model.take_diagnostic_stop() {
-            return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+            return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                 cause,
                 location: None,
                 locus: None,
@@ -551,7 +589,7 @@ impl Native<'_, '_, '_> {
         &self,
         finding: crate::simulation::model::ModelFinding,
     ) -> Result<(), Stop> {
-        Err(Stop::Finding(finding))
+        Err(Stop::Finding(Box::new(finding)))
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
@@ -698,7 +736,7 @@ impl Native<'_, '_, '_> {
                 .checked_add(1)
                 .ok_or_else(driver::overflow)?,
         )?;
-        
+
         match self.program.control(node)?.step {
             ControlStep::Attempt => {
                 super::operation::attempt(self, configuration, thread, node, producers, candidates)
@@ -792,7 +830,7 @@ impl Native<'_, '_, '_> {
                 return Err(Stop::Projection(original));
             }
             if let Some(original) = self.model.take_diagnostic_stop() {
-                return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                     cause: original,
                     location: None,
                     locus: None,
@@ -919,7 +957,7 @@ impl Native<'_, '_, '_> {
                     }
                 };
                 let DiagnosticEvaluation::Completed { value, .. } = evaluation else {
-                    return Err(Stop::Evaluation(evaluation));
+                    return Err(Stop::evaluation(evaluation));
                 };
                 let mut admission = super::admission::Admission::new(self.owner);
                 let cancel = self.owner.cancellation_token();
@@ -1090,13 +1128,13 @@ impl Native<'_, '_, '_> {
                 ..
             } => Ok(value),
             DiagnosticEvaluation::Completed { .. } => {
-                Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                     cause: DiagnosticStop::NonBoolean,
                     location: None,
                     locus: None,
                 }))
             }
-            original => Err(Stop::Evaluation(original)),
+            original => Err(Stop::evaluation(original)),
         }
     }
 
@@ -1194,7 +1232,7 @@ impl Native<'_, '_, '_> {
                     ..
                 } => reference,
                 DiagnosticEvaluation::Completed { .. } => return Ok(false),
-                original => return Err(Stop::Evaluation(original)),
+                original => return Err(Stop::evaluation(original)),
             };
             let second = match second {
                 DiagnosticEvaluation::Completed {
@@ -1202,7 +1240,7 @@ impl Native<'_, '_, '_> {
                     ..
                 } => reference,
                 DiagnosticEvaluation::Completed { .. } => return Ok(false),
-                original => return Err(Stop::Evaluation(original)),
+                original => return Err(Stop::evaluation(original)),
             };
             let mut holds = false;
             for extent in &self.observed.state().extents {
@@ -1512,14 +1550,14 @@ impl Native<'_, '_, '_> {
                         ..
                     } => Ok(value),
                     DiagnosticEvaluation::Completed { .. } => {
-                        Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                        Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                             cause: DiagnosticStop::NonBoolean,
                             location: None,
                             locus: None,
                         })
                         .into())
                     }
-                    original => Err(Stop::Evaluation(original).into()),
+                    original => Err(Stop::evaluation(original).into()),
                 }
             }
         }

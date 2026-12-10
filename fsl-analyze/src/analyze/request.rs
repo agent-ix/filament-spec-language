@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The operation-owned request boundary shared by analyze and the provider.
 
+pub(crate) use crate::protocol_analysis::recording_request::RecordingCompensationLimits;
 use fsl_semantics::check::capability_applies_to_declaration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -344,23 +345,6 @@ pub struct HybridItem {
     pub limits: fsl_replay::SolverBudget,
     /// The item's FSpec FR-331 `options`.
     pub options: std::collections::BTreeMap<String, String>,
-}
-
-/// The request's lowerable limits for recording compensation assessment.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct RecordingCompensationLimits {
-    /// Definitions inspected for one established effect.
-    pub max_compensation_definitions: Option<std::num::NonZeroU64>,
-    /// Registrations retained by one registry.
-    pub max_compensation_registrations: Option<std::num::NonZeroU64>,
-    /// Nodes in one authored compensation causal order.
-    pub max_compensation_order_nodes: Option<std::num::NonZeroU64>,
-    /// Edges in one authored compensation causal order.
-    pub max_compensation_order_edges: Option<std::num::NonZeroU64>,
-    /// Distinct attempts held by one registration.
-    pub max_compensation_attempts: Option<std::num::NonZeroU64>,
-    /// Bytes in one offered protocol identity.
-    pub max_compensation_identity_bytes: Option<std::num::NonZeroU64>,
 }
 
 /// Temporal request settings, with no separately supplied model subject.
@@ -1314,7 +1298,7 @@ pub(super) fn protocol_analysis_item<'a>(
         .nodes
         .iter()
         .find(|node| {
-            &*node.semantic_form == "protocol_clause"
+            &*node.semantic_form == filament_contract_model::ProtocolForm::ProtocolClause.as_wire()
                 && node.declaration.as_ref().is_some_and(|declaration| {
                     declaration.qualified_name.last().map(|segment| &**segment)
                         == Some(

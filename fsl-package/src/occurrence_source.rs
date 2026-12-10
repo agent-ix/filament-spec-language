@@ -264,7 +264,7 @@ pub(crate) fn source_from_use_row(
         .structural_key(&row.application)
         .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
     let node = keys.try_key(structural, budget, locus)?;
-    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
+    let role = row.occurrence.role.as_wire();
     native_row::text(budget, locus, role)?;
     native_row::text(budget, locus, &row.region.source.authority)?;
     native_row::text(budget, locus, &row.region.source.identity)?;
@@ -466,7 +466,7 @@ pub(crate) fn composition_occurrence_source(
 ) -> Result<OccurrenceSource, MeteredOccurrenceSourceRefusal> {
     let locus = native_row::start(budget, "component_composition")?;
     let mut work = Metered { budget, locus };
-    let role = crate::checked_v2::role_spelling(&occurrence.role);
+    let role = occurrence.role.as_wire();
     work.text(role)?;
     let key = OccurrenceKey::new(
         node.clone(),
@@ -555,10 +555,7 @@ pub(crate) fn occurrence_key(
     Ok(OccurrenceKey::new(
         crate::wire_id::structural_key(structural)
             .map_err(|_| OccurrenceSourceRefusal::UnknownNode)?,
-        Origin::new(
-            Role::new(crate::checked_v2::role_spelling(&occurrence.role)),
-            occurrence.ordinal,
-        ),
+        Origin::new(Role::new(occurrence.role.as_wire()), occurrence.ordinal),
     ))
 }
 

@@ -599,20 +599,27 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
     .expect("original progress");
     let budget = std::sync::Mutex::new(budget);
     let evaluated = fsl_eval::temporal::evaluate_package_window_with_aggregates(
-        &bare,
-        &evaluator_clause,
-        claim.node(),
-        fsl_eval::temporal::PackagePositions::Samples(&samples),
-        &window,
-        fsl_eval::temporal::WindowValuations {
-            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            absent: &[],
-            classes: &[],
-            silent_from: Some(u64::try_from(window.observed()).expect("observed length")),
+        fsl_eval::temporal::PackageFiniteWindowInput {
+            evaluator: &bare,
+            clause: evaluator_clause,
+            key: claim.node(),
+            positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+            trace: &window,
+            valuations: fsl_eval::temporal::WindowValuations {
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+                absent: &[],
+                classes: &[],
+                silent_from: Some(u64::try_from(window.observed()).expect("observed length")),
+            },
+            meter: &mut meter,
         },
-        &mut meter,
-        clause.aggregates(),
-        Some((&claim, &budget)),
+        &fsl_eval::temporal::PackageAggregateFacts {
+            facts: clause.aggregates(),
+        },
+        Some(fsl_eval::temporal::PackageUseContext {
+            claim: &claim,
+            budget: &budget,
+        }),
     );
     assert!(evaluated.stopped.is_none(), "{:?}", evaluated.stopped);
     let evaluation = evaluated

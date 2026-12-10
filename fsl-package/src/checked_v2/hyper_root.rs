@@ -128,10 +128,7 @@ fn root(node: &NodeKey, ordinal: u64, body: Option<NodeKey>) -> HyperRoot {
     HyperRoot {
         occurrence: OccurrenceKey::new(
             node.clone(),
-            Origin::new(
-                Role::new(super::role_spelling(&CheckedOccurrenceRole::Claim)),
-                ordinal,
-            ),
+            Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
         ),
         body,
     }
@@ -180,7 +177,8 @@ pub fn resolve_hyper_root(
         })
         .filter(|node| is_hyper(node))
         .ok_or_else(unresolved)?;
-    if super::occurrence_role(triple.origin().role().as_str()) != Some(CheckedOccurrenceRole::Claim)
+    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+        != Some(CheckedOccurrenceRole::Claim)
     {
         return Err(unresolved());
     }

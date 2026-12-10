@@ -599,16 +599,21 @@ fn settle_closed(
                         ClosedVerdict::UniversalUnmatched
                         | ClosedVerdict::ExistentialUnmatched
                         | ClosedVerdict::Violated { .. } => {}
-                        ClosedVerdict::NativeConstruction(
+                        ClosedVerdict::NativeConstruction(outcome) => match *outcome {
                             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                                 requested,
                                 ..
-                            },
-                        ) => {
-                            return Err(ProductClosureRefusal::NativeConstruction(
-                                fsl_eval::simulation::ExpansionStop::allocation(requested),
-                            ));
-                        }
+                            } => {
+                                return Err(ProductClosureRefusal::NativeConstruction(
+                                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                                ));
+                            }
+                            _ => {
+                                return Err(ProductClosureRefusal::Recompute(
+                                    "HP-5-closed-judgement",
+                                ));
+                            }
+                        },
                         _ => return Err(ProductClosureRefusal::Recompute("HP-5-closed-judgement")),
                     }
                 }

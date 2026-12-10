@@ -73,16 +73,17 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::{
-    fault, instances, retain_with_fingerprint, tree_path, widen, FairModel, HyperGraph,
-    HyperRefusal, Positions, ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
+    fault, instances, retain_with_fingerprint, tree_path, widen, FairModel, HyperGraph, Positions,
+    ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
 };
 use crate::model_check::check::not_simulated;
 use crate::model_check::fair_walk::fairness_constraints;
+use crate::model_check::refusal::HyperRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::state_graph::{
     budget_is_ceiling, cancelled, expansion_stop, retained_end, sampler, step_ceiling, stopped,
     trace_index, trace_indices_fit, Budgets, Halt,
 };
-use crate::model_check::ModelCheckRefusal;
 
 /// One EN-1 run over an HP-5 item (FR-181 Inputs).
 pub struct SingleExistentialRequest<'a> {
@@ -918,7 +919,7 @@ impl<'a> Run<'_, 'a, '_> {
                 limit: None,
             },
             ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
-                cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                cause: IncompleteCause::FamilySemanticIncomplete(cause),
                 limit: None,
             },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
@@ -1797,7 +1798,7 @@ fn decide_closed(
                     }
                     ClosedVerdict::FamilyIncomplete(cause) => {
                         stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            cause: IncompleteCause::FamilySemanticIncomplete(cause),
                             limit: None,
                         });
                         break 'initials;

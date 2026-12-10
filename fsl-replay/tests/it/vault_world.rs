@@ -28,11 +28,13 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, Popul
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations};
+use fsl_semantics::check::{
+    admit_integer_division, check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations,
+};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
-use fsl_semantics::value::{admit_integer_division, DefinitionRole};
+use fsl_semantics::value::DefinitionRole;
 use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/vault";

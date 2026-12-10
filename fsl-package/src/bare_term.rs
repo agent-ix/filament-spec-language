@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::{
     CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget, CheckedNodeId,
     CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm, NativeJoinBudget,
-    NativeJoinLocus, ProtocolForm, SelectedExactIdentity, TemporalForm,
+    NativeJoinLocus, ProtocolForm, SelectedExactIdentity, StateForm, TemporalForm,
 };
 use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -1089,7 +1089,14 @@ impl<'p> BarePackage<'p> {
             ActivationArgument::Each { trigger, guard } => (Some(trigger), guard.as_ref()),
         };
         let clause_index = if locate {
-            Some(declaration_index(package, clause_id, "temporal_clause").ok_or_else(malformed)?)
+            Some(
+                declaration_index(
+                    package,
+                    clause_id,
+                    filament_contract_model::TemporalForm::TemporalClause.as_wire(),
+                )
+                .ok_or_else(malformed)?,
+            )
         } else {
             None
         };
@@ -1320,7 +1327,8 @@ impl<'p> BarePackage<'p> {
         let anchor = nodes
             .iter()
             .find(|node| {
-                node.semantic_form.as_ref() == "operation_anchor"
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
                     && graph
                         .key(&node.node_id)
                         .map(|key| key == anchor_key)
@@ -1389,7 +1397,7 @@ impl<'p> BarePackage<'p> {
         let nodes = &package.resolved_graph().nodes;
         let mut frame_id = None;
         for node in nodes {
-            if node.semantic_form.as_ref() != "frame" {
+            if package.node_kind(&node.node_id) != Some(CheckedNodeKind::State(StateForm::Frame)) {
                 continue;
             }
             let key = graph
@@ -1405,7 +1413,10 @@ impl<'p> BarePackage<'p> {
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(frame.clone()));
         let anchor = nodes
             .iter()
-            .filter(|node| node.semantic_form.as_ref() == "operation_anchor")
+            .filter(|node| {
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
+            })
             .find(|node| {
                 anchor_member(&node.body, "frame").and_then(crate::protocol_view::reference)
                     == Some(frame_id)
@@ -1499,9 +1510,10 @@ impl BarePackage<'_> {
         let mut rows: Vec<&filament_contract_model::ClaimNameRow> = all
             .iter()
             .filter(|row| {
-                nodes
-                    .get(&row.declaration)
-                    .is_some_and(|node| node.semantic_form.as_ref() == "state_clause")
+                nodes.get(&row.declaration).is_some_and(|node| {
+                    package.node_kind(&node.node_id)
+                        == Some(CheckedNodeKind::State(StateForm::StateClause))
+                })
             })
             .filter(|row| {
                 let path = row
@@ -1572,7 +1584,9 @@ impl BarePackage<'_> {
                 })
                 .ok_or_else(malformed)?;
             let anchor = nodes.get(anchor).copied().ok_or_else(malformed)?;
-            let operation = if anchor.semantic_form.as_ref() == "operation_anchor" {
+            let operation = if package.node_kind(&anchor.node_id)
+                == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
+            {
                 let declaring = anchor_member(&anchor.body, "context")
                     .and_then(crate::protocol_view::reference)
                     .and_then(object)
@@ -1798,8 +1812,16 @@ impl<'p> BarePackage<'p> {
             admission.push(&mut keys, key)?;
         }
         let index = match admission.0 {
-            Some(caller) => caller.declaration_index(package, &node.node_id, "state_clause")?,
-            None => declaration_index(package, &node.node_id, "state_clause"),
+            Some(caller) => caller.declaration_index(
+                package,
+                &node.node_id,
+                filament_contract_model::StateForm::StateClause.as_wire(),
+            )?,
+            None => declaration_index(
+                package,
+                &node.node_id,
+                filament_contract_model::StateForm::StateClause.as_wire(),
+            ),
         }
         .ok_or_else(malformed)?;
         let walker = admission
@@ -1930,8 +1952,12 @@ impl<'p> BarePackage<'p> {
                     .map_err(|_| fault("bare-package-has-structural-keys"))?,
             );
         }
-        let index =
-            declaration_index(package, &node.node_id, "state_clause").ok_or_else(malformed)?;
+        let index = declaration_index(
+            package,
+            &node.node_id,
+            filament_contract_model::StateForm::StateClause.as_wire(),
+        )
+        .ok_or_else(malformed)?;
         let walker = BareWalker::new(
             package,
             identities,
@@ -2204,7 +2230,9 @@ impl<'p> BarePackage<'p> {
         let package = self.package();
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
         for node in &package.resolved_graph().nodes {
-            if node.semantic_form.as_ref() != "temporal_clause" {
+            if package.node_kind(&node.node_id)
+                != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
+            {
                 continue;
             }
             let key = graph
@@ -2549,7 +2577,7 @@ impl<'p> BarePackage<'p> {
         let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             application,
             filament_exact::Origin::new(
-                filament_exact::Role::new(crate::checked_v2::role_spelling(&row.occurrence.role)),
+                filament_exact::Role::new(row.occurrence.role.as_wire()),
                 row.occurrence.ordinal,
             ),
         );
@@ -2928,7 +2956,6 @@ impl BarePackage<'_> {
     /// atom reads these names when no identity row selects the declaration
     /// (FR-931 "The lowering input"). Charges nothing.
     pub fn declared_composites(&self) -> Vec<DeclaredComposite> {
-        use crate::wire_form::{has_form, WireForm, WireTag};
         use filament_contract_model::CheckedBindingNameKind;
 
         let Ok(graph) = wire_graph(self.package()) else {
@@ -2955,11 +2982,22 @@ impl BarePackage<'_> {
             .nodes
             .iter()
             .filter_map(|node| {
-                let shape = if has_form(node, WireTag::CompositeType, WireForm::Record) {
+                let shape = if self.package().node_kind(&node.node_id)
+                    == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                        filament_contract_model::CompositeTypeForm::Record,
+                    )) {
                     DeclaredShape::Record(names(node))
-                } else if has_form(node, WireTag::CompositeType, WireForm::Union) {
+                } else if self.package().node_kind(&node.node_id)
+                    == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                        filament_contract_model::CompositeTypeForm::Union,
+                    ))
+                {
                     DeclaredShape::Union(names(node))
-                } else if has_form(node, WireTag::CompositeType, WireForm::Tuple) {
+                } else if self.package().node_kind(&node.node_id)
+                    == Some(filament_contract_model::CheckedNodeKind::CompositeType(
+                        filament_contract_model::CompositeTypeForm::Tuple,
+                    ))
+                {
                     DeclaredShape::Tuple
                 } else {
                     return None;

@@ -38,6 +38,32 @@ pub(crate) struct OperationRef<'o> {
     pub(crate) receiver: EffectiveId,
 }
 
+pub(crate) struct DiagnosticOperationInputs<'borrow, 'operation, 'authority, 'package> {
+    pub(crate) observed: &'borrow ModelSimState,
+    pub(crate) observation: &'borrow Observation,
+    pub(crate) identity: filament_semantic_value::identity_limits::IdentityLimits,
+    pub(crate) points: &'borrow crate::value::PreparedDiagnosticPoints<'authority>,
+    pub(crate) package_clauses: Option<super::walk::DiagnosticPackageClauses<'package>>,
+    pub(crate) operation: &'borrow OperationRef<'operation>,
+    pub(crate) select: &'borrow dyn Fn(NodeKey) -> bool,
+    pub(crate) budget: &'borrow mut CandidateCount,
+    pub(crate) construct: &'borrow super::walk::DiagnosticOriginConstructor<'borrow>,
+    pub(crate) construct_value: &'borrow super::walk::DiagnosticValueConstructor<'borrow>,
+    pub(crate) receiver_origin: &'borrow super::walk::DiagnosticReceiverOrigin<'borrow>,
+    pub(crate) clause_stop: &'borrow super::walk::DiagnosticClauseStop<'borrow>,
+    pub(crate) clause_storage: &'borrow super::walk::DiagnosticClauseStorage<'borrow>,
+}
+
+pub(crate) struct DiagnosticValueInputs<'borrow> {
+    pub(crate) observed: &'borrow ModelSimState,
+    pub(crate) observation: &'borrow Observation,
+    pub(crate) identity: filament_semantic_value::identity_limits::IdentityLimits,
+    pub(crate) value_type: &'borrow filament_exact::ValueType,
+    pub(crate) candidates: &'borrow mut CandidateCount,
+    pub(crate) construct_origins: &'borrow super::walk::DiagnosticOriginConstructor<'borrow>,
+    pub(crate) construct_value: &'borrow super::walk::DiagnosticValueConstructor<'borrow>,
+}
+
 /// The successors and contract findings of one attempt's applications.
 #[derive(Clone)]
 pub(crate) struct Applications {
@@ -323,26 +349,27 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Returns the first original expansion, construction or visitor stop;
     /// undecided preconditions retain their native ordered findings.
+    ///
     pub(crate) fn visit_diagnostic_recommendations(
         &self,
-        observed: &ModelSimState,
-        observation: &Observation,
-        invocation: (
-            filament_semantic_value::identity_limits::IdentityLimits,
-            &crate::value::PreparedDiagnosticPoints<'_>,
-        ),
-        package_clauses: Option<super::walk::DiagnosticPackageClauses<'_>>,
-        operation: &OperationRef<'_>,
-        select: &dyn Fn(NodeKey) -> bool,
-        budget: &mut CandidateCount,
-        construct: &super::walk::DiagnosticOriginConstructor<'_>,
-        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
-        receiver_origin: &super::walk::DiagnosticReceiverOrigin<'_>,
-        clause_stop: &super::walk::DiagnosticClauseStop<'_>,
-        clause_storage: &super::walk::DiagnosticClauseStorage<'_>,
+        inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,
         visitor: &super::walk::DiagnosticRecommendationVisitor<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-        let (identity, points) = invocation;
+        let DiagnosticOperationInputs {
+            observed,
+            observation,
+            identity,
+            points,
+            package_clauses,
+            operation,
+            select,
+            budget,
+            construct,
+            construct_value,
+            receiver_origin,
+            clause_stop,
+            clause_storage,
+        } = inputs;
         let mut walk = diagnostic_walk_with_observation(
             self,
             observed,
@@ -422,27 +449,28 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// Returns the original native expansion or visitor stop. Undecided
     /// selected contracts retain their original findings in clause order.
+    ///
     #[implements("FR-226-AC-7", "FR-226-AC-13", "FR-226-AC-16")]
     pub(crate) fn visit_diagnostic_operation(
         &self,
-        observed: &ModelSimState,
-        observation: &Observation,
-        invocation: (
-            filament_semantic_value::identity_limits::IdentityLimits,
-            &crate::value::PreparedDiagnosticPoints<'_>,
-        ),
-        package_clauses: Option<super::walk::DiagnosticPackageClauses<'_>>,
-        operation: &OperationRef<'_>,
-        select: &dyn Fn(NodeKey) -> bool,
-        budget: &mut CandidateCount,
-        construct: &super::walk::DiagnosticOriginConstructor<'_>,
-        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
-        receiver_origin: &super::walk::DiagnosticReceiverOrigin<'_>,
-        clause_stop: &super::walk::DiagnosticClauseStop<'_>,
-        clause_storage: &super::walk::DiagnosticClauseStorage<'_>,
+        inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,
         visitor: &super::walk::DiagnosticOutcomeVisitor<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
-        let (identity, points) = invocation;
+        let DiagnosticOperationInputs {
+            observed,
+            observation,
+            identity,
+            points,
+            package_clauses,
+            operation,
+            select,
+            budget,
+            construct,
+            construct_value,
+            receiver_origin,
+            clause_stop,
+            clause_storage,
+        } = inputs;
         let mut walk = diagnostic_walk_with_observation(
             self,
             observed,
@@ -468,23 +496,27 @@ impl<'a> ModelSystem<'a> {
     /// Values remain borrowed during the callback and are not accumulated.
     ///
     /// # Errors
+    ///
     /// Returns the first original candidate, construction or visitor stop.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(crate) fn visit_diagnostic_values(
         &self,
-        observed: &ModelSimState,
-        observation: &Observation,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        value_type: &filament_exact::ValueType,
-        candidates: &mut CandidateCount,
-        construct_origins: &super::walk::DiagnosticOriginConstructor<'_>,
-        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        inputs: DiagnosticValueInputs<'_>,
         visitor: &dyn Fn(
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
             &mut CandidateCount,
         ) -> Result<(), ExpansionStop>,
     ) -> Result<(), ExpansionStop> {
+        let DiagnosticValueInputs {
+            observed,
+            observation,
+            identity,
+            value_type,
+            candidates,
+            construct_origins,
+            construct_value,
+        } = inputs;
         let mut walk = diagnostic_walk_with_observation(
             self,
             observed,
@@ -516,6 +548,7 @@ impl<'a> ModelSystem<'a> {
     /// Preserves the original candidate, native constructor/origin or visitor
     /// stop. A stored cardinality/index disagreement is the native invariant.
     #[implements("FR-882-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(in crate::simulation) fn visit_diagnostic_over_values(
         &self,
         domain: &super::BoundedDomain,

@@ -30,7 +30,8 @@ use filament_checked::model::probabilistic::CheckedPredicate;
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
-use super::plan::{Plan, PlanFault, Reads};
+use super::plan::{Plan, Reads};
+use crate::engine_kernel::formula_monitor::PlanFault;
 use super::store::ProductStateStore;
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
@@ -38,7 +39,7 @@ use super::{
     ProductStop, UndefinedPath, UndefinedRead,
 };
 use super::{FormulaState, MonitorState};
-use crate::model_check::{ProductStateId, RetainedGraph};
+use crate::model_check::graph::{ProductStateId, RetainedGraph};
 
 /// Build the product of `request`'s claim over its subject. A product whose
 /// successor `max_states` denied is [`ProbBuild::Partial`], the explored
@@ -1968,7 +1969,7 @@ impl Builder<'_, '_, '_, '_> {
         let steps = match result? {
             Ok(steps) => steps,
             Err(Unsteppable::NotMarkov(not_markov)) => {
-                return Err(crate::analyze::reference_output::not_markov(
+                return Err(crate::exact_probabilistic::not_markov::not_markov(
                     self.system,
                     not_markov,
                     self.cancel,
@@ -2063,7 +2064,7 @@ impl Builder<'_, '_, '_, '_> {
             match successors.len() {
                 0 => {
                     let state = self.key_bytes(model)?;
-                    return Err(crate::analyze::reference_output::not_markov(
+                    return Err(crate::exact_probabilistic::not_markov::not_markov(
                         self.system,
                         Box::new(NotMarkov {
                             state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),

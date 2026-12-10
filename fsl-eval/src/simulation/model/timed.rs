@@ -48,6 +48,14 @@ use filament_checked::model::timed::CheckedUrgency;
 use filament_checked::model::timed::ClockElementBinding;
 use filament_checked::model::timed::ClockId;
 use filament_checked::model::timed::ClockPlaceStep;
+
+type TimedStepsWithFindings = Result<
+    (
+        Result<Option<Vec<(GuardedStep, TimedState)>>, TimedStop>,
+        Option<super::ModelFinding>,
+    ),
+    super::ModelKeyError,
+>;
 use filament_checked::model::timed::ClockSlotRef;
 use fsl_semantics::source::ModelTimeSource;
 
@@ -4354,19 +4362,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// Raw identity/storage/cancellation refusal remains separate from the
     /// existing timed expansion or invariant stop.
     #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+
     pub fn steps_with_budget_and_findings(
         &self,
         state: &TimedState,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
-    ) -> Result<
-        (
-            Result<Option<Vec<(GuardedStep, TimedState)>>, TimedStop>,
-            Option<super::ModelFinding>,
-        ),
-        super::ModelKeyError,
-    > {
+    ) -> TimedStepsWithFindings {
         let mut expansion =
             match self.guarded_expansion_with_budget(&state.discrete, identity, budget, cancel)? {
                 Ok(expansion) => expansion,

@@ -13,12 +13,14 @@ mod claim_family;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod dense_route_support;
 mod derived_request_support;
 mod fill;
 mod fixture_ids;
 mod graph_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod loop_proof;
@@ -74,7 +76,9 @@ mod scheduler_fairness;
 #[path = "../support/state_graph_fixtures.rs"]
 mod state_graph;
 mod step_identity_reads;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
+#[path = "../support/units.rs"]
 mod units;
 mod value_validity_support;
 mod weak_memory_support;

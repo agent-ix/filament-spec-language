@@ -2895,13 +2895,13 @@ pub(crate) fn finish(
         ProviderSelection::Value(Err(ValueCheckSelection::NoForm))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::NoForm)) =>
         {
-            return EngineReport::Refused(crate::value_check::invalid_input());
+            return EngineReport::Refused(crate::analyze::invalid_input());
         }
         ProviderSelection::Value(Err(ValueCheckSelection::MissingNode))
         | ProviderSelection::Contract(Err(
             fsl_replay::contract_check::ContractSelection::MissingNode
             | fsl_replay::contract_check::ContractSelection::Unbound(_),
-        )) => return EngineReport::Refused(crate::value_check::incomplete_input()),
+        )) => return EngineReport::Refused(crate::analyze::incomplete_input()),
         ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::Fault(
             fault,
@@ -3237,7 +3237,7 @@ fn report(
         // An interface mismatch answers a `composition` item, whose target
         // is never a value target.
         ProviderVerdict::Mismatch(_) => {
-            return EngineReport::Refused(crate::value_check::invalid_input());
+            return EngineReport::Refused(crate::analyze::invalid_input());
         }
         ProviderVerdict::Unknown => {
             return EngineReport::Provider(Box::new(ProviderReport::Unknown));

@@ -3,6 +3,7 @@
 //! One verified Euclid remainder transition shared by GCD and Kani.
 
 include!("work.rs");
+include!("call.rs");
 
 // Keep the shared Verus token tree stable under repeated rustfmt passes.
 #[rustfmt::skip]

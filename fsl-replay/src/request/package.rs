@@ -286,7 +286,9 @@ impl ReplayPackage {
             .filter(|(_, node)| {
                 matches!(
                     member(*node, "node_tag").map(|tag| tag.node()),
-                    Some(Node::String("function"))
+                    Some(Node::String(tag))
+                        if filament_contract_model::CheckedNodeTag::from_wire(tag)
+                            == Some(filament_contract_model::CheckedNodeTag::Function)
                 )
             })
             .map(|(position, node)| FunctionRecord {

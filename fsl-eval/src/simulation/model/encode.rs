@@ -996,23 +996,26 @@ impl<'w, 's, S: Sink + ?Sized> Scratch<'w, 's, S> {
         let Some(writer) = self.writer.as_deref_mut() else {
             return self.remember(filament_canonical::to_vec(value, limits));
         };
-        let shared = RefCell::new(writer);
         let refusal = RefCell::new(None);
-        let mut sink = ScratchBytes {
-            bytes: Vec::new(),
-            writer: &shared,
-            refusal: &refusal,
+        let (bytes, result) = {
+            let shared = RefCell::new(writer);
+            let mut sink = ScratchBytes {
+                bytes: Vec::new(),
+                writer: &shared,
+                refusal: &refusal,
+            };
+            let mut reservation = ScratchReservation {
+                writer: &shared,
+                refusal: &refusal,
+            };
+            let result = filament_canonical::encode_with_reservation(
+                &mut sink,
+                value,
+                limits,
+                &mut reservation,
+            );
+            (std::mem::take(&mut sink.bytes), result)
         };
-        let mut reservation = ScratchReservation {
-            writer: &shared,
-            refusal: &refusal,
-        };
-        let result =
-            filament_canonical::encode_with_reservation(&mut sink, value, limits, &mut reservation);
-        let bytes = std::mem::take(&mut sink.bytes);
-        drop(sink);
-        drop(reservation);
-        drop(shared);
         if let Some(error) = refusal.into_inner() {
             return self.remember(Err(error));
         }
@@ -1586,6 +1589,7 @@ pub struct ModelKey(
 
 pub(super) enum ModelKeyValue {
     Tree(Enc),
+    #[cfg(test)]
     Canonical(Arc<filament_canonical::Document>),
 }
 
@@ -1594,6 +1598,7 @@ impl Encode for ModelKeyValue {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         match self {
             Self::Tree(tree) => tree.encode_into(writer),
+            #[cfg(test)]
             Self::Canonical(document) => document.root().encode_into(writer),
         }
     }
@@ -1605,6 +1610,7 @@ impl ModelKey {
     /// The caller owns its admission, accounting and model-state provenance.
     /// This constructor stores the supplied handle without reading a model or
     /// deriving, parsing or validating a key.
+    #[cfg(test)]
     pub(crate) fn from_canonical_document(document: Arc<filament_canonical::Document>) -> Self {
         Self(
             ModelKeyValue::Canonical(document),

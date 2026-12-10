@@ -15,7 +15,7 @@
 mod certificate;
 pub(crate) use certificate::state_graph_certificate;
 mod concretise;
-mod dbm;
+pub(crate) mod dbm;
 mod divergence;
 mod lasso;
 mod live_certificate;

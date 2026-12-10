@@ -94,10 +94,14 @@ fn native_budget(stop: &Stop) -> Option<&BudgetStop> {
             original,
         )))
         | Stop::Frame(DiagnosticFrameError::Budget(original)) => Some(original),
-        Stop::Evaluation(DiagnosticEvaluation::Stopped {
-            cause: DiagnosticStop::Budget(original),
-            ..
-        }) => Some(original),
+        Stop::Evaluation(evaluation)
+            if let DiagnosticEvaluation::Stopped {
+                cause: DiagnosticStop::Budget(original),
+                ..
+            } = evaluation.as_ref() =>
+        {
+            Some(original)
+        }
         _ => None,
     }
 }
@@ -120,39 +124,45 @@ fn driver_budget(stop: &driver::Stop) -> Option<&BudgetStop> {
 fn original_budget(result: &Production<()>) -> Option<&BudgetStop> {
     match result {
         Ok((completion, _)) => completion.stop.as_ref().and_then(driver_budget),
-        Err((SetupStop::Native(original), _, _)) => native_budget(original),
-        _ => None,
+        Err((original, _, _)) => match original.as_ref() {
+            SetupStop::Native(stop) => native_budget(stop.as_ref()),
+            _ => None,
+        },
     }
 }
 fn complete(result: Production<()>) {
     let Ok((completion, point)) = &result else {
         let cause = match &result {
-            Err((SetupStop::Native(Stop::Invariant(cause)), _, _)) => {
-                format!("native invariant: {cause:?}")
+            Err((setup, _, _)) if matches!(setup.as_ref(), SetupStop::Native(native) if matches!(native.as_ref(), Stop::Invariant(_))) => {
+                "native invariant".to_owned()
             }
-            Err((
-                SetupStop::Native(Stop::Source(super::super::source::SourceStop::Invariant(cause))),
-                _,
-                _,
-            )) => {
-                format!("native source invariant: {cause:?}")
+            Err((setup, _, _))
+                if matches!(
+                    setup.as_ref(),
+                    SetupStop::Native(native) if matches!(native.as_ref(), Stop::Source(super::super::source::SourceStop::Invariant(_)))
+                ) =>
+            {
+                "native source invariant".to_owned()
             }
-            Err((
-                SetupStop::Native(Stop::Package(super::super::package::Stop::Invariant(cause))),
-                _,
-                _,
-            )) => format!("native package invariant: {cause:?}"),
-            Err((SetupStop::Driver(driver::Stop::Invariant(cause)), _, _)) => {
-                format!("driver invariant: {cause:?}")
+            Err((setup, _, _))
+                if matches!(
+                    setup.as_ref(),
+                    SetupStop::Native(native) if matches!(native.as_ref(), Stop::Package(super::super::package::Stop::Invariant(_)))
+                ) =>
+            {
+                "native package invariant".to_owned()
             }
-            Err((SetupStop::Driver(driver::Stop::Native(Stop::Invariant(cause))), _, _)) => {
-                format!("driver native invariant: {cause:?}")
+            Err((setup, _, _)) if matches!(setup.as_ref(), SetupStop::Driver(driver) if matches!(driver.as_ref(), driver::Stop::Invariant(_))) => {
+                "driver invariant".to_owned()
+            }
+            Err((setup, _, _)) if matches!(setup.as_ref(), SetupStop::Driver(driver) if matches!(driver.as_ref(), driver::Stop::Native(native) if matches!(native.as_ref(), Stop::Invariant(_)))) => {
+                "driver native invariant".to_owned()
             }
             Err((stop, _, _)) => match original_budget(&result) {
                 Some(budget) => format!("setup stop with diagnostic budget {budget:?}"),
                 None => format!(
                     "other setup stop ({})",
-                    match stop {
+                    match stop.as_ref() {
                         SetupStop::Driver(_) => "driver",
                         SetupStop::Native(_) => "native",
                         SetupStop::Point(_) => "point projection",
@@ -168,20 +178,35 @@ fn complete(result: Production<()>) {
     if let Some(stop) = &completion.stop {
         let cause = match stop {
             driver::Stop::Invariant(cause) => format!("driver invariant: {cause:?}"),
-            driver::Stop::Native(Stop::Invariant(cause)) => {
-                format!("native invariant: {cause:?}")
+            driver::Stop::Native(native) if matches!(native.as_ref(), Stop::Invariant(_)) => {
+                "native invariant".to_owned()
             }
-            driver::Stop::Native(Stop::Source(super::super::source::SourceStop::Invariant(
-                cause,
-            ))) => format!("native source invariant: {cause:?}"),
-            driver::Stop::Native(Stop::Package(super::super::package::Stop::Invariant(cause))) => {
-                format!("native package invariant: {cause:?}")
+            driver::Stop::Native(native)
+                if matches!(
+                    native.as_ref(),
+                    Stop::Source(super::super::source::SourceStop::Invariant(_))
+                ) =>
+            {
+                "native source invariant".to_owned()
             }
-            driver::Stop::Native(Stop::Evaluation(DiagnosticEvaluation::Stopped {
-                cause, ..
-            })) => format!("native diagnostic evaluation: {cause:?}"),
-            driver::Stop::Native(Stop::Projection(ProjectionStop::Owned(budget))) => {
-                format!("native projection budget: {budget:?}")
+            driver::Stop::Native(native)
+                if matches!(
+                    native.as_ref(),
+                    Stop::Package(super::super::package::Stop::Invariant(_))
+                ) =>
+            {
+                "native package invariant".to_owned()
+            }
+            driver::Stop::Native(native)
+                if let Stop::Evaluation(evaluation) = native.as_ref()
+                    && let DiagnosticEvaluation::Stopped { cause, .. } = evaluation.as_ref() =>
+            {
+                format!("native diagnostic evaluation: {cause:?}")
+            }
+            driver::Stop::Native(native)
+                if matches!(native.as_ref(), Stop::Projection(ProjectionStop::Owned(_))) =>
+            {
+                "native projection budget".to_owned()
             }
             driver::Stop::Native(_) => "other native stop".to_owned(),
             driver::Stop::Projection(cause) => format!("driver projection stop: {cause:?}"),
@@ -249,15 +274,17 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
             assert!(completion.warnings.is_empty());
             assert!(matches!(
                 completion.stop,
-                Some(driver::Stop::Native(Stop::Evaluation(
-                    DiagnosticEvaluation::Stopped {
+                Some(driver::Stop::Native(native))
+                    if matches!(
+                        native.as_ref(),
+                        Stop::Evaluation(evaluation) if matches!(evaluation.as_ref(), DiagnosticEvaluation::Stopped {
                         cause: DiagnosticStop::ContextUnavailable(
                             DiagnosticContextUnavailable::RequiredProducerContextUnavailable
                         ),
                         location: None,
                         locus: None,
-                    }
-                )))
+                    })
+                    )
             ));
             assert!(point.is_none());
         }
@@ -531,7 +558,6 @@ fn original_reference_over_cancellation_precedes_output_loan() {
                 1,
                 "one subject-selected reference"
             );
-            let source = system.protocol.is_some();
             let session = system.model.native_protocol_session_policy();
             let grant = DiagnosticGrant {
                 retained_bytes: 100_000_000,
@@ -557,23 +583,13 @@ fn original_reference_over_cancellation_precedes_output_loan() {
                     output_calls += 1;
                     panic!("cancellation before output takes no shared output loan");
                 };
-            let (result, token) = if source {
-                diagnostics.run_system_with_output(
-                    system,
-                    identity,
-                    session,
-                    &mut point,
-                    &mut prepare,
-                )
-            } else {
-                diagnostics.run_system_with_output(
-                    system,
-                    identity,
-                    session,
-                    &mut point,
-                    &mut prepare,
-                )
-            };
+            let (result, token) = diagnostics.run_system_with_output(
+                system,
+                identity,
+                session,
+                &mut point,
+                &mut prepare,
+            );
             assert!(token.is_none());
             assert_eq!(point_calls, 0);
             assert_eq!(output_calls, 0);

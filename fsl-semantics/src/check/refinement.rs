@@ -4282,7 +4282,7 @@ mod tests {
     #[test]
     fn only_a_row_term_with_a_v2_spelling_gives_an_identity() {
         use crate::check::node_key::{LeafTerm, LiteralValue, NodeRef, PlaceholderId};
-        let pending = NodeRef::Pending(PlaceholderId(0));
+        let pending = NodeRef::Pending(PlaceholderId::new(0));
         let nested = NodeKey::new("test", vec![PathSegment::Node(node(7))], 0)
             .expect("a valid structural key");
         for refused in [

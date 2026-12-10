@@ -17,10 +17,13 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::simulation::model::ModelSystem;
 
-use super::check::{fault, ModelCheckRefusal};
 use super::graph::{ProductStateId, RetainedEdge, RetainedGraph};
-use super::liveness::LivenessRefusal;
-use super::quotient::LoopEdge;
+use crate::model_check::refusal::LivenessRefusal;
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
+
+/// One step of a loop: the source state and the position of the edge among
+/// its outgoing edges.
+pub(crate) type LoopEdge = (ProductStateId, usize);
 
 /// The kernels' constraints for `fairness` over `transitions`, the
 /// transition identities the graph holds, numbered by `identity`: a `whole`

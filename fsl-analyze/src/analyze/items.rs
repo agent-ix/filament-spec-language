@@ -43,12 +43,8 @@ use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check,
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
-use crate::model_check::{
-    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1,
-    HyperRefusal, LivenessRefusal, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
-    ProtocolFinalizer,
-};
+use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
+use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
     StatisticalRequest,
@@ -1055,7 +1051,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
     super::accounting::update(&mut accounting, |record| {
-        super::accounting::zone_limits(record, request.limits)
+        crate::analyze::settlement::accounting::zone_limits(record, request.limits)
     });
     let checked = std::cell::Cell::new(false);
     let subject = request.subject;
@@ -1737,7 +1733,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
             );
             super::accounting::update(&mut accounting, |record| {
-                super::accounting::zone_limits(record, request.limits)
+                crate::analyze::settlement::accounting::zone_limits(record, request.limits)
             });
             let checked = std::cell::Cell::new(false);
             let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
@@ -3103,7 +3099,7 @@ pub(super) fn product_settlement_refusal(
     original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {
     if let fsl_replay::ProductClosureRefusal::Settlement(original) = original {
-        return model_settlement_refusal(original);
+        return model_settlement_refusal(*original);
     }
     if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
         return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });

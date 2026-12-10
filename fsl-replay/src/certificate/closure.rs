@@ -76,6 +76,7 @@ use super::automaton::subject_context::{
     LivenessTranslation, Safety as SafetyTranslation, SafetyKeys as SafetyStates, Translation,
 };
 use super::automaton::{translate, translate_counted, Monitor, PropertyAutomaton};
+use filament_checked::model::protocol::CheckedActivation;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::{
@@ -101,7 +102,6 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
-use filament_checked::model::protocol::CheckedActivation;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
@@ -585,7 +585,9 @@ pub(crate) fn admit_capacity_rule(
     // A source protocol's activation is read from its checked form; a
     // package protocol's from its admitted trigger.
     let on_each = match &definition {
-        ProtocolDefinition::Source(source) => on_each_activation(&source.obligations().activation()),
+        ProtocolDefinition::Source(source) => {
+            on_each_activation(&source.obligations().activation())
+        }
         ProtocolDefinition::Package(form) => input
             .admitted_package()
             .and_then(|package| {
@@ -1280,7 +1282,7 @@ struct Check<'c, S: ClauseConstraints> {
 
 impl<S: ClauseConstraints> Check<'_, S> {
     fn reject(rule: CertificateRule, at: ProductStateRef) -> Halt {
-        Halt::Check(rejected(rule, at))
+        Halt::Check(Box::new(rejected(rule, at)))
     }
 
     fn poll(&self) -> Step<()> {
@@ -1938,7 +1940,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     ));
                 }
                 Err(AtomStop::FamilyIncomplete(cause)) => {
-                    return Err(family_incomplete(cause));
+                    return Err(family_incomplete(*cause));
                 }
                 Err(AtomStop::Encoding(error)) => {
                     return Err(ClosureRefusal::Canonical(error).into())
@@ -1973,7 +1975,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     ));
                 }
                 Err(AtomStop::FamilyIncomplete(cause)) => {
-                    return Err(family_incomplete(cause));
+                    return Err(family_incomplete(*cause));
                 }
                 Err(AtomStop::Encoding(error)) => {
                     return Err(ClosureRefusal::Canonical(error).into())
@@ -2083,7 +2085,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 ClosureRefusal::Encoding.into()
             }
             fsl_eval::automaton::AutomatonError::Cancelled(source) => Halt::Check(
-                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source }),
+                Box::new(TemporalCertificateCheck::Stopped(
+                    IncompleteCause::Cancelled { source },
+                )),
             ),
             _ => fault("automaton-transition").into(),
         }
@@ -2303,7 +2307,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                     crate::meter_bound(&self.meter, incomplete.limit_kind),
                 ));
             }
-            Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(cause)),
+            Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => {
@@ -2566,9 +2570,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
                         return Err(Self::reject(CertificateRule::BadState, at));
                     }
                     ConstraintValue::FamilyIncomplete(cause) => {
-                        return Err(Halt::Check(TemporalCertificateCheck::Stopped(
-                            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-                        )));
+                        return Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                        ))));
                     }
                 }
             }
@@ -2713,7 +2717,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
-            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
+            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
@@ -2755,7 +2759,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 },
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
-            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
+            Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
@@ -2788,8 +2792,8 @@ mod tests {
         loop_proof_target, on_each_activation, ProtocolLoopProofKind, ProtocolLoopProofTarget,
     };
     use crate::CheckItem;
-    use filament_checked::model::protocol::ProtocolNodeId;
     use filament_checked::model::protocol::CheckedActivation;
+    use filament_checked::model::protocol::ProtocolNodeId;
 
     /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
     /// `activation on origin` does not; an `on each` activation with no guard

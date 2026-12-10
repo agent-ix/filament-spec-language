@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
 use super::super::super::region::Region;
-use crate::zone_check::{Bound, Dbm};
+use crate::zone_check::dbm::{Bound, Dbm};
 
 #[path = "long_run/source.rs"]
 mod source;

@@ -11,7 +11,7 @@
 //! evaluator does not decide ends the settling with its finding instead of
 //! a rest point, and the step that caused it is not taken.
 
-use filament_checked::model::protocol::{ControlStep};
+use filament_checked::model::protocol::ControlStep;
 use std::ops::ControlFlow;
 
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -99,8 +99,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let evaluation = match proof {
             super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
                 match target.kind {
-                    super::ProtocolLoopProofKind::Invariant => &proof.invariant(),
-                    super::ProtocolLoopProofKind::Termination => &proof.variant(),
+                    super::ProtocolLoopProofKind::Invariant => proof.invariant(),
+                    super::ProtocolLoopProofKind::Termination => proof.variant(),
                 },
                 frame,
                 model,

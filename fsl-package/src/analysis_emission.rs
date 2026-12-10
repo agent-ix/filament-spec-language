@@ -173,11 +173,7 @@ impl EmissionGraph {
                     continue;
                 }
                 reserve_metadata_slot(&mut identities, budget, locus)?;
-                let role = copy_role(
-                    crate::checked_v2::role_spelling(&occurrence.role),
-                    budget,
-                    locus,
-                )?;
+                let role = copy_role(occurrence.role.as_wire(), budget, locus)?;
                 let occurrence = OccurrenceKey::new(
                     key.clone(),
                     Origin::new(Role::new(role), occurrence.ordinal),

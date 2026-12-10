@@ -70,8 +70,8 @@ use super::{
     RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject,
     UnitFraction, WalkStep, Weight,
 };
-use crate::exact_probabilistic::plan::{read_letter, PlanFault};
-use crate::exact_probabilistic::{FormulaState, MonitorVerdict};
+use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
+use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
@@ -120,7 +120,7 @@ fn read_on_each(
     claim: fsl_replay::ClaimRef<'_>,
     cancel: &Cancel,
 ) -> OnEachRead {
-    if let Err(error) = crate::analyze::claim_identity(claim) {
+    if let Err(error) = crate::engine_kernel::claim_identity::claim_identity(claim) {
         return OnEachRead::Document(error.into());
     }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
@@ -131,10 +131,10 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
-        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
-        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
-        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
+    match crate::engine_kernel::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
+        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::Some) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),
     }
 }
@@ -165,6 +165,13 @@ pub fn check_statistical(
     check_statistical_inner(request, cancel, None, None)
 }
 
+/// The references written for one statistical run.
+#[derive(Default)]
+pub(crate) struct StatisticalOutput {
+    pub(crate) verdict: Option<fsl_replay::ReferenceOutput>,
+    pub(crate) transition: Option<fsl_replay::ReferenceOutput>,
+}
+
 /// Backend output keeps the engine's native refusal distinct from a typed
 /// reference conversion refusal made against that engine's actual runtime.
 pub(crate) enum StatisticalOutputRefusal {
@@ -180,11 +187,10 @@ pub(crate) fn check_statistical_with_references(
 ) -> Result<
     (
         StatisticalOutcome,
-        crate::analyze::reference_output::StatisticalOutput,
+        StatisticalOutput,
     ),
     StatisticalOutputRefusal,
 > {
-    use crate::analyze::reference_output::StatisticalOutput;
     use fsl_replay::ReferenceOutputKind;
     let mut converted = Ok(StatisticalOutput::default());
     let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
@@ -199,7 +205,7 @@ pub(crate) fn check_statistical_with_references(
         } else {
             None
         };
-        converted = crate::analyze::reference_output::with_system(system, cancel, |scope| {
+        converted = crate::engine_kernel::reference_system::with_system(system, cancel, |scope| {
             let mut output = StatisticalOutput::default();
             if let Some(verdict) = &verdict {
                 output.verdict =
@@ -791,22 +797,20 @@ fn bindings(
         .collect()
 }
 
-/// The refusal of a claim with no admitted instance: the bound by its own
-/// refusal, every other cause by the one `instance_stop` mapping (no initial
-/// state is the request having no test).
+/// The refusal of a claim with no admitted instance: the bound and the
+/// conflicting identity by their own refusals, no initial state as the
+/// request having no test, and no instance (FR-125 "Instancing").
 fn instancing_refusal(failure: NoClaimInstances) -> StatisticalRefusal {
-    use crate::analyze::items::{instance_stop, InstanceStop};
-    use fsl_replay::InconclusiveCause;
-    if let NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(bound)) = failure {
-        return StatisticalRefusal::RequiresBound(bound);
-    }
-    if let NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) = failure {
-        return StatisticalRefusal::Admission(Box::new(conflict.admission_failure()));
-    }
-    match instance_stop(failure) {
-        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => StatisticalRefusal::NoTest,
-        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => StatisticalRefusal::NoInstance,
-        InstanceStop::Inconclusive(_) | InstanceStop::Refused(_) => {
+    match failure {
+        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(bound)) => {
+            StatisticalRefusal::RequiresBound(bound)
+        }
+        NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
+            StatisticalRefusal::Admission(Box::new(conflict.admission_failure()))
+        }
+        NoClaimInstances::NoInitialState => StatisticalRefusal::NoTest,
+        NoClaimInstances::NoInstance => StatisticalRefusal::NoInstance,
+        NoClaimInstances::NotSimulated(_) => {
             crate::statistical::internal_refusal("over-instances-classify")
         }
     }

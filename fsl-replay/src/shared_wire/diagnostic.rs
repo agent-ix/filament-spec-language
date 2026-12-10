@@ -194,7 +194,9 @@ impl DiagnosticWhere {
         origin: &Origin,
         owner: &DiagnosticBudget,
     ) -> Result<Self, DiagnosticProjectionError> {
-        if fsl_package::occurrence_role(origin.role().as_str()).is_none() {
+        if filament_contract_model::CheckedOccurrenceRole::from_wire(origin.role().as_str())
+            .is_none()
+        {
             return Err(DiagnosticProjectionError::OccurrenceRole);
         }
         struct Admission<'a> {

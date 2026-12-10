@@ -219,7 +219,7 @@ impl Tri {
 /// Why evaluation stopped before a value.
 enum Stop {
     Incomplete(Incomplete),
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     Refused(TemporalRefusal),
 }
 

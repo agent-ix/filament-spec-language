@@ -63,6 +63,8 @@ pub use task_product_item::TaskProductReport;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
+mod operation_contract_item;
+mod value_validity_item;
 pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
 pub use request::{
@@ -100,13 +102,16 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
-pub use crate::contract_check::contract_item;
-pub use crate::value_check::value_item;
+pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
+pub use operation_contract_item::contract_item;
+pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
+pub use value_validity_item::value_item;
+pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,
@@ -119,7 +124,7 @@ pub use diagnostics::{
     NativeCauseProtocolRecord, NativeProtocolRecord, RecordedProtocolRecord,
 };
 #[cfg(not(feature = "test-support"))]
-pub(crate) use exact::claim_identity;
+pub(crate) use crate::engine_kernel::claim_identity::claim_identity;
 #[cfg(feature = "test-support")]
 pub use exact::{
     acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject,
@@ -132,7 +137,9 @@ pub use exact::{
     ExactWorkCheckpoint, ExactWorkPhase, LongRunSubject,
 };
 #[cfg(feature = "test-support")]
-pub use exact::{claim_binding, claim_identity, monitor_context};
+pub use exact::{claim_binding, monitor_context};
+#[cfg(feature = "test-support")]
+pub use crate::engine_kernel::claim_identity::claim_identity;
 #[cfg(feature = "test-support")]
 pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
@@ -142,7 +149,6 @@ pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
 pub use exact::{
     measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,
 };
-pub(crate) use exact::{on_each_has_instance, OnEachInstances};
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;
@@ -756,6 +762,9 @@ pub use fsl_replay::SubjectBinding;
 /// simulation request to the checker's plain-data subject (QSL-3501).
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
 
+/// [`checked_subject`] of a producer's model subject, with its proof bounds.
+pub use crate::engine_kernel::subject::checked_model_subject;
+
 /// The binding of each of `subjects`, in order: what a product closure
 /// request carries per alias (FR-1051 "No producer objects").
 pub fn subject_bindings<'a>(
@@ -765,13 +774,6 @@ pub fn subject_bindings<'a>(
         .iter()
         .map(|subject| subject_binding(&subject.simulation))
         .collect()
-}
-
-/// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
-pub fn checked_model_subject<'a>(
-    subject: &fsl_eval::model_subject::ModelSubject<'a>,
-) -> Option<fsl_replay::CheckedSubject<'a>> {
-    checked_subject(&subject.simulation, subject.proof_bounds.clone())
 }
 
 /// Copy replay document bytes under the originating request's cumulative owner.
@@ -2483,7 +2485,7 @@ impl AnalyzeRefusal {
             Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
                 match refusal {
                     fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => {
-                        match original {
+                        match original.as_ref() {
                             fsl_replay::ReplayRefusal::OutputAdmission(failure) => output_retention_document(operation, failure, original.to_string()),
                             fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => OutcomeDocument::native_allocation(operation, *requested, None),
                             original => OutcomeDocument::new(operation, Some(OutcomeStage::S6c), original.code().category()).with_diagnostics(vec![OutcomeDiagnostic::new(original.cause(), original.code().as_str(), None, original.to_string())]),
@@ -2657,39 +2659,6 @@ impl AnalyzeRefusal {
             }
         }
     }
-}
-
-/// The FR-286 document of an `operation` refused by an admission `failure`:
-/// the failure's category and one diagnostic with its catalog code and cause.
-pub(crate) fn refusal_document(
-    operation: Operation,
-    failure: &AdmissionFailure,
-    message: String,
-) -> OutcomeDocument {
-    let (catalog, category, details) = match failure {
-        AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-            let details = (!record.fields.is_empty()).then(|| {
-                record
-                    .fields
-                    .iter()
-                    .map(|(name, value)| ((*name).to_owned(), serde_json::json!(value)))
-                    .collect()
-            });
-            (
-                record.catalog,
-                exit_category_of(&record.catalog).unwrap_or(Category::Refusal),
-                details,
-            )
-        }
-        AdmissionFailure::Fault(fault) => (fault.catalog_code(), fault.category(), None),
-    };
-    OutcomeDocument::new(operation, None, category).with_diagnostics(vec![OutcomeDiagnostic::new(
-        Some(catalog.cause()),
-        catalog.code(),
-        None,
-        message,
-    )
-    .with_details(details)])
 }
 
 impl AnalyzeOutcome {
@@ -3382,7 +3351,7 @@ pub(crate) enum EngineReport {
         Option<Box<fsl_replay::outcome::ProtocolWire>>,
     ),
     /// EN-4's record, settled by FR-192's map.
-    Statistical(Box<StatisticalRecord>, reference_output::StatisticalOutput),
+    Statistical(Box<StatisticalRecord>, crate::statistical::StatisticalOutput),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.

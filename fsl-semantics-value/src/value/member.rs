@@ -30,7 +30,7 @@ use filament_semantic_value::temporal::StateClauseKind;
 
 /// Whether FSpec FR-402's slot decoder, which is contract-ir's, accepts
 /// `name` as a slot parameter.
-pub(crate) fn is_slot_parameter_name(name: &str) -> bool {
+pub fn is_slot_parameter_name(name: &str) -> bool {
     filament_contract_model::is_slot_parameter_name(name)
 }
 
@@ -56,7 +56,7 @@ impl AcceptedPoint {
     }
 
     /// The point's variant and anchor name.
-    pub(crate) fn view(&self) -> PointView<'_> {
+    pub fn view(&self) -> PointView<'_> {
         match &self.0 {
             ExecutionPoint::Initialization { name } => PointView::Initialization(name.as_str()),
             ExecutionPoint::Handler { name } => PointView::Handler(name.as_str()),
@@ -65,30 +65,30 @@ impl AcceptedPoint {
         }
     }
 
-    /// The accepted point `view` names, for a test.
-    #[cfg(test)]
-    pub(crate) fn fixture(view: PointView<'_>) -> Self {
+    /// The accepted point `view` names, or `None` when its name is no anchor
+    /// name.
+    pub fn from_view(view: PointView<'_>) -> Option<Self> {
         let name = |text: &str| {
-            filament_contract_model::ExecutionPointName::from(
-                filament_contract_model::AnchorName::new(text).expect("test anchor name is valid"),
-            )
+            filament_contract_model::AnchorName::new(text)
+                .ok()
+                .map(filament_contract_model::ExecutionPointName::from)
         };
-        Self(match view {
-            PointView::Initialization(text) => ExecutionPoint::Initialization { name: name(text) },
-            PointView::Handler(text) => ExecutionPoint::Handler { name: name(text) },
+        Some(Self(match view {
+            PointView::Initialization(text) => ExecutionPoint::Initialization { name: name(text)? },
+            PointView::Handler(text) => ExecutionPoint::Handler { name: name(text)? },
             PointView::Pre(text) => ExecutionPoint::Pre {
-                operation: name(text),
+                operation: name(text)?,
             },
             PointView::Post(text) => ExecutionPoint::Post {
-                operation: name(text),
+                operation: name(text)?,
             },
-        })
+        }))
     }
 }
 
 /// An [`AcceptedPoint`] as a reader of its variant and anchor name sees it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PointView<'a> {
+pub enum PointView<'a> {
     /// An initialization's name.
     Initialization(&'a str),
     /// A handler's name.

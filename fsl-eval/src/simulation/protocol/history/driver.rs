@@ -115,10 +115,31 @@ pub(super) enum Trace {
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Control(ControlStop),
-    Native(super::native::Stop),
+    Native(Box<super::native::Stop>),
     Invariant(ProtocolRefusal),
     Witness(witness::WitnessStop),
     Queue(super::queue::QueueStop),
+}
+impl core::fmt::Debug for Stop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Control(original) => formatter.debug_tuple("Control").field(original).finish(),
+            Self::Native(original) => formatter.debug_tuple("Native").field(original).finish(),
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+            Self::Witness(_) => formatter.write_str("Witness"),
+            Self::Queue(_) => formatter.write_str("Queue"),
+        }
+    }
+}
+impl Stop {
+    pub(super) fn native(original: super::native::Stop) -> Self {
+        Self::Native(Box::new(original))
+    }
 }
 impl From<ProjectionStop> for Stop {
     fn from(v: ProjectionStop) -> Self {
@@ -132,7 +153,7 @@ impl From<ControlStop> for Stop {
 }
 impl From<super::native::Stop> for Stop {
     fn from(v: super::native::Stop) -> Self {
-        Self::Native(v)
+        Self::Native(Box::new(v))
     }
 }
 
@@ -207,32 +228,6 @@ enum After {
     Enter(ProtocolNodeId),
 }
 
-/// Production entry: one owner, one value/origin arena and ONE expansion
-/// CandidateCount span the whole joint relation. The adapter owns the original
-/// prepared model/program and fixes O; an Applied post-state is never its next O.
-#[implements("FR-226-AC-11", "FR-226-AC-13")]
-pub(super) fn run<'program>(
-    native: &super::native::Native<'_, 'program, '_>,
-    initial: Vec<Configuration>,
-    producers: &mut Producers<'_>,
-    candidates: &mut CandidateCount,
-    owner: &DiagnosticBudget,
-    activation: &[super::start::Roots],
-) -> Completion {
-    let mut warnings = Vec::new();
-    let stop = run_into(
-        native,
-        initial,
-        producers,
-        candidates,
-        owner,
-        activation,
-        &mut warnings,
-    )
-    .err();
-    Completion { warnings, stop }
-}
-
 /// A denied extension retains the already validated prefix by move. The
 /// conversion into the admitted warning stream does not run this relation again.
 pub(super) struct Completion {
@@ -268,14 +263,19 @@ fn return_dependency(
 fn dependency_unvisited(stop: &Stop) -> bool {
     matches!(
         stop,
-        Stop::Native(super::native::Stop::Evaluation(
-            fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                cause: fsl_foundation::budget::DiagnosticStop::ContextUnavailable(
-                    fsl_foundation::budget::DiagnosticContextUnavailable::DependencyUnvisited
-                ),
-                ..
-            }
-        ))
+        Stop::Native(native) if matches!(
+            native.as_ref(),
+            super::native::Stop::Evaluation(evaluation)
+                if matches!(
+                    evaluation.as_ref(),
+                    fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                        cause: fsl_foundation::budget::DiagnosticStop::ContextUnavailable(
+                            fsl_foundation::budget::DiagnosticContextUnavailable::DependencyUnvisited
+                        ),
+                        ..
+                    }
+                )
+        )
     )
 }
 
@@ -585,9 +585,7 @@ pub(super) fn run_into<'program>(
                     .map_err(super::native::Stop::Expansion)?;
                 if previous.same_delivery_projection(
                     &next.queues,
-                    native
-                        .delivery_reads
-                        .map_or(true, |reads| !reads.is_empty()),
+                    native.delivery_reads.is_none_or(|reads| !reads.is_empty()),
                     owner,
                 )? {
                     known = true;

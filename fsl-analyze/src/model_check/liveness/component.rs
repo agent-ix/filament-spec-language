@@ -79,7 +79,7 @@ impl<S: LiveSubject> Run<'_, S> {
                 .constraints(self.recorded_fairness(), &universe.transitions, &identity)?;
         let mut components = Vec::new();
         for (run, refs) in explored.iter().zip(&refs) {
-            let graph = FairModel::graph(run, &identity)?;
+            let graph = fair_product_graph(run, &identity)?;
             let all: BTreeSet<Vertex> = (0..graph.vertex_count()).map(Vertex::new).collect();
             let analyses = match analyze(&graph, &all, &constraints, self.cancel) {
                 Ok(analyses) => analyses,

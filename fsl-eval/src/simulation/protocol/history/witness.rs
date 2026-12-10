@@ -47,8 +47,6 @@ pub(super) enum Effect<'a> {
 /// Parent-thread records span nested forks; each child starts its own empty
 /// pending set, and no child's pending loads are exported at its join.
 pub(super) struct Record<'a> {
-    pub(super) thread: Thread,
-    pub(super) lineage: &'a [Branch],
     pub(super) ra: bool,
     pub(super) reads: &'a BTreeSet<Location>,
     pub(super) writes: &'a BTreeSet<Location>,
@@ -56,13 +54,11 @@ pub(super) struct Record<'a> {
 }
 
 pub(super) enum WitnessStop {
-    Comparison(super::native::Stop),
+    Comparison(Box<super::native::Stop>),
     Admission(ProjectionStop),
     /// A real RMW outcome lacks its required observed/post cell comparison.
     /// It must not be treated as a writing or no-write RMW by default.
-    MissingEffect {
-        record: usize,
-    },
+    MissingEffect,
 }
 impl From<ProjectionStop> for WitnessStop {
     fn from(stop: ProjectionStop) -> Self {
@@ -70,62 +66,9 @@ impl From<ProjectionStop> for WitnessStop {
     }
 }
 
-/// All records MUST belong to the same complete diagnostic configuration.
-/// Alternative configurations are classified in separate invocations; only
-/// their already established endpoint pairs may later be deduplicated.
-pub(super) fn shapes(
-    records: &[Record<'_>],
-    owner: &DiagnosticBudget,
-) -> Result<Vec<Warning>, WitnessStop> {
-    let mut shared = Vec::<&Location>::new();
-    for (index, left) in records.iter().enumerate() {
-        for right in records.iter().skip(index + 1) {
-            if !apart(left.lineage, right.lineage, owner)? {
-                continue;
-            }
-            for (writes, touches) in [(left.writes, right), (right.writes, left)] {
-                for written in writes {
-                    for touched in touches.reads.iter().chain(touches.writes) {
-                        work(owner, 1)?;
-                        if written.affects(touched) {
-                            add_shared(&mut shared, written, owner)?;
-                            add_shared(&mut shared, touched, owner)?;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut transfer = super::transfer::Transfer::new();
-    for (index, record) in records.iter().enumerate() {
-        let step = classify(record, &shared, index, owner)?;
-        transfer.advance(record.thread, step, owner)?;
-    }
-    let mut found = Vec::new();
-    for (load, store) in transfer.pairs() {
-        add_pair(&mut found, load, store, owner)?;
-    }
-    Ok(found)
-}
-
-/// The original classifier for one record under its FINAL sharing selection.
-/// Both full-history verification and the finite transfer table use this
-/// exact effective-access rule; neither promotes Potential backing to sharing.
-pub(super) fn classify<'locations, 'record>(
-    record: &Record<'record>,
-    shared: &[&'locations Location],
-    index: usize,
-    owner: &DiagnosticBudget,
-) -> Result<super::transfer::Step<&'locations Location, &'record ModelTransition>, WitnessStop> {
-    classify_using(record, shared, index, owner, &mut |left, right| {
-        Ok(left == right)
-    })
-}
-
 pub(super) fn classify_using<'locations, 'record>(
     record: &Record<'record>,
     shared: &[&'locations Location],
-    index: usize,
     owner: &DiagnosticBudget,
     compare: &mut impl FnMut(&Location, &Location) -> Result<bool, super::native::Stop>,
 ) -> Result<super::transfer::Step<&'locations Location, &'record ModelTransition>, WitnessStop> {
@@ -164,17 +107,19 @@ pub(super) fn classify_using<'locations, 'record>(
             };
             let no_write = if class == AccessClass::Rmw {
                 if unchanged.len() != record.writes.len() {
-                    return Err(WitnessStop::MissingEffect { record: index });
+                    return Err(WitnessStop::MissingEffect);
                 }
                 let mut same = None;
                 for (cell, selected) in record.writes.iter().zip(*unchanged) {
                     work(owner, 1)?;
-                    if compare(cell, location).map_err(WitnessStop::Comparison)? {
+                    if compare(cell, location)
+                        .map_err(|stop| WitnessStop::Comparison(Box::new(stop)))?
+                    {
                         same = *selected;
                         break;
                     }
                 }
-                same.ok_or(WitnessStop::MissingEffect { record: index })?
+                same.ok_or(WitnessStop::MissingEffect)?
             } else {
                 false
             };
@@ -196,21 +141,6 @@ pub(super) fn classify_using<'locations, 'record>(
     }
 }
 
-fn apart(
-    left: &[Branch],
-    right: &[Branch],
-    owner: &DiagnosticBudget,
-) -> Result<bool, ProjectionStop> {
-    for first in left {
-        for second in right {
-            work(owner, 1)?;
-            if first.parallel == second.parallel && first.branch != second.branch {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
 fn contains_using(
     values: &BTreeSet<Location>,
     wanted: &Location,
@@ -219,28 +149,13 @@ fn contains_using(
 ) -> Result<bool, WitnessStop> {
     for value in values {
         work(owner, 1)?;
-        if compare(value, wanted).map_err(WitnessStop::Comparison)? {
+        if compare(value, wanted).map_err(|stop| WitnessStop::Comparison(Box::new(stop)))? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn add_shared<'a>(
-    shared: &mut Vec<&'a Location>,
-    location: &'a Location,
-    owner: &DiagnosticBudget,
-) -> Result<(), ProjectionStop> {
-    for present in shared.iter() {
-        work(owner, 1)?;
-        if *present == location {
-            return Ok(());
-        }
-    }
-    reserve_one(shared, owner, 8)?;
-    shared.push(location);
-    Ok(())
-}
 pub(super) fn add_pair(
     found: &mut Vec<Warning>,
     load: &ModelTransition,

@@ -175,10 +175,7 @@ fn root_reading(
     Ok(StateGraphRoot {
         occurrence: OccurrenceKey::new(
             id.clone(),
-            Origin::new(
-                Role::new(super::role_spelling(&CheckedOccurrenceRole::Claim)),
-                ordinal,
-            ),
+            Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
         ),
         kind: kind_of(node).ok_or(BODY_FAULT)?,
         over: reference(node, "over", resolve)?,
@@ -264,7 +261,8 @@ pub fn resolve_state_graph_root(
     else {
         return Ok(Err(unresolved()));
     };
-    if super::occurrence_role(triple.origin().role().as_str()) != Some(CheckedOccurrenceRole::Claim)
+    if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
+        != Some(CheckedOccurrenceRole::Claim)
     {
         return Ok(Err(unresolved()));
     }

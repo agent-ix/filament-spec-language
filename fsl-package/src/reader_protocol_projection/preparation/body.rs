@@ -357,7 +357,7 @@ pub(in crate::reader_protocol_projection) fn locate(
                             .map_err(|_| BuildError::Preparation)?,
                         None => original_key.clone(),
                     };
-                    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
+                    let role = row.occurrence.role.as_wire();
                     let role = admission.text(role)?;
                     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                         key,

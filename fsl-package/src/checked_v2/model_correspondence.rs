@@ -23,7 +23,8 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
     let mut rows = Vec::new();
     for node in package.graph().nodes() {
         if node.node_tag().as_ref() != CheckedNodeTag::Correspondence.as_wire()
-            || node.semantic_form().as_ref() != "model_correspondence"
+            || node.semantic_form().as_ref()
+                != filament_contract_model::CorrespondenceForm::ModelCorrespondence.as_wire()
         {
             continue;
         }

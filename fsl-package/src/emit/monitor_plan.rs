@@ -17,14 +17,16 @@ use std::{
 
 use super::use_budget::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
-use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
+use filament_contract_model::{
+    CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ScalarTypeForm,
+    TemporalForm, ValueForm,
+};
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 #[cfg(test)]
 use ix_trace_rs::trace;
 
-use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
-
+use super::body_locations::written_kind;
 use super::{
     own_evidence, read_index_segments, write_index_segments, CheckedNodeId, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
@@ -309,8 +311,9 @@ fn formula_nodes(
             .reference_targets()
             .into_iter()
             .filter(|target| {
-                by_id(target)
-                    .is_some_and(|child| has_form(child, WireTag::Temporal, WireForm::Formula))
+                by_id(target).is_some_and(|child| {
+                    written_kind(child) == Some(CheckedNodeKind::Temporal(TemporalForm::Formula))
+                })
             })
             .cloned()
             .collect();
@@ -458,7 +461,7 @@ fn emit_monitor_plan(
     }
     let mut all_changes: Vec<(CheckedNodeId, CheckedNodeId)> = Vec::new();
     for node in nodes.iter_mut() {
-        if WireForm::from_wire(&node.semantic_form) == Some(WireForm::RecordValue)
+        if written_kind(node) == Some(CheckedNodeKind::Value(ValueForm::RecordValue))
             && renamed_types.contains(&node.semantic_type)
         {
             rename_bindings(&mut node.body, plan.renames);
@@ -526,7 +529,7 @@ fn emit_monitor_plan(
     let results = nodes
         .iter()
         .find(|node| {
-            has_form(node, WireTag::CompositeType, WireForm::Sequence)
+            written_kind(node) == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Sequence))
                 && node
                     .body
                     .reference_targets()
@@ -535,21 +538,22 @@ fn emit_monitor_plan(
         })
         .map(|node| node.node_id.clone())
         .ok_or_else(|| invariant("the results sequence is in the graph"))?;
-    let scalar = |form: WireForm| -> Option<CheckedNodeId> {
+    let scalar = |form: ScalarTypeForm| -> Option<CheckedNodeId> {
         nodes
             .iter()
-            .find(|node| has_form(node, WireTag::ScalarType, form))
+            .find(|node| written_kind(node) == Some(CheckedNodeKind::ScalarType(form)))
             .map(|node| node.node_id.clone())
     };
-    let integer =
-        scalar(WireForm::Integer).ok_or_else(|| invariant("the integer type is in the graph"))?;
-    let text = scalar(WireForm::Text).ok_or_else(|| invariant("the text type is in the graph"))?;
+    let integer = scalar(ScalarTypeForm::Integer)
+        .ok_or_else(|| invariant("the integer type is in the graph"))?;
+    let text =
+        scalar(ScalarTypeForm::Text).ok_or_else(|| invariant("the text type is in the graph"))?;
     let clause_region = source_map
         .iter()
         .find(|entry| entry.node_id == nodes[clause_at].node_id)
         .map(|entry| entry.regions.clone())
         .ok_or_else(|| invariant("the clause is located"))?;
-    let rational = match scalar(WireForm::Rational) {
+    let rational = match scalar(ScalarTypeForm::Rational) {
         Some(id) => id,
         None => {
             let id = CheckedNodeId {
@@ -591,13 +595,13 @@ fn emit_monitor_plan(
         }
     };
     let clause = nodes[clause_at].clone();
-    if !has_form(&clause, WireTag::Temporal, WireForm::TemporalClause) {
+    if written_kind(&clause) != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause)) {
         return Err(invariant("the selected node is a temporal clause"));
     }
     let tick_unit = nodes
         .iter()
         .find(|node| {
-            has_form(node, WireTag::ScalarType, WireForm::Unit)
+            written_kind(node) == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit))
                 && node.declaration.as_ref().is_some_and(|d| {
                     d.qualified_name
                         .iter()
@@ -783,7 +787,9 @@ fn call_closure_body_roots(
         let node = by_id
             .get(id)
             .ok_or_else(|| invariant("a node of the call closure is in the graph"))?;
-        if has_tag(node, WireTag::Function) && node.declaration.is_some() {
+        if matches!(written_kind(node), Some(CheckedNodeKind::Function(_)))
+            && node.declaration.is_some()
+        {
             let (_, body) = param_targets(node)?;
             called.insert(&node.node_id, body);
         }

@@ -101,7 +101,9 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                                 visit_program_rows(
                                     owner,
                                     || terms.iter(),
-                                    &mut |&(ref node, _)| keep(owner, &mut self.nodes, node),
+                                    &mut |row: &(NodeKey, filament_exact::Integer)| {
+                                        keep(owner, &mut self.nodes, &row.0)
+                                    },
                                 )?;
                             }
                         }
@@ -115,7 +117,9 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                                 visit_program_rows(
                                     owner,
                                     || dimension_terms.iter(),
-                                    &mut |&(ref node, _)| keep(owner, &mut self.nodes, node),
+                                    &mut |row: &(NodeKey, filament_exact::Integer)| {
+                                        keep(owner, &mut self.nodes, &row.0)
+                                    },
                                 )?;
                                 visit_program_rows(
                                     owner,
@@ -129,7 +133,9 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
                                 visit_program_rows(
                                     owner,
                                     || dimension_terms.iter(),
-                                    &mut |&(ref node, _)| keep(owner, &mut self.nodes, node),
+                                    &mut |row: &(NodeKey, filament_exact::Integer)| {
+                                        keep(owner, &mut self.nodes, &row.0)
+                                    },
                                 )?;
                             }
                         }

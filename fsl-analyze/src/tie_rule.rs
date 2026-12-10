@@ -8,7 +8,7 @@
 //! the item and the registry. Any other multi-candidate set stays whole, and
 //! negotiation settles it `ambiguous-backend`.
 
-use crate::contract_check::select_contract;
+use crate::contract_check::selection::select_contract;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::BackendId;
@@ -16,7 +16,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::ContractForm;
 use fsl_route::CandidateOutcome;
 
-use crate::{contract_check, model_check};
+use crate::engine_kernel::manifest_ids::CONTRACT_BACKEND_ID;
 
 /// `candidates` of the item of `kind` at `claim`, narrowed to the one
 /// provider FR-489's rule selects when a row decides the item: the item
@@ -59,18 +59,15 @@ pub fn resolve_tie(
         .map(|candidate| candidate.id().as_str())
         .collect();
     members.sort_unstable();
-    let mut tied = [
-        contract_check::manifest::BACKEND_ID,
-        model_check::manifest::BACKEND_ID,
-    ];
+    let mut tied = [CONTRACT_BACKEND_ID, fsl_route::tie::EN1];
     tied.sort_unstable();
     if members != tied {
         return candidates;
     }
     let selected = match select_contract(package, claim).map(|contract| contract.form()) {
-        Ok(ContractForm::Invariant) if model_subject => model_check::manifest::BACKEND_ID,
+        Ok(ContractForm::Invariant) if model_subject => fsl_route::tie::EN1,
         Ok(ContractForm::Invariant | ContractForm::Clause | ContractForm::Frame) => {
-            contract_check::manifest::BACKEND_ID
+            CONTRACT_BACKEND_ID
         }
         _ => return candidates,
     };

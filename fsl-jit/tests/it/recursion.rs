@@ -4,7 +4,7 @@
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, LimitKind, Meter, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{CallLimits, PreparedEntries};
+use fsl_eval::execution::{CallLimits, PreparedCall, PreparedEntries};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -267,17 +267,22 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     pre_cancel.cancel(CancelCause::Requested);
     let mut pre_cancel_run =
         SuppliedRun::new(SuppliedLimits::default(), pre_cancel.clone()).expect("a run");
-    let stopped_before_growth = prepared.call(
-        &crate::common::name("recursive_total"),
-        &[int(32)],
-        &Default::default(),
-        &CallLimits {
-            session: Default::default(),
-        },
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(pre_cancel.clone()),
-        &mut pre_cancel_run,
-        &pre_cancel,
-    );
+    let entry = crate::common::name("recursive_total");
+    let arguments = [int(32)];
+    let environment = ObjectEnvironment::default();
+    let limits = CallLimits {
+        session: Default::default(),
+    };
+    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(pre_cancel.clone());
+    let stopped_before_growth = prepared.call(PreparedCall {
+        entry: &entry,
+        arguments: &arguments,
+        environment: &environment,
+        limits: &limits,
+        meter: &mut meter,
+        run: &mut pre_cancel_run,
+        cancel: &pre_cancel,
+    });
     assert!(matches!(
         stopped_before_growth,
         Err(CallFailure::Cancelled(CancelCause::Requested))
@@ -307,17 +312,22 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
         }
     });
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
-    let stopped = prepared.call(
-        &crate::common::name("recursive_total"),
-        &[int(1_000_000)],
-        &Default::default(),
-        &CallLimits {
-            session: Default::default(),
-        },
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
-        &mut run,
-        &cancel,
-    );
+    let entry = crate::common::name("recursive_total");
+    let arguments = [int(1_000_000)];
+    let environment = ObjectEnvironment::default();
+    let limits = CallLimits {
+        session: Default::default(),
+    };
+    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let stopped = prepared.call(PreparedCall {
+        entry: &entry,
+        arguments: &arguments,
+        environment: &environment,
+        limits: &limits,
+        meter: &mut meter,
+        run: &mut run,
+        cancel: &cancel,
+    });
     finished.store(true, std::sync::atomic::Ordering::Relaxed);
     canceller
         .join()

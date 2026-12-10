@@ -48,7 +48,7 @@ use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
-use super::on_each_instancing::{instancing, not_simulated, OnEachInstances};
+use crate::engine_kernel::on_each_instancing::{instancing, not_simulated, OnEachInstances};
 
 const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
 

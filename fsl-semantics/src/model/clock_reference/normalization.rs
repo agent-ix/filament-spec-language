@@ -3,7 +3,6 @@
 //! Source handles are resolved against the checked declaration that owns them;
 //! a short member spelling is resolved only in its actual declaring row.
 
-use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::BTreeMap;
 
 use crate::model::fault::clock_declaration as fault;
@@ -12,9 +11,9 @@ use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
-use crate::value::identity::{ModelOwner, Owner, SourceOwner};
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
+use crate::value::identity::SourceOwner;
 
 mod admission;
 
@@ -1049,12 +1048,12 @@ mod tests {
     #[trace("FR-1040-AC-9", "FR-226-AC-9", "FR-226-AC-13")]
     #[test]
     fn checked_type_scope_query_preserves_original_policy_without_declared_key_copies() {
-        use crate::model::footprint::FootprintBudget;
         use crate::model::clock_reference::{
             is_declared_owner_scope,
             membership::{error, Check},
             DeclaredClockPlaces,
         };
+        use crate::model::footprint::FootprintBudget;
         use filament_exact::{
             EffectiveId, Integer, IntegerDecimalBudget, NodeKeyConstructionError, ObjectReference,
             Reservation, ReservationDenied, ScalarLimits, UnitId, Value, ValueType,

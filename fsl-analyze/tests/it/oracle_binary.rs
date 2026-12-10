@@ -11,6 +11,7 @@ mod analyze_cli_support;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod false_claim_corpus;
 mod false_claim_hyper;
@@ -20,6 +21,7 @@ mod fill;
 mod fixture_ids;
 mod graph_world;
 mod hyper_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod native_plan_countercheck;
@@ -31,6 +33,8 @@ mod state_space_oracle;
 #[path = "../support/state_space_oracle.rs"]
 mod state_space_oracle_support;
 mod timed_oracle;
+#[path = "../support/timed_world.rs"]
 mod timed_world;
+#[path = "../support/units.rs"]
 mod units;
 mod zone_dbm_agreement;

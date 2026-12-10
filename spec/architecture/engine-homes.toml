@@ -28,23 +28,24 @@ ratchet_item = "TerminalValue"
 max_lines = 73
 
 [ratchet]
-
-upward = 19
-
-upward = 19
-
-sideways = 18
-scc_modules = 13
+upward = 0
+sideways = 0
+scc_modules = 10
 
 [[crates]]
 name = "fsl-engine-kernel"
 rank = 0
 paths = [
-    "analyze::claim_family", "analyze::fault",
-    "analyze::extent_failure", "claim_family", "fault", "extent_failure",
-    "model_check::graph", "model_check::scc", "model_check::reduction",
-    "model_check::fair", "model_check::refinement_kernel",
-    "exact_probabilistic::model_constraints", "analyze::accounting",
+    "claim_family", "extent_failure", "analyze::accounting", "engine_kernel",
+    "contract_check::selection",
+    "model_check::graph", "model_check::scc", "model_check::product",
+    "model_check::reduce", "model_check::fair_walk",
+    "model_check::fair_summary", "model_check::false_extension",
+    "model_check::scripted", "model_check::instance_end",
+    "model_check::refinement_kernel", "model_check::refusal",
+    "model_check::spill", "model_check::fingerprint",
+    "zone_check::dbm", "exact_probabilistic::digital_grid",
+    "exact_probabilistic::model_constraints",
 ]
 
 [[crates]]
@@ -75,7 +76,14 @@ paths = ["statistical"]
 [[crates]]
 name = "fsl-engine-protocol"
 rank = 2
-paths = ["protocol_analysis"]
+paths = [
+    "protocol_analysis::manifest", "protocol_analysis::obligation_order",
+    "protocol_analysis::profile", "protocol_analysis::project",
+    "protocol_analysis::realize", "protocol_analysis::recording",
+    "protocol_analysis::recording_input", "protocol_analysis::recording_request",
+    "protocol_analysis::recording_workflow_bindings",
+    "protocol_analysis::step_view", "protocol_analysis::subject",
+]
 
 [[crates]]
 name = "fsl-engine-plan"
@@ -97,9 +105,72 @@ paths = [
     "hybrid_plan_adapter", "hybrid_plan_rendering", "plan_adapter",
     "tl_adapter", "tl_lowering_result", "transfer_adapter",
     "plan_search", "plan_source",
-    "protocol_analysis::item", "protocol_analysis::conformance",
-    "protocol_analysis::recording_workflow_bindings",
-    "shared_world", "test_support", "analyze_tests", "native_allocation_location_fixture",
+    # ADR-040 D-6: the protocol module root is the facade over the engine
+    # files above and these adapter files.
+    "protocol_analysis", "protocol_analysis::item",
+    "protocol_analysis::conformance", "protocol_analysis::finite_replay",
+    # `model_check::smt` reads the claim item and settles the solver's
+    # proof, so it is an adapter file.
+    "model_check::smt",
+    "shared_world", "test_support", "native_allocation_location_fixture",
     "test_ids", "letters", "counter", "units", "timed_world",
     "timed_hand_models", "zone_search", "zone_orbits",
+]
+
+# ADR-040 D-3: each module name that `fsl-analyze` and `fsl-replay` both hold,
+# with the crates that may hold it. An owner with `source` is an existing
+# crate; the others are planned crates of this file.
+
+[[mirrored_modules]]
+name = "model_check"
+owners = [
+    { crate = "fsl-engine-explicit", role = "engine" },
+    { crate = "fsl-engine-kernel", role = "kernel" },
+    { crate = "fsl-analyze", role = "adapter" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "protocol_analysis"
+owners = [
+    { crate = "fsl-engine-protocol", role = "engine" },
+    { crate = "fsl-analyze", role = "adapter" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "exact_probabilistic"
+owners = [
+    { crate = "fsl-engine-probabilistic", role = "engine" },
+    { crate = "fsl-engine-kernel", role = "kernel" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "statistical"
+owners = [
+    { crate = "fsl-engine-statistical", role = "engine" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "contract_check"
+owners = [
+    { crate = "fsl-engine-arms", role = "engine" },
+    { crate = "fsl-engine-kernel", role = "kernel" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "value_check"
+owners = [
+    { crate = "fsl-engine-arms", role = "engine" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
+]
+
+[[mirrored_modules]]
+name = "monitor_plan"
+owners = [
+    { crate = "fsl-monitor", role = "producer" },
+    { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
 ]

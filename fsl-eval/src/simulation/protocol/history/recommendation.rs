@@ -72,7 +72,7 @@ pub(super) fn produce(
         remember(
             &failed,
             match evaluation {
-                Ok(original) => Stop::Evaluation(original),
+                Ok(original) => Stop::evaluation(original),
                 Err(original) => Stop::Call(original),
             },
         );
@@ -82,7 +82,7 @@ pub(super) fn produce(
         |original, ready: &mut dyn FnMut() -> Result<(), filament_eval::CallFailure>| {
             super::operation::with_clause_storage(&failed, original, ready)
         };
-    let visit = |_: DiagnosticRecommendation<'_>| {
+    let visit = |_: DiagnosticRecommendation| {
         let result = (|| -> Result<(), Stop> {
             let producers = &mut *producers.borrow_mut();
             if !native.constraint(node, recommendation.constraint, &frame, producers)? {
@@ -114,31 +114,34 @@ pub(super) fn produce(
         })
     };
     let findings = native.model.visit_diagnostic_recommendations(
-        native.observed,
-        native.observation,
-        (native.identity, native.points),
-        match &native.expressions {
-            super::native::Expressions::Source(_) => None,
-            super::native::Expressions::Package(prepared) => {
-                let (world, declarations) = prepared.context()?;
-                Some((world, declarations, prepared.operation_clauses))
-            }
+        crate::simulation::model::DiagnosticOperationInputs {
+            observed: native.observed,
+            observation: native.observation,
+            identity: native.identity,
+            points: native.points,
+            package_clauses: match &native.expressions {
+                super::native::Expressions::Source(_) => None,
+                super::native::Expressions::Package(prepared) => {
+                    let (world, declarations) = prepared.context()?;
+                    Some((world, declarations, prepared.operation_clauses))
+                }
+            },
+            operation: &operation,
+            select: &select,
+            budget: candidates,
+            construct: &construct_origins,
+            construct_value: &construct_value,
+            receiver_origin: &receiver_origin,
+            clause_stop: &clause_stop,
+            clause_storage: &clause_storage,
         },
-        &operation,
-        &select,
-        candidates,
-        &construct_origins,
-        &construct_value,
-        &receiver_origin,
-        &clause_stop,
-        &clause_storage,
         &visit,
     );
     if let Some(original) = failed.into_inner() {
         return Err(original);
     }
     if let Some(cause) = native.model.take_diagnostic_stop() {
-        return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+        return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
             cause,
             location: None,
             locus: None,

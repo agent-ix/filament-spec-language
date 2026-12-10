@@ -701,19 +701,19 @@ mod execution_point_tests {
     use super::*;
 
     fn init(text: &str) -> AcceptedPoint {
-        AcceptedPoint::fixture(PointView::Initialization(text))
+        AcceptedPoint::from_view(PointView::Initialization(text)).expect("an anchor name")
     }
 
     fn handler(text: &str) -> AcceptedPoint {
-        AcceptedPoint::fixture(PointView::Handler(text))
+        AcceptedPoint::from_view(PointView::Handler(text)).expect("an anchor name")
     }
 
     fn pre(text: &str) -> AcceptedPoint {
-        AcceptedPoint::fixture(PointView::Pre(text))
+        AcceptedPoint::from_view(PointView::Pre(text)).expect("an anchor name")
     }
 
     fn post(text: &str) -> AcceptedPoint {
-        AcceptedPoint::fixture(PointView::Post(text))
+        AcceptedPoint::from_view(PointView::Post(text)).expect("an anchor name")
     }
 
     type Outcome = Result<(), ExecutionPointRefusal>;

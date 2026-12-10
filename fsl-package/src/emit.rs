@@ -88,7 +88,6 @@ use crate::source_operation::{
 use crate::test_support::{DocumentNodeDiagnostics, WriteIndexDiagnostics};
 #[cfg(any(test, feature = "test-support"))]
 use crate::test_support::{EmitProbe, EmitProbeEvent, S4Phase, S4RetainedCounts};
-use crate::wire_form::{OperationSuffix, WireForm};
 
 /// Whether a member binding is named `body`, the binding that carries a
 /// function's body term.
@@ -2095,9 +2094,13 @@ fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey
 /// on a node. `None` for a role FR-322 does not name.
 pub fn checked_occurrence(origin: &Origin) -> Option<CheckedOccurrence> {
     Some(CheckedOccurrence {
-        role: crate::checked_v2::occurrence_role(origin.role().as_str())?,
+        role: producer_occurrence_role(origin)?,
         ordinal: origin.ordinal(),
     })
+}
+
+pub(super) fn occurrence_has_role(origin: &Origin, role: CheckedOccurrenceRole) -> bool {
+    origin.role().as_str() == role.as_wire()
 }
 
 /// What one node body names: the FR-093 rule 1 and 2 dependencies, the
@@ -3985,7 +3988,7 @@ fn recorded_occurrences(
     let mut by_node: HashMap<NodeKey, Recorded<'_>> = HashMap::new();
     for (key, origin, location) in graph.occurrences() {
         let occurrence = CheckedOccurrence {
-            role: occurrence_role(&key, &origin)?,
+            role: checked_occurrence_role(&key, &origin)?,
             ordinal: origin.ordinal(),
         };
         let location = if graph.parameter_span(key.clone(), &origin).is_some() {
@@ -4480,8 +4483,7 @@ fn equality_fact_witness_rows(
                     }
                     filament_semantic_value::quantity::QuantityUnit::Compound(_) => {
                         graph_nodes.get(quantity_key).is_some_and(|node| {
-                            WireForm::from_wire(node.semantic_form())
-                                == Some(WireForm::CompoundUnit)
+                            node.semantic_form() == ScalarTypeForm::CompoundUnit.as_wire()
                         })
                     }
                 };
@@ -4736,10 +4738,10 @@ fn checked_equality_term_data(
                 operation == "filament.op.ieee.numeric_equal"
             }
             (_, filament_semantic_value::declaration::EqualityOperator::Equal) => {
-                OperationSuffix::of(operation) == Some(OperationSuffix::Eq)
+                operation.ends_with(".eq")
             }
             (_, filament_semantic_value::declaration::EqualityOperator::NotEqual) => {
-                OperationSuffix::of(operation) == Some(OperationSuffix::Ne)
+                operation.ends_with(".ne")
             }
         };
         if !operator_matches || application_body.arguments.len() != 2 {
@@ -4835,9 +4837,7 @@ fn checked_equality_term_data(
                     if let fsl_semantics::check::BodyTerm::Application(convert) =
                         operand_node.body()
                     {
-                        if OperationSuffix::of(convert.operation.identity())
-                            == Some(OperationSuffix::Convert)
-                        {
+                        if convert.operation.identity().ends_with(".convert") {
                             let Some(fsl_semantics::check::MemberTerm::Leaf(
                                 fsl_semantics::check::LeafTerm::Reference { target },
                             )) = convert.arguments.first()
@@ -5892,7 +5892,7 @@ fn equality_enum_members(
         .map(|(_, declaration, member, case, ordinal, ordered)| {
             let member_id = if let Some(member_node) = graph_nodes.get(member) {
                 if member_node.semantic_type().as_ref() != Some(declaration)
-                    || WireForm::from_wire(member_node.semantic_form()) != Some(WireForm::EnumValue)
+                    || member_node.semantic_form() != ValueForm::EnumValue.as_wire()
                     || !matches!(
                         member_node.body(),
                         fsl_semantics::check::BodyTerm::Leaf(
@@ -5982,7 +5982,7 @@ fn equality_units(
                 unit.key() == quantity_type
             }
             filament_semantic_value::quantity::QuantityUnit::Compound(_) => {
-                WireForm::from_wire(quantity_node.semantic_form()) == Some(WireForm::CompoundUnit)
+                quantity_node.semantic_form() == ScalarTypeForm::CompoundUnit.as_wire()
             }
         };
         if !exact_unit_type {
@@ -6270,10 +6270,7 @@ fn inspection_source_map(
         }
         let key = OccurrenceKey::new(
             node,
-            Origin::new(
-                Role::new(crate::checked_v2::role_spelling(&entry.role)),
-                entry.ordinal,
-            ),
+            Origin::new(Role::new(entry.role.as_wire()), entry.ordinal),
         );
         let mut regions = Vec::with_capacity(entry.regions.len());
         for region in &entry.regions {
@@ -6453,13 +6450,29 @@ fn write_external_keys(
 }
 
 /// `origin`'s role as FR-322 spells it.
-fn occurrence_role(node: &NodeKey, origin: &Origin) -> Result<CheckedOccurrenceRole, EmitRefusal> {
-    crate::checked_v2::occurrence_role(origin.role().as_str()).ok_or_else(|| {
-        EmitRefusal::UnknownOccurrenceRole {
-            node: node.clone(),
-            role: origin.role().to_string(),
-        }
+fn checked_occurrence_role(
+    node: &NodeKey,
+    origin: &Origin,
+) -> Result<CheckedOccurrenceRole, EmitRefusal> {
+    producer_occurrence_role(origin).ok_or_else(|| EmitRefusal::UnknownOccurrenceRole {
+        node: node.clone(),
+        role: origin.role().to_string(),
     })
+}
+
+/// The producer's own mapping from an origin role to the wire role (ADR-044:
+/// the producer calls no `from_wire`).
+#[ix_trace_rs::string_edge]
+fn producer_occurrence_role(origin: &Origin) -> Option<CheckedOccurrenceRole> {
+    match origin.role().as_str() {
+        "declaration" => Some(CheckedOccurrenceRole::Declaration),
+        "type" => Some(CheckedOccurrenceRole::Type),
+        "expression" => Some(CheckedOccurrenceRole::Expression),
+        "anchor" => Some(CheckedOccurrenceRole::Anchor),
+        "claim" => Some(CheckedOccurrenceRole::Claim),
+        "generated" => Some(CheckedOccurrenceRole::Generated),
+        _ => None,
+    }
 }
 
 /// `package`'s FR-322 direct `dependency_selections`, in ascending
@@ -12406,7 +12419,7 @@ fn claim_name_rows(
             continue;
         };
         let occurrence = CheckedOccurrence {
-            role: occurrence_role(occurrence.node(), occurrence.origin())?,
+            role: checked_occurrence_role(occurrence.node(), occurrence.origin())?,
             ordinal: occurrence.origin().ordinal(),
         };
         named.insert((declaration.clone(), occurrence.clone()));
@@ -12418,8 +12431,9 @@ fn claim_name_rows(
         };
         for occurrence in &node.occurrences {
             let role = match occurrence.role {
-                CheckedOccurrenceRole::Declaration => "declaration",
-                CheckedOccurrenceRole::Claim => "claim",
+                CheckedOccurrenceRole::Declaration | CheckedOccurrenceRole::Claim => {
+                    occurrence.role.as_wire()
+                }
                 _ => continue,
             };
             if named.contains(&(node.node_id.clone(), occurrence.clone())) {
@@ -14508,9 +14522,7 @@ pub(crate) fn merge_equal_timed_nodes(
         let mut next: BTreeMap<&'static str, u64> = BTreeMap::new();
         let mut occurrences = Vec::with_capacity(entries.len());
         for entry in entries {
-            let counter = next
-                .entry(crate::checked_v2::role_spelling(&entry.role))
-                .or_default();
+            let counter = next.entry(entry.role.as_wire()).or_default();
             entry.ordinal = *counter;
             *counter += 1;
             occurrences.push(CheckedOccurrence {
