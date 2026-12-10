@@ -357,8 +357,8 @@ pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
 pub use certificate::subject::{
-    CheckedProductSubject, CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
-    SubjectRunLimits,
+    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
+    SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use certificate::task_product::{
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
@@ -565,9 +565,9 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
-    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
-    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    StrongFairnessHint,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
