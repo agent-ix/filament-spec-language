@@ -70,6 +70,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
     let normalization = fsl_semantics::check::source_declarations_from_graph(&graph)
         .expect("checked declaration provenance");
     let source_clock = graph
+        .checked()
         .timed_models()
         .first()
         .expect("source timed model")
@@ -306,6 +307,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let declarations = fsl_semantics::check::source_declarations_from_graph(&graph)
             .expect("actual source provenance");
         let mut source_templates = graph
+            .checked()
             .timed_models()
             .iter()
             .zip(graph.timed_model_facts())
@@ -445,7 +447,7 @@ fn a_clock_collection_emits_one_template_place() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("a model of clocks alone checks: {refusals:?}"));
-    let integer = fsl_semantics::check::builtin_integer_type_key(graph.package_name())
+    let integer = fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
         .expect("the built-in integer key");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let wire = wire(&emission);
@@ -738,13 +740,13 @@ fn a_rekeyed_clock_equality_still_requires_its_exact_producer_identity() {
         .map(|row| row.source_map_entry().clone())
         .collect();
     assert!(matches!(
-        equality_producer_emission_rows(package.graph(), &final_ids, &source_map),
+        equality_producer_emission_rows(package.checker_record(), &final_ids, &source_map),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
-    assert!(equality_producer_emission_rows(package.graph(), &ids, &source_map).is_ok());
+    assert!(equality_producer_emission_rows(package.checker_record(), &ids, &source_map).is_ok());
     ids.remove(rows[0].application());
     assert!(matches!(
-        equality_producer_emission_rows(package.graph(), &ids, &source_map),
+        equality_producer_emission_rows(package.checker_record(), &ids, &source_map),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 }
@@ -901,6 +903,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         .expect("tuple and union clock places check");
     let model = graph.timed_model("Config").expect("the timed Config model");
     let model_facts = &graph.timed_model_facts()[graph
+        .checked()
         .timed_models()
         .iter()
         .position(|timed| std::ptr::eq(timed, model))

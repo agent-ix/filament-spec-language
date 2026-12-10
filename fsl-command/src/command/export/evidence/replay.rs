@@ -99,7 +99,7 @@ pub(super) fn reproduces(
     };
     let checked = assembled.replay.checked.package();
     let Some(node) = checked
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == obligation)

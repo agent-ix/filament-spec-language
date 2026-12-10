@@ -51,7 +51,8 @@ pub(super) fn unit(profile: &str, source: &str) -> String {
 
 fn checked(
     unit: &str,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
+{
     let document = document();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
@@ -63,7 +64,12 @@ fn checked(
         )
 }
 
-fn prepared(unit: &str) -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
+fn prepared(
+    unit: &str,
+) -> (
+    fsl_semantics::check::SourceCheckedGraph,
+    crate::UseEmissionBudget,
+) {
     let document = document();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let declarations =
@@ -234,7 +240,7 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
     use filament_contract_model::ClockConfiguration as Clock;
     let unit = unit(TIMED, SOURCE);
     let (graph, owner) = prepared(&unit);
-    let [temporal] = graph.temporal_clauses() else {
+    let [temporal] = graph.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let span = crate::emit::tests::temporal_span(&graph, temporal);
@@ -322,7 +328,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
     let source = unit("filament.temporal.event-position.false-extension/v1", "")
         .replace(BODY, "eventually[0,1] holds(true)");
     let (graph, owner) = prepared(&source);
-    let [temporal] = graph.temporal_clauses() else {
+    let [temporal] = graph.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let selection = TemporalClockSelection::new(

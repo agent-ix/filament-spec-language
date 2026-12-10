@@ -58,7 +58,7 @@ pub struct EmitRequest<'a, P = Package<'a>> {
 pub struct Package<'a> {
     /// Places each occurrence, for a package built from forms that carry no
     /// spans. `None` places them at the regions of the checked unit
-    /// (`CheckedGraph::region`, FR-096).
+    /// (`SourceCheckedGraph::region`, FR-096).
     pub regions: Option<&'a RegionResolver<'a>>,
 }
 
@@ -314,7 +314,7 @@ pub(super) fn emit_placed<P>(
     cancel: &Cancel,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<Emission, EmitRefusal> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let own_regions = |location: &Location| graph.region(location);
     let regions = regions.unwrap_or(&own_regions);
     let mut noop = NoopEmitProbe;
@@ -395,7 +395,7 @@ impl purpose::Run for Package<'_> {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
                     if let Some(emission) = package.remembered_emission() {
-                        return remembered_within(&emission, limits, package.graph());
+                        return remembered_within(&emission, limits, package.checker_record());
                     }
                 }
                 own = source_emission_cancel(package, limits)?;

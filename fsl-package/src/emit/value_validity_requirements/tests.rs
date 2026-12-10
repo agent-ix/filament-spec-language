@@ -133,7 +133,7 @@ fn bare_parameter_guard_is_one_shared_frame_per_outcome() {
     );
     let mut terminals = Vec::new();
     let mut guarded = 0;
-    for (claim, source) in package.graph().requirements().iter() {
+    for (claim, source) in package.checker_record().requirements().iter() {
         let application = identities
             .wire_value(claim.node())
             .expect("the claim is emitted");
@@ -177,7 +177,7 @@ fn bare_parameter_guard_is_one_shared_frame_per_outcome() {
 fn both_guard_holds_outcomes_survive_native_admission() {
     let (package, _, admitted, records) = emitted_records(GUARDED);
     let expected = package
-        .graph()
+        .checker_record()
         .requirements()
         .values()
         .flat_map(|source| source.path_condition().iter().map(|guard| guard.holds()))
@@ -198,7 +198,7 @@ fn unguarded_record_keeps_an_empty_path_condition() {
     let (package, _, admitted, records) =
         emitted_records("function Plain using v(x: Int[0, 9]): Integer pure { x + 1 }");
     assert!(package
-        .graph()
+        .checker_record()
         .requirements()
         .values()
         .all(|source| source.path_condition().is_empty()));
@@ -832,7 +832,7 @@ fn bounded_mutual_recursion_emits_guarded_range_records() {
     let owner_a = identities
         .wire_value(
             &package
-                .graph()
+                .checker_record()
                 .function_identity("a")
                 .expect("function a has an identity"),
         )
@@ -840,7 +840,7 @@ fn bounded_mutual_recursion_emits_guarded_range_records() {
     let owner_b = identities
         .wire_value(
             &package
-                .graph()
+                .checker_record()
                 .function_identity("b")
                 .expect("function b has an identity"),
         )
@@ -859,7 +859,7 @@ fn bounded_mutual_recursion_emits_guarded_range_records() {
 
     for (name, record) in [("a", record_a), ("b", record_b)] {
         let source = package
-            .graph()
+            .checker_record()
             .requirements()
             .iter()
             .find(|(claim, source)| {
@@ -1142,7 +1142,7 @@ fn mutual_recursion_preserves_repeated_syntax_owner_regions() {
     let owner_a = identities
         .wire_value(
             &package
-                .graph()
+                .checker_record()
                 .function_identity("a")
                 .expect("function a has an identity"),
         )
@@ -1150,7 +1150,7 @@ fn mutual_recursion_preserves_repeated_syntax_owner_regions() {
     let owner_b = identities
         .wire_value(
             &package
-                .graph()
+                .checker_record()
                 .function_identity("b")
                 .expect("function b has an identity"),
         )
@@ -1181,7 +1181,7 @@ fn mutual_recursion_preserves_repeated_syntax_owner_regions() {
     for (name, owner) in [("a", owner_a), ("b", owner_b)] {
         let decrement_application = serde_json::to_value(&decrements[0].application).unwrap();
         let source = package
-            .graph()
+            .checker_record()
             .requirements()
             .iter()
             .find(|(claim, source)| {

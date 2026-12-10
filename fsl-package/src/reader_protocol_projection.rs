@@ -7866,13 +7866,13 @@ mod order_tests {
              temporal B using t over (c: Counter) clock \"events\" on origin { holds(c.ok) and holds( c.ok ) }\n",
         );
         let selections = checked
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|clause| {
                 crate::emit::TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), clause),
+                    checked.checker_record().source().clone(),
+                    crate::emit::tests::temporal_span(checked.checker_record(), clause),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "sequence".into(),
                     },
@@ -8049,13 +8049,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
 "#,
         );
         let selections = checked
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|clause| {
                 crate::emit::TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), clause),
+                    checked.checker_record().source().clone(),
+                    crate::emit::tests::temporal_span(checked.checker_record(), clause),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "sequence".into(),
                     },
@@ -8212,13 +8212,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         .unwrap();
         let checked = crate::CheckedPackage::link_prepared(graph, owner).unwrap();
         let clocks = checked
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|temporal| {
                 crate::emit::TemporalClockSelection::new(
-                    checked.graph().source().clone(),
-                    crate::emit::tests::temporal_span(checked.graph(), temporal),
+                    checked.checker_record().source().clone(),
+                    crate::emit::tests::temporal_span(checked.checker_record(), temporal),
                     filament_contract_model::ClockConfiguration::EventPosition {
                         sequence_authority: "population-sequence".into(),
                     },
@@ -8291,7 +8291,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         let projection = package.project_function("reference").unwrap().unwrap();
         assert_eq!(
             &projection.selected_function().unwrap().parameters[0].value_type,
-            &checked.graph().callable("reference").unwrap().parameters()[0].1,
+            &checked
+                .checked()
+                .functions()
+                .callable("reference")
+                .unwrap()
+                .parameters()[0]
+                .1,
             "the package retains the source-selected object identity"
         );
         let selected = fsl_semantics::model::observation::DocumentRef {
@@ -8324,8 +8330,13 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         assert!(objects.population_complete("ix://acme/orders/widgets"));
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].model_selection().identity, "acme/orders");
-        let ValueType::Reference(expected) =
-            &checked.graph().callable("reference").unwrap().parameters()[0].1
+        let ValueType::Reference(expected) = &checked
+            .checked()
+            .functions()
+            .callable("reference")
+            .unwrap()
+            .parameters()[0]
+            .1
         else {
             panic!("the source parameter is a reference");
         };

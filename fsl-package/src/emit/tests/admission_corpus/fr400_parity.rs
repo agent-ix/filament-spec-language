@@ -55,7 +55,7 @@ impl Recording {
     }
 
     fn graph(&mut self, name: &str, package: &CheckedPackage) {
-        let graph = package.graph();
+        let graph = package.checker_record();
         let occurrences = graph
             .occurrences()
             .map(|(node, origin, location)| {
@@ -71,16 +71,24 @@ impl Recording {
         let declarations = graph
             .semantic_graph()
             .nodes()
-            .map(|node| format!("{}|{:?}", node.key(), graph.resolve_declaration(node.key())))
+            .map(|node| {
+                format!(
+                    "{}|{:?}",
+                    node.key(),
+                    graph.checked().resolve_declaration(&node.key())
+                )
+            })
             .collect::<Vec<_>>();
         self.section(&format!("{name}|declarations"), &declarations);
         // The clause node each clause is found by (a certificate request
         // names a clause item by that node's claim occurrence).
         let clauses = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .map(|node| {
                 let found = graph
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .position(|other| other.clause() == node.clause());

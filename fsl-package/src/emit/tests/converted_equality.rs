@@ -17,7 +17,7 @@ const DEC2: &str = "Decimal[-100,100;0,2;nearest-even]";
 const RAT: &str = "Rational[-100, 100; 1, 1]";
 
 /// `declarations` through S1 to S4 and the v2 emitter, with nothing omitted.
-pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::CheckedGraph {
+pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::SourceCheckedGraph {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(

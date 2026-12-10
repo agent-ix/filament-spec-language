@@ -547,16 +547,16 @@ fn checked(body: &str) -> workflow::CheckedUnit {
 fn checked_boolean_connectives_request_nothing_and_scalar_addition_requests_its_own_site() {
     let boolean =
         checked("function both using v(b: Boolean, c: Boolean): Boolean pure { b and c }");
-    assert!(boolean.package().graph().requirements().is_empty());
+    assert!(boolean.package().checker_record().requirements().is_empty());
     let numeric_body =
         "function addPair using v(x: Int[0, 9], y: Int[0, 9]): Int[0, 18] pure { x + y }";
     let numeric = checked(numeric_body);
-    let graph = numeric.package().graph();
+    let graph = numeric.package().checker_record();
     let first = graph.requirements();
     let repeated = checked(numeric_body);
     assert_eq!(
         first,
-        repeated.package().graph().requirements(),
+        repeated.package().checker_record().requirements(),
         "independent checks compute identical requirements"
     );
     assert_eq!(first.len(), 1);
@@ -599,7 +599,9 @@ fn checked_boolean_connectives_request_nothing_and_scalar_addition_requests_its_
     );
     assert!(record.path_condition().is_empty());
     let location = graph
-        .occurrence(site.node().clone(), site.origin())
+        .checked()
+        .occurrences()
+        .resolve(site.node(), site.origin())
         .expect("claim has its own expression occurrence");
     assert_eq!(
         location.origin,
@@ -610,6 +612,8 @@ fn checked_boolean_connectives_request_nothing_and_scalar_addition_requests_its_
     );
     assert!(location.path().is_empty());
     assert!(graph
-        .occurrences_at(location)
+        .checked()
+        .occurrences()
+        .at(location)
         .contains(&(site.node().clone(), site.origin().clone())));
 }

@@ -22,12 +22,12 @@ use fsl_replay::planner::{
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, Certification, CertificationPolicy, ItemLabel};
 use fsl_semantics::check::AbstractSide;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     document_reference, AdmissionFailure, DocumentProvision, DocumentRef,
 };
 use fsl_semantics::source::{is_step_for_step, RefinementFacts};
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
@@ -181,7 +181,7 @@ impl Transfer<'_> {
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
         let package = self.checked.package();
-        let graph = package.graph();
+        let graph = package.checker_record();
         let selected = self.select(graph)?;
         let refinement = selected.refinement;
         let facts = selected.facts;
@@ -200,7 +200,7 @@ impl Transfer<'_> {
             .binding_with_source_packages(
                 self.packages,
                 &subjects.documents,
-                package.graph().source_packages(),
+                package.checker_record().source_packages(),
             )
             .expect("admit_snapshots validated abstract source population names");
         let concrete_binding = subjects
@@ -208,7 +208,7 @@ impl Transfer<'_> {
             .binding_with_source_packages(
                 self.packages,
                 &subjects.documents,
-                package.graph().source_packages(),
+                package.checker_record().source_packages(),
             )
             .expect("admit_snapshots validated concrete source population names");
         let units = [self.checked.source().reference().clone()];
@@ -342,8 +342,9 @@ impl Transfer<'_> {
                     (analyze_record(record)?, true)
                 }
             };
-            let graph = self.checked.package().graph();
+            let graph = self.checked.package().checker_record();
             let clause_facts = graph
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .zip(graph.temporal_clause_facts())
@@ -418,11 +419,12 @@ impl Transfer<'_> {
     /// FR-1031's `select` rows in table order: the model aliases, the
     /// refinement and the clause names, then the declared subjects, then each
     /// clause's family and `over` subject.
-    fn select<'g>(&self, graph: &'g CheckedGraph) -> Result<Selected<'g>> {
+    fn select<'g>(&self, graph: &'g SourceCheckedGraph) -> Result<Selected<'g>> {
         let member = self.member;
         require_selected_model(graph, &member.abstract_subject.model, "abstract")?;
         require_selected_model(graph, &member.concrete.model, "concrete")?;
         let (refinement, facts) = graph
+            .checked()
             .refinements()
             .iter()
             .zip(graph.refinement_facts())
@@ -435,6 +437,7 @@ impl Transfer<'_> {
             .map(|(index, name)| {
                 let pointer = format!("/refinement_transfer/clauses/{index}");
                 match graph
+                    .checked()
                     .temporal_clauses()
                     .iter()
                     .find(|node| node.clause().name() == name)
@@ -612,7 +615,7 @@ impl Transfer<'_> {
                 .binding_with_source_packages(
                     self.packages,
                     &subjects.documents,
-                    package.graph().source_packages(),
+                    package.checker_record().source_packages(),
                 )
                 .map_err(|ambiguity| {
                     let record = ambiguity.admission_record();
@@ -767,7 +770,7 @@ impl Transfer<'_> {
                 limits,
                 certification: super::analyze::certification_for_profile(
                     self.certification_override,
-                    package.graph().assurance_profile_selected(),
+                    package.checker_record().assurance_profile_selected(),
                 ),
                 invocation: None,
             },
@@ -837,11 +840,11 @@ fn selection_wire(selection: &DocumentSelection) -> Value {
 }
 
 fn require_selected_model(
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
     model: &str,
     side: &str,
 ) -> Result<()> {
-    if graph.model_package_identity(model).is_none() {
+    if graph.checked().model_package_identity(model).is_none() {
         return Err(missing_name(
             &format!("/refinement_transfer/{side}/model"),
             model,
@@ -1039,12 +1042,13 @@ fn admission(member: String, code: &str, cause: &'static str, message: &str) -> 
 
 /// The kind of declaration `name` names in `graph` when it is no temporal
 /// clause, for FR-1031's family refusal.
-fn declaration_kind(graph: &CheckedGraph, name: &str) -> Option<&'static str> {
-    if graph.state_clause(name).is_some() {
+fn declaration_kind(graph: &SourceCheckedGraph, name: &str) -> Option<&'static str> {
+    if graph.checked().state_clause(name).is_some() {
         Some("state clause")
-    } else if graph.protocol(name).is_some() {
+    } else if graph.checked().protocol(name).is_some() {
         Some("protocol clause")
     } else if graph
+        .checked()
         .hyper_clauses()
         .iter()
         .any(|clause| clause.name() == name)
@@ -1056,6 +1060,7 @@ fn declaration_kind(graph: &CheckedGraph, name: &str) -> Option<&'static str> {
         Some("hyper clause")
     } else {
         graph
+            .checked()
             .temporal_clauses()
             .iter()
             .any(|node| node.clause().name() == name)

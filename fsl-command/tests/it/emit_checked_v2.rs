@@ -591,7 +591,7 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     // asserted: that its bytes are a fixed point of read then write.
     let written = encode(&package);
     let again = read_back(&written, &[&document]);
-    assert_eq!(again.graph(), package.graph());
+    assert_eq!(again.checker_record(), package.checker_record());
     assert_eq!(again.source_map(), package.source_map());
     assert_eq!(again.checked_term_data(), package.checked_term_data());
     assert_eq!(again.requirement_items(), package.requirement_items());
@@ -649,7 +649,7 @@ fn encode(read: &CheckedPackageV2) -> Vec<u8> {
     filament_contract_model::encode_checked_package_v2_with_requirement_items(
         read.name(),
         read.lock(),
-        &read.graph().to_owned_wire(),
+        &read.checker_record().to_owned_wire(),
         filament_contract_model::CheckedPackageSourceCorrespondenceRef {
             source_map: read.source_map(),
             refinement_step_rows: read.refinement_step_rows(),

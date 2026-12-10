@@ -1570,7 +1570,7 @@ impl AdmittedPackageRead<'_> {
         use crate::reader_protocol_projection::{project_package, PackageRefusal};
         let source_nodes: Vec<_> = self
             .source
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .map(|node| node.key())
@@ -1680,11 +1680,11 @@ impl AdmittedPackageRead<'_> {
     /// The source package selects the slots and names their binders; their
     /// expressions come from the admitted graph alone.
     fn slot_requests(&self) -> Vec<crate::reader_protocol_projection::SlotRequest> {
-        let graph = self.source.graph();
+        let graph = self.source.checker_record();
         let mut requests = Vec::new();
         let mut seen = BTreeSet::new();
-        for protocol in graph.protocols() {
-            let Some(keys) = graph.protocol_node_keys(protocol.name()) else {
+        for protocol in graph.checked().protocols() {
+            let Some(keys) = graph.checked().protocol_node_keys(protocol.name()) else {
                 continue;
             };
             for body in crate::emit::protocol_locations::slot_bodies(protocol) {
@@ -1865,7 +1865,7 @@ impl ClosureReader<'_> {
         read_checked_package_v2_at(
             emission.package.bytes(),
             identity.clone(),
-            package.graph().source().clone(),
+            package.checker_record().source().clone(),
             self.limits,
             &evidence,
         )

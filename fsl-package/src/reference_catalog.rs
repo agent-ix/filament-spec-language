@@ -492,7 +492,7 @@ impl<'a> ReferenceCatalog<'a> {
             .normalized_models()
             .ok_or(ReferenceCatalogError::ForeignModel)?;
         let mut declarations = Vec::new();
-        for row in source.graph().selected_exact_declaration_rows() {
+        for row in source.selected_exact_declaration_rows() {
             work(budget, 1)?;
             if row.form != SelectedExactDeclarationForm::ObjectType {
                 continue;
@@ -530,9 +530,9 @@ impl<'a> ReferenceCatalog<'a> {
                 return Err(ReferenceCatalogError::ForeignModel);
             }
         }
-        if !source.graph().source_packages().is_empty() {
+        if !source.checker_record().source_packages().is_empty() {
             Self::join_source_rows(owners, &mut declarations, budget, |row, owner, _| {
-                for package in source.graph().source_packages() {
+                for package in source.checker_record().source_packages() {
                     work(owner, 1)?;
                     if !text_equal(
                         &package.model_selection.identity,
@@ -706,7 +706,7 @@ impl<'a> ReferenceCatalog<'a> {
     ) -> Result<Self, ReferenceCatalogError> {
         let mut declarations = Vec::new();
         Self::join_call_rows(
-            source.graph().selected_exact_declaration_rows(),
+            source.selected_exact_declaration_rows(),
             CallModels::Unit(models),
             &mut declarations,
             &mut CoreCatalogBudget(budget),
@@ -891,8 +891,8 @@ impl<'a> ReferenceCatalog<'a> {
         model: &'a StateModel,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, ReferenceCatalogError> {
-        let graph = read.source().graph();
-        graph.selected_exact_identities(read.admitted(), budget)?;
+        let source = read.source();
+        source.selected_exact_identities(read.admitted(), budget)?;
         if model.normalized_models().is_some() {
             let mut catalog = Self::from_checked_model(read.source(), model, budget)?;
             catalog.package = Some(read.admitted());
@@ -902,7 +902,7 @@ impl<'a> ReferenceCatalog<'a> {
             read.admitted(),
             Some(read.source()),
             model,
-            graph.selected_exact_declaration_rows(),
+            source.selected_exact_declaration_rows(),
             budget,
         )
     }

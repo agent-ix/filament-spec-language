@@ -717,7 +717,7 @@ fn written(wire: &Value, node: &NodeKey) -> CheckedNodeId {
 /// Each requirement record of `package` whose application applies
 /// `operation`, in key order: its node and its extent.
 fn requirement_records(package: &CheckedPackage, operation: &str) -> Vec<(NodeKey, ClaimExtent)> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     graph
         .requirements()
         .iter()
@@ -740,7 +740,7 @@ fn requirement_records(package: &CheckedPackage, operation: &str) -> Vec<(NodeKe
 /// `function`'s parameter at `index`, as the unbounded `Integer` domain of
 /// an extent rooted there.
 fn integer_at(package: &CheckedPackage, function: &str, index: usize) -> ClaimExtent {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let parameter = graph
         .semantic_graph()
         .node(graph.function_identity(function).expect("declared"))

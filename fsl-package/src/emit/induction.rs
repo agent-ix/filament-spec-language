@@ -8,7 +8,7 @@ use super::*;
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 pub(super) fn append(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashSet<NodeKey>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -34,8 +34,9 @@ pub(super) fn append(
             PathSegment::Text(declaration.name().into()),
         ];
         path.extend(targets.map(|target| PathSegment::Node(target.clone())));
-        let key = fsl_semantics::check::structural_node_key(graph.package_name(), path, 0)
-            .map_err(encoding)?;
+        let key =
+            fsl_semantics::check::structural_node_key(graph.checked().package_name(), path, 0)
+                .map_err(encoding)?;
         let id = node_id(ids, key);
         let [property, base, step, order] = targets.map(|target| node_id(ids, target));
         let body =

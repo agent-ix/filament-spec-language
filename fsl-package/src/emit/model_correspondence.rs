@@ -11,8 +11,8 @@ use filament_contract_model::{
 use filament_exact::EffectiveId;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::wire_id::StructuralIds;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
@@ -33,7 +33,7 @@ use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter
 #[implements("FR-264-AC-9", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn append<'a>(
     ids: &StructuralIds,
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     regions: &impl Fn(&filament_semantic_value::location::ExpressionLocation) -> Option<SourceRegion>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -75,11 +75,13 @@ pub(super) fn append<'a>(
     };
     let text_type = node_id(
         ids,
-        fsl_semantics::check::builtin_text_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_text_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     let integer_type = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     push_scalar_type(nodes, source_map, &text_type, "text", first_region);
     push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
@@ -108,7 +110,7 @@ pub(super) fn append<'a>(
         })?;
         let key = fsl_semantics::value::node_path::model_correspondence_path(identity)
             .and_then(|path| {
-                fsl_semantics::value::node_path::node_key(graph.package_name(), path, 0)
+                fsl_semantics::value::node_path::node_key(graph.checked().package_name(), path, 0)
             })
             .map_err(encoding)?;
         let id = node_id(ids, key.clone());

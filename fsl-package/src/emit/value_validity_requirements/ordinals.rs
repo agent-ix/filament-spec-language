@@ -23,7 +23,7 @@ use filament_contract_model::{
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{frames, EmitRefusal, Omitted};
@@ -144,7 +144,7 @@ impl Renumbering {
 /// The first and later uses of a node, to find the nodes the numbering can
 /// change: a node used from one place keeps the checker's numbering, since its
 /// uses are met in the order the walk visits them.
-fn multiply_used(graph: &CheckedGraph) -> HashSet<NodeKey> {
+fn multiply_used(graph: &SourceCheckedGraph) -> HashSet<NodeKey> {
     let mut first = HashMap::<NodeKey, Use>::new();
     let mut multiple = HashSet::new();
     for (key, origin, location) in graph.occurrences() {
@@ -179,7 +179,7 @@ fn use_of(owner: &ExpressionOwner) -> Use {
 #[implements("FSpec-FR-825-AC-11", "FSpec-FR-322-AC-490")]
 pub(in crate::emit) fn renumber(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
     omitted: &Omitted,

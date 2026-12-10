@@ -672,7 +672,7 @@ fn function_check_modes_spell_the_ids_the_emitted_bytes_record() {
 fn function_check_modes_key_an_indexed_function_id_by_its_operand_slot() {
     use filament_contract_model::{CheckedNodePathSegment as Segment, CheckedOperandEntry};
     let package = acme_dispatch_package("Order/count");
-    let source = package.graph().source().clone();
+    let source = package.checker_record().source().clone();
     let mut nodes = crate::emit::emitted_document_nodes(
         &package,
         move |_| Some(SourceRegion::new(source.clone(), 0, TEXT.len() as u64).unwrap()),

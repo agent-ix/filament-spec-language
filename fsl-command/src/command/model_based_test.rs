@@ -138,11 +138,13 @@ fn resolve_clause<'a>(
 )> {
     match selection {
         ClauseSelector::Name(name) => {
-            let graph = package.graph();
-            if let Some(clause) = graph.state_clause(name) {
+            let graph = package.checker_record();
+            if let Some(clause) = graph.checked().state_clause(name) {
                 Some((package, clause.identity().clone(), true))
             } else {
                 graph
+                    .checked()
+                    .functions()
                     .callable(name)
                     .map(|callable| (package, callable.identity().clone(), false))
             }
@@ -150,11 +152,21 @@ fn resolve_clause<'a>(
         ClauseSelector::Identity(identity) => std::iter::once(package)
             .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
             .find_map(|candidate| {
-                let graph = candidate.graph();
-                if let Some(clause) = graph.state_clause_by_identity(identity.clone()) {
+                let graph = candidate.checker_record();
+                if let Some(clause) = graph
+                    .checked()
+                    .state_clauses()
+                    .iter()
+                    .find(|clause| clause.identity() == identity)
+                {
                     return Some((candidate, clause.identity().clone(), true));
                 }
-                if graph.callable_by_identity(identity.clone()).is_some() {
+                if graph
+                    .checked()
+                    .functions()
+                    .callable_by_identity(identity)
+                    .is_some()
+                {
                     return Some((candidate, identity.clone(), false));
                 }
                 graph
@@ -783,8 +795,9 @@ pub(super) fn prepare(
     let callable = (!is_state_clause)
         .then(|| {
             clause_package
-                .graph()
-                .callable_by_identity(clause_identity.clone())
+                .checked()
+                .functions()
+                .callable_by_identity(&clause_identity)
         })
         .flatten();
     if !is_state_clause {
@@ -1046,7 +1059,7 @@ mod tests {
             .dependencies()
             .values()
             .find_map(|library| {
-                let found = library.graph().callable("Nonneg")?;
+                let found = library.checked().functions().callable("Nonneg")?;
                 Some(found.identity().clone())
             })
             .expect("the library declares Nonneg");
@@ -1142,7 +1155,8 @@ mod tests {
         );
         let package = unit.package();
         let clause = package
-            .graph()
+            .checked()
+            .functions()
             .callable("Nonneg")
             .expect("Nonneg is declared")
             .identity()
@@ -1167,7 +1181,7 @@ mod tests {
         let record = spine_run(
             |package| {
                 package
-                    .graph()
+                    .checked()
                     .state_clause("Step")
                     .expect("the Step clause")
                     .identity()
@@ -1191,8 +1205,9 @@ mod tests {
     fn an_unbound_frame_clause_is_unsupported_with_the_frame_diagnostic() {
         let record = spine_run(
             |package| {
-                let graph = package.graph();
+                let graph = package.checker_record();
                 let declaring = graph
+                    .checked()
                     .state_clause("Step")
                     .and_then(|clause| clause.operation())
                     .expect("Step names an operation")

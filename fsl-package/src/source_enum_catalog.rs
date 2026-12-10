@@ -1038,7 +1038,7 @@ mod tests {
             .expect("the real plan synthesis emits its qualified operation enum");
         let operation_enum = &fixture
             .checked
-            .graph()
+            .checker_record()
             .syntheses()
             .iter()
             .find_map(|synthesis| synthesis.plan_facts())

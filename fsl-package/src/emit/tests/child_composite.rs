@@ -136,8 +136,8 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .expect("the unit checks");
-    let declaration_rows = graph.selected_exact_declaration_rows().to_vec();
     let checked = CheckedPackage::link(graph);
+    let declaration_rows = checked.selected_exact_declaration_rows().to_vec();
     let emission = emit_checked(&checked).expect("the record package emits");
     assert_eq!(emission.omitted, []);
 
@@ -161,7 +161,6 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         .expect("intake minted the selected child-record row");
     let record_node = record_row.structural_node.clone();
     let witnesses = checked
-        .graph()
         .selected_exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),

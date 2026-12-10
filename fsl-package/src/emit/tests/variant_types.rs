@@ -60,14 +60,14 @@ fn emit_unit(unit_body: &str) -> Emitted {
 
 /// The checked graph of `unit_body` over the `Tier` and `Odd` model enums,
 /// with the domain document it selects.
-fn checked_unit(unit_body: &str) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
+fn checked_unit(unit_body: &str) -> (fsl_semantics::check::SourceCheckedGraph, Vec<u8>) {
     checked_unit_with_profile(unit_body, "filament.value.complete/v1")
 }
 
 fn checked_unit_with_profile(
     unit_body: &str,
     profile: &str,
-) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
+) -> (fsl_semantics::check::SourceCheckedGraph, Vec<u8>) {
     let document = serde_json::to_vec(&fixture::with_types(vec![fixture::variant_type(
         "Odd",
         &["Gold Plus", "Café", "2x"],
@@ -80,7 +80,7 @@ fn checked_document(
     unit_body: &str,
     profile: &str,
     document: Vec<u8>,
-) -> (fsl_semantics::CheckedGraph, Vec<u8>) {
+) -> (fsl_semantics::check::SourceCheckedGraph, Vec<u8>) {
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

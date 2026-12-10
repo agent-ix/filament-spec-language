@@ -5364,7 +5364,7 @@ fn handoff_clock_selections(
     checked: &fsl_replay::spine::CheckedUnit,
     selections: &[fsl_package::TemporalClockSelection],
 ) -> Vec<crate::emit_checked_v2::ClockSelection> {
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     // A selection the model derives is derived again on read, so it is not
     // written (FR-640): a hyper clause over two models has one for each trace.
     let derived =
@@ -5381,6 +5381,7 @@ fn handoff_clock_selections(
             continue;
         }
         let name = graph
+            .checked()
             .temporal_clauses()
             .iter()
             .zip(graph.temporal_clause_facts())
@@ -5388,6 +5389,7 @@ fn handoff_clock_selections(
             .map(|(node, _)| node.clause().name().to_owned())
             .or_else(|| {
                 graph
+                    .checked()
                     .protocols()
                     .iter()
                     .zip(graph.protocol_facts())
@@ -5406,6 +5408,7 @@ fn handoff_clock_selections(
             })
             .or_else(|| {
                 graph
+                    .checked()
                     .hyper_clauses()
                     .iter()
                     .zip(graph.hyper_clause_facts())
@@ -5414,6 +5417,7 @@ fn handoff_clock_selections(
             });
         let Some(name) = name else {
             let awaited = graph
+                .checked()
                 .protocols()
                 .iter()
                 .zip(graph.protocol_facts())
@@ -7087,7 +7091,10 @@ fn execute_prepared(
             settle,
             analyze::certification_for_profile(
                 prepared.certification_override,
-                checked.package().graph().assurance_profile_selected(),
+                checked
+                    .package()
+                    .checker_record()
+                    .assurance_profile_selected(),
             ),
         )
     })

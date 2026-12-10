@@ -252,7 +252,8 @@ pub(super) fn admitted_read_of<'p>(
     limits: AnalyzeLimits,
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
-    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
+    let identity =
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
     let fsl_package::AnalysisEmission::Complete(emission) = fsl_package::emit(
         package,
         &fsl_package::EmitRequest {

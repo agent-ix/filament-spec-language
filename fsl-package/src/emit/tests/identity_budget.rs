@@ -382,7 +382,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
     let checked =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let base = emit_checked(&checked).expect("original emission");
-    let clause = &checked.graph().temporal_clauses()[0];
+    let clause = &checked.checked().temporal_clauses()[0];
     let key = clause.identity();
     let formula = clause.clause().formula();
     let mut evidence = base.evidence().clone();
@@ -432,7 +432,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
         crate::emit::monitor_plan::WRITTEN_NODES.with(|written| written.borrow().clone());
     let base_nodes = emitted_document_nodes(
         &checked,
-        |location| checked.graph().region(location),
+        |location| checked.checker_record().region(location),
         ceiling(),
     )
     .expect("original emission");

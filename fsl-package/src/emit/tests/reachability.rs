@@ -187,10 +187,8 @@ pub(super) fn lower_package(
             fsl_semantics::family::ClaimExtent::Bounded => 0,
         })
         .collect();
-    let selected_exact_declarations = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_fields = graph.selected_exact_field_rows().to_vec();
     let temporal_selections = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .filter(|temporal| {
             temporal.clause().profile()
@@ -205,7 +203,7 @@ pub(super) fn lower_package(
                 },
             )
         })
-        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
+        .chain(graph.checked().protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
                 .obligations()
                 .compensations()
@@ -225,7 +223,7 @@ pub(super) fn lower_package(
                     )
                 })
         }))
-        .chain(graph.protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
+        .chain(graph.checked().protocols().iter().zip(graph.protocol_facts()).flat_map(|(protocol, facts)| {
             protocol
                 .awaits()
                 .iter()
@@ -272,6 +270,8 @@ pub(super) fn lower_package(
         .collect::<Vec<_>>();
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let selected_exact_declarations = package.selected_exact_declaration_rows().to_vec();
+    let selected_exact_fields = package.selected_exact_field_rows().to_vec();
     let activation_rows = package.protocol_activation_relation();
     let emission = super::temporal_clause::emit_selected(
         &package,
@@ -297,7 +297,6 @@ pub(super) fn lower_package(
     };
     let selected_exact_identities = ir.as_ref().map_err(Clone::clone).and_then(|admitted| {
         package
-            .graph()
             .selected_exact_identities(
                 admitted,
                 &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),

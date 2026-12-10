@@ -235,10 +235,10 @@ pub fn resolve_terminals(
 ) -> Result<Vec<PackageTerminal<'_>>, TerminalResolveRefusal> {
     use fsl_semantics::check::TerminalMode;
 
-    let nodes = package.graph().terminal_nodes();
+    let nodes = package.checker_record().terminal_nodes();
     let mut resolved = Vec::new();
     let mut claimed = BTreeSet::new();
-    for checked in package.graph().terminals() {
+    for checked in package.checked().terminals() {
         let found = checked
             .occurrence()
             .and_then(|occurrence| nodes.iter().find(|node| &node.node == occurrence.node()));

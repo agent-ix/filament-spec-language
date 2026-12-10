@@ -1133,7 +1133,7 @@ pub struct SourceCheckedGraph {
     /// model aliases so package emission uses admitted facts directly.
     selected_views: BTreeMap<String, crate::model::normalize::EffectiveView>,
     /// Exact identity rows issued by model intake for the same selected
-    /// documents, carried to the package's IR projection boundary.
+    /// documents, held until the S4 link step takes them.
     selected_exact_identity_rows: (
         Vec<filament_contract_model::SelectedExactDeclarationRow>,
         Vec<filament_contract_model::SelectedExactFieldRow>,
@@ -3329,35 +3329,17 @@ impl SourceCheckedGraph {
         &self.selected_views
     }
 
-    /// The model-intake declaration and field rows, validated against the
-    /// IR package admitted from this checked graph's selected documents,
-    /// charged to the caller's `budget`.
-    pub fn selected_exact_identities(
-        &self,
-        package: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<
-        filament_contract_model::SelectedExactIdentities,
-        filament_contract_model::ExactTypeProjectionError,
-    > {
-        crate::model::intake::selected_exact_identities_from_rows(
-            package,
-            &self.selected_exact_identity_rows.0,
-            &self.selected_exact_identity_rows.1,
-            budget,
-        )
-    }
-
-    /// The FSL model-intake declaration rows carried by this checked graph.
-    pub fn selected_exact_declaration_rows(
-        &self,
-    ) -> &[filament_contract_model::SelectedExactDeclarationRow] {
-        &self.selected_exact_identity_rows.0
-    }
-
-    /// The FSL model-intake record-field rows carried by this checked graph.
-    pub fn selected_exact_field_rows(&self) -> &[filament_contract_model::SelectedExactFieldRow] {
-        &self.selected_exact_identity_rows.1
+    /// Moves the exact declaration and field rows model intake issued out of
+    /// this record. The S4 link step takes them: the checked package owns
+    /// them from then on, at its Contract IR projection boundary (FR-400).
+    #[must_use]
+    pub fn take_selected_exact_identity_rows(
+        &mut self,
+    ) -> (
+        Vec<filament_contract_model::SelectedExactDeclarationRow>,
+        Vec<filament_contract_model::SelectedExactFieldRow>,
+    ) {
+        core::mem::take(&mut self.selected_exact_identity_rows)
     }
 
     /// The selected tuple identities minted from the admitted domain packages.

@@ -11,7 +11,7 @@ pub(super) type TimedModelsBySource<'a> = BTreeMap<(String, NodeKey), Vec<TimedM
 
 pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) ids: &'a StructuralIds,
-    pub(super) graph: &'a CheckedGraph,
+    pub(super) graph: &'a SourceCheckedGraph,
     pub(super) timed_models_by_source: &'a TimedModelsBySource<'a>,
     pub(super) existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
     pub(super) clock_place_nodes: &'a ClockPlaces,
@@ -43,7 +43,7 @@ pub(super) fn append_time_source_nodes(
             .unwrap_or(&[]);
         let placeholder = |kind: &str| {
             fsl_semantics::check::structural_node_key(
-                graph.package_name(),
+                graph.checked().package_name(),
                 vec![PathSegment::Text(format!("timed-pending-{kind}-{index}"))],
                 0,
             )
@@ -111,7 +111,7 @@ pub(super) fn append_time_source_nodes(
         // names it, read back from its emitted node.
         let integer_type = node_id(
             ids,
-            fsl_semantics::check::builtin_integer_type_key(graph.package_name())
+            fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
                 .map_err(encoding)?,
         );
         model.clock_places =
@@ -309,7 +309,7 @@ pub(super) fn append_time_source_nodes(
 
 fn time_source_root_id(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     index: usize,
     source: &fsl_semantics::check::ModelTimeSource,
 ) -> Result<CheckedNodeId, EmitRefusal> {
@@ -318,7 +318,7 @@ fn time_source_root_id(
         .filter(|earlier| earlier.model == source.model)
         .count() as u64;
     fsl_semantics::check::structural_node_key(
-        graph.package_name(),
+        graph.checked().package_name(),
         vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
         root_ordinal,
     )

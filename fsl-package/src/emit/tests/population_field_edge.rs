@@ -7,8 +7,8 @@
 //! value is the TC row's, over TC-1046's fixture R with the added fields.
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::CheckedGraph;
 
 use super::population_bound::{self, assert_population_node, population_nodes, type_occurrences};
 use super::reachability::{applications, lower_over, model_node, Lowered};
@@ -114,7 +114,7 @@ fn lower(populations: &Populations, clauses: &str) -> Lowered {
 fn check(
     populations: &Populations,
     clauses: &str,
-) -> Result<CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = fsl_model_intake::package_input([document(populations).as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -130,12 +130,12 @@ fn check(
         )
 }
 
-fn checked(populations: &Populations, clauses: &str) -> CheckedGraph {
+fn checked(populations: &Populations, clauses: &str) -> SourceCheckedGraph {
     check(populations, clauses).unwrap_or_else(|refusals| panic!("{clauses}: {refusals:?}"))
 }
 
 /// The unbounded-domain count of each `claim` record, `0` for a bounded one.
-fn unbounded_domains(graph: &CheckedGraph) -> Vec<usize> {
+fn unbounded_domains(graph: &SourceCheckedGraph) -> Vec<usize> {
     graph
         .requirements()
         .iter()
@@ -149,8 +149,9 @@ fn unbounded_domains(graph: &CheckedGraph) -> Vec<usize> {
 
 /// The label and maximum of each bounded population the clause `name`'s
 /// requirements record names (its `Population(Some(N))` domains).
-fn record_bounds(graph: &CheckedGraph, name: &str) -> Vec<(String, u64)> {
+fn record_bounds(graph: &SourceCheckedGraph, name: &str) -> Vec<(String, u64)> {
     graph
+        .checked()
         .state_clause(name)
         .expect("the clause is checked")
         .population_bounds()

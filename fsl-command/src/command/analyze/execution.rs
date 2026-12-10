@@ -153,7 +153,7 @@ impl<'a> AnalyzeInputs<'a> {
             certification: routed.certification,
             effective_certification: super::certification_for_profile(
                 routed.certification,
-                package.graph().assurance_profile_selected(),
+                package.checker_record().assurance_profile_selected(),
             ),
             selections: routed.items.as_deref().unwrap_or_default(),
             subject: &routed.subject,

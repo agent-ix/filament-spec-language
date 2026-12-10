@@ -623,8 +623,8 @@ fn the_writers_renames_reach_the_rows_it_carries() {
     evidence
         .insert_domain_package_document(package_identity(document), document)
         .expect("a fresh evidence key");
-    let clause_key = package.graph().temporal_clauses()[0].identity();
-    let formula = package.graph().temporal_clauses()[0]
+    let clause_key = package.checked().temporal_clauses()[0].identity();
+    let formula = package.checked().temporal_clauses()[0]
         .clause()
         .formula()
         .clone();

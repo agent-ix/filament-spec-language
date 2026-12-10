@@ -3,14 +3,13 @@
 //! node read from its admitted package bytes and its `claim_names` row
 //! (FSpec FR-475, FR-322), never from source.
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_contract_model::{
     CheckedLiteralValue, CheckedOccurrenceRole, CheckedSemanticNodeV2, LiteralKind,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{
-    PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate, PredicateRole,
-};
+use fsl_semantics::check::{PackageStateGraphForm, PackageStateGraphKind, PackageStatePredicate};
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;

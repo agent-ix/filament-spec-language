@@ -467,7 +467,7 @@ fn provider_validates_final_mode_candidate(
     )
     .map_err(|_| super::RunCause::AnalyzeFault)?;
     admit_compiled_candidate(&compiled, model_documents, spine.imports)?;
-    let graph = compiled.checked.package().graph();
+    let graph = compiled.checked.package().checker_record();
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
         return Ok(FinalModeCandidate::NotApplicable);
     };
@@ -674,7 +674,7 @@ pub(super) fn candidate_source(
     source: &str,
     model: &HybridForm,
     checked_model: &fsl_semantics::check::CheckedHybridModel,
-    checked_graph: &fsl_semantics::CheckedGraph,
+    checked_graph: &fsl_semantics::check::SourceCheckedGraph,
     synthesis: &SynthesisForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
@@ -898,7 +898,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))
         .map_err(super::synthesis::after_package_read)?;
     let model = synthesis.model_form();
-    let checked_graph = compiled.checked.package().graph();
+    let checked_graph = compiled.checked.package().checker_record();
     let Some(checked_model) = checked_graph.hybrid_models().get(synthesis.model().get()) else {
         return Err(super::RunCause::AnalyzeFault);
     };
@@ -1756,7 +1756,7 @@ fn temporal_interval_bounds(value: &Rational) -> String {
 fn checked_term_text(
     term: &fsl_semantics::check::HybridTerm,
     model: &fsl_semantics::check::CheckedHybridModel,
-    graph: &fsl_semantics::CheckedGraph,
+    graph: &fsl_semantics::check::SourceCheckedGraph,
 ) -> Option<String> {
     use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
 
@@ -1819,7 +1819,11 @@ fn checked_term_text(
             checked_term_text(no, model, graph)?,
         )),
         HybridTerm::Call(function, arguments) => {
-            let name = graph.function_state(function.get())?.name();
+            let name = graph
+                .checked()
+                .functions()
+                .function_state(function.get())?
+                .name();
             let arguments = arguments
                 .iter()
                 .map(|argument| checked_term_text(argument, model, graph))

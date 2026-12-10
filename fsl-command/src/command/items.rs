@@ -679,7 +679,7 @@ pub(super) fn run_bytes(
                                             .as_ref()
                                             .ok_or(RunCause::ItemsFault)?
                                             .package()
-                                            .graph()
+                                            .checker_record()
                                             .assurance_profile_selected(),
                                     ),
                                 )?)

@@ -67,8 +67,9 @@ type HyperCheck = (
 );
 
 /// Every checked hyper clause of `graph` with its facts, index-aligned.
-fn hyper_checks(graph: &fsl_semantics::CheckedGraph) -> Vec<HyperCheck> {
+fn hyper_checks(graph: &fsl_semantics::check::SourceCheckedGraph) -> Vec<HyperCheck> {
     graph
+        .checked()
         .hyper_clauses()
         .iter()
         .cloned()
@@ -119,6 +120,7 @@ fn compile_as_with_event_clock(unit: &str, source_identity: &str) -> Compiled {
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let graph_clauses = hyper_checks(&graph);
     let selections = graph
+        .checked()
         .hyper_clauses()
         .iter()
         .zip(graph.hyper_clause_facts())
@@ -916,6 +918,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}\n{text}"));
     let mut selections = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .filter(|temporal| {
@@ -934,7 +937,7 @@ fn build(profile: &str, aliases: &[&str], declarations: &str) -> Built {
         .collect::<Vec<_>>();
     selections.extend(
         graph
-            .hyper_clauses()
+            .checked().hyper_clauses()
             .iter()
             .zip(graph.hyper_clause_facts())
             .filter(|(hyper, _)| {
@@ -1173,6 +1176,71 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
             }
         }
     });
+}
+
+/// FR-400-AC-70 (package route): a clause rebuilt from its emitted facts
+/// returns the fairness-preserving copy group of the source clause, which
+/// `fsl-semantics` compares with the recorded groups. The package route reads
+/// no fairness set, so no clause here has one.
+#[trace("FR-400-AC-70")]
+#[test]
+fn a_package_hyper_clause_has_the_source_fairness_preserving_copy_group() {
+    let header = "hyper H using t over behaviours (v: V::ConfigVersion)";
+    let corpus = [
+        ("pair", PACKAGE_EQUAL.to_owned(), vec![vec!["a", "b"]]),
+        (
+            "forall exists",
+            format!(
+                "{header} forall trace a of V exists trace b of V \
+                 {{ always holds(v.versionNumber @ a = v.versionNumber @ b) }}"
+            ),
+            vec![],
+        ),
+        (
+            "three",
+            format!(
+                "{header} forall trace a of V forall trace b of V forall trace c of V \
+                 {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+                 and holds(v.versionNumber @ b = v.versionNumber @ c) \
+                 and holds(v.versionNumber @ a = v.versionNumber @ c)) }}"
+            ),
+            vec![vec!["a", "b", "c"]],
+        ),
+        (
+            "two classes",
+            format!(
+                "{header} forall trace a of V forall trace b of V \
+                 forall trace c of V forall trace d of V \
+                 {{ always (holds(v.versionNumber @ a = v.versionNumber @ b) \
+                 and holds(v.versionNumber @ c = v.versionNumber @ d)) }}"
+            ),
+            vec![vec!["a", "b"], vec!["c", "d"]],
+        ),
+    ];
+    for (name, declaration, classes) in corpus {
+        let built = build(INFINITE, &["V"], &declaration);
+        let (source, _) = &built.clauses[0];
+        assert_eq!(
+            source.fairness_preserving_copy_group().classes(),
+            classes,
+            "{name}"
+        );
+        let admitted = admitted(&built);
+        let root = hyper_roots(&admitted).expect("hyper roots").remove(0);
+        supplied_hyper(&built, &admitted, |bare| {
+            let form = bare
+                .hyper_clause_form(root.occurrence())
+                .expect("package hyper form");
+            let (rebuilt, _) =
+                fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
+                    .expect("package form rebuilds");
+            assert_eq!(
+                rebuilt.fairness_preserving_copy_group(),
+                source.fairness_preserving_copy_group(),
+                "{name}"
+            );
+        });
+    }
 }
 
 /// The form refuses an unknown trace after strict admission. The pinned
@@ -2050,10 +2118,10 @@ fn a_substituted_hyper_clause_definition_identity_refuses_at_the_definition_fiel
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}\n{text}"));
-    assert_eq!(graph.hyper_clauses().len(), 1);
+    assert_eq!(graph.checked().hyper_clauses().len(), 1);
     let span = graph.hyper_clause_facts()[0].span();
     // FR-640: one selection per quantified trace.
-    let selected: Vec<TemporalClockSelection> = graph.hyper_clauses()[0]
+    let selected: Vec<TemporalClockSelection> = graph.checked().hyper_clauses()[0]
         .quantifiers()
         .iter()
         .map(|quantifier| {

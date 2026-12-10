@@ -12,18 +12,18 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 #[implements("FR-531-AC-35")]
 pub(super) fn rows(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     emitted_refinements: &HashMap<OccurrenceKey, CheckedNodeId>,
 ) -> Result<Vec<RequirementItemRow>, EmitRefusal> {
     let mut rows = Vec::new();
-    for relation in graph.step_relations() {
+    for relation in graph.checked().step_relations() {
         let occurrence = relation
             .occurrence()
             .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -56,7 +56,7 @@ pub(super) fn rows(
 
 #[implements("FR-531-AC-35")]
 fn push_row(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     occurrence: &OccurrenceKey,
     claim: &CheckedNodeId,
     rows: &mut Vec<RequirementItemRow>,

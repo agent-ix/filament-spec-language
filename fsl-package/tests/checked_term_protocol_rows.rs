@@ -597,8 +597,8 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
     };
     assert_eq!(node_index(&base), node_index(&repeated));
     assert_eq!(
-        base_package.graph().protocols().len(),
-        repeat_package.graph().protocols().len()
+        base_package.checked().protocols().len(),
+        repeat_package.checked().protocols().len()
     );
     assert_eq!(base_map, repeat_map);
     assert_eq!(
@@ -642,7 +642,7 @@ fn related_ends_keep_only_final_record_positions_in_checked_and_wire_locations()
         let package = checked(&source, Some(&domain));
         let provisional =
             package
-                .graph()
+                .checker_record()
                 .occurrences()
                 .filter_map(|(_, _, location)| match &location.origin {
                     filament_semantic_value::location::ExpressionOwner::TypeDeclaration {

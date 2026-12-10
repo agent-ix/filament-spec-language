@@ -79,7 +79,7 @@ impl<'package> AdmittedEvaluationView<'package> {
         selected: &DocumentRef,
         limits: ObservationLimits,
     ) -> ObservationAdmission<AdmittedProtocolObservation<'package>> {
-        if !self.package.graph().model_selections().contains(model) {
+        if !self.package.checked().model_selections().contains(model) {
             return ObservationAdmission::Refused(AdmissionRecord {
                 catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
                 fields: BTreeMap::new(),
@@ -89,9 +89,10 @@ impl<'package> AdmittedEvaluationView<'package> {
         }
 
         match admit_current_snapshot(
-            ModelSelections::new(core::slice::from_ref(model), &[])
-                .with_clock_declaration_table(self.package.graph().clock_declaration_table()),
-            self.package.graph().scope().types(),
+            ModelSelections::new(core::slice::from_ref(model), &[]).with_clock_declaration_table(
+                self.package.checker_record().clock_declaration_table(),
+            ),
+            self.package.checker_record().scope().types(),
             packages,
             model_limits,
             snapshots,
@@ -138,7 +139,7 @@ impl<'package> AdmittedEvaluationView<'package> {
                 reader.read.has_node(&root_node)
             } else {
                 self.package
-                    .graph()
+                    .checker_record()
                     .semantic_graph()
                     .node(root_node.clone())
                     .is_some()
@@ -184,7 +185,7 @@ impl<'package> AdmittedEvaluationView<'package> {
         let wanted: BTreeSet<&NodeKey> =
             frame.iter().filter_map(|slot| slot.node.as_ref()).collect();
         let mut first_occurrence = BTreeMap::new();
-        for (key, _, location) in self.package.graph().occurrences() {
+        for (key, _, location) in self.package.checker_record().occurrences() {
             if let Some(wanted_key) = wanted.get(&key) {
                 first_occurrence
                     .entry((*wanted_key).clone())

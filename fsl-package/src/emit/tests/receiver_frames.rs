@@ -501,7 +501,6 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
     assert!(rows[1].effect().deletes_scoped.is_empty());
 
     let identities = checked
-        .graph()
         .selected_exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
@@ -1051,7 +1050,7 @@ fn both_scopes_of_one_field_refuse_conflicting_binding_in_either_order() {
 fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type() {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::domain_package::DomainPackageRef;
-    use fsl_semantics::model::domain_package::{DomainPackageRecord};
+    use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::index::ModelIndex;
     use fsl_semantics::model::intake::{admit, read_domain_package};
     use fsl_semantics::model::normalize::ModelRefusalCause;

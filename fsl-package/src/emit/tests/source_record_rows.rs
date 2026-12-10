@@ -26,7 +26,7 @@ fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
 
 fn declaration<'p>(package: &'p CheckedPackage, name: &str) -> &'p CompositeDeclaration {
     package
-        .graph()
+        .checker_record()
         .scope()
         .types()
         .composites()
@@ -210,7 +210,7 @@ fn rows_are_ascending_and_other_units_have_none() {
         .iter()
         .map(|row| {
             package
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .composite_node(&row.record_key)
                 .expect("a record node")
@@ -564,7 +564,7 @@ fn guard_inputs(package: &CheckedPackage) -> GuardInputs {
     let CompositeShape::Record(declared) = declaration(package, "Tagged").shape() else {
         panic!("Tagged is a record");
     };
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let node_key = graph
         .composite_node(&declaration(package, "Tagged").key())
         .expect("the record node");
@@ -644,12 +644,12 @@ fn bindings_that_disagree_with_the_declaration_are_a_writer_fault() {
 fn an_emitted_source_record_node_no_declaration_joins_to_is_a_writer_fault() {
     let (package, emission, _) = emitted(RECORDS);
     let emitted: HashMap<NodeKey, CheckedNodeId> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .map(|node| (node.key(), node_id(node.key())))
         .collect();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let all =
         crate::emit::source_record_rows_over(graph, &emitted, graph.scope().types().composites())
             .expect("every declared record joins");

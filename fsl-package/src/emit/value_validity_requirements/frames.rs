@@ -22,7 +22,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::RequirementRecord;
-use fsl_semantics::CheckedGraph;
+use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{EmitRefusal, Omitted};
@@ -561,7 +561,7 @@ fn canonical(
 #[implements("FSpec-FR-825-AC-11")]
 pub(super) fn derive(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     omitted: &Omitted,

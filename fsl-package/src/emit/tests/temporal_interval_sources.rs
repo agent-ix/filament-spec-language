@@ -161,6 +161,7 @@ fn fixture(
         )
         .unwrap();
     let clauses = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
@@ -354,7 +355,7 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
         "interval-owner-refusal",
     );
     // Main captures authored intervals in lowering, so a plain link needs no owner.
-    let graph_only = CheckedPackage::link(fixture.package.graph().clone());
+    let graph_only = CheckedPackage::link(fixture.package.checker_record().clone());
     let plain = crate::emit(
         &graph_only,
         &crate::EmitRequest::new(crate::EmitLimits::fixture()),

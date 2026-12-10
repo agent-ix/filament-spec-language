@@ -119,6 +119,7 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let selections = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .filter(|temporal| {

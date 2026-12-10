@@ -193,7 +193,7 @@ fn quantity_value_form(
     unit: &filament_exact::UnitId,
 ) -> Result<ValueForm, RunCause> {
     fsl_semantics::model::observation::unit_name_of(
-        package.graph().scope().types(),
+        package.checker_record().scope().types(),
         package_name,
         unit,
     )
@@ -313,7 +313,11 @@ pub(super) fn run(
         ..SubjectSelection::default()
     };
     let binding = subject
-        .binding_with_source_packages(packages, &documents, package.graph().source_packages())
+        .binding_with_source_packages(
+            packages,
+            &documents,
+            package.checker_record().source_packages(),
+        )
         .map_err(|ambiguity| RunCause::SynthesisSnapshot {
             file: initial.to_owned(),
             record: Box::new(ambiguity.admission_record()),
@@ -342,7 +346,7 @@ pub(super) fn run(
         .grammar_model()
         .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
     let model_identity = package
-        .graph()
+        .checked()
         .model_package_identity(model_alias)
         .ok_or_else(|| method_failure("the checked plan grammar has no admitted model"))?;
     let system = ModelSystem::over_model(
@@ -382,7 +386,7 @@ pub(super) fn run(
     // happens to call allInstances and observe the population's cardinality.
     use fsl_eval::simulation::TransitionSystem;
     for bound in package
-        .graph()
+        .checked()
         .population_bounds()
         .iter()
         .filter(|bound| bound.model() == model_alias)
@@ -431,7 +435,7 @@ pub(super) fn run(
     let mut policies = Vec::with_capacity(request.policy.len());
     for (position, name) in request.policy.iter().enumerate() {
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
@@ -444,10 +448,11 @@ pub(super) fn run(
             })?;
         let same_model = match (&node.clause().over().1, checked.grammar()) {
             (ValueType::Reference(over), ValueType::Reference(grammar)) => {
-                let graph = package.graph();
+                let graph = package.checker_record();
                 graph
-                    .object_type_key(over.clone())
-                    .zip(graph.object_type_key(grammar.clone()))
+                    .checked()
+                    .object_type_key(over)
+                    .zip(graph.checked().object_type_key(grammar))
                     .is_some_and(|(over, grammar)| over.package == grammar.package)
             }
             _ => false,
@@ -590,7 +595,7 @@ fn run_hybrid_plan(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| method_failure("the checked hybrid grammar has no model name"))?;
     let Some(model) = package
-        .graph()
+        .checker_record()
         .hybrid_models()
         .iter()
         .find(|model| model.name.as_str() == model_name)
@@ -625,7 +630,7 @@ fn run_hybrid_plan(
         )));
     };
     let schedule = match fsl_hybrid_reference::one_step_schedule(
-        package.graph(),
+        package.checker_record(),
         model,
         goal_mode,
         grid,
@@ -688,7 +693,7 @@ fn run_hybrid_plan(
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()))
         .map(|remaining| u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX));
     let provider_request = fsl_replay::HybridPlanSolveRequest {
-        graph: package.graph(),
+        graph: package.checker_record(),
         wire,
         model,
         synthesis: synthesis_node,
@@ -865,7 +870,7 @@ fn source_failure(
         cause: "evaluation-fault",
         reason: "the checked objective has no admitted source locus".to_owned(),
     };
-    let Some(region) = package.graph().region(location) else {
+    let Some(region) = package.checker_record().region(location) else {
         return broken();
     };
     let Some(source) = intake
@@ -979,7 +984,7 @@ fn render(
     let Some(reported) = result.plan.as_ref() else {
         return Ok(None);
     };
-    let scope = package.graph().scope();
+    let scope = package.checker_record().scope();
     let steps = reported
         .steps
         .iter()

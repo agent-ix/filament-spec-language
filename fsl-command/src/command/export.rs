@@ -760,118 +760,123 @@ fn compile_and_map(
         .transpose()?;
     let spine_limits = overrides.spine_limits();
     let effective = request.limits.effective();
-    let mapped = check_sources(
-        compile,
-        None,
-        &mut intake,
-        std::slice::from_ref(&source),
-        false,
-        spine_limits,
-        None,
-        None,
-        super::SourceClockSelections::Complete,
-        |_intake,
-         checked,
-         selections,
-         _points,
-         packages,
-         _,
-         _libraries,
-         models,
-         _inventory,
-         definition_catalog,
-         failure| {
-            let cancel = filament_exact::Cancel::new();
-            let result = fsl_replay::spine::package_with_temporal_selections(
-                &checked,
-                selections,
-                spine_limits.package,
-                &cancel,
-            );
-            let emitted = result.map_err(failure)?.into_value();
-            let mut evidence = fsl_package::checked_package_evidence(
-                &packages,
-                &std::collections::BTreeMap::new(),
-            )
-            .map_err(admission_cause)?;
-            super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
-                .map_err(super::handoff::AdmissionFailure::for_run)?;
-            let mut budget = spine_limits.imports.native_join_budget();
-            let admitted = fsl_package::admit_checked_package_with_catalog(
-                emitted.package().bytes(),
-                &evidence,
-                definition_catalog,
-                overrides.spine_limits().imports,
-                &mut budget,
-            )
-            .map_err(admission_cause)?;
-            let graph = checked.package().graph();
-            let clauses: Vec<map::ClauseFact> = graph
-                .state_clauses()
-                .iter()
-                .map(|clause| map::ClauseFact {
-                    name: clause.name().to_owned(),
-                    obligation: (clause.kind()
-                        == filament_semantic_value::temporal::StateClauseKind::Invariant)
-                        .then(|| clause.identity().clone()),
-                    construct: "state/state_clause",
-                    bounded: !clause.population_bounds().is_empty(),
-                    population_bounds: clause
-                        .population_bounds()
-                        .iter()
-                        .map(|bound| map::PopulationBound {
-                            label: bound.label.clone(),
-                            population: bound.population.node.clone(),
-                            maximum: bound.maximum,
-                            source_region: population_bound_region(
-                                source.source().text(),
-                                &source.source().identity().authority,
-                                &source.source().identity().identity,
-                                &bound.label,
-                            ),
-                        })
-                        .collect(),
-                })
-                .chain(graph.temporal_clauses().iter().map(|node| map::ClauseFact {
-                    name: node.clause().name().to_owned(),
-                    obligation: Some(node.identity().clone()),
-                    construct: "temporal/temporal_clause",
-                    bounded: false,
-                    population_bounds: Vec::new(),
-                }))
-                .chain(
-                    graph
-                        .hybrid_claim_sites()
-                        .iter()
-                        .map(|site| map::ClauseFact {
-                            name: site.name.clone(),
-                            obligation: Some(site.identity.clone()),
-                            construct: "temporal/temporal_clause",
-                            bounded: false,
-                            population_bounds: Vec::new(),
-                        }),
+    let mapped =
+        check_sources(
+            compile,
+            None,
+            &mut intake,
+            std::slice::from_ref(&source),
+            false,
+            spine_limits,
+            None,
+            None,
+            super::SourceClockSelections::Complete,
+            |_intake,
+             checked,
+             selections,
+             _points,
+             packages,
+             _,
+             _libraries,
+             models,
+             _inventory,
+             definition_catalog,
+             failure| {
+                let cancel = filament_exact::Cancel::new();
+                let result = fsl_replay::spine::package_with_temporal_selections(
+                    &checked,
+                    selections,
+                    spine_limits.package,
+                    &cancel,
+                );
+                let emitted = result.map_err(failure)?.into_value();
+                let mut evidence = fsl_package::checked_package_evidence(
+                    &packages,
+                    &std::collections::BTreeMap::new(),
                 )
-                .collect();
-            let mapped = map::run(
-                &admitted,
-                &program.identity,
-                &clauses,
-                &models,
-                initial.as_ref().map(|snapshot| &snapshot.document),
-                request,
-                &effective,
-            )?;
-            Ok(ReplayDerivation {
-                checked,
-                cancel,
-                packages,
-                initial,
-                limits: spine_limits,
-                package_identity: program.identity.clone(),
-            })
-            .map(|derivation| (mapped, derivation))
-        },
-    )?;
+                .map_err(admission_cause)?;
+                super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
+                    .map_err(super::handoff::AdmissionFailure::for_run)?;
+                let mut budget = spine_limits.imports.native_join_budget();
+                let admitted = fsl_package::admit_checked_package_with_catalog(
+                    emitted.package().bytes(),
+                    &evidence,
+                    definition_catalog,
+                    overrides.spine_limits().imports,
+                    &mut budget,
+                )
+                .map_err(admission_cause)?;
+                let graph = checked.package().checker_record();
+                let clauses: Vec<map::ClauseFact> =
+                    graph
+                        .checked()
+                        .state_clauses()
+                        .iter()
+                        .map(|clause| map::ClauseFact {
+                            name: clause.name().to_owned(),
+                            obligation: (clause.kind()
+                                == filament_semantic_value::temporal::StateClauseKind::Invariant)
+                                .then(|| clause.identity().clone()),
+                            construct: "state/state_clause",
+                            bounded: !clause.population_bounds().is_empty(),
+                            population_bounds: clause
+                                .population_bounds()
+                                .iter()
+                                .map(|bound| map::PopulationBound {
+                                    label: bound.label.clone(),
+                                    population: bound.population.node.clone(),
+                                    maximum: bound.maximum,
+                                    source_region: population_bound_region(
+                                        source.source().text(),
+                                        &source.source().identity().authority,
+                                        &source.source().identity().identity,
+                                        &bound.label,
+                                    ),
+                                })
+                                .collect(),
+                        })
+                        .chain(graph.checked().temporal_clauses().iter().map(|node| {
+                            map::ClauseFact {
+                                name: node.clause().name().to_owned(),
+                                obligation: Some(node.identity().clone()),
+                                construct: "temporal/temporal_clause",
+                                bounded: false,
+                                population_bounds: Vec::new(),
+                            }
+                        }))
+                        .chain(
+                            graph
+                                .hybrid_claim_sites()
+                                .iter()
+                                .map(|site| map::ClauseFact {
+                                    name: site.name.clone(),
+                                    obligation: Some(site.identity.clone()),
+                                    construct: "temporal/temporal_clause",
+                                    bounded: false,
+                                    population_bounds: Vec::new(),
+                                }),
+                        )
+                        .collect();
+                let mapped = map::run(
+                    &admitted,
+                    &program.identity,
+                    &clauses,
+                    &models,
+                    initial.as_ref().map(|snapshot| &snapshot.document),
+                    request,
+                    &effective,
+                )?;
+                Ok(ReplayDerivation {
+                    checked,
+                    cancel,
+                    packages,
+                    initial,
+                    limits: spine_limits,
+                    package_identity: program.identity.clone(),
+                })
+                .map(|derivation| (mapped, derivation))
+            },
+        )?;
     let (mapped, derivation) = mapped;
     Ok((mapped, program, derivation))
 }
@@ -933,7 +938,7 @@ impl ReplayDerivation {
             .binding_with_source_packages(
                 &self.packages,
                 snapshots,
-                package.graph().source_packages(),
+                package.checker_record().source_packages(),
             )
             .ok()?;
         Some(ModelSimulationRequest {

@@ -768,13 +768,14 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         .expect("the actual fair clause name");
     let source_position = dependency
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .position(|clause| clause.clause().name() == "Fair")
         .expect("source clause");
-    let source = &dependency.package.graph().temporal_clauses()[source_position];
-    let source_facts = &dependency.package.graph().temporal_clause_facts()[source_position];
+    let source = &dependency.package.checked().temporal_clauses()[source_position];
+    let source_facts =
+        &dependency.package.checker_record().temporal_clause_facts()[source_position];
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         source.identity().clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), named.occurrence.ordinal),

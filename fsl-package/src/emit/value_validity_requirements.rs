@@ -14,9 +14,9 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
-use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::{
@@ -94,7 +94,7 @@ impl GuardRows {
 /// The names of one record, its guards as plain names when `guards` is `None`
 /// and as a row of the shared `guards` otherwise.
 fn record_names_of(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &OccurrenceKey,
     source: &RequirementRecord,
     guards: Option<&mut GuardRows>,
@@ -165,7 +165,7 @@ fn record_names_of(
 /// What each requirement record of `graph` names, in requirement-map order,
 /// with the guard chains the records share.
 pub(super) fn record_names(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
 ) -> Result<(Vec<RecordNames>, GuardRows), EmitRefusal> {
     let mut guards = GuardRows::default();
     // A relation-owned `operation-contract` record is never written (FSpec
@@ -187,7 +187,7 @@ pub(super) fn record_names(
 /// any other record, that names an omitted node, so this is an invariant
 /// check: a record is never dropped while its owner or claim is written.
 fn names_an_omitted_node(
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     claim: &OccurrenceKey,
     source: &RequirementRecord,
     omitted: &Omitted,
@@ -335,7 +335,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
 struct OperationContractAppend<'a> {
     renamed: &'a [(NodeKey, NodeKey)],
     ids: &'a StructuralIds,
-    graph: &'a CheckedGraph,
+    graph: &'a SourceCheckedGraph,
     claim: &'a OccurrenceKey,
     source: &'a RequirementRecord,
     nodes: &'a mut Vec<CheckedSemanticNodeV2>,
@@ -572,12 +572,12 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
 /// carry their own capability rows (`refinement`, `temporal-satisfaction`); an
 /// `operation-contract` record is written only for a state clause or an
 /// operation frame (FSpec FR-825, FR-290).
-fn relation_owned(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
+fn relation_owned(graph: &SourceCheckedGraph, claim: &OccurrenceKey) -> bool {
     graph.refinement_facts().iter().any(|facts| {
         facts
             .requirement_occurrence()
             .is_some_and(|key| key.node() == claim.node())
-    }) || graph.step_relations().iter().any(|relation| {
+    }) || graph.checked().step_relations().iter().any(|relation| {
         relation
             .occurrence()
             .is_some_and(|key| key.node() == claim.node())
@@ -587,7 +587,7 @@ fn relation_owned(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
 #[implements("FSpec-FR-825-AC-3")]
 pub(super) fn append(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     regions: &impl Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
@@ -626,11 +626,13 @@ pub(super) fn append(
     };
     let integer = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     let boolean = node_id(
         ids,
-        fsl_semantics::check::builtin_boolean_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_boolean_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     let mut types_written = false;
     let mut operation_types_written = false;
@@ -639,7 +641,8 @@ pub(super) fn append(
     let mut owners = HashMap::<String, (NodeKey, CheckedNodeId)>::new();
     let text = node_id(
         ids,
-        fsl_semantics::check::builtin_string_type_key(graph.package_name()).map_err(encoding)?,
+        fsl_semantics::check::builtin_string_type_key(graph.checked().package_name())
+            .map_err(encoding)?,
     );
     // FSpec FR-825 permits the original state-clause claim or operation
     // frame, never an expression to which timed lowering rewrote its key.
@@ -789,7 +792,7 @@ pub(super) fn append(
             objects.push(object);
         }
         let key = fsl_semantics::check::derived_node_key(
-            graph.package_name(),
+            graph.checked().package_name(),
             NodeTag::Claim,
             "value_validity",
             operands,
@@ -906,7 +909,7 @@ pub(super) fn append(
 #[implements("FSpec-FR-825-AC-3")]
 pub(super) fn rows(
     ids: &StructuralIds,
-    graph: &CheckedGraph,
+    graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     appended: &Appended,
     existing: &[RequirementItemRow],

@@ -654,7 +654,7 @@ pub(crate) fn clock_selections(
     checked: &CheckedUnit,
     selections: &[ClockSelection],
 ) -> Result<Vec<fsl_package::TemporalClockSelection>, Error> {
-    let clauses = checked.package().graph().temporal_clauses();
+    let clauses = checked.package().checked().temporal_clauses();
     let mut joined = Vec::with_capacity(selections.len());
     for (position, selection) in selections.iter().enumerate() {
         if selections[..position]
@@ -665,7 +665,7 @@ pub(crate) fn clock_selections(
                 clause: selection.clause.clone(),
             });
         }
-        let graph = checked.package().graph();
+        let graph = checked.package().checker_record();
         let mut spans = clauses
             .iter()
             .zip(graph.temporal_clause_facts())
@@ -673,6 +673,7 @@ pub(crate) fn clock_selections(
             .map(|(_, facts)| facts.span())
             .chain(
                 graph
+                    .checked()
                     .hyper_clauses()
                     .iter()
                     .zip(graph.hyper_clause_facts())
@@ -681,6 +682,7 @@ pub(crate) fn clock_selections(
             )
             .chain(
                 graph
+                    .checked()
                     .protocols()
                     .iter()
                     .zip(graph.protocol_facts())
@@ -696,6 +698,7 @@ pub(crate) fn clock_selections(
             )
             .chain(
                 graph
+                    .checked()
                     .protocols()
                     .iter()
                     .zip(graph.protocol_facts())
@@ -721,7 +724,7 @@ pub(crate) fn clock_selections(
         }
         if let Some(hyper) = checked
             .package()
-            .graph()
+            .checked()
             .hyper_clauses()
             .iter()
             .find(|hyper| hyper.name() == selection.clause)
@@ -759,8 +762,12 @@ pub(crate) fn clock_selections(
     // A hyper clause's model-derived selections (FR-640) are not written to a
     // handoff: derive them as the compile does, for each hyper clause no name
     // selects.
-    let graph = checked.package().graph();
-    let hypers = graph.hyper_clauses().iter().zip(graph.hyper_clause_facts());
+    let graph = checked.package().checker_record();
+    let hypers = graph
+        .checked()
+        .hyper_clauses()
+        .iter()
+        .zip(graph.hyper_clause_facts());
     let derived = spine::RequestClocks::model_selections(checked.package()).map_err(|refusal| {
         Error::Producer(Box::new(ReplayRefusal::Recompile {
             refusal,

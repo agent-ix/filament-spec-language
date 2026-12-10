@@ -229,7 +229,7 @@ impl World {
 }
 
 fn sole(package: &CheckedPackage) -> &CheckedComposition {
-    let [composition] = package.graph().compositions() else {
+    let [composition] = package.checker_record().compositions() else {
         panic!("one composition");
     };
     composition
@@ -503,8 +503,8 @@ fn a_mutual_dependency_is_a_cycle_that_derives_no_slot() {
     // the same unit without the cycle.
     let acyclic = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     assert_eq!(
-        cyclic.graph().requirements(),
-        acyclic.graph().requirements()
+        cyclic.checker_record().requirements(),
+        acyclic.checker_record().requirements()
     );
 }
 
@@ -716,7 +716,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     .map(|(component, dependency, name)| {
         let target = dependency
             .package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == name)
@@ -1287,7 +1287,7 @@ fn a_composition_without_its_component_packages_is_not_admitted() {
 fn an_importers_own_key_is_not_taken_for_a_dependency_node() {
     let (_, package) =
         package_from_text("function add using v(x: Integer): Integer pure { (x + 1) + 2 }\n");
-    let graph = package.graph();
+    let graph = package.checker_record();
     let ids = StructuralIds::default();
     let names = |foreign: &ForeignNodes| -> Vec<Vec<NodeKey>> {
         candidates_of(&ids, foreign, graph, None, &[], &[])
@@ -1390,7 +1390,7 @@ fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling()
     let key = world
         .producer
         .package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .next()
@@ -1528,7 +1528,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
     let ids = StructuralIds::default();
     let mut nodes = emitted_document_nodes(
         &package,
-        |location| package.graph().region(location),
+        |location| package.checker_record().region(location),
         ceiling(),
     )
     .expect("the package nodes emit");
@@ -1594,7 +1594,7 @@ fn dependency_positions_read_from_the_bytes_match_the_emitters_own_nodes() {
          function add using v(p: Point): Integer pure { (p.x + 1) + p.y }\n",
     );
     for package in [&*world.producer.package, &*world.consumer.package, &records] {
-        let graph = package.graph();
+        let graph = package.checker_record();
         let typed = emitted_document_nodes(package, |location| graph.region(location), ceiling())
             .expect("the dependency emits");
         let tags: BTreeSet<&str> = typed.iter().map(|node| &*node.node_tag).collect();

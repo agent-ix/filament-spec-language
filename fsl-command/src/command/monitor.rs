@@ -736,7 +736,10 @@ fn read_inputs(
         !matches!(
             target.unit.as_str(),
             "step" | "event" | "sample" | "position"
-        ) && package.graph().time_unit_scale(&target.unit).is_err()
+        ) && package
+            .checker_record()
+            .time_unit_scale(&target.unit)
+            .is_err()
     }) {
         return Err(invalid_target("invalid MonitorTarget"));
     }

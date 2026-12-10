@@ -28,7 +28,7 @@ fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
 
 /// The typed nodes `emitted` encodes, with document-held operand indices.
 fn typed_nodes(package: &CheckedPackage) -> Vec<CheckedSemanticNodeV2> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     crate::emit::emitted_document_nodes(package, |location| graph.region(location), ceiling())
         .expect("the package emits")
 }
@@ -92,7 +92,7 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
 
 fn declaration<'p>(package: &'p CheckedPackage, name: &str) -> &'p CompositeDeclaration {
     package
-        .graph()
+        .checker_record()
         .scope()
         .types()
         .composites()
@@ -258,7 +258,7 @@ fn guard_inputs(
     let CompositeShape::Tuple(declared) = declaration(package, "Triple").shape() else {
         panic!("Triple is a tuple");
     };
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let node_key = graph
         .composite_node(&declaration(package, "Triple").key())
         .expect("the tuple node");
@@ -295,7 +295,7 @@ fn positions_that_disagree_with_the_declaration_are_a_writer_fault() {
         "a type node that was not emitted"
     );
 
-    let graph = package.graph();
+    let graph = package.checker_record();
     let without = graph
         .scope()
         .types()
@@ -370,7 +370,7 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
         ("Level", true, ["LOW", "MID", "HIGH"].as_slice()),
     ] {
         let binding = package
-            .graph()
+            .checker_record()
             .scope()
             .enums()
             .iter()
@@ -466,13 +466,14 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
 fn an_enum_case_node_that_was_not_emitted_is_a_writer_fault() {
     let (package, emission, _) = emitted(ENUMS);
     let emitted_ids: HashMap<NodeKey, CheckedNodeId> = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .map(|node| (node.key(), node_id(node.key())))
         .collect();
     let (declarations, members) =
-        crate::emit::source_enum_rows(package.graph(), &emitted_ids).expect("every enum joins");
+        crate::emit::source_enum_rows(package.checker_record(), &emitted_ids)
+            .expect("every enum joins");
     assert_eq!(
         declarations.len(),
         emission.selected_enum_declaration_rows().len()
@@ -481,7 +482,7 @@ fn an_enum_case_node_that_was_not_emitted_is_a_writer_fault() {
     let mut missing = emitted_ids;
     missing.remove(&members[0].member_key);
     assert_eq!(
-        crate::emit::source_enum_rows(package.graph(), &missing),
+        crate::emit::source_enum_rows(package.checker_record(), &missing),
         Err(EmitRefusal::SourceMapInvariant)
     );
 }
@@ -605,7 +606,7 @@ fn a_collection_type_node_is_paired_with_the_checkers_collection_type() {
 fn a_collection_row_that_disagrees_with_its_nodes_is_a_writer_fault() {
     let (package, emission, _) = emitted(COLLECTIONS);
     let wire_nodes = typed_nodes(&package);
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let (key, collection) = graph.source_collections().next().expect("a collection");
     let emitted_ids: HashMap<NodeKey, CheckedNodeId> = graph
         .nodes()
@@ -706,7 +707,7 @@ fn map_body(key: &CheckedNodeId, value: &CheckedNodeId) -> CheckedTerm {
 #[test]
 fn a_map_row_pairs_the_key_and_value_nodes_and_refuses_disagreement() {
     let (package, _, _) = emitted(COLLECTIONS);
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let emitted_ids: HashMap<NodeKey, CheckedNodeId> = graph
         .nodes()
         .map(|node| (node.key(), node_id(node.key())))
