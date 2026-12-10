@@ -527,9 +527,9 @@ fn settle_closed(
         })
         .collect();
     let letters =
-        CheckedHyperLetters::for_evaluator(request.evaluator(), &evaluator_clause, vec![system])
+        CheckedHyperLetters::for_evaluator(request.evaluator(), evaluator_clause, vec![system])
             .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
-    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), &evaluator_clause);
+    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), evaluator_clause);
     let depth =
         horizon(evaluator_clause.formula()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
     let mut evidence = None;
@@ -574,7 +574,7 @@ fn settle_closed(
         ),
         Ok(executions) => {
             let inputs = ClosedInputs {
-                clause: &evaluator_clause,
+                clause: evaluator_clause,
                 instance: &binding,
                 letters: &letters,
                 matcher: &matcher,

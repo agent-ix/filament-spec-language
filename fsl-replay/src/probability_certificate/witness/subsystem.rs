@@ -105,7 +105,7 @@ pub(super) fn replay(
             }
         ))
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

@@ -60,7 +60,7 @@ pub(crate) fn clause_from_source(
     binding: Vec<ContextBinding>,
 ) -> StateContext {
     let clause = node.clause();
-    clause_with_property_form(&clause, occurrence, binding, node.clause().property_form())
+    clause_with_property_form(clause, occurrence, binding, node.clause().property_form())
 }
 
 #[implements("FR-338-AC-4", "FR-338-AC-5")]

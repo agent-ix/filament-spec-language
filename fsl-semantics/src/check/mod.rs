@@ -2585,9 +2585,9 @@ impl PackageDeclarations {
             policy,
         };
         let admitted = retaining::admission::admit(self, &run)?;
-        let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, remaining) =
+        let (mut environment, mut spans, function_inputs, clause_inputs, task_sets, mut remaining) =
             retaining::environment::build(admitted, &run)?;
-        let (functions, mut budget) =
+        let (mut functions, mut budget) =
             retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
         let clauses = retaining::clauses::check(
             clause_inputs,
@@ -2620,13 +2620,31 @@ impl PackageDeclarations {
             &run,
             checked.refusals,
         )?;
+        let time_sources = std::mem::take(&mut remaining.declarations.time_sources);
+        let lowered = retaining::lowering::check(
+            retaining::lowering::Earlier {
+                unit: &remaining.declarations,
+                regions: &remaining.regions,
+                environment: &claimed.environment,
+                functions: &mut functions,
+                spans: &mut spans,
+            },
+            retaining::lowering::Rewritten {
+                clauses: checked.clauses,
+                protocols: checked.protocols,
+                claims: claimed.claims,
+                time_sources,
+            },
+            &mut budget,
+            &run,
+            protocol_check_refusals,
+        )?;
         let mut cx = Cx::new(remaining, run, protocol_check_refusals);
         cx.take_environment(claimed.environment, spans);
         cx.take_functions(functions, budget);
-        cx.take_protocols(checked.protocols, checked.clauses, checked.unit_refusals);
-        cx.take_claims(claimed.claims, claimed.task_sets);
-        retaining::stage_lowering_inputs(&mut cx)?;
-        retaining::stage_lowering(&mut cx)?;
+        cx.take_protocols(lowered.protocols, lowered.clauses, checked.unit_refusals);
+        cx.take_claims(lowered.claims, claimed.task_sets);
+        cx.take_lowered(lowered.lowered, lowered.time_sources);
         retaining::stage_claim_records(&mut cx)?;
         retaining::stage_hybrid_and_requirement_records(&mut cx)?;
         retaining::stage_assemble_graph(&mut cx)

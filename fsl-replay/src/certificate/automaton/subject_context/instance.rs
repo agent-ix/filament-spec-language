@@ -148,41 +148,41 @@ pub(crate) fn instances_for(
                         }
                         _ => Vec::new(),
                     };
-                    let mut context = context::clause(&evaluator_clause, (*claim).clone(), binding);
+                    let mut context = context::clause(evaluator_clause, (*claim).clone(), binding);
                     if each_activate {
                         context.activation = fsl_eval::automaton::ContextActivation::EachActivate;
                     }
                     let translation = if capture_read {
                         Translation::Monitored(SafetyKeys::clause_with_limits(
-                            &evaluator_clause,
+                            evaluator_clause,
                             &context,
                             subject_kind,
                             identity,
                         )?)
-                    } else if closure_shape(&evaluator_clause).is_some() {
+                    } else if closure_shape(evaluator_clause).is_some() {
                         if matches!(clause.activation(), Activation::Each { .. })
                             && subject_kind == SubjectKind::Protocol
                         {
                             return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
                         }
                         Translation::Bounded(Bounded::clause_with_limits(
-                            &evaluator_clause,
+                            evaluator_clause,
                             &context,
                             identity,
                         )?)
                     } else if clause.property_form() == Some(PropertyForm::Liveness) {
                         let automaton = match subject_kind {
                             SubjectKind::Ordinary => {
-                                translate(&evaluator_clause, max_automaton_states)
+                                translate(evaluator_clause, max_automaton_states)
                             }
                             SubjectKind::Protocol => {
-                                translate_counted(&evaluator_clause, max_automaton_states)
+                                translate_counted(evaluator_clause, max_automaton_states)
                             }
                         }
                         .map_err(ItemRefusal::Automaton)?;
                         if automaton.kind() == AutomatonKind::Liveness {
                             let keys = BuchiKeys::clause_with_limits(
-                                &evaluator_clause,
+                                evaluator_clause,
                                 &context,
                                 subject_kind,
                                 identity,
@@ -191,17 +191,17 @@ pub(crate) fn instances_for(
                             Translation::Liveness(Box::new(LivenessTranslation { automaton, keys }))
                         } else {
                             Translation::Safety(Safety::reachable_invariant_with_limits(
-                                &evaluator_clause,
+                                evaluator_clause,
                                 &context,
                                 identity,
                             )?)
                         }
-                    } else if invariant_atom(&evaluator_clause).is_none()
-                        && is_safety_translated(&evaluator_clause)
+                    } else if invariant_atom(evaluator_clause).is_none()
+                        && is_safety_translated(evaluator_clause)
                     {
                         Translation::Monitored(
                             SafetyKeys::clause_with_limits(
-                                &evaluator_clause,
+                                evaluator_clause,
                                 &context,
                                 subject_kind,
                                 identity,
@@ -210,7 +210,7 @@ pub(crate) fn instances_for(
                         )
                     } else {
                         Translation::Safety(Safety::reachable_invariant_with_limits(
-                            &evaluator_clause,
+                            evaluator_clause,
                             &context,
                             identity,
                         )?)

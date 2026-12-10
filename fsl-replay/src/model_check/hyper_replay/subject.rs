@@ -128,11 +128,11 @@ pub(crate) fn with_subjects<T>(
             let system = match facts.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     simulation,
-                    &evaluator_clause,
+                    evaluator_clause,
                     alias.as_str(),
                     models,
                 ),
-                None => ModelSystem::for_hyper_alias(simulation, &evaluator_clause, alias.as_str()),
+                None => ModelSystem::for_hyper_alias(simulation, evaluator_clause, alias.as_str()),
             }?;
             Ok(system.with_proof_bounds(&subject.proof_bounds))
         })
@@ -237,14 +237,14 @@ fn read_instance<T>(
     let letters = super::letters::ReplayLetters::new(
         &package,
         input.evaluator,
-        &evaluator_clause,
+        evaluator_clause,
         systems.clone(),
         request.cancel,
     )
     .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
-    let matcher = super::matcher::MatchReader::new(&package, &evaluator_clause, request.cancel);
+    let matcher = super::matcher::MatchReader::new(&package, evaluator_clause, request.cancel);
     read(&HyperReplay {
-        clause: &clause,
+        clause: clause,
         evaluator_clause: evaluator_clause.clone(),
         systems,
         instance: &instance,

@@ -95,7 +95,7 @@ pub(super) fn certificate_graph(
         || fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             != Some(filament_checked::model::temporal::TemporalProfile::InfiniteTrace)
         || !matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
         || *threshold <= rational(0)
@@ -283,7 +283,7 @@ pub(super) fn certificate_graph(
         graph,
         ranks,
         event,
-        objective: objective_of(&claim.scheduler()),
+        objective: objective_of(claim.scheduler()),
         bound: bound.clone(),
     })
 }

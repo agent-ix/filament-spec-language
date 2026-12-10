@@ -4370,7 +4370,7 @@ fn evaluate_operation_contracts(
     for clause in contracts {
         let evaluation = match fsl_eval::value::evaluate_operation_contract(
             run.package,
-            &clause,
+            clause,
             admitted.operation_contract_observations(),
             meter,
         ) {
