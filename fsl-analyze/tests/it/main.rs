@@ -53,7 +53,6 @@ mod model_settle_support;
 mod model_world;
 mod observation_mapping;
 mod plan;
-mod plan_search;
 mod prob_world;
 mod protocol_bounded_support;
 mod protocol_counted_support;

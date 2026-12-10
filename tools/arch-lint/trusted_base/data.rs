@@ -300,6 +300,7 @@ const CLASSES: Classes = Classes {
         "fsl-analyze",
         "fsl-replay-base",
         "fsl-replay-spine",
+        "fsl-engine-plan",
         "fsl-hybrid-reference",
         "fsl-command",
         "fsl-inspect",
