@@ -452,7 +452,7 @@ pub(crate) fn scalar_conversion_target<'t>(
     (target != operand).then_some(target)
 }
 
-#[cfg(all(test, feature = "test-heavy"))]
+#[cfg(test)]
 mod tests {
     use filament_checked::construct;
     use filament_checked::node::{

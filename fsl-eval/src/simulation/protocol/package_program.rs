@@ -663,43 +663,40 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map_err(|_| {
                     PackageProgramRefusal::MissingIdentity(form.protocol.clause().clone())
                 })?;
-            let edge_to =
-                |kind: filament_checked::model::protocol::EdgeKind,
-                 from: &fsl_package::CheckedNodeId,
-                 port: filament_checked::model::protocol::Port| {
-                    relation
-                        .edges()
-                        .iter()
-                        .find(|edge| {
-                            edge.kind == kind
-                                && &edge.from.node == from
-                                && edge.from.port == port
-                                && edge.to.port == filament_checked::model::protocol::Port::Enter
-                        })
-                        .and_then(|edge| {
-                            id_by_node.get(&edge.to.node).map(|id| (&edge.to.node, *id))
-                        })
-                        .ok_or(PackageProgramRefusal::UnknownControl)
-                };
+            let edge_to = |kind: protocol_view::EdgeKind,
+                           from: &fsl_package::CheckedNodeId,
+                           port: protocol_view::Port| {
+                relation
+                    .edges()
+                    .iter()
+                    .find(|edge| {
+                        edge.kind == kind
+                            && &edge.from.node == from
+                            && edge.from.port == port
+                            && edge.to.port == protocol_view::Port::Enter
+                    })
+                    .and_then(|edge| id_by_node.get(&edge.to.node).map(|id| (&edge.to.node, *id)))
+                    .ok_or(PackageProgramRefusal::UnknownControl)
+            };
             for control in form
                 .controls
                 .iter()
                 .filter(|control| control.operation == ControlOperation::Await)
             {
                 let (event_node, event) = edge_to(
-                    filament_checked::model::protocol::EdgeKind::AwaitSuccess,
+                    protocol_view::EdgeKind::AwaitSuccess,
                     &control.node.node_id,
-                    filament_checked::model::protocol::Port::Enter,
+                    protocol_view::Port::Enter,
                 )?;
                 let (_, then) = edge_to(
-                    filament_checked::model::protocol::EdgeKind::AwaitSuccess,
+                    protocol_view::EdgeKind::AwaitSuccess,
                     event_node,
-                    filament_checked::model::protocol::Port::Exit,
+                    protocol_view::Port::Exit,
                 )?;
                 let (_, timeout) = edge_to(
-                    filament_checked::model::protocol::EdgeKind::AwaitTimeout,
+                    protocol_view::EdgeKind::AwaitTimeout,
                     &control.node.node_id,
-                    filament_checked::model::protocol::Port::Enter,
+                    protocol_view::Port::Enter,
                 )?;
                 awaits.insert(
                     control.id,
