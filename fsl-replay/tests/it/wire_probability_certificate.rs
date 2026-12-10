@@ -11,8 +11,8 @@ use fsl_replay::{
     check_probability_certificate, CertificateCheck, ExactProbabilityGraphError, Identifier,
     ModelTraceSubject, ProbabilityCertificateDocument, ProbabilityCertificateWireError,
     ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityObjective,
-    ProbabilitySourceError, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequestWire,
-    ReplaySource, RequestTargetWire, StateEnvironment,
+    ProbabilitySourceError, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequest,
+    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
@@ -185,6 +185,10 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
             accounting: UNLIMITED,
         },
     }
+}
+
+fn admitted_request(wire: ReplayRequestWire) -> ReplayRequest {
+    ReplayRequest::decode(wire, ReplayLimits::default()).expect("the replay request admits")
 }
 
 fn conflicting_identity_wire(
@@ -384,11 +388,10 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
 
     let packages = package_input([MODEL]).expect("the model package admits");
     let result = check_probability_certificate(
-        wire,
+        admitted_request(wire),
         &packages,
         &subject(Vec::new(), Vec::new()),
         &certificate,
-        ReplayLimits::default(),
         limits(),
         &cancel,
     );
@@ -421,7 +424,7 @@ fn wire_facade_returns_no_instance_for_an_empty_bounded_population() {
             .expect("the certificate document is well formed");
     let packages = package_input([MODEL]).expect("the model package admits");
     let result = check_probability_certificate(
-        wire,
+        admitted_request(wire),
         &packages,
         &subject(
             vec![fsl_semantics::model::observation::DocumentRef {
@@ -437,7 +440,6 @@ fn wire_facade_returns_no_instance_for_an_empty_bounded_population() {
             }],
         ),
         &certificate,
-        ReplayLimits::default(),
         limits(),
         &cancel,
     );
@@ -470,11 +472,10 @@ fn wire_facade_preserves_requires_bound_before_no_initial_state() {
             .expect("the certificate document is well formed");
     let packages = package_input([MODEL]).expect("the model package admits");
     let result = check_probability_certificate(
-        wire,
+        admitted_request(wire),
         &packages,
         &subject(Vec::new(), Vec::new()),
         &certificate,
-        ReplayLimits::default(),
         limits(),
         &cancel,
     );
@@ -512,12 +513,12 @@ fn wire_facade_preserves_conflicting_identity_refusal() {
     let packages =
         fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
             .expect("the conflict fixture supplies its own test/timed model");
+    let request = admitted_request(wire);
     let result = check_probability_certificate(
-        wire,
+        request,
         &packages,
         &subject,
         &certificate,
-        ReplayLimits::default(),
         limits(),
         &cancel,
     );
