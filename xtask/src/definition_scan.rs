@@ -390,7 +390,7 @@ mod tests {
     fn assert_not_defined_in_fsl(name: &str, locations: &[Definition]) {
         assert!(
             locations.is_empty(),
-            "{name} is defined in the FSL trees at {locations:?}; it lives in filament-semantic-value"
+            "{name} is defined in the FSL trees at {locations:?}; it lives in filament-semantic-value or filament-checked"
         );
     }
 
@@ -438,10 +438,7 @@ mod tests {
             "DispatchFunctionRole",
             "InvalidDispatchDeclaration",
             "ProvedInterval",
-            "CheckedExpression",
-            "CheckedFunction",
             "PackageDeclarations",
-            "DispatchOperation",
             "EnumBinding",
         ];
         for symbol in symbols {
@@ -455,6 +452,9 @@ mod tests {
             "DEFAULT_CHECKING_WORK_BUDGET",
             "CheckMode",
             "WrongSnapshotCause",
+            "CheckedExpression",
+            "CheckedFunction",
+            "DispatchOperation",
         ] {
             let locations = definitions.items.get(symbol).cloned().unwrap_or_default();
             assert_not_defined_in_fsl(symbol, &locations);
