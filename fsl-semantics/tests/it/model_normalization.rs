@@ -2070,7 +2070,7 @@ fn n10_unsorted_derivation_refuses_by_the_semantic_check() {
         .validate_derivation_detail()
         .expect_err("a derivation whose ordinals no longer match array position must be refused");
     assert_eq!(
-        cause,
+        *cause,
         ModelRefusalCause::UnsortedDerivation {
             original: mutated.original.clone(),
             position: 0,
@@ -2116,7 +2116,7 @@ fn n01_type_b_preimage_validates_then_rejects_swapped_facts() {
         .validate_derivation_detail()
         .expect_err("swapping N01's fact rows leaves the old ordinals invalid");
     assert_eq!(
-        cause,
+        *cause,
         ModelRefusalCause::UnsortedDerivation {
             original: DeclarationKey::fixture("ix://test/orders/B"),
             position: 0,
@@ -2143,7 +2143,7 @@ fn n10_duplicate_path_refuses_by_the_semantic_check() {
         .validate_derivation_detail()
         .expect_err("a derivation retaining the same input path twice must be refused");
     assert_eq!(
-        cause,
+        *cause,
         ModelRefusalCause::DuplicatePath {
             original: mutated.original.clone(),
             earlier: 0,
@@ -2191,11 +2191,11 @@ fn derivation_duplicate_comparison_includes_the_rule() {
     assert_eq!(
         preimage.validate_derivation_detail(),
         Err(DerivationDefect {
-            cause: ModelRefusalCause::DuplicatePath {
+            cause: Box::new(ModelRefusalCause::DuplicatePath {
                 original: preimage.original.clone(),
                 earlier: 0,
                 later: 1
-            },
+            }),
             detail:
                 "ix://test/orders/A/x derivation retains the same input path at positions 0 and 1"
                     .to_owned(),

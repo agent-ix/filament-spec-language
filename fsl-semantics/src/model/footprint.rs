@@ -473,7 +473,7 @@ fn source_clauses_using<'clause, P: FootprintProvision>(
         provision.push(
             &mut found,
             DerivationClause {
-                identity: &clause.identity(),
+                identity: clause.identity(),
                 owner: clause
                     .operation()
                     .map(|owner| (owner.declaring(), owner.declaration().name())),
