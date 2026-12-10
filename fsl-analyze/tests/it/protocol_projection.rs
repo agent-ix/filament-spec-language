@@ -2,6 +2,7 @@
 //! FR-570, FR-574, FR-575 (TC-1410, TC-1414, TC-1415): projecting a checked
 //! global protocol onto one role (ADR-036 slice 3).
 
+use filament_checked::model::protocol::Port;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
@@ -10,7 +11,7 @@ use fsl_analyze::protocol_analysis::{
     project as project_with_cancel, unsupported_construct, ProjectionOutcome, ProjectionRefusal,
     ProjectionRequest,
 };
-use fsl_package::protocol_view::{clause_activation_trigger, Port};
+use fsl_package::protocol_view::clause_activation_trigger;
 use fsl_replay::protocol_analysis::{
     replay_projection_counterexample, AnalysisOutcome, AssessedRootDraft, CapacityPremise,
     ChoiceBasis, DecisionOwner, GlobalStructure, InconclusiveCause, JoinPolicy, LocalEventKind,
@@ -679,7 +680,7 @@ fn local_graphs_equal_the_global_structure_restricted_to_the_role() {
         let [r1, r2] = [named(&package, "R1"), named(&package, "R2")].map(|node| {
             seller.correspondence.0[&fsl_package::protocol_view::PortRef {
                 node,
-                port: fsl_package::protocol_view::Port::Enter,
+                port: filament_checked::model::protocol::Port::Enter,
             }]
         });
         let local = closure(&seller);
@@ -1312,7 +1313,7 @@ fn each_remaining_control_projects() {
     for control in ["F", "Gate"] {
         assert!(projected.correspondence.1.iter().any(|event| {
             event.node == named(&package, control)
-                && event.port == fsl_package::protocol_view::Port::Enter
+                && event.port == filament_checked::model::protocol::Port::Enter
         }));
     }
 }
@@ -1888,8 +1889,8 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                         assert_eq!(
                             wire["port"],
                             match native.port {
-                                fsl_package::protocol_view::Port::Enter => "enter",
-                                fsl_package::protocol_view::Port::Exit => "exit",
+                                filament_checked::model::protocol::Port::Enter => "enter",
+                                filament_checked::model::protocol::Port::Exit => "exit",
                             }
                         );
                     }

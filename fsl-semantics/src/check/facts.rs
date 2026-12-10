@@ -31,11 +31,12 @@ mod proofs;
 
 use self::persistent::PersistentMap;
 use self::sums::{decimal_sum_prefixes, rational_sum_prefixes};
-use super::check::{holds_float, DispatchOperation};
+use super::check::holds_float;
 use super::refusal::{
     CheckCause, InvalidDispatchDeclaration, Obligation, OperandText, ProvedInterval,
     SemanticCheckRefusal,
 };
+use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::observation::Observations;

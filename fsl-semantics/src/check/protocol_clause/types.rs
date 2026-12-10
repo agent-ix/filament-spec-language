@@ -8,9 +8,9 @@
 
 use crate::check::protocol_slots::SlotsDraft;
 use crate::check::source_facts::ProtocolFacts;
-use crate::check::state_clause::PopulationDomain;
 use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::protocol::{
     CausalEdge, CheckedAttempt, CheckedAwait, CheckedChannel, CheckedControlTree, CheckedMemory,
     CheckedObligations, CheckedOperationNodes, CheckedOutstanding, CheckedOwner, CheckedParallel,

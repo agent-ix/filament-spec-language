@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-331 and FR-286's complete protocol-analysis counterexample body.
 
+use filament_checked::model::protocol::Port;
 use filament_contract_model::CheckedNodeId;
 use fsl_eval::simulation::protocol::StepKind;
-use fsl_package::protocol_view::{Port, PortRef};
+use fsl_package::protocol_view::PortRef;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;

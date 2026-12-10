@@ -48,7 +48,8 @@ use fsl_semantics::check::{
     checked_dispatch_operation, object_type_supertypes, DispatchBridgeRefusal, DispatchRoot,
     OperationClauses,
 };
-use fsl_semantics::check::{AdmittedModel, CheckCause, DispatchFunctionRole, DispatchOperation, InvalidDispatchDeclaration, ModelClause, PackageDeclarations, SemanticCheckRefusal};
+use filament_checked::model::dispatch::DispatchOperation;
+use fsl_semantics::check::{AdmittedModel, CheckCause, DispatchFunctionRole, InvalidDispatchDeclaration, ModelClause, PackageDeclarations, SemanticCheckRefusal};
 use filament_checked::model::dispatch::DispatchCandidate;
 use filament_checked::model::dispatch::DispatchTable;
 use fsl_semantics::family::FamilyKind;

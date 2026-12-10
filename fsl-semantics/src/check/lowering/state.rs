@@ -29,12 +29,12 @@ use crate::check::node_key::{
     LeafTerm, MemberTerm, NodeRef, NodeTag, Operation, Operator,
 };
 use crate::check::refusal::{CheckCause, ExecutionPointRefusal, KeyFault, SemanticCheckRefusal};
-use crate::check::state_clause::PopulationDomain;
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
 use crate::value::member::{AcceptedPoint, Member};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationDeclaration;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::CheckedNode;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as LocationOrigin,

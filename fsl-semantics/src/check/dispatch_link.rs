@@ -33,7 +33,6 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::check::DispatchOperation;
 use super::checked_dispatch::{
     body_clause, body_function, checked_dispatch_core, rename_names, DispatchBridgeRefusal,
     DispatchRoot, OperationClauses,
@@ -47,6 +46,7 @@ use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
 use crate::model::normalize::{EffectiveView, ModelRefusal};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
 
 /// The third segment of a source operation's effective-precondition function
 /// name, `[<type>, <operation>, "effective_precondition"]` (FR-569).
