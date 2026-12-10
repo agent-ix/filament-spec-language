@@ -139,6 +139,7 @@ mod execute;
 mod heavy_test;
 mod hybrid;
 mod hybrid_replay;
+mod exact_probabilistic;
 mod id_text;
 mod identity;
 mod instance_records;
@@ -386,9 +387,8 @@ pub use composite::{
     NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
     VerifiedShadowResult,
 };
-pub use settle::exact_probabilistic::{
-    settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
-};
+pub use exact_probabilistic::ExactProbBuildIssue;
+pub use settle::exact_probabilistic::{settle_exact_prob_build_issue, ExactProbBuildRecord};
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{

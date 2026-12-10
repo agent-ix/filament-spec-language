@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Independent FR-650 certificate checking against a checked package.
+//! Checked-package plan reader types used by the plan search path.
 
 mod reader;
 mod types;
