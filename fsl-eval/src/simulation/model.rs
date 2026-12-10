@@ -6571,7 +6571,13 @@ fn check_model_bounds_with_clock_selectors(
                 .first()
                 .and_then(|key| system.model.type_identity(key));
             if let (Some(ordinal), Some(member)) = (ordinal, member) {
-                let canonical = system.model.overlapping_populations(member.clone()).iter().filter_map(|domain| system.model.population_domain_key(domain)).find(|key| matches!(key, DomainKey::Population { ordinal: actual, .. } if usize::try_from(*actual).ok() == Some(ordinal)));
+                let canonical = fsl_semantics::check::overlapping_populations(
+                    &system.model,
+                    member.clone(),
+                )
+                .iter()
+                .filter_map(|domain| system.model.population_domain_key(domain))
+                .find(|key| matches!(key, DomainKey::Population { ordinal: actual, .. } if usize::try_from(*actual).ok() == Some(ordinal)));
                 if let Some(key) = canonical {
                     if let Ok(node) =
                         fsl_semantics::model::key::population_node_key(&population.key)

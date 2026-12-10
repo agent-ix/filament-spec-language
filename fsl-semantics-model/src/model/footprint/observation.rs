@@ -16,7 +16,6 @@
 //! `state-contract.md`: "The model/binding must supply any reference
 //! qualification before evaluation").
 
-use filament_checked::model::observation::Observations;
 use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -27,27 +26,7 @@ use std::ops::ControlFlow;
 use super::ReadNode;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::Slot;
-use filament_checked::CheckedNode;
 use filament_semantic_value::location::ExpressionLocation as Location;
-
-/// The observations of `body`'s reads, in a clause whose own observation is
-/// `clause` and whose slots below `roots` are its `self`, `result` and
-/// operation parameter bindings.
-///
-/// The walk keeps its pending nodes on a heap stack, so no depth of checked
-/// expression is a limit (ADR-030 D-1).
-pub(crate) fn observations_of(
-    body: CheckedNode<'_>,
-    clause: Observation,
-    roots: usize,
-) -> Observations {
-    filament_checked::construct::observations(
-        observed_reads(body, clause, roots)
-            .into_iter()
-            .map(|(node, observation)| (node.location().clone(), observation))
-            .collect(),
-    )
-}
 
 /// The observation of the read at `location` under the caller's work
 /// admission. Linear borrowed equality avoids ExpressionLocation::Ord's
@@ -106,7 +85,7 @@ pub(crate) fn location_equal_with_work<E>(
 /// (FR-104), for a body of any [`ReadNode`] source, in a clause whose own
 /// observation is `clause` and whose slots below `roots` are its `self`,
 /// `result` and operation parameter bindings.
-pub(crate) fn observed_reads<'n, N: ReadNode<'n>>(
+pub fn observed_reads<'n, N: ReadNode<'n>>(
     root: N,
     clause: Observation,
     roots: usize,

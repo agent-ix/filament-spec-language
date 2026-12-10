@@ -68,7 +68,7 @@ pub type StateObjects = BTreeMap<Arc<str>, Arc<StateObject>>;
 /// The selected package declarations and effective type identities shared by
 /// model reads and the checker admission wrapper.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ModelDeclarationTable {
+pub struct ModelDeclarationTable {
     pub(crate) selection: DomainPackageRef,
     pub(crate) records: BTreeMap<DeclarationKey, DomainPackageRecord>,
     pub(crate) types: BTreeMap<EffectiveId, DeclarationKey>,
@@ -88,7 +88,7 @@ impl ModelDeclarationTable {
     }
 
     /// Copy only the selected declaration rows and effective type identities.
-    pub(crate) fn from_view(view: &EffectiveView) -> Self {
+    pub fn from_view(view: &EffectiveView) -> Self {
         let package = view.domain_package();
         Self::new(
             package.model_selection.clone(),
@@ -237,14 +237,14 @@ impl ModelDeclarationTable {
 
 /// Resolve the covering population across selected declaration tables.
 #[implements("FR-104-AC-5")]
-pub(crate) fn population_of(
+pub fn population_candidates(
     models: &[(
         &ModelDeclarationTable,
         &BTreeMap<DeclarationKey, AuthoredBound>,
     )],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Result<Option<PopulationDomain>, Vec<DeclarationKey>> {
+) -> Result<Option<(EffectiveId, usize, Option<u64>)>, Vec<DeclarationKey>> {
     let mut package_roots = BTreeSet::new();
     let found: Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> = models
         .iter()
@@ -255,7 +255,7 @@ pub(crate) fn population_of(
         .collect();
     match found.as_slice() {
         [] => Ok(None),
-        [(ordinal, _, member, bound)] => Ok(Some(filament_checked::construct::population_domain(
+        [(ordinal, _, member, bound)] => Ok(Some((
             member.clone(),
             *ordinal,
             bound.map(|bound| bound.maximum),
@@ -271,16 +271,16 @@ pub(crate) fn population_of(
 
 /// Resolve all populations whose member types overlap `object`.
 #[implements("FR-336-AC-7")]
-pub(crate) fn populations_overlapping(
+pub fn overlapping_population_candidates(
     models: &[(
         &ModelDeclarationTable,
         &BTreeMap<DeclarationKey, AuthoredBound>,
     )],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Vec<PopulationDomain> {
+) -> Vec<(EffectiveId, usize, Option<u64>)> {
     let mut package_roots = BTreeSet::new();
-    let mut found: Vec<(&DeclarationKey, PopulationDomain)> = models
+    let mut found: Vec<(&DeclarationKey, (EffectiveId, usize, Option<u64>))> = models
         .iter()
         .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
         .flat_map(|(model, bounds)| {
@@ -289,16 +289,12 @@ pub(crate) fn populations_overlapping(
         .map(|(ordinal, key, member, bound)| {
             (
                 key,
-                filament_checked::construct::population_domain(
-                    member,
-                    ordinal,
-                    bound.map(|bound| bound.maximum),
-                ),
+                (member, ordinal, bound.map(|bound| bound.maximum)),
             )
         })
         .collect();
     found.sort_by_key(|(key, _)| *key);
-    found.into_iter().map(|(_, domain)| domain).collect()
+    found.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
 impl ModelState {
@@ -1065,6 +1061,16 @@ pub struct StateModel {
     shared_fields: Mutex<BTreeMap<EffectiveId, Arc<Vec<StateField>>>>,
 }
 
+/// Selected declaration tables needed by the check layer's population joins.
+pub fn selected_declaration_tables(model: &StateModel) -> Vec<ModelDeclarationTable> {
+    model
+        .views
+        .iter()
+        .filter(|view| !view.is_source())
+        .map(|view| ModelDeclarationTable::from_view(&view.view))
+        .collect()
+}
+
 #[derive(Debug)]
 pub(crate) enum StateTypes {
     Owned(Box<TypeEnvironment>),
@@ -1607,32 +1613,6 @@ impl StateModel {
         })
     }
 
-    /// FR-940: the one population domain of the selected domain packages
-    /// that covers `object` by conformance, as S3 reads a state clause's
-    /// context population (FR-104 "Resolution"), before the unit's authored
-    /// bounds (FR-380) are applied: `Ok(None)` when none does, and the
-    /// populations' keys when several do.
-    ///
-    /// # Errors
-    ///
-    /// The covering populations' declaration keys, ascending, when more
-    /// than one covers `object`.
-    #[implements("FR-104-AC-5")]
-    pub fn covering_population(
-        &self,
-        object: filament_exact::EffectiveId,
-    ) -> Result<Option<PopulationDomain>, Vec<filament_checked::key::DeclarationKey>> {
-        let models: Vec<ModelDeclarationTable> = self
-            .views
-            .iter()
-            .filter(|view| !view.is_source())
-            .map(|view| ModelDeclarationTable::from_view(&view.view))
-            .collect();
-        let no_bounds = BTreeMap::new();
-        let models: Vec<_> = models.iter().map(|model| (model, &no_bounds)).collect();
-        population_of(&models, object, &self.types)
-    }
-
     /// The canonical wire key of an admitted population domain.
     #[implements("FR-940-AC-54")]
     pub fn population_domain_key(
@@ -1648,26 +1628,6 @@ impl StateModel {
             member_type,
             ordinal,
         })
-    }
-
-    /// FR-940: the population domains of the selected domain packages whose
-    /// member types overlap `object`, as S3 reads them for a temporal
-    /// clause's claim over `object` (FR-336), before the unit's authored
-    /// bounds (FR-380) are applied.
-    #[implements("FR-336-AC-7")]
-    pub fn overlapping_populations(
-        &self,
-        object: filament_exact::EffectiveId,
-    ) -> Vec<PopulationDomain> {
-        let models: Vec<ModelDeclarationTable> = self
-            .views
-            .iter()
-            .filter(|view| !view.is_source())
-            .map(|view| ModelDeclarationTable::from_view(&view.view))
-            .collect();
-        let no_bounds = BTreeMap::new();
-        let models: Vec<_> = models.iter().map(|model| (model, &no_bounds)).collect();
-        populations_overlapping(&models, object, &self.types)
     }
 
     /// Re-admit and re-normalize the domain packages `model_selections` name

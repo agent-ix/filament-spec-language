@@ -175,6 +175,56 @@ mod diagnostic_points;
 mod extension;
 mod fault;
 mod footprint_adapter;
+mod observations;
+pub(crate) use observations::observations_of;
+
+/// The selected model population covering `object` by conformance.
+///
+/// # Errors
+/// Returns the ascending declaration keys when several populations cover the object.
+#[implements("FR-104-AC-5")]
+pub fn covering_population(
+    model: &fsl_semantics_model::model::state::StateModel,
+    object: filament_exact::EffectiveId,
+) -> Result<
+    Option<filament_checked::model::population::PopulationDomain>,
+    Vec<filament_checked::key::DeclarationKey>,
+> {
+    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
+    let no_bounds = std::collections::BTreeMap::new();
+    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
+    fsl_semantics_model::model::state::population_candidates(
+        &tables,
+        object,
+        model.type_environment(),
+    )
+    .map(|candidate| {
+        candidate.map(|(member, ordinal, maximum)| {
+            filament_checked::construct::population_domain(member, ordinal, maximum)
+        })
+    })
+}
+
+/// The selected model populations whose member types overlap `object`.
+#[implements("FR-336-AC-7")]
+pub fn overlapping_populations(
+    model: &fsl_semantics_model::model::state::StateModel,
+    object: filament_exact::EffectiveId,
+) -> Vec<filament_checked::model::population::PopulationDomain> {
+    let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
+    let no_bounds = std::collections::BTreeMap::new();
+    let tables: Vec<_> = tables.iter().map(|table| (table, &no_bounds)).collect();
+    fsl_semantics_model::model::state::overlapping_population_candidates(
+        &tables,
+        object,
+        model.type_environment(),
+    )
+    .into_iter()
+    .map(|(member, ordinal, maximum)| {
+        filament_checked::construct::population_domain(member, ordinal, maximum)
+    })
+    .collect()
+}
 mod hybrid;
 mod hybrid_locus;
 mod hybrid_synthesis;
