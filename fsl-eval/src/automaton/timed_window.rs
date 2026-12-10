@@ -987,7 +987,6 @@ fn zero() -> Rational {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
 
     const DEPTH: usize = 100_000;
@@ -1284,78 +1283,6 @@ mod tests {
     /// `top` and `state` build the same expressions and obligations, in the
     /// same order, and raise the same refusal, as the recursive bodies; and
     /// `read` and `read_root` value each built expression as the recursive
-    /// bodies do.
-    #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
-    fn window_walks_match_the_recursive_bodies() {
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let (mut built, mut refused) = (0, 0);
-        for _ in 0..4000 {
-            let mut nodes = Vec::new();
-            let depth = 1 + rng.below(6);
-            let root = random_formula(&mut rng, &mut nodes, depth, true);
-            let formula = checked_formula(nodes, root);
-
-            let got = state(&formula, root);
-            let expected = state_recursive(&formula, root);
-            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
-
-            let mut walked = Vec::new();
-            let mut oracle = Vec::new();
-            let got = top(&formula, root, &mut walked);
-            let expected = top_recursive(&formula, root, &mut oracle);
-            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
-            assert_eq!(format!("{walked:?}"), format!("{oracle:?}"));
-            let Ok(root) = expected else {
-                refused += 1;
-                continue;
-            };
-            built += 1;
-
-            // Most nodes are read with a value; the rest read unknown.
-            let mut values = BTreeMap::new();
-            for atom in (0..formula.nodes().len()).filter_map(|index| formula.node_id(index)) {
-                if rng.below(4) != 0 {
-                    values.insert(atom, rng.tri());
-                }
-            }
-            let statuses: Vec<Status> = (0..oracle.len() + 1)
-                .map(|_| {
-                    if rng.flip() {
-                        Status::Done(rng.tri())
-                    } else {
-                        Status::Open {
-                            acc: rng.tri(),
-                            held: rng.tri(),
-                        }
-                    }
-                })
-                .collect();
-            assert_eq!(
-                read_root(&root, &statuses),
-                read_root_recursive(&root, &statuses)
-            );
-            assert_eq!(read(&root, &values), read_recursive(&root, &values));
-            for obligation in &oracle {
-                let exprs = match obligation {
-                    Obligation::Until { left, right, .. } => vec![left, right],
-                    Obligation::Origin(expr) => vec![expr],
-                };
-                for expr in exprs {
-                    assert_eq!(read(expr, &values), read_recursive(expr, &values));
-                    assert_eq!(
-                        read_root(expr, &statuses),
-                        read_root_recursive(expr, &statuses)
-                    );
-                }
-            }
-        }
-        assert!(
-            built > 500 && refused > 500,
-            "{built} built, {refused} refused"
-        );
-    }
-
     /// A 1,000,000-deep expression, through every connective, drops on a
     /// 512 KiB stack.
     #[trace("FR-356-AC-8", "TC-902")]

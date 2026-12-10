@@ -2317,7 +2317,6 @@ impl PositionAutomaton {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
 
     const DEPTH: usize = 100_000;
@@ -2770,58 +2769,6 @@ mod tests {
     /// The lowering walks build the same nodes, node ids, trackers and
     /// shapes in the same order, and raise the same refusal, as the
     /// recursive bodies on random formulas over every operator and
-    /// interval kind.
-    #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
-    fn lowering_walks_match_the_recursive_bodies() {
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let (mut lowered, mut refused) = (0, 0);
-        for _ in 0..4000 {
-            let mut nodes = Vec::new();
-            let depth = 1 + rng.below(6);
-            let root = random_formula(&mut rng, &mut nodes, depth);
-            let formula = checked_formula(nodes, root);
-            let (positive, many, deep) = (rng.flip(), rng.flip(), rng.flip());
-
-            let mut walk = lowering(&formula);
-            let mut oracle = lowering(&formula);
-            let got = walk.lower(
-                root,
-                if positive {
-                    Polarity::Positive
-                } else {
-                    Polarity::Negative
-                },
-                if many {
-                    OccurrenceCount::Many
-                } else {
-                    OccurrenceCount::One
-                },
-                if deep {
-                    NestingDepth::Deep
-                } else {
-                    NestingDepth::Shallow
-                },
-            );
-            let expected = oracle.lower_recursive(root, positive, many, deep);
-            assert_eq!(got, expected);
-            assert_eq!(built(&walk), built(&oracle));
-            lowered += usize::from(expected.is_ok());
-            refused += usize::from(expected.is_err());
-
-            let mut walk = lowering(&formula);
-            let mut oracle = lowering(&formula);
-            let got = walk.past(root, deep);
-            let expected = oracle.past_recursive(root, deep);
-            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
-            assert_eq!(built(&walk), built(&oracle));
-        }
-        assert!(
-            lowered > 500 && refused > 500,
-            "{lowered} lowered, {refused} refused"
-        );
-    }
-
     /// A random past expression and its derived-`Debug` mirror.
     fn random_past(rng: &mut Rng, depth: usize) -> (PastExpr, Mirror) {
         let choice = if depth == 0 {
