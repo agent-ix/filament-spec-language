@@ -1,10 +1,12 @@
 use super::*;
+use ix_trace_rs::implements;
 /// The quotient is monotone in each operand while the divisor keeps one sign,
 /// so its extremes are found by running the kernel, with an unlimited meter,
 /// at the dividend's ends against the ends of each sign's part of the divisor
 /// interval. A divisor of 0 yields no value. The remainder is not monotone
 /// (`a mod 5` is 0 at both ends of `[0, 10]` and 4 in between), so its
 /// interval comes from the largest divisor magnitude and the law.
+#[implements("FR-562-AC-3", "FR-562-AC-8")]
 pub(super) fn division_interval(
     operator: IntegerDivisionOperator,
     selection: Option<AdmittedIntegerDivision>,
@@ -74,6 +76,7 @@ pub(super) fn division_interval(
 /// The kernel call the interpreter makes for `operator` (S6a,
 /// `IntegerDivision`), or `None` when `div` or `rem` has no admitted
 /// selection.
+#[implements("FR-562-AC-3", "FR-562-AC-4")]
 pub(crate) fn divide(
     operator: IntegerDivisionOperator,
     selection: Option<&AdmittedIntegerDivision>,
