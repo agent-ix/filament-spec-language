@@ -360,7 +360,7 @@ impl PlanStep {
 
     /// The exact elapsed infimum contribution and whether this step attains it.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    pub fn objective_bound(&self) -> Option<(&Rational, bool)> {
+    pub(crate) fn objective_bound(&self) -> Option<(&Rational, bool)> {
         self.objective_bound
             .as_ref()
             .map(|(value, attained)| (value, *attained))
@@ -499,7 +499,7 @@ pub struct PlanView<'p> {
 
 impl PlanView<'_> {
     /// The number of steps.
-    pub fn length(&self) -> usize {
+    pub(crate) fn length(&self) -> usize {
         self.steps.len()
     }
 }

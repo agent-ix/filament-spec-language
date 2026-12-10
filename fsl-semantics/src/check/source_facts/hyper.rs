@@ -158,7 +158,7 @@ impl RelationFacts {
     }
 
     /// The source spans of the checked relation body.
-    pub fn body_spans(&self) -> &ExpressionSpans {
+    pub(crate) fn body_spans(&self) -> &ExpressionSpans {
         &self.body_spans
     }
 
