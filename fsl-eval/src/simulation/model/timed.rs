@@ -32,11 +32,12 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_checked::model::task::ClockOp;
+use filament_checked::model::task::ClockOp as CheckedClockOp;
 use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval_kernel::{ClockOp, PlaceConstraint};
 use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::TimeSourceKind;
@@ -195,6 +196,12 @@ impl ClockValuation {
     #[must_use]
     pub fn delayed(&self, delay: &Rational) -> Self {
         Self(self.0.iter().map(|value| value.add(delay)).collect())
+    }
+}
+
+impl fsl_eval_kernel::ClockValues for ClockValuation {
+    fn clock_value(&self, place: usize) -> Option<&Rational> {
+        self.get(place)
     }
 }
 
@@ -360,62 +367,15 @@ impl TimedState {
     }
 }
 
-/// An atomic clock constraint over one clock place.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct PlaceConstraint {
-    place: usize,
-    op: ClockOp,
-    bound: Rational,
-}
-
-fn evaluator_clock_op(op: filament_checked::model::task::ClockOp) -> ClockOp {
+/// Convert the checked clock comparator into the evaluator's shared kernel form.
+#[implements("FR-230-AC-10")]
+pub fn evaluator_clock_op(op: CheckedClockOp) -> ClockOp {
     match op {
-        filament_checked::model::task::ClockOp::Less => ClockOp::Less,
-        filament_checked::model::task::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
-        filament_checked::model::task::ClockOp::Equal => ClockOp::Equal,
-        filament_checked::model::task::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
-        filament_checked::model::task::ClockOp::Greater => ClockOp::Greater,
-    }
-}
-
-impl PlaceConstraint {
-    /// `place op bound`, over a place index the caller names: one of
-    /// [`TimedSystem::places`], or a clock an engine adds past them, such as
-    /// a claim automaton's horizon clock (FR-242).
-    pub fn new(place: usize, op: ClockOp, bound: Rational) -> Self {
-        Self { place, op, bound }
-    }
-
-    /// The constrained place's index in [`TimedSystem::places`].
-    pub fn place(&self) -> usize {
-        self.place
-    }
-
-    /// The comparison.
-    pub fn op(&self) -> ClockOp {
-        self.op
-    }
-
-    /// The bound, in the model's unit.
-    pub fn bound(&self) -> &Rational {
-        &self.bound
-    }
-
-    /// Whether `clocks` satisfies the constraint.
-    pub fn holds(&self, clocks: &ClockValuation) -> bool {
-        clocks
-            .get(self.place)
-            .is_some_and(|value| clock_op_holds(self.op, value, &self.bound))
-    }
-}
-
-pub(super) fn clock_op_holds(op: ClockOp, value: &Rational, bound: &Rational) -> bool {
-    match op {
-        ClockOp::Less => value < bound,
-        ClockOp::LessOrEqual => value <= bound,
-        ClockOp::Equal => value == bound,
-        ClockOp::GreaterOrEqual => value >= bound,
-        ClockOp::Greater => value > bound,
+        CheckedClockOp::Less => ClockOp::Less,
+        CheckedClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        CheckedClockOp::Equal => ClockOp::Equal,
+        CheckedClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        CheckedClockOp::Greater => ClockOp::Greater,
     }
 }
 
@@ -860,7 +820,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 scope.admit(std::mem::size_of_val(part.as_slice()))?;
                 for constraint in part {
                     visit(policy, 1)?;
-                    admit_rational_clone(&constraint.bound, policy)?;
+                    admit_rational_clone(constraint.bound(), policy)?;
                 }
             }
             scope.admit(std::mem::size_of_val(step.resets.as_slice()))?;
@@ -2458,11 +2418,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     && self.live_in_policy(held, state.state(), policy)?
                 {
                     super::key_budget::admit_rational_clone(constraint.bound(), policy)?;
-                    if !receive(PlaceConstraint {
+                    if !receive(PlaceConstraint::new(
                         place,
-                        op: evaluator_clock_op(constraint.op()),
-                        bound: constraint.bound().clone(),
-                    })? {
+                        evaluator_clock_op(constraint.op()),
+                        constraint.bound().clone(),
+                    ))? {
                         return Ok(false);
                     }
                 }
@@ -3741,11 +3701,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(place) = place else {
                 return Ok(None);
             };
-            placed.push(PlaceConstraint {
+            placed.push(PlaceConstraint::new(
                 place,
-                op: evaluator_clock_op(constraint.op()),
-                bound: constraint.bound().clone(),
-            });
+                evaluator_clock_op(constraint.op()),
+                constraint.bound().clone(),
+            ));
         }
         Ok(Some(placed))
     }
@@ -4044,11 +4004,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                                 .is_some_and(|held| held.present(state))
                     })
                     .ok_or_else(|| stop(BROKEN))?;
-                Ok(PlaceConstraint {
+                Ok(PlaceConstraint::new(
                     place,
-                    op: evaluator_clock_op(constraint.op()),
-                    bound: constraint.bound().clone(),
-                })
+                    evaluator_clock_op(constraint.op()),
+                    constraint.bound().clone(),
+                ))
             })
             .collect()
     }
@@ -4151,11 +4111,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .holder(state, receiver, constraint.via())
                     .and_then(|holder| self.place_at(&holder, constraint.clock(), &slots))
                     .ok_or_else(|| stop(BROKEN))?;
-                Ok(PlaceConstraint {
+                Ok(PlaceConstraint::new(
                     place,
-                    op: evaluator_clock_op(constraint.op()),
-                    bound: constraint.bound().clone(),
-                })
+                    evaluator_clock_op(constraint.op()),
+                    constraint.bound().clone(),
+                ))
             })
             .collect()
     }
@@ -4453,11 +4413,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Option<ClockValuation>, TimedStop> {
         visit(policy, 1)?;
-        if !step
-            .parts
-            .iter()
-            .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
-        {
+        if !step.parts.iter().any(|part| {
+            part.iter()
+                .all(|constraint| constraint.holds(&state.clocks))
+        }) {
             return Ok(None);
         }
         if let Some(policy) = policy {

@@ -14,8 +14,8 @@
 //! since nothing resets a clock there (FSpec FR-416 "Positions").
 
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
+use fsl_eval_kernel::ClockOp;
 
 use ix_trace_rs::implements;
 

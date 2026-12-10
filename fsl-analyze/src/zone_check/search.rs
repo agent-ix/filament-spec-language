@@ -35,7 +35,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::task::ClockOp as EvaluatorClockOp;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -43,6 +42,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::simulation::model::ClockOp as EvaluatorClockOp;
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
     NoClaimInstances, PlaceConstraint, TerminalClass, TimedStop, TimedSystem, TimedVacuity,

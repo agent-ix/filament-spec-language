@@ -3792,7 +3792,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         .work(integer.magnitude_bits().saturating_add(1))
                         .map_err(|_| Self::admission_denied(&mut admission))?;
                 }
-                if constraint.op() != filament_checked::model::task::ClockOp::Equal {
+                if constraint.op() != fsl_eval::simulation::model::ClockOp::Equal {
                     let left = i128::from(value.numerator().magnitude_bits())
                         + i128::from(bound.denominator().magnitude_bits());
                     let right = i128::from(bound.numerator().magnitude_bits())
