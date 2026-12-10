@@ -94,6 +94,7 @@ use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::correspondence::CorrespondenceConflict;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::semantic_node::IdentityRefusal;
@@ -109,11 +110,9 @@ use fsl_foundation::SyntaxLimit;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package as pkg;
 use fsl_package::{read_import_view, AdmittedPackages, Emission, Import, ImportViewRefusal};
-use filament_checked::model::correspondence::CorrespondenceConflict;
 use fsl_semantics::check::{
-    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause,
-    KeyFault, Obligation, OperandText, PackageDeclarations,
-    SemanticCheckRefusal,
+    resolve_profiles, AdmittedImport, AssemblyCause, AssemblyError, CheckCause, KeyFault,
+    Obligation, OperandText, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::library::extension::{CoreVocabulary, HeldExtensions};
 use fsl_semantics::library::{ImportView, LibraryName};
@@ -1152,7 +1151,10 @@ pub enum ObligationState {
 }
 
 #[implements("FR-514-AC-1")]
-fn type_report(graph: &fsl_semantics::check::SourceCheckedGraph, source: &RawSourceRef) -> TypeReport {
+fn type_report(
+    graph: &fsl_semantics::check::SourceCheckedGraph,
+    source: &RawSourceRef,
+) -> TypeReport {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1164,7 +1166,10 @@ fn type_report(graph: &fsl_semantics::check::SourceCheckedGraph, source: &RawSou
     let occurrence_span = |key: &filament_exact::NodeKey,
                            origin: &filament_exact::Origin|
      -> Option<fsl_foundation::Span> {
-        let location = graph.checked().occurrences().resolve(&key.clone(), origin)?;
+        let location = graph
+            .checked()
+            .occurrences()
+            .resolve(&key.clone(), origin)?;
         let region = regions(location)?;
         if region.source() != source {
             return None;
@@ -1208,7 +1213,12 @@ fn type_report(graph: &fsl_semantics::check::SourceCheckedGraph, source: &RawSou
             })
         })
         .collect();
-    for (protocol, facts) in graph.checked().protocols().iter().zip(graph.protocol_facts()) {
+    for (protocol, facts) in graph
+        .checked()
+        .protocols()
+        .iter()
+        .zip(graph.protocol_facts())
+    {
         if let Some(keys) = graph.checked().protocol_node_keys(protocol.name()) {
             for control in protocol.controls().controls().iter().filter(|control| {
                 control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Check
@@ -1254,7 +1264,11 @@ fn type_report(graph: &fsl_semantics::check::SourceCheckedGraph, source: &RawSou
             let Some(span) = facts.requirement_span(index) else {
                 continue;
             };
-            let Some(temporal) = graph.checked().temporal_clauses().get(requirement.temporal()) else {
+            let Some(temporal) = graph
+                .checked()
+                .temporal_clauses()
+                .get(requirement.temporal())
+            else {
                 continue;
             };
             let key = temporal.identity();
@@ -2158,7 +2172,8 @@ pub(crate) fn check_units_controlled(
                 usage: resolution.work,
             };
             let type_report = type_report(package.checker_record(), source.reference());
-            let protocol_check_sites = protocol_check_sites(parsed, package.checker_record(), &type_report);
+            let protocol_check_sites =
+                protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
                 package: Arc::clone(&package),
                 type_report,
@@ -2292,7 +2307,8 @@ pub(crate) fn check_controlled(
             library_names.push(name);
             libraries.extend(library.sources.iter().cloned());
         }
-        let (protocol_results, protocol_failure) = protocol_check_outcome(parsed, package.checker_record());
+        let (protocol_results, protocol_failure) =
+            protocol_check_outcome(parsed, package.checker_record());
         if !continue_protocol_refusals {
             if let Some(refusal) = protocol_failure.as_ref() {
                 return Err(StageError::with_protocol_results(
@@ -2315,28 +2331,29 @@ pub(crate) fn check_controlled(
                         | super::ProtocolResult::Incomplete { .. }
                 )
             });
-        let static_subject = if has_protocol_refusal || !package.checker_record().unit_refusals().is_empty()
-        {
-            Err(SubjectUnavailable::RefusedCheck)
-        } else {
-            StaticSubject::from_check(StaticSubjectInput {
-                source: parsed.source(),
-                libraries: &libraries,
-                edition: parsed.unit().edition(),
-                selected_profiles: &parsed.unit().selections().profiles,
-                model_selections: &parsed.unit().selections().models,
-                forms: parsed.unit().forms(),
-                selected_models: &models.models,
-                package_input: &models.packages,
-                resolved_libraries: &resolved_libraries,
-                graph: package.checker_record(),
-            })
-        };
+        let static_subject =
+            if has_protocol_refusal || !package.checker_record().unit_refusals().is_empty() {
+                Err(SubjectUnavailable::RefusedCheck)
+            } else {
+                StaticSubject::from_check(StaticSubjectInput {
+                    source: parsed.source(),
+                    libraries: &libraries,
+                    edition: parsed.unit().edition(),
+                    selected_profiles: &parsed.unit().selections().profiles,
+                    model_selections: &parsed.unit().selections().models,
+                    forms: parsed.unit().forms(),
+                    selected_models: &models.models,
+                    package_input: &models.packages,
+                    resolved_libraries: &resolved_libraries,
+                    graph: package.checker_record(),
+                })
+            };
         let build_provenance = BuildProvenance {
             limits,
             usage: *work,
         };
-        let protocol_check_sites = protocol_check_sites(parsed, package.checker_record(), &type_report);
+        let protocol_check_sites =
+            protocol_check_sites(parsed, package.checker_record(), &type_report);
         let checked = CheckedUnit {
             package,
             source: parsed.source().clone(),

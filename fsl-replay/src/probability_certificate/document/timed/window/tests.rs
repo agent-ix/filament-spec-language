@@ -195,7 +195,7 @@ fn delay_fraction_authenticates_original_clock_free_given_source() {
     let body = format!("{}\npre ReadReady using v on M::Call::read {{ self.x > 0 ms }}\npost Same using v on M::Call::read {{ true }}\ndelay M::Call::read ~ discrete {{ 2 ms: 1 }};\nworkload W on M {{ weight Call::read = 1; }}\nprobabilistic Clock using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.x <= 1 ms) over [0, 5 ms] weighted by delay) <= 0.7 }}\nprobabilistic Data using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.late) over [0, 5 ms] weighted by delay) <= 0.7 }}\nprobabilistic Huge using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.late) over [0, 340282366920938463463374607431768211456 ms] weighted by delay) <= 0.7 }}", crate::timed_world::DENSE);
     let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
     let system = world.system();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let limits = crate::probability_certificate::document::tests::limits();
     let cancel = Cancel::new();
     let mut storage = 0;

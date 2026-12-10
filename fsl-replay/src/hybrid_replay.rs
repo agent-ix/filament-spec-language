@@ -38,10 +38,10 @@ mod trace;
 mod tests;
 
 use filament_exact::LimitKind;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     CheckedFunctionRef, CheckedHybridClaim, CheckedHybridModel, HybridModelIndex,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 pub(crate) use crate::proof_result::hybrid_record::{

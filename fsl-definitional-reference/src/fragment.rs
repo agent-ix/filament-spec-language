@@ -18,8 +18,8 @@ use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use filament_checked::CheckedNode;
 use filament_exact::{Presence, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::{FrameWrite, HybridTerm};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{FrameWrite, HybridTerm};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };

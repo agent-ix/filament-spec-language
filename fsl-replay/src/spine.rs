@@ -3644,11 +3644,10 @@ mod tests {
     #[trace("TC-1339", "FR-534-AC-3")]
     #[test]
     fn declared_type_storage_requests_reach_compile_diagnostics() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
         use filament_checked::model::state_graph::PredicateRole;
+        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
         use fsl_semantics::check::{
-            CheckingStage, SlotKind, StateGraphCause, StateModelRefusal,
-            TemporalCause,
+            CheckingStage, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause,
         };
         for (amount, unit, name) in [
             (13, StorageUnit::Bytes, "bytes"),

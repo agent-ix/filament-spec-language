@@ -40,6 +40,7 @@ use std::collections::BTreeMap;
 use crate::certificate::fairness::{check_loop, enablement_constraint};
 use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, FairnessInputs};
 use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::{Category, InternalFault};
@@ -69,7 +70,6 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
-use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentRef;

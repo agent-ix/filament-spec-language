@@ -19,12 +19,12 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, AdmissionRecord,
     AdmissionUsage, DocumentProvision, DocumentRef, Provisions,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use super::progress::{
@@ -2115,8 +2115,13 @@ pub(crate) fn streamed_sample_report(
         (stopped, _) => stopped,
     };
     let inactive = observed.inactive;
-    let (disposition, refused_at) =
-        observed_view_disposition(stopped, observed.result, package.checker_record(), sources, meter);
+    let (disposition, refused_at) = observed_view_disposition(
+        stopped,
+        observed.result,
+        package.checker_record(),
+        sources,
+        meter,
+    );
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
     } else {
@@ -2298,7 +2303,8 @@ fn run_temporal_meter(
 
     let graph = run.package.checker_record();
     let Some(node) = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)
     else {
@@ -4198,7 +4204,10 @@ pub(super) fn clause_source_ref(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> Option<fsl_foundation::source::provenance::RawSourceRef> {
     let graph = package.checker_record();
-    let location = graph.checked().occurrences().resolve(&node.identity().clone(), node.claim())?;
+    let location = graph
+        .checked()
+        .occurrences()
+        .resolve(&node.identity().clone(), node.claim())?;
     Some(graph.region(location)?.source().clone())
 }
 

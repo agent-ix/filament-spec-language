@@ -374,7 +374,7 @@ pub(crate) fn package_with_activated_clause(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-    let clause = graph.temporal_clauses()[0].clause().clone();
+    let clause = graph.checked().temporal_clauses()[0].clause().clone();
     (CheckedPackage::link(graph), clause)
 }
 
@@ -409,6 +409,7 @@ pub(crate) fn package_with_clauses_mode(
         )
         .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
     let clauses = graph
+        .checked()
         .temporal_clauses()
         .iter()
         .map(|node| node.clause().clone())
@@ -520,7 +521,7 @@ pub(crate) fn reference(
     object: &str,
 ) -> ObjectReference {
     let (effective, universe) = declared_type_universe_for(
-        package.graph().model_selections(),
+        package.checked().model_selections(),
         &documents.packages,
         ModelNormalizationLimits::default(),
         &key("Counter"),

@@ -2073,9 +2073,7 @@ fn check_with_context(
     }
     let mut result = check_threshold(&graph, &values, &bound, true, limits, cancel)?;
     if event.is_some() {
-        let ProbForm::Reach { bound, .. } =
-            &bind_claim(claims, item, cancel)?.form()
-        else {
+        let ProbForm::Reach { bound, .. } = &bind_claim(claims, item, cancel)?.form() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
         result = super::super::cyclic_state::claim_acceptance(

@@ -833,7 +833,8 @@ impl<'g> Refinement<'g> {
 /// Every checked refinement of `graph`, each with its facts.
 pub(crate) fn refinements(graph: &CheckedGraph) -> Vec<Refinement<'_>> {
     graph
-        .checked().refinements()
+        .checked()
+        .refinements()
         .iter()
         .zip(graph.refinement_facts())
         .map(|(record, facts)| Refinement { record, facts })
@@ -904,7 +905,8 @@ fn the_counter_refinement_checks_to_one_population_and_one_object_row() {
     assert_eq!(
         refinement.abstract_model_selection(),
         graph
-            .checked().model_selections()
+            .checked()
+            .model_selections()
             .iter()
             .find(|selection| selection.identity == SPEC)
             .expect("selected abstract package")
@@ -912,7 +914,8 @@ fn the_counter_refinement_checks_to_one_population_and_one_object_row() {
     assert_eq!(
         refinement.concrete_model_selection(),
         graph
-            .checked().model_selections()
+            .checked()
+            .model_selections()
             .iter()
             .find(|selection| selection.identity == CAS)
             .expect("selected concrete package")
@@ -1885,7 +1888,10 @@ fn a_field_row_changes_the_refinement_node_body_and_not_its_key() {
 
     let checked_with = |written: &str, read: &str| -> KeyedRefinementRows {
         let graph = checked_counter(&mutated(&base, row, written));
-        assert_eq!(graph.checked().package_name(), "fsl-semantics-integration-tests");
+        assert_eq!(
+            graph.checked().package_name(),
+            "fsl-semantics-integration-tests"
+        );
         let refinement = only_refinement(&graph);
         let [object] = refinement.objects() else {
             panic!("one object row: {:?}", refinement.objects());
@@ -2814,7 +2820,11 @@ fn state_machine_fields_are_checked_by_population_independent_object_rows() {
     );
     let graph = check_with("", &[("Spec", SPEC, &spec), ("Impl", CAS, &cas)], &body)
         .expect("one explicit machine field-set row checks without a population row");
-    let refinement = graph.checked().refinements().first().expect("one checked refinement");
+    let refinement = graph
+        .checked()
+        .refinements()
+        .first()
+        .expect("one checked refinement");
     assert_eq!(refinement.objects().len(), 2);
     let machine_row = refinement
         .objects()

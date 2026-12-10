@@ -189,13 +189,13 @@ pub fn admit_plan_model<'a>(
         .grammar_model()
         .ok_or(PlanModelError::MissingModelAlias)?;
     let model_identity = package
-        .graph()
+        .checked()
         .model_package_identity(model_alias)
         .ok_or(PlanModelError::MissingModel)?;
     let system =
         ModelSystem::over_model(request, model_identity).map_err(PlanModelError::Admission)?;
     for bound in package
-        .graph()
+        .checked()
         .population_bounds()
         .iter()
         .filter(|bound| bound.model() == model_alias)
@@ -246,7 +246,7 @@ pub fn select_plan_policies<'a>(
     for (position, name) in names.iter().enumerate() {
         let refuse = |code, cause, reason| (position, name.clone(), code, cause, reason);
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
@@ -259,10 +259,11 @@ pub fn select_plan_policies<'a>(
             })?;
         let same_model = match (&node.clause().over().1, synthesis.grammar()) {
             (ValueType::Reference(over), ValueType::Reference(grammar)) => {
-                let graph = package.graph();
+                let graph = package.checker_record();
                 graph
-                    .object_type_key(over.clone())
-                    .zip(graph.object_type_key(grammar.clone()))
+                    .checked()
+                    .object_type_key(over)
+                    .zip(graph.checked().object_type_key(grammar))
                     .is_some_and(|(over, grammar)| over.package == grammar.package)
             }
             _ => false,
@@ -395,7 +396,7 @@ fn quantity_value_form(
     unit: &filament_exact::UnitId,
 ) -> Result<ValueForm, PlanObjectiveError> {
     fsl_semantics::model::observation::unit_name_of(
-        package.graph().scope().types(),
+        package.checker_record().scope().types(),
         package_name,
         unit,
     )

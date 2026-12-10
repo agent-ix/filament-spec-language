@@ -525,7 +525,8 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
         SubjectPackage::Source { package, .. } => {
             let graph = package.checker_record();
             return graph
-                .checked().refinements()
+                .checked()
+                .refinements()
                 .iter()
                 .zip(graph.refinement_facts())
                 .find(|(declared, _)| declared.name() == name)

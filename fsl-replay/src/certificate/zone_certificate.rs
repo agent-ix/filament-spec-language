@@ -1127,10 +1127,7 @@ pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
 
 /// `item` with each record it borrows replaced by `package`'s own record of
 /// the same occurrence, or `None` when the package holds no such record.
-fn own_item<'a>(
-    package: &'a CheckedPackage,
-    item: CertifiedItem<'a>,
-) -> Option<CertifiedItem<'a>> {
+fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<CertifiedItem<'a>> {
     Some(match item {
         CertifiedItem::Refinement {
             refinement,

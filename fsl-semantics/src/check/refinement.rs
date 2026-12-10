@@ -2429,7 +2429,8 @@ fn resolve_protocol(
         .filter(|import| {
             import
                 .graph
-                .checked().model_selections()
+                .checked()
+                .model_selections()
                 .iter()
                 .any(|selection| selection.identity.as_str() == selected)
         })
