@@ -83,7 +83,7 @@ pub(crate) fn temporal_facts<'g>(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> &'g fsl_semantics::source::TemporalClauseFacts {
     graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .find(|(candidate, _)| candidate.identity() == node.identity())
@@ -97,7 +97,7 @@ pub(crate) fn timed_facts<'g>(
     model: &filament_checked::model::timed::CheckedTimedModel,
 ) -> &'g fsl_semantics::source::TimedModelFacts {
     graph
-        .timed_models()
+        .checked().timed_models()
         .iter()
         .zip(graph.timed_model_facts())
         .find(|(candidate, _)| candidate.model() == model.model())
@@ -111,7 +111,7 @@ pub(crate) fn state_graph_span(
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
 ) -> fsl_foundation::Span {
     graph
-        .state_graph_claims()
+        .checked().state_graph_claims()
         .iter()
         .zip(graph.state_graph_claim_facts())
         .find(|(candidate, _)| candidate.name() == claim.name())

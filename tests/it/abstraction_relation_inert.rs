@@ -225,7 +225,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         Some(&relation),
         "linking carries the source-checked relation"
     );
-    let source = package.graph().source().clone();
+    let source = package.checker_record().source().clone();
     let emission = emit(
         &package,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()).regions(&move |_| {
@@ -252,7 +252,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     );
 
     let function_item = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .find(|(_, record)| {
@@ -272,7 +272,7 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     ));
 
     let clause = package
-        .graph()
+        .checked()
         .state_clause("ParentOrder")
         .expect("the population-ranging clause");
     let population_item = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());

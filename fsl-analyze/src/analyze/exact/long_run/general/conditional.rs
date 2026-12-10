@@ -1191,7 +1191,7 @@ mod mask_retention_tests {
                 long_run_fraction holds(c.x <= rational(1,2) ms) weighted by delay >= rational(1,2) }}\n",
                 crate::timed_world::DENSE),
         );
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let base = world.system();
         let work_limit = base.meter_limits().work_units;
         let work = WorkScope::new(base.meter_limits());

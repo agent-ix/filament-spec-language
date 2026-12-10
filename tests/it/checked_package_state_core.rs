@@ -185,8 +185,8 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
                 &DependencyInput::default(),
             )
             .expect("the complete-value source checks");
-            let graph = checked.package().graph();
-            let function = graph.function_state(0).expect("the authored function");
+            let graph = checked.package().checker_record();
+            let function = graph.checked().functions().function_state(0).expect("the authored function");
             let mut pending = vec![function.body()];
             let mut operators = 0;
             while let Some(node) = pending.pop() {
@@ -264,7 +264,7 @@ fn clause_slash_refusals_locate_the_operator_under_each_profile() {
                 );
                 if profile == "filament.value.complete/v1" && body.contains("rational") {
                     let checked = result.expect("the complete profile admits a rational peer");
-                    assert_eq!(checked.package().graph().state_clauses().len(), 1);
+                    assert_eq!(checked.package().checked().state_clauses().len(), 1);
                 } else {
                     let refusal = result.expect_err("integer slash without promotion refuses");
                     let diagnostics = refusal.outcome_diagnostics();

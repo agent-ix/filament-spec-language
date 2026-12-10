@@ -234,8 +234,8 @@ pub fn inspect_package<'a>(
         budget.charge(cancel)?;
         dependencies.push((identity.clone(), dependency.as_ref()));
     }
-    let graph = package.graph();
-    for _ in graph.model_selections() {
+    let graph = package.checker_record();
+    for _ in graph.checked().model_selections() {
         budget.charge(cancel)?;
     }
     let mut exports = Vec::new();
@@ -255,7 +255,7 @@ pub fn inspect_package<'a>(
     }
     let view = PackageView {
         dependencies,
-        model_selections: graph.model_selections(),
+        model_selections: graph.checked().model_selections(),
         exports,
         requirements,
         capability_report: emission.capability_report(),
@@ -273,7 +273,7 @@ pub fn inspect_node<'a>(
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     let source_map = emission.source_map();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let (node_key, selected_occurrence) = match selector {
         NodeSelector::Node(key) => (key, None),
         NodeSelector::Occurrence(key) => (key.node(), Some(key)),
@@ -487,11 +487,11 @@ pub(crate) mod tests {
             panic!("package request gives package view");
         };
         assert_eq!(view.dependencies.len(), package.dependencies().len());
-        assert_eq!(view.model_selections, package.graph().model_selections());
+        assert_eq!(view.model_selections, package.checked().model_selections());
         assert_eq!(
             view.exports.len(),
             package
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .nodes()
                 .filter(|node| node.declaration().is_some())
@@ -499,7 +499,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             view.requirements.len(),
-            package.graph().requirements().len()
+            package.checker_record().requirements().len()
         );
         assert_eq!(view.capability_report, emission.capability_report());
         let selected_entries = (view.dependencies.len()
@@ -538,7 +538,7 @@ pub(crate) mod tests {
     fn node_view_uses_checked_identity_and_unknown_node_refusal_is_typed() {
         let (package, emission) = emitted_spine_package();
         let node = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| {
@@ -635,7 +635,7 @@ pub(crate) mod tests {
     fn outcome_occurrence_locus_resolves_through_its_emission_map() {
         let (package, emission) = emitted_spine_package();
         let node = package
-            .graph()
+            .checker_record()
             .semantic_graph()
             .nodes()
             .find(|node| node.declaration().is_some())

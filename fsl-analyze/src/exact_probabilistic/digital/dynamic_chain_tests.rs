@@ -10,7 +10,7 @@ fn fraction(numerator: u64, denominator: u64) -> Rational {
 
 fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
     let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.graph(), name);
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), name);
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let initial = timed
         .initial()

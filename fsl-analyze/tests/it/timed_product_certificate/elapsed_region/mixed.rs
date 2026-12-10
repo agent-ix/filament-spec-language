@@ -31,8 +31,8 @@ fn check(
     claim: &str,
     doc: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let claims = world.package.graph().probabilistic_model().claims();
-    let identity = claim_identity(crate::claims::claim_ref(world.package.graph(), claim))
+    let claims = world.package.checked().probabilistic_model().claims();
+    let identity = claim_identity(crate::claims::claim_ref(world.package.checker_record(), claim))
         .expect("claim identity");
     world.checker().check_document(
         claims,
@@ -364,9 +364,9 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
     let world = race(&quantile("Upper", "0.5", ">= 1 ms"));
     let doc = proof(&world, "Upper", ratio(-1, 2), "upper");
     let bytes = serde_json::to_vec(&doc).expect("document");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), "Upper"),
+        crate::claims::claim_ref(world.package.checker_record(), "Upper"),
     )
     .expect("claim identity");
     let subject = world.checker();

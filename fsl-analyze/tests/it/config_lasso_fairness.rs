@@ -28,7 +28,7 @@ fn replay(
     world: &World,
     payload: TemporalCounterexample,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let clause_node = node.identity().clone();
     let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
     crate::model_intake_support::replay_model_trace(

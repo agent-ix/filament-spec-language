@@ -2672,11 +2672,16 @@ fn resolve_one_at_occurrence(
         return resolve_derived(package, subject, index, selection, registry, binding, name)
             .unwrap_or_else(|| unknown_claim(index, name));
     };
-    let state_graph = package.checker_record().state_graph_claim(name).filter(|claim| {
-        claim
-            .occurrence()
-            .is_some_and(|found| found.node() == &node)
-    });
+    let state_graph = package
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
+        .filter(|claim| {
+            claim
+                .occurrence()
+                .is_some_and(|found| found.node() == &node)
+        });
     let named = selection.backend.as_deref().map(BackendId::new);
     let records = requirement_items(package, registry, named.as_ref());
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its

@@ -1087,8 +1087,7 @@ mod tests {
         );
         let written = world
             .package
-            .graph()
-            .state_graph_claim("OnlyWay")
+            .checked().state_graph_claims().iter().find(|claim| claim.name() == "OnlyWay")
             .expect("the authored claim");
         let view = InstanceView {
             predicates: vec![

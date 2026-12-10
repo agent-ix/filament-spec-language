@@ -39,7 +39,7 @@ fn replay_request<'p, 'r>(
                         .expect("the subject retains its checked owner")
                 })
                 .collect(),
-            claim: package.graph().step_relations()[0]
+            claim: package.checked().step_relations()[0]
                 .occurrence()
                 .expect("the authored relation occurrence")
                 .clone(),

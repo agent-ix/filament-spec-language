@@ -23,7 +23,7 @@ fn both_case(
     let mut source_subject = case.subject(name);
     source_subject.roles = case
         .checked
-        .graph()
+        .checked()
         .protocol(name)
         .unwrap()
         .roles()
@@ -33,9 +33,9 @@ fn both_case(
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
-    let graph = case.checked.graph();
+    let graph = case.checked.checker_record();
     let clocks = graph
-        .protocols()
+        .checked().protocols()
         .iter()
         .zip(graph.protocol_facts())
         .flat_map(|(protocol, facts)| {

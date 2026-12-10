@@ -66,7 +66,7 @@ fn protocol_of<'g>(
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
-        .protocols()
+        .checked().protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == name)
@@ -168,9 +168,9 @@ fn race_freedom_request(
 ) -> WrittenRequest<String> {
     let subject = case.subject(selection);
     let models = models_of(&subject);
-    let graph = case.checked().graph();
+    let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let other = other_claim();
     let item = |occurrence| ProtocolTemporalItem {
         occurrence,
@@ -1561,9 +1561,9 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
     assert!(!case.accesses(&ra()).non_atomic().is_empty());
     let subject = case.subject(&ra());
     let models = models_of(&subject);
-    let graph = case.checked().graph();
+    let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let other = other_claim();
     let protocol_item = |occurrence| ProtocolTemporalItem {
         occurrence,
@@ -1703,9 +1703,9 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
     let under_tso = case.subject(&tso());
     let (ra_models, tso_models) = (models_of(&under_ra), models_of(&under_tso));
     assert_ne!(ra_models, tso_models);
-    let graph = case.checked().graph();
+    let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let between = OccurrenceKey::generated(crate::fixture_ids::node_key([8]));
     let other = other_claim();
     let sb = under_ra.protocol.clone();
@@ -1782,9 +1782,9 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
     let under_ra = case.subject(&ra());
     let under_tso = case.subject(&tso());
     let (ra_models, tso_models) = (models_of(&under_ra), models_of(&under_tso));
-    let graph = case.checked().graph();
+    let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let sb = under_ra.protocol.clone();
     let item = |models| ProtocolTemporalItem {
         occurrence: &clause,
@@ -1871,10 +1871,10 @@ fn a_protocol_subject_of_a_unit_with_no_protocol_profile_is_settled_unsupported(
         &(contracts() + &protocol("SB", &message_passing("", "release", "acquire")) + NO_BOTH_ZERO),
         &MP,
     );
-    let graph = case.checked().graph();
+    let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
     assert_eq!(protocol.node(), None);
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let code = CatalogCode::new("unsupported_projection", "unsupported-requested-capability");
     let sc = [select("SB::Main::Both", MemoryModelName::Sc)];
     let cases: [(&[MemorySelection], bool, &[ItemKind]); 3] = [
@@ -2002,8 +2002,8 @@ fn derived_request_over(
 ) -> WrittenRequest<String> {
     let subject = case.subject(selection);
     let models = models_of(&subject);
-    let graph = case.checked().graph();
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let graph = case.checked().checker_record();
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     protocol_request_under(
         &[ProtocolTemporalItem {
             occurrence: &clause,

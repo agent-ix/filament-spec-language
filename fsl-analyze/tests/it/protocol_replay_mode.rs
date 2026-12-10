@@ -724,7 +724,7 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     );
     let checked = crate::fill::package(&body);
     let protocol = checked
-        .graph()
+        .checked()
         .protocol("Pay")
         .expect("checked Pay protocol");
     let definitions =
@@ -743,7 +743,7 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
     // names the definition under that package.
     let mut definition = fsl_foundation::node_wire::node_key_to_json(
         checked
-            .graph()
+            .checked()
             .protocol_node_keys("Pay")
             .and_then(|keys| keys.compensations().get(&0))
             .expect("the first compensation definition key"),

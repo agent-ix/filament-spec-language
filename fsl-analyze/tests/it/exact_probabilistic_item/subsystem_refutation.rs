@@ -2372,7 +2372,7 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
     let item = claim_identity(world.claim("Proof")).unwrap();
     assert!(matches!(
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             proof_bytes,
             limits(),

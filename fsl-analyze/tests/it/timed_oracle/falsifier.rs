@@ -545,7 +545,7 @@ pub(super) fn extrema(
 fn node<'w>(world: &'w World, name: &str) -> &'w CheckedTemporalClauseNode {
     world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == name)

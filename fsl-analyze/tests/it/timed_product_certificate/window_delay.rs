@@ -21,9 +21,9 @@ fn check_measured(
     Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
     u64,
 ) {
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), claim),
+        crate::claims::claim_ref(world.package.checker_record(), claim),
     )
     .expect("original identity");
     let scope = filament_exact::WorkScope::new(limits.accounting);
@@ -45,9 +45,9 @@ fn check_with_limits(
     document: &Value,
     limits: fsl_replay::ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), claim),
+        crate::claims::claim_ref(world.package.checker_record(), claim),
     )
     .expect("original identity");
     world.checker().check_document(
@@ -568,7 +568,7 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
     // change during a delay while its held observation stays unchanged.
     let clock = source("2 ms", "10 ms", "5 ms", "c.x >= 3 ms", "0.6");
     assert!(fsl_semantics::check::claim_reads_clock(
-        crate::claims::claim_ref(clock.package.graph(), "Claim").claim()
+        crate::claims::claim_ref(clock.package.checker_record(), "Claim").claim()
     ));
     let stopped = settle(&clock, "Claim");
     assert!(stopped.terminal().is_none_or(|terminal| !matches!(

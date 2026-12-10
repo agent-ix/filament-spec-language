@@ -59,7 +59,7 @@ pub(crate) fn claim_of<'a>(
 ) -> &'a filament_checked::model::task::CheckedScheduleClaim {
     world
         .package
-        .graph()
+        .checked()
         .task_sets()
         .claims()
         .iter()

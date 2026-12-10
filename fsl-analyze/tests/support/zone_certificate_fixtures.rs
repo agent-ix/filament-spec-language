@@ -83,7 +83,7 @@ pub(crate) fn summary(outcome: &Outcome) -> &'static str {
 pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> Outcome {
     let system = world.system();
     let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     fsl_analyze::zone_check::check_timed_model(
         fsl_analyze::zone_check::ZoneCheckRequest {
@@ -112,7 +112,7 @@ pub(crate) fn verdict_within(
     max_clocks: std::num::NonZeroU64,
     certificate: &Certificate,
 ) -> ZoneCertificateVerdict {
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())

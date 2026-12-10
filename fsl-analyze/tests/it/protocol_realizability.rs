@@ -1962,7 +1962,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
         &[0],
     );
     let source_definition = fsl_eval::simulation::model::ProtocolDefinition::Source(
-        admission_fixture.checked.graph().protocol("Flow").unwrap(),
+        admission_fixture.checked.checked().protocol("Flow").unwrap(),
     );
     let package_definition = fsl_eval::simulation::model::ProtocolDefinition::Package(Box::new(
         fsl_package::protocol_view::protocol_execution_view(

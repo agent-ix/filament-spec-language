@@ -1070,7 +1070,7 @@ fn a_request_obligation_must_be_its_items() {
     let world = rpc(4);
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
@@ -1275,7 +1275,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
         q: vec![false, true],
         odd: vec![Some(short_of_data()), None],
     };
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
     let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
     let mut meter = Meter::new(world.system().meter_limits());
@@ -1308,7 +1308,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
 pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     check_timed_model(
         ZoneCheckRequest {
@@ -1632,8 +1632,8 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
     let mut stream = Stream(0x5eed_1234_abcd_ef01);
     for formula in formulas {
         let world = windowed(&[], &[("go", &["phase"])], "", formula);
-        let node = &world.package.graph().temporal_clauses()[0];
-        let facts = &world.package.graph().temporal_clause_facts()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
+        let facts = &world.package.checker_record().temporal_clause_facts()[0];
         let clause = node.clause();
         let evaluator_clause = clause;
         let mut atoms: Vec<(usize, FormulaNodeId)> = clause
@@ -1882,7 +1882,7 @@ fn a_capture_read_is_refused_by_the_zone_route() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {

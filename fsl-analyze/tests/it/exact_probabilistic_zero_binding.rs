@@ -51,7 +51,7 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     let limits = ModelCheckLimits::default();
     assert_eq!(
         subject.check_exact_reachability(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &ExactProbabilityCertificate { values: Vec::new() },
             limits.limits.max_states,
@@ -96,7 +96,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let limits = ModelCheckLimits::default();
     assert_eq!(
         world.checker().check_exact_reachability(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &ExactProbabilityCertificate { values: Vec::new() },
             limits.limits.max_states,
@@ -205,7 +205,7 @@ fn the_document_form_called_directly_returns_the_instancing_outcome() {
             let item = fsl_analyze::analyze::claim_identity(world.claim("Likely"))
                 .expect("the claim's identity");
             let checked = world.checker().check_document(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 document_limits(),

@@ -354,9 +354,9 @@ pub(crate) const PROTOCOL_PROFILE_P: &str = "profile p = \"filament.protocol.fin
 pub(crate) fn tcb_01_event_position_selection(
     package: &CheckedPackage,
 ) -> Vec<TemporalClockSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut selections: Vec<_> = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .filter_map(|(temporal, facts)| {
@@ -374,7 +374,7 @@ pub(crate) fn tcb_01_event_position_selection(
             ))
         })
         .collect();
-    for protocol in graph.protocols() {
+    for protocol in graph.checked().protocols() {
         for (at, awaited) in protocol.awaits().iter().enumerate() {
             if awaited.profile() != Some(TemporalProfile::EventPositionFalseExtension) {
                 continue;
@@ -751,7 +751,7 @@ pub(crate) fn subject<'a>(
 /// each outermost `parallel` at its source default (FR-219).
 pub(crate) fn source_memory(package: &CheckedPackage, protocol: &str) -> ResolvedMemory {
     package
-        .graph()
+        .checked()
         .protocol(protocol)
         .map(|checked| ResolvedMemory::resolve(checked, &[]).expect("no selection resolves"))
         .unwrap_or_default()

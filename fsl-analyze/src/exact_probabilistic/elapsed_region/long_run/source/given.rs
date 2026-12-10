@@ -551,7 +551,7 @@ mod eligible_map_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };

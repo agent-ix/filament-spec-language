@@ -877,7 +877,7 @@ fn run(
             .collect::<Result<Vec<_>, _>>()?;
         objects = match observation::admit_trace_snapshot(
             &models,
-            checked.package().graph().scope().types(),
+            checked.package().checked().scope().types(),
             &packages,
             limits.spine.model,
             &provision,
@@ -892,7 +892,7 @@ fn run(
             unique_json::read(bytes).map_err(|message| Failure::decode("/input/files", message))?,
         );
     }
-    let signature = checked.package().graph().callable(function);
+    let signature = checked.package().checked().functions().callable(function);
     let values = array(&call_input["arguments"], "/arguments")?;
     let mut arguments = Vec::new();
     let mut population_meter =
@@ -933,7 +933,7 @@ fn run(
                     .collect::<Result<Vec<_>, _>>()?;
                 let document = match observation::admitted_population_document(
                     &model.view,
-                    checked.package().graph().scope().types(),
+                    checked.package().checked().scope().types(),
                     &objects,
                     &fsl_semantics::model::key::PopulationKey::decode(name.to_owned()),
                     &member_order,

@@ -43,7 +43,7 @@ fn at(node: &NodeKey, role: &str, ordinal: u64) -> OccurrenceKey {
 /// The key of the one node of `package` with `semantic_form` `form`.
 fn node(package: &CheckedPackage, form: &str) -> NodeKey {
     let mut found = package
-        .graph()
+        .checker_record()
         .semantic_graph()
         .nodes()
         .filter(|node| node.semantic_form() == form);
@@ -259,8 +259,8 @@ fn claims_world() -> World {
 /// FSpec FR-477 and FR-507-AC-7 put both claims on one `claim` occurrence,
 /// told apart by capability kind.
 fn relation_claims(package: &CheckedPackage) -> (OccurrenceKey, OccurrenceKey) {
-    let graph = package.graph();
-    let [relation] = graph.step_relations() else {
+    let graph = package.checker_record();
+    let [relation] = graph.checked().step_relations() else {
         panic!("one step relation");
     };
     let model = relation.occurrence().expect("the model claim").clone();
@@ -493,7 +493,7 @@ fn derived_items_take_temporal_trace_from_their_item_kind_on_any_anchor() {
         (&untimed.package, ItemKind::DeadlockFreedom),
         (&timed.package, ItemKind::TimeLockFreedom),
     ] {
-        let (_, root) = package.graph().model_roots().next().expect("a model_root");
+        let (_, root) = package.checker_record().model_roots().next().expect("a model_root");
         let anchor = OccurrenceKey::generated(root);
         let settled = settle(
             package,
@@ -569,7 +569,7 @@ fn value_package() -> CheckedPackage {
 #[test]
 fn a_boolean_value_clause_is_read_on_its_expression_node() {
     let package = value_package();
-    let graph = package.graph();
+    let graph = package.checker_record();
     let mut claims = graph.occurrences().filter_map(|(node, origin, _)| {
         (origin.role().as_str() == "claim"
             && graph
@@ -602,7 +602,7 @@ fn a_boolean_value_clause_is_read_on_its_expression_node() {
         );
     }
     let function = graph
-        .callable("subject")
+        .checked().functions().callable("subject")
         .expect("subject is callable")
         .identity();
     assert_eq!(
@@ -662,14 +662,14 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     let world = World::with_profiles(config_version(), profile, &body, &[&objects]);
     let package = &world.package;
     let state_clause = package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "StateOk")
         .expect("the fixture has its named state clause");
     let state_claim = OccurrenceKey::new(state_clause.identity().clone(), state_clause.claim().clone());
     let temporal_clause = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == "TemporalProgress")
@@ -947,12 +947,12 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
     // `value`: a scalar operation application in a `Value` function body.
     let package = value_package();
     let function = package
-        .graph()
-        .callable("subject")
+        .checked()
+        .functions().callable("subject")
         .expect("subject is callable")
         .identity();
     let scalar = package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .find(|(_, record)| record.requirements().kind() == Capability::ValueValidity)
@@ -988,7 +988,7 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
     }
     // The claims: a clause with a requirement record. The `hyper` clause's
     // wrapper node is a `temporal_clause` node that is no claim.
-    let graph = package.graph();
+    let graph = package.checker_record();
     let clauses: Vec<NodeKey> = graph
         .requirements()
         .iter()

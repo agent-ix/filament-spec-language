@@ -1412,7 +1412,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     )
     .expect("original source checks")
     .into_value();
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let domain = graph
         .source_packages()
         .first()
@@ -1786,12 +1786,12 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     )
     .expect("both original invariant declarations check")
     .into_value();
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     let first = graph
-        .state_clause("First")
+        .checked().state_clause("First")
         .expect("first actual checked clause");
     let second = graph
-        .state_clause("Second")
+        .checked().state_clause("Second")
         .expect("second actual checked clause");
     let stale_node = first.identity();
     let current_node = second.identity();

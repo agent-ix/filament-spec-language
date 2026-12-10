@@ -343,7 +343,7 @@ impl Fixture {
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let checked: Vec<CheckedTemporalClause> = graph
-            .temporal_clauses()
+            .checked().temporal_clauses()
             .iter()
             .map(|node| node.clause().clone())
             .collect();
@@ -474,7 +474,7 @@ impl Fixture {
         .to_vec();
         assert_eq!(nodes.len(), atoms.len(), "one predicate per `holds` atom");
         let system = self.system();
-        let node = &self.package.graph().temporal_clauses()[index];
+        let node = &self.package.checked().temporal_clauses()[index];
         let reads = nodes
             .iter()
             .map(|atom| {

@@ -111,7 +111,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle before deletion");
     let source = compiled.checked();
-    let source_clause = &source.graph().hyper_clauses()[0];
+    let source_clause = &source.checked().hyper_clauses()[0];
     let source_evaluator_clause = source_clause;
     let models = [
         std::fs::read(ws.path("model.json")).expect("model"),

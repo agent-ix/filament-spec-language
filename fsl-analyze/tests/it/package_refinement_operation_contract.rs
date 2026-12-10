@@ -256,7 +256,7 @@ fn generated_operation_contract_record_count(
     use filament_checked::model::capability::Capability;
 
     package
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(occurrence, record)| {
@@ -273,7 +273,7 @@ fn generated_operation_contract_ordinals(
 ) -> Vec<u64> {
     let mut ordinals: Vec<_> = world
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .filter(|(occurrence, record)| {

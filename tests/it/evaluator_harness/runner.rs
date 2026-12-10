@@ -162,11 +162,11 @@ fn unit_views(root: &CheckedPackage) -> Vec<UnitView<'_>> {
         if !seen.insert(std::ptr::from_ref(package)) {
             continue;
         }
-        let graph = package.graph();
+        let graph = package.checker_record();
         views.push(UnitView {
-            functions: graph.evaluator_functions(),
-            scope: graph.evaluator_scope(),
-            dispatch: graph.evaluator_dispatch_tables(),
+            functions: graph.checked().functions(),
+            scope: graph.checked().scope(),
+            dispatch: graph.checked().dispatch_tables(),
         });
         pending.extend(
             package
@@ -224,9 +224,9 @@ pub(crate) enum Entry {
 /// The checked expression `f(p0..pn)` of an admitted case, its parameters typed
 /// as `f`'s declared parameters.
 fn application(admitted: &Admitted) -> Result<filament_checked::model::expression::ExpressionRecord, NoRecord> {
-    let graph = admitted.package().graph();
+    let graph = admitted.package().checker_record();
     let callable = graph
-        .evaluator_functions()
+        .checked().functions()
         .callable(admitted.name())
         .ok_or_else(|| NoRecord {
             reason: "the function is not callable".to_owned(),

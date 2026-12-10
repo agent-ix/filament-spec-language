@@ -161,7 +161,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         universes: Vec::new(),
     });
     inputs.provision.insert(
-        package.graph().source(),
+        package.checker_record().source(),
         SOURCE_WITH_PLAN.as_bytes().to_vec(),
     );
     let negotiate = SingleCandidate::default();
@@ -331,7 +331,7 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
                                 },
                             )),
                         ) => {
-                            assert_eq!(expected, package.graph().package_name());
+                            assert_eq!(expected, package.checked().package_name());
                             assert_eq!(actual, "different-package");
                             plan.package = expected;
                         }

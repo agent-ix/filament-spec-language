@@ -227,7 +227,7 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
         .expect("one initial state");
         let workload = world
             .package
-            .graph()
+            .checked()
             .probabilistic_model()
             .workload("Steady")
             .unwrap();
@@ -1263,7 +1263,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let cancel = Cancel::new();
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("E")).expect("the on-each identity is canonical");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
@@ -1893,7 +1893,7 @@ fn exact_every_scheduler_from_source() {
 fn exact_fair_scheduler_from_source() {
     reset_exact_work_checkpoints();
     let checked_source = crate::prob_world::World::new(&crate::prob_world::link(FAIR_DELIVER));
-    let claim = crate::claims::claim_ref(checked_source.package.graph(), "DeliverFair");
+    let claim = crate::claims::claim_ref(checked_source.package.checker_record(), "DeliverFair");
     assert_eq!(*claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every);
     assert!(!claim.fairness().is_empty(), "the fairness set is checked");
     assert!(
@@ -2177,7 +2177,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
         .remove(0);
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("Even")
         .unwrap();
@@ -3519,7 +3519,7 @@ fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() 
     );
     let model = prob_world::link(&format!("{claim}\n{equal}"));
     let world = World::new(&model);
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("E")).expect("checked claim identity");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
@@ -3688,7 +3688,7 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
         "n's failing snapshot must be explored before m's"
     );
     let world = World::symmetric_with_initials(&model, &["a", "m", "n"], &[earlier, later]);
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(world.claim("E")).expect("claim identity");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),

@@ -8,7 +8,7 @@ use fsl_semantics::CheckedGraph;
 /// Every source claim of `graph` with its facts, in claim order.
 pub fn claim_refs(graph: &CheckedGraph) -> Vec<ClaimRef<'_>> {
     graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
@@ -38,7 +38,7 @@ pub fn protocol_facts<'g>(
     protocol: &filament_checked::model::protocol::CheckedProtocol,
 ) -> &'g fsl_semantics::source::ProtocolFacts {
     let index = graph
-        .protocols()
+        .checked().protocols()
         .iter()
         .position(|candidate| candidate.name() == protocol.name())
         .expect("the protocol is a protocol of the graph");

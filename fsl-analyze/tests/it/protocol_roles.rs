@@ -67,7 +67,7 @@ fn protocol_of<'g>(
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
-        .protocols()
+        .checked().protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == name)
@@ -182,7 +182,7 @@ impl World {
     /// The unit's one claim as an item, its atom read by `letters`.
     fn claim<'a>(&'a self, letters: &'a dyn ModelLetters) -> ModelCheckItem<'a> {
         ModelCheckItem::Clause {
-            clause: self.package.graph().temporal_clauses()[0].clause(),
+            clause: self.package.checked().temporal_clauses()[0].clause(),
             letters,
         }
     }
@@ -368,7 +368,7 @@ impl World {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE_P, &self.extra.body)
             .into_bytes();
-        let node = &self.package.graph().temporal_clauses()[0];
+        let node = &self.package.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject();
@@ -1768,7 +1768,7 @@ fn an_each_fairness_member_over_a_role_owned_node_emits_as_over_any_node() {
                  on origin { fair weak each R::Work; eventually holds(k.v = 1) }\n";
     let body = unit(ORIGIN, &role(1, "workflow"), "", run) + claim;
     let checked = package_with(crate::fill::PROTOCOL_PROFILE_P, &body);
-    let clause = checked.graph().temporal_clauses()[0].clause();
+    let clause = checked.checked().temporal_clauses()[0].clause();
     assert!(matches!(
         clause
             .protocol_fairness()
@@ -1962,7 +1962,7 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let [clause] = world.package.graph().temporal_clauses() else {
+    let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
     let obligation = |request: &ProtocolCheckRequest<'_>| ItemObligation {
@@ -2047,8 +2047,8 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
         .iter()
         .map(|resolved| (resolved.parallel.clone(), resolved.model))
         .collect();
-    let graph = world.package.graph();
-    let clause = node_occurrence(&graph.temporal_clauses()[0]);
+    let graph = world.package.checker_record();
+    let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     let settle = |limits: &DerivedLimits| {
         let written = protocol_request_under(
             &[ProtocolTemporalItem {
@@ -3073,7 +3073,7 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     let actual = u64::try_from(bytes.len()).expect("the fixture fits u64");
     let checked = world
         .package
-        .graph()
+        .checked()
         .protocol("R")
         .expect("original checked protocol");
     let work = checked
@@ -3085,7 +3085,7 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         .node();
     let deciding_node = world
         .package
-        .graph()
+        .checked()
         .protocol_node_keys("R")
         .expect("original checked identities")
         .nodes()[&work]
@@ -3115,7 +3115,7 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         trace_position: Some(0),
         deciding_node: world
             .package
-            .graph()
+            .checked()
             .protocol_node_keys("R")
             .expect("original checked keys")
             .nodes()[&checked.finish().as_ref().expect("declared Finish").0]
@@ -3173,12 +3173,12 @@ fn recording_replay_closed_absence_compares_its_actual_checked_target_without_na
     assert!(subject.model.simulation.input.reference_budget().is_none());
     let checked = world
         .package
-        .graph()
+        .checked()
         .protocol("R")
         .expect("original checked protocol");
     let keys = world
         .package
-        .graph()
+        .checked()
         .protocol_node_keys("R")
         .expect("original checked identities");
     let finish = keys.nodes()[&checked.finish().as_ref().expect("declared Finish").0].clone();

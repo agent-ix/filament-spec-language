@@ -1107,7 +1107,7 @@ fn check_document(
     );
     subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             bytes,
             limits,

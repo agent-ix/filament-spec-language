@@ -40,7 +40,7 @@ fn record(world: &World) -> (&OccurrenceKey, &RequirementRecord) {
         .expect("the refinement has a record");
     let record = world
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .get(occurrence)
         .expect("the record is in the package");
@@ -77,7 +77,7 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
             bytes,
             format!(r#"{{"refinement":{{"liveness":{liveness}}}}}"#).as_bytes()
         );
-        let records = world.package().graph().requirements();
+        let records = world.package().checker_record().requirements();
         let roles: Vec<&str> = records
             .keys()
             .filter(|key| key.node() == occurrence.node())
@@ -132,7 +132,7 @@ fn derived(terminal: &str) -> (SubjectIdentity, Vec<SubjectIdentity>) {
         facts: world.refinement().facts(),
         subject: &identity,
         abstract_initial: &initial,
-        package: world.package().graph(),
+        package: world.package().checker_record(),
     };
     let derived = derived_items(&[], &[item], &[], &[])
         .into_iter()
@@ -176,7 +176,7 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
             crate::fixture_ids::node_key([3]),
             filament_exact::Origin::new(filament_exact::Role::new("temporal"), 0),
         );
-        let graph = world.package().graph();
+        let graph = world.package().checker_record();
         let temporal = [ModelTemporalItem {
             occurrence: &clause,
             subject: &identity,
@@ -389,7 +389,7 @@ fn candidate_ids(outcome: &CandidateOutcome) -> Vec<String> {
 
 /// The request items of `world`'s FR-146 per-step simulation records.
 fn per_step_items(world: &World, registry: &Registry) -> Vec<fsl_route::request::RequirementItem> {
-    let records = world.package().graph().requirements();
+    let records = world.package().checker_record().requirements();
     let generated: Vec<&OccurrenceKey> = world
         .refinement()
         .facts()
@@ -456,7 +456,7 @@ fn per_step_records_have_no_candidate_without_an_smt_backend() {
         assert!(candidate_ids(item.candidates()).is_empty(), "{item:?}");
     }
     let (occurrence, _) = record(&world);
-    let item = items_from_requirements(world.package().graph().requirements(), &registry, None)
+    let item = items_from_requirements(world.package().checker_record().requirements(), &registry, None)
         .into_iter()
         .find(|item| item.occurrence() == occurrence)
         .expect("the refinement record has an item");
@@ -476,7 +476,7 @@ fn the_refinement_record_is_also_an_smt_unrolling_candidate() {
     )])));
     let world = World::new(&cas_refines_counter());
     let (occurrence, _) = record(&world);
-    let item = items_from_requirements(world.package().graph().requirements(), &registry, None)
+    let item = items_from_requirements(world.package().checker_record().requirements(), &registry, None)
         .into_iter()
         .find(|item| item.occurrence() == occurrence)
         .expect("the refinement record has an item");
@@ -517,7 +517,7 @@ fn per_step_records_exclude_en1_and_an_invariant_keeps_it() {
         ),
     );
     let clause = package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "AtMostThree")

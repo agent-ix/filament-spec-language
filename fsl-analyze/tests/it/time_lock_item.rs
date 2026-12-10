@@ -63,12 +63,12 @@ fn one_time_lock_freedom_item_per_timed_subject() {
         ModelTemporalItem {
             occurrence: &first,
             subject: &rpc,
-            package: timed.graph(),
+            package: timed.checker_record(),
         },
         ModelTemporalItem {
             occurrence: &second,
             subject: &rpc,
-            package: timed.graph(),
+            package: timed.checker_record(),
         },
     ];
     let derived = derived_items(&both, &[], &[], OVER_M);
@@ -93,12 +93,12 @@ fn one_time_lock_freedom_item_per_timed_subject() {
         ModelTemporalItem {
             occurrence: &first,
             subject: &rpc,
-            package: timed.graph(),
+            package: timed.checker_record(),
         },
         ModelTemporalItem {
             occurrence: &second,
             subject: &counter,
-            package: untimed.graph(),
+            package: untimed.checker_record(),
         },
     ];
     let time_lock = of_kind(
@@ -111,7 +111,7 @@ fn one_time_lock_freedom_item_per_timed_subject() {
     let terminal_any = [ModelTemporalItem {
         occurrence: &first,
         subject: &rpc,
-        package: opted_out.graph(),
+        package: opted_out.checker_record(),
     }];
     let opted_out = derived_items(&terminal_any, &[], &[], OVER_M);
     assert!(of_kind(&opted_out, ItemKind::DeadlockFreedom).is_empty());
@@ -120,7 +120,7 @@ fn one_time_lock_freedom_item_per_timed_subject() {
     // A subject reading another selection than the package's timed `M` is
     // not timed.
     let reading = |selection: &str| {
-        fsl_route::deadlock::SubjectReading::read(timed.graph(), |identity| identity == selection)
+        fsl_route::deadlock::SubjectReading::read(timed.checker_record(), |identity| identity == selection)
     };
     assert!(reading(PACKAGE).timed());
     assert!(!reading("test/other").timed());

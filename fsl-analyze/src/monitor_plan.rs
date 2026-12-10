@@ -617,8 +617,8 @@ mod tests {
         .unwrap_or_else(fail)
         .into_value();
         let package = checked.package();
-        assert_eq!(package.graph().dispatch_tables().len(), 1);
-        let root = package.graph().state_clause("c").expect("c").body();
+        assert_eq!(package.checked().dispatch_tables().len(), 1);
+        let root = package.checked().state_clause("c").expect("c").body();
         call_closure(package, std::iter::once(root)).expect("the closure")
     }
 

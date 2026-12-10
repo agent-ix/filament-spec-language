@@ -28,11 +28,11 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
         None,
         |route, _, _, _, cancel, _, subject, original| {
             let protocol = original
-                .graph()
+                .checked()
                 .protocol("R")
                 .expect("actual checked protocol");
             let keys = original
-                .graph()
+                .checked()
                 .protocol_node_keys("R")
                 .expect("actual checked key owner");
             let work = protocol
@@ -124,11 +124,11 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
             assert!(subject.model.simulation.input.source_package().is_none());
             assert!(subject.model.simulation.input.reference_budget().is_none());
             let protocol = original
-                .graph()
+                .checked()
                 .protocol("R")
                 .expect("actual original protocol");
             let finish = original
-                .graph()
+                .checked()
                 .protocol_node_keys("R")
                 .expect("original checked keys")
                 .nodes()[&protocol.finish().as_ref().expect("declared Finish").0]
@@ -257,11 +257,11 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                 .extend(second);
             reset_order(&mut distinct);
             let protocol = original
-                .graph()
+                .checked()
                 .protocol("Pay")
                 .expect("actual declared protocol");
             let finish = original
-                .graph()
+                .checked()
                 .protocol_node_keys("Pay")
                 .expect("actual checked key owner")
                 .nodes()[&protocol.finish().as_ref().expect("declared Finish").0]

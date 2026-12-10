@@ -191,7 +191,7 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         .expect("initial snapshot is provisioned");
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Timed")

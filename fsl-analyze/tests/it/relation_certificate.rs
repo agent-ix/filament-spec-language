@@ -55,7 +55,7 @@ impl Fixture {
 
     /// The package's one checked model relation.
     fn relation(&self) -> &CheckedModelRelation {
-        &self.package.graph().step_relations()[0]
+        &self.package.checked().step_relations()[0]
     }
 
     fn from_parts(package: CheckedPackage, document: Vec<u8>) -> Self {
@@ -117,7 +117,7 @@ impl Fixture {
                         .expect("the subject retains its checked owner")
                 })
                 .collect(),
-            claim: self.package.graph().step_relations()[0]
+            claim: self.package.checked().step_relations()[0]
                 .occurrence()
                 .expect("the authored relation occurrence")
                 .clone(),

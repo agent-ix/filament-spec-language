@@ -93,7 +93,7 @@ fn closure(mutation: u8, index: usize) {
     let system = ModelSystem::new(simulation(&world)).expect("ring subject admits");
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .first()
         .expect("ring clause");
@@ -218,7 +218,7 @@ fn zone(mutation: u8, index: usize) {
         TimedSystem::with_max_clocks(&system, "M", clock_limit).expect("one-clock timed reading");
     let node = world
         .package
-        .graph()
+        .checked()
         .temporal_clauses()
         .first()
         .expect("safety clause");
@@ -332,7 +332,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         .0;
     let root =
         ProbabilityProductKey::for_model_state(None, &model_key).expect("complete unbound key");
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     assert_eq!(claims.len(), 1);
     let claim = claims[0]
         .occurrence()

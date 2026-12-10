@@ -89,12 +89,12 @@ struct Fixture {
 impl Fixture {
     fn new(declaration: &str) -> Self {
         let (package, source) = crate::value_validity_support::package_with_source(declaration);
-        let graph = package.graph();
+        let graph = package.checker_record();
         let callable = graph
-            .callable("q")
+            .checked().functions().callable("q")
             .expect("the checked function is callable");
         let body = graph
-            .function_by_identity(callable.identity().clone())
+            .checked().functions().function_by_identity(&callable.identity().clone())
             .expect("the checked callable has an admitted body")
             .body();
         let mut pending = vec![body];
@@ -107,7 +107,7 @@ impl Fixture {
                     ..
                 }
             ) {
-                if let Some(key) = graph.node_key(node) {
+                if let Some(key) = graph.checked().node_key(node) {
                     division_nodes.push(key.clone());
                 }
             }
@@ -621,7 +621,7 @@ fn both_entries_under(
             initial: Vec::new(),
             universes: Vec::new(),
         },
-        provision: SourceProvision::single(fixture.package.graph().source(), &fixture.source),
+        provision: SourceProvision::single(fixture.package.checker_record().source(), &fixture.source),
         items,
         certification,
         invocation: None,

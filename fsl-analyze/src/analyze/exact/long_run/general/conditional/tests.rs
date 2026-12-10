@@ -16,7 +16,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             "<= rational(3,4)",
         );
         for name in ["Lower", "Upper"] {
-            let original = crate::test_claims::claim_ref(world.package.graph(), name);
+            let original = crate::test_claims::claim_ref(world.package.checker_record(), name);
             let base = world.system();
             let cancel = Cancel::new();
             let work = WorkScope::new(base.meter_limits());
@@ -93,7 +93,7 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             ">= rational(1,4)",
             "<= rational(3,4)",
         );
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let base = world.system();
         let cancel = Cancel::new();
         let work = WorkScope::new(base.meter_limits());

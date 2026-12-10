@@ -10193,7 +10193,7 @@ mod current_ready_tests {
         for admitted in [false, true] {
             let world = world();
             let system = world.system();
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10275,7 +10275,7 @@ mod current_ready_tests {
     fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_order() {
         let world = world();
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10367,7 +10367,7 @@ mod current_ready_tests {
     fn current_ready_rejects_enabled_foreign_parameter_identity_of_the_same_operation() {
         let world = world();
         let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10412,7 +10412,7 @@ mod current_ready_tests {
         for case in 0..3 {
             let world = world();
             let system = world.system();
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10536,7 +10536,7 @@ mod potential_enabled_tests {
         for reset in [false, true] {
             let world = mixed_world(reset);
             let system = world.system();
-            let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+            let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
             let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
             let initial = timed
                 .initial()
@@ -10644,7 +10644,7 @@ mod potential_enabled_tests {
     fn potential_enabled_zero_suppressed_or_unselected_mixed_identity_can_be_disabled() {
         let world = mixed_world(false);
         let system = world.system();
-        let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+        let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10740,7 +10740,7 @@ mod potential_enabled_tests {
             &body,
         );
         let system = world.system();
-        let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+        let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let initial = timed
             .initial()
@@ -10799,7 +10799,7 @@ mod potential_enabled_tests {
             for case in 0..3 {
                 let world = mixed_world(false);
                 let system = world.system();
-                let claim = crate::test_claims::claim_refs(world.package.graph())[0];
+                let claim = crate::test_claims::claim_refs(world.package.checker_record())[0];
                 let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
                 let initial = timed
                     .initial()

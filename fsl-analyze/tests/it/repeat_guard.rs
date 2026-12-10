@@ -91,7 +91,7 @@ impl Fixture {
 
     fn item(&self) -> ModelCheckItem<'_> {
         ModelCheckItem::Clause {
-            clause: self.checked.graph().temporal_clauses()[0].clause(),
+            clause: self.checked.checked().temporal_clauses()[0].clause(),
             letters: self.letters,
         }
     }

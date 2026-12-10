@@ -124,7 +124,7 @@ impl World {
 
     fn claim(&self, name: &str) -> OccurrenceKey {
         self.package
-            .graph()
+            .checked()
             .task_sets()
             .claims()
             .iter()
@@ -147,7 +147,7 @@ impl World {
         use fsl_route::{CandidateOutcome, NegotiationCause};
         let checked = self
             .package
-            .graph()
+            .checked()
             .task_sets()
             .claims()
             .iter()
@@ -156,7 +156,7 @@ impl World {
         let kind = fsl_semantics::source::schedule_claim_requirements(checked).kind();
         assert_eq!(kind, Capability::Schedulability);
         let claim = self.claim(name);
-        let routed = items_from_requirements(self.package.graph().requirements(), registry, None);
+        let routed = items_from_requirements(self.package.checker_record().requirements(), registry, None);
         let candidates = routed
             .iter()
             .find(|item| item.occurrence() == &claim)
@@ -505,7 +505,7 @@ fn without_en7_a_schedulability_claim_has_no_engine() {
 #[trace("TC-2961", "FR-246-AC-4")]
 fn task_set_claims_have_requirement_records_that_route_to_en_7() {
     let world = World::new();
-    let records = world.package.graph().requirements();
+    let records = world.package.checker_record().requirements();
     let schedulability: Vec<_> = records
         .iter()
         .filter(|(_, record)| record.requirements().kind() == Capability::Schedulability)
@@ -546,8 +546,8 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         response R on Ctl.c <= 12 ms under fixed_priority;\n";
 
     let world = World::from_source(SOURCE);
-    let graph = world.package.graph();
-    let claims = graph.task_sets().claims();
+    let graph = world.package.checker_record();
+    let claims = graph.checked().task_sets().claims();
     assert_eq!(claims.len(), 3);
     assert_eq!(
         claims
@@ -676,7 +676,7 @@ fn schedulability_candidate_sets_ignore_registration_order() {
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the engines register");
     let world = World::new();
     let claim = fsl_semantics::source::schedule_claim_occurrence(
-        &world.package.graph().task_sets().claims()[0],
+        &world.package.checked().task_sets().claims()[0],
     )
     .expect("the checked claim has an occurrence");
     let descriptors = engines

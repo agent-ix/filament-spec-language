@@ -1019,11 +1019,11 @@ finish Done as (d: Boolean) { d };
         None,
         |route, _, _, _, cancel, _, subject, original| {
             let protocol = original
-                .graph()
+                .checked()
                 .protocol("Count")
                 .expect("authored protocol");
             let finish = &original
-                .graph()
+                .checked()
                 .protocol_node_keys("Count")
                 .expect("original checked identities")
                 .nodes()[&protocol.finish().as_ref().unwrap().0];

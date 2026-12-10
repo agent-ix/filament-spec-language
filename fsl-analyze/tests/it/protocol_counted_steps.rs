@@ -155,7 +155,7 @@ impl Case {
     }
 
     pub(crate) fn clause(&self) -> &CheckedTemporalClause {
-        self.checked.graph().temporal_clauses()[0].clause()
+        self.checked.checked().temporal_clauses()[0].clause()
     }
 
     /// EN-1 over `protocol`'s claim, read through `letters`.
@@ -217,7 +217,7 @@ impl Case {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let unit = unit_text(&self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[0];
+        let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let replay = |payload: &TemporalCounterexample<ProtocolTransition>,
@@ -530,7 +530,7 @@ impl Case {
     ) -> ProtocolItem<'a> {
         let mut item = self.protocol_item(protocol, letters);
         let unit = unit_text(&self.body).into_bytes();
-        let node = &self.checked.graph().temporal_clauses()[0];
+        let node = &self.checked.checked().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         item.replay = Box::new(move |payload, _owner| {
@@ -1380,7 +1380,7 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
     let system = sc_system(&subject);
     let effect = case
         .checked
-        .graph()
+        .checked()
         .protocol("Charge")
         .expect("the protocol checks")
         .controls()
@@ -1540,7 +1540,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
     let subject = case.subject("Charge");
     let effect = case
         .checked
-        .graph()
+        .checked()
         .protocol("Charge")
         .expect("the protocol checks")
         .controls()
@@ -2808,7 +2808,7 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
     let letters = CellV(|value| value == 0);
     let effect = case
         .checked
-        .graph()
+        .checked()
         .protocol("Charge")
         .expect("the protocol checks")
         .controls()
@@ -2926,7 +2926,7 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
     let reading = with(effect_reading_claim().replace("using tb over", "using t0 over"));
     let paid = reading
         .checked
-        .graph()
+        .checked()
         .protocol("Charge")
         .expect("the protocol checks")
         .controls()
@@ -2935,12 +2935,12 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
         .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
         .expect("the Paid effect node checks")
         .node();
-    let reads = fsl_eval::simulation::protocol::clause_step_reads(&reading.checked.graph().temporal_clauses()[0]);
+    let reads = fsl_eval::simulation::protocol::clause_step_reads(&reading.checked.checked().temporal_clauses()[0]);
     assert_eq!(reads.effect, std::collections::BTreeSet::from([paid]));
     assert!(reads.message.is_empty() && reads.delivery.is_empty());
     let silent = with(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
     assert_eq!(
-        fsl_eval::simulation::protocol::clause_step_reads(&silent.checked.graph().temporal_clauses()[0]),
+        fsl_eval::simulation::protocol::clause_step_reads(&silent.checked.checked().temporal_clauses()[0]),
         fsl_eval::simulation::protocol::ClauseStepReads::default()
     );
 }
@@ -2957,7 +2957,7 @@ fn production_check(
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2000;
@@ -3092,7 +3092,7 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
         let case = charge_case(&clause);
         let paid = case
             .checked
-            .graph()
+            .checked()
             .protocol("Charge")
             .expect("the protocol checks")
             .controls()
@@ -3103,13 +3103,13 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
             })
             .expect("the Paid effect node checks")
             .node();
-        let reads = fsl_eval::simulation::protocol::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
+        let reads = fsl_eval::simulation::protocol::clause_step_reads(&case.checked.checked().temporal_clauses()[0]);
         assert_eq!(
             reads,
             fsl_eval::simulation::protocol::ClauseStepReads {
                 protocols: std::collections::BTreeSet::from([case
                     .checked
-                    .graph()
+                    .checked()
                     .protocols()
                     .iter()
                     .position(|protocol| protocol.name() == "Charge")
@@ -3198,7 +3198,7 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     let outcome = case.check("Charge", &letters);
     let ModelCheckOutcome::Holds {
@@ -3262,7 +3262,7 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2000;
@@ -3338,7 +3338,7 @@ fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     let request = ProtocolCheckRequest {
         fingerprint: None,
@@ -3391,7 +3391,7 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
     let case = Case::new(&(unit + &claim("always[0,1] holds(k.v >= 0)")));
     let node_of = |kind| {
         case.checked
-            .graph()
+            .checked()
             .protocol("P")
             .expect("the protocol checks")
             .controls()
@@ -3454,7 +3454,7 @@ fn checker_completes(case: &Case, protocol: &str) -> TemporalCertificateCheck {
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     let mut certificate = ClosureCertificate { states: Vec::new() };
     for _ in 0..500 {
@@ -3732,9 +3732,9 @@ fn checker_refusal_with(
     let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
         .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
-    let claim = fsl_replay::node_occurrence(&case.checked.graph().temporal_clauses()[0]);
+    let claim = fsl_replay::node_occurrence(&case.checked.checked().temporal_clauses()[0]);
     check_protocol_closure(
         &fsl_analyze::model_check::protocol_certificate_request(
             subject,
@@ -3802,7 +3802,7 @@ fn check_charge(
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the clause has letters");
     check_charge_with(case, &letters)
 }
@@ -3908,7 +3908,7 @@ fn a_model_subject_step_read_is_refused_before_exploration() {
     let subject = case.subject("Charge").model;
     let system = ModelSystem::new(subject.simulation.clone()).expect("the model subject admits");
     let letters = system
-        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0])
         .expect("the checked clause has model letters");
     let refusal = check_model(
         ModelCheckRequest {
@@ -3957,7 +3957,7 @@ fn a_step_reading_claim_sees_every_protocol_step() {
         )
         .expect("the subject admits");
         let letters = model
-            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .clause_letters(&case.checked.checked().temporal_clauses()[0])
             .expect("the clause has letters");
         fsl_analyze::model_check::every_protocol_step_is_visible_for_test(ModelCheckItem::Clause {
             clause: case.clause(),
@@ -3987,7 +3987,7 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
         )
         .expect("the subject admits");
         let letters = model
-            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .clause_letters(&case.checked.checked().temporal_clauses()[0])
             .expect("the clause has letters");
         if !letters.step_reads().reads_any() {
             crate::package_protocol_forms::with_routes(
@@ -4107,7 +4107,7 @@ fn only_a_clause_that_reads_a_step_has_a_position_fixed() {
         )
         .expect("the subject admits");
         let letters = model
-            .clause_letters(&case.checked.graph().temporal_clauses()[0])
+            .clause_letters(&case.checked.checked().temporal_clauses()[0])
             .expect("the clause has letters");
         let spy = PositionSpy {
             inner: &letters,

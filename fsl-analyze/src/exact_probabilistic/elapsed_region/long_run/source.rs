@@ -2638,7 +2638,7 @@ mod tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("the original delay fraction");
         };
@@ -3143,7 +3143,7 @@ mod tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("the original delay fraction");
         };
@@ -3463,7 +3463,7 @@ mod tests {
                 selected: selected.clone(),
                 draws: Vec::new(),
             }];
-            let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+            let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
             let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
                 panic!("the original long-run predicate");
             };
@@ -3787,7 +3787,7 @@ mod tests {
         );
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("original source admits");
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let instance = system
             .claim_bindings(&claim.over().expect("the original over binding").1)
             .expect("the original population admits")
@@ -3967,7 +3967,7 @@ mod tests {
         );
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("native timed source");
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let reference = world.reference("c");
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
@@ -4304,7 +4304,7 @@ mod potential_law_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("long-run predicate");
         };
@@ -4876,7 +4876,7 @@ mod potential_law_tests {
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Upper");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Upper");
         let reference = world.reference("c");
         let instance = system
             .claim_bindings(&claim.over().unwrap().1)
@@ -5394,7 +5394,7 @@ mod planner_buffer_tests {
         let work = WorkScope::new(crate::timed_world::METER);
         let system =
             ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Lower");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
             panic!("native delay fraction")
         };

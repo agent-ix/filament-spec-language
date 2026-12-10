@@ -1497,7 +1497,7 @@ fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
     let fixture = attempt_fixture("", &run, true);
     let source_controls: Vec<_> = fixture
         .checked
-        .graph()
+        .checked()
         .protocol("P")
         .expect("P checks")
         .controls()
@@ -1654,7 +1654,7 @@ fn the_package_route_reports_message_and_delivery_reads_by_field() {
         clause,
         filament_semantic_value::checking::CheckMode::Linked,
     );
-    let key = fixture.checked.graph().temporal_clauses()[0].identity();
+    let key = fixture.checked.checked().temporal_clauses()[0].identity();
     fixture.with_routes(true, |_, native| {
         let ProtocolDefinition::Package(form) = native
             .model

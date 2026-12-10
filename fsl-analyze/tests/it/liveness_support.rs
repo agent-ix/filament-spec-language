@@ -108,7 +108,7 @@ pub(crate) fn claims_of(
     package: &CheckedPackage,
 ) -> Vec<filament_semantic_value::provenance::OccurrenceKey> {
     package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .map(fsl_replay::node_occurrence)

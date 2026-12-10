@@ -86,7 +86,7 @@ pub(super) fn recheck_model(
     let package = item.checked.package();
     let key = &item.claim.item.claim;
     let Some(node) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())
@@ -96,7 +96,7 @@ pub(super) fn recheck_model(
     let binding = match item.claim.subject.binding_with_source_packages(
         item.packages,
         item.documents,
-        package.graph().source_packages(),
+        package.checker_record().source_packages(),
     ) {
         Ok(binding) => binding,
         Err(_) => return refused("evaluator_unsupported", "ambiguous-source-population"),

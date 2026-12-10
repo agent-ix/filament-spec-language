@@ -101,8 +101,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 .is_ok(),
             "the existing trace-run form keeps its distinct legacy contract"
         );
-        let source = world.package.graph().temporal_clauses()[0].clause();
-        let source_facts = &world.package.graph().temporal_clause_facts()[0];
+        let source = world.package.checked().temporal_clauses()[0].clause();
+        let source_facts = &world.package.checker_record().temporal_clause_facts()[0];
         assert!(source_facts.time_binding().is_some());
         assert!(package_facts.timed());
         let source_binding = source_facts.time_binding().expect("source binding");
@@ -630,7 +630,7 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         .expect("authentic supply");
     let input = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
         .expect("direct dense input");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let selected = bare.claim_name("Claim").expect("named clause");
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)

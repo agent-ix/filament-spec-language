@@ -591,13 +591,13 @@ impl Subject {
 
     /// The source bytes of the package under the labels it names.
     fn provision(&self) -> SourceProvision {
-        SourceProvision::single(self.checked.package().graph().source(), self.unit)
+        SourceProvision::single(self.checked.package().checker_record().source(), self.unit)
     }
 
     /// The item, negotiated by the case: an item for the engine that runs it,
     /// or (FR-281-AC-3) one whose disposition is `unsupported`.
     fn work(&self, item: &EngineItem) -> Result<NegotiatedItem, CaseError> {
-        let graph = self.checked.package().graph();
+        let graph = self.checked.package().checker_record();
         let claim = |name: &str| {
             graph
                 .checked()
@@ -631,7 +631,7 @@ impl Subject {
             finite_bound_available: true,
         };
         let temporal = |max_states: Option<usize>| -> Result<_, CaseError> {
-            let [node] = graph.temporal_clauses() else {
+            let [node] = graph.checked().temporal_clauses() else {
                 return Err(CaseError::at(CaseStage::Check));
             };
             let mut limits = fsl_replay::ModelCheckLimits::default();
@@ -725,7 +725,7 @@ impl Subject {
             }
             EngineItem::Schedulability { claim: name } => {
                 let claim = graph
-                    .task_sets()
+                    .checked().task_sets()
                     .claims()
                     .iter()
                     .find(|claim| claim.name() == *name)

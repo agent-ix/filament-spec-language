@@ -53,7 +53,7 @@ mod tests {
         };
         let claim = filament_semantic_value::provenance::OccurrenceKey::declaration(
             package
-                .graph()
+                .checker_record()
                 .function_identity("marker")
                 .expect("fixture function identity"),
         );
@@ -222,8 +222,8 @@ mod tests {
         );
         let graph = &checked.graph;
         let function = graph
-            .function_by_identity(
-                graph
+            .checked().functions().function_by_identity(
+                &graph
                     .function_identity("marker")
                     .expect("original function identity"),
             )

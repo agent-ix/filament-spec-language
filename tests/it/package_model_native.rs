@@ -295,7 +295,7 @@ fn replay_read_witness(
     let system = model_system(checked.package(), &request, false);
     let node = checked
         .package()
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Low")
@@ -787,7 +787,7 @@ fn temporal_model_reference_literals_work_in_guards_and_captures() {
         .expect("the checked model package admits the temporal guard");
         let node = checked
             .package()
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == "Low")

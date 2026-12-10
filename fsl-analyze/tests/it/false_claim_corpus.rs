@@ -24,9 +24,9 @@ fn reference_interprets_a_checked_postcondition_over_pre_and_current_states() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the postcondition passes front-end checking");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("Increment")
+        .checked().state_clause("Increment")
         .expect("the named postcondition is in the checked graph");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -75,9 +75,9 @@ fn reference_refuses_an_uninterpreted_conjunct_even_after_false() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the checked graph admits the expression outside the reference fragment");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("Refuse")
+        .checked().state_clause("Refuse")
         .expect("the expression is present in the checked graph");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -122,9 +122,9 @@ fn qsl_923_reference_refutes_the_never_set_output_lasso() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the finite product seed is admitted by package checking");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let atom = graph
-        .state_clause("Output")
+        .checked().state_clause("Output")
         .expect("the seed's output predicate is in the checked graph");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -175,9 +175,9 @@ fn qsl_3324_reference_does_not_invent_an_observation_during_a_race_delay() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the seed's finite state predicate is checked");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let predicate = graph
-        .state_clause("P")
+        .checked().state_clause("P")
         .expect("P is a checked state predicate");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -241,7 +241,7 @@ fn qsl_3444_reference_evaluates_the_strict_two_clock_witness() {
         "profile ev = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let timed = &world.package.graph().timed_models()[0];
+    let timed = &world.package.checked().timed_models()[0];
     let rational = |n, d| {
         Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
     };
@@ -323,7 +323,7 @@ fn qsl_3445_reference_refuses_the_skew_model_with_the_data_guard_construct() {
     use filament_exact::{Integer, Rational};
 
     let world = crate::false_claim_timed::seed_3445_world();
-    let timed = &world.package.graph().timed_models()[0];
+    let timed = &world.package.checked().timed_models()[0];
     let rational = |n: i64, d: i64| {
         Rational::new(Integer::from(n), Integer::from(d)).expect("nonzero rational denominator")
     };
@@ -364,9 +364,9 @@ fn qsl_3478_reference_finds_no_path_from_the_trapped_phase() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the seed's finite operation relation is checked");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("Stay")
+        .checked().state_clause("Stay")
         .expect("the stuttering post is checked");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -415,12 +415,12 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the finite random support is checked");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("DrawOne")
+        .checked().state_clause("DrawOne")
         .expect("the random outcome predicate is checked");
     let reward = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .rewards()
         .iter()
         .find(|reward| reward.name() == "Benefit")
@@ -440,7 +440,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
     )])
     .expect("the finite initial state is admitted");
     let random = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .random_parameters()
         .iter()
         .find(|random| random.operation().name() == "drop" && random.parameter() == "b")
@@ -496,9 +496,9 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the finite bounded operation and literal support are checked");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("Activate")
+        .checked().state_clause("Activate")
         .expect("the activation relation is checked");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -561,9 +561,9 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the finite activation model and false bound are checked");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("Activate")
+        .checked().state_clause("Activate")
         .expect("the activation clause is checked");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
@@ -718,7 +718,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     let subject = world.checker();
     let checked = subject
         .check_document(
-            graph.probabilistic_model().claims(),
+            graph.checked().probabilistic_model().claims(),
             &false_identity,
             &candidate,
             limits,
@@ -758,7 +758,7 @@ fn reference_interprets_checked_clock_guards_invariants_and_zero_resets() {
         "profile ev = \"filament.temporal.timed/v1\";\n",
         &body,
     );
-    let timed = &world.package.graph().timed_models()[0];
+    let timed = &world.package.checked().timed_models()[0];
     let clock = |numerator: i64| {
         Rational::new(Integer::from(numerator), Integer::from(2_i64))
             .expect("positive rational clock value")
@@ -936,7 +936,7 @@ fn reference_refuses_disjunctive_operation_guards() {
     )
     .expect("the model with a disjunctive guard passes front-end checking");
 
-    let refusal = fsl_definitional_reference::validate_conjunctive_guards(world.package.graph())
+    let refusal = fsl_definitional_reference::validate_conjunctive_guards(world.package.checker_record())
         .expect_err("the tiny reference refuses disjunctive guards");
     assert_eq!(refusal.construct, "disjunctive operation guard");
 }
@@ -954,7 +954,7 @@ fn reference_refuses_disjunctive_timed_guards() {
     );
     let world = crate::timed_world::world(&document, PROFILES, &body);
 
-    let refusal = fsl_definitional_reference::validate_conjunctive_guards(world.package.graph())
+    let refusal = fsl_definitional_reference::validate_conjunctive_guards(world.package.checker_record())
         .expect_err("the reference refuses a timed disjunction");
     assert_eq!(refusal.construct, "disjunctive timed guard");
 }
@@ -977,7 +977,7 @@ fn reference_accepts_quantiles_under_a_declared_workload() {
     .expect("the checked package admits the quantile claim");
 
     assert_eq!(
-        fsl_definitional_reference::validate_tiny_fragment(world.package.graph()),
+        fsl_definitional_reference::validate_tiny_fragment(world.package.checker_record()),
         Ok(())
     );
 }
@@ -996,7 +996,7 @@ fn reference_refuses_non_integer_clock_constants() {
     );
     let world = crate::timed_world::world(&document, PROFILES, &body);
 
-    let refusal = fsl_definitional_reference::validate_tiny_fragment(world.package.graph())
+    let refusal = fsl_definitional_reference::validate_tiny_fragment(world.package.checker_record())
         .expect_err("a half-unit clock boundary is outside the region fragment");
     assert_eq!(
         refusal.construct,
@@ -1016,7 +1016,7 @@ fn reference_refuses_unbounded_integer_fields() {
     )
     .expect("the front end admits an unbounded integer field");
 
-    let refusal = fsl_definitional_reference::validate_tiny_fragment(world.package.graph())
+    let refusal = fsl_definitional_reference::validate_tiny_fragment(world.package.checker_record())
         .expect_err("the reference does not enumerate an unbounded integer field");
     assert_eq!(refusal.construct, "unbounded integer field");
 }
@@ -1067,7 +1067,7 @@ fn fragment_refusal(model: &crate::prob_world::Model) -> Option<String> {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the front end admits the model");
-    fsl_definitional_reference::validate_tiny_fragment(world.package.graph())
+    fsl_definitional_reference::validate_tiny_fragment(world.package.checker_record())
         .err()
         .map(|refusal| refusal.construct)
 }
@@ -1183,7 +1183,7 @@ fn reference_accepts_a_conjunctive_integer_clock_subject() {
         &body,
     );
     assert_eq!(
-        fsl_definitional_reference::validate_tiny_fragment(world.package.graph()),
+        fsl_definitional_reference::validate_tiny_fragment(world.package.checker_record()),
         Ok(())
     );
 }
@@ -1209,9 +1209,9 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
         &fsl_definitional_reference::ReferenceRewardEvaluator,
     )
     .expect("the bounded model and claim are checked");
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clause("Activate")
+        .checked().state_clause("Activate")
         .expect("the activation clause is checked");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(

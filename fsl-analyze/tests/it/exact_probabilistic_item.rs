@@ -1139,7 +1139,7 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
     let check = |certificate: &fsl_replay::ExactProbabilityCertificate| {
         subject
             .check_exact_reachability(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &item,
                 certificate,
                 128,
@@ -1177,7 +1177,7 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
     let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |bytes: &[u8]| {
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             bytes,
             fsl_replay::ProbabilityDocumentLimits {
@@ -2061,7 +2061,7 @@ fn defined_horizon_zero_always_items_settle_with_checked_exact_evidence() {
     let identity = claim_identity(world.claim("True")).unwrap();
     let checked = subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             terminal
                 .exact_certificate_document()
@@ -2223,7 +2223,7 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
     let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
         .expect("well-formed externally offered certificate");
     let checked = subject.check_document(
-        world.package.graph().probabilistic_model().claims(),
+        world.package.checked().probabilistic_model().claims(),
         &identity,
         &bytes,
         limits,
@@ -2243,7 +2243,7 @@ fn external_always_probability_certificate_is_accepted_and_a_tampered_one_reject
         fsl_replay::write_probability_certificate(&tampered, limits, &Cancel::new()).unwrap();
     assert!(matches!(
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             &tampered,
             limits,
@@ -2420,7 +2420,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             bytes,
             role,
@@ -2625,7 +2625,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     first["rank"] = serde_json::json!(first["rank"].as_u64().unwrap() + 1);
     let checked = subject
         .check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&lower).unwrap(),
             limits,

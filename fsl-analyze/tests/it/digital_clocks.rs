@@ -119,7 +119,7 @@ fn build_with_limits(
     claim: &str,
     limits: ExactProbLimits,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let claim = crate::claims::claim_ref(world.package.graph(), claim);
+    let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -453,7 +453,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
     let mut occurrences = Vec::new();
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for world in &worlds {
-        let claims = crate::claims::claim_refs(world.package.graph());
+        let claims = crate::claims::claim_refs(world.package.checker_record());
         assert_eq!(claims.len(), 1);
         let claim = claims[0];
         let built = build_product(
@@ -800,7 +800,7 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
             deadline_claim("Deadline", "under every scheduler", ">= 0.99", "eventually")
         ),
     );
-    let claims = world.package.graph();
+    let claims = world.package.checker_record();
     let node = |fill: u8| crate::fixture_ids::node_key([fill]);
     let record = |name: &str, fill: u8| {
         let claim = crate::claims::claim_ref(claims, name);
@@ -1537,7 +1537,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
          workload One on M { weight Call::send = 1; weight Call::spin = 1; }\n",
         &deadline_claim("Under", "under One", ">= 0.99", "eventually"),
     );
-    let claim = crate::claims::claim_ref(world.package.graph(), "Under");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Under");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1611,7 +1611,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
 #[test]
 fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
     let world = one_workload("delay M::Call::send ~ exponential(1);\n");
-    let claim = crate::claims::claim_ref(world.package.graph(), "Under");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Under");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1669,7 +1669,7 @@ fn time_forms_over_a_timed_model_check() {
     let world = retx(GUARD, true, "", claims);
     for name in ["MeanLate", "ElapsedLate", "StepsLate"] {
         assert!(
-            crate::claims::claim_refs(world.package.graph())
+            crate::claims::claim_refs(world.package.checker_record())
                 .iter()
                 .any(|claim| claim.name() == name),
             "{name} checks"
@@ -1693,7 +1693,7 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
          probabilistic ElapsedSeconds using ev on M over (c: M::Call) under every scheduler on origin \
          { quantile 0.5 of (elapsed from holds(not c.late) until holds(c.late) within 5 ms) <= 0.003 s }\n";
     let world = retx(GUARD, true, "", claims);
-    let model = world.package.graph();
+    let model = world.package.checker_record();
     let long_run = crate::claims::claim_ref(model, "DelayLongRun");
     assert!(matches!(
         &long_run.form(),
@@ -1747,7 +1747,7 @@ fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
     let claims = "probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin \
          { long_run_fraction holds(c.late) weighted by delay <= 0.5 }\n";
     let world = retx(GUARD, true, "", claims);
-    let model = world.package.graph();
+    let model = world.package.checker_record();
     assert!(matches!(
         &crate::claims::claim_ref(model, "DelayLongRun")
             .form(),
@@ -1811,7 +1811,7 @@ fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
          { long_run_fraction holds(c.late) weighted by cost <= 0.5 }\n";
     let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
     assert!(matches!(
-        &crate::claims::claim_ref(world.package.graph(), "CostLongRun")
+        &crate::claims::claim_ref(world.package.checker_record(), "CostLongRun")
             .form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Reward(_)),
@@ -1824,7 +1824,7 @@ fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
 /// Each named claim settles EN-5's `unsupported_construct/not-yet-implemented`
 /// disposition with no terminal, value or witness.
 fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
-    let model = world.package.graph();
+    let model = world.package.checker_record();
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for &(name, ownership) in rows {
         let claim = crate::claims::claim_ref(model, name);
@@ -1957,7 +1957,7 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
                   on origin { long_run_fraction holds(c.late) <= 0.5 }\n";
     let world = retx(GUARD, true, "", claims);
     let identity = |name: &str| {
-        crate::claims::claim_refs(world.package.graph())
+        crate::claims::claim_refs(world.package.checker_record())
             .into_iter()
             .find(|claim| claim.name() == name)
             .and_then(|claim| claim.claim().occurrence().cloned())
@@ -2003,7 +2003,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
     let world = retx(GUARD, true, "", &claims);
 
     for (name, _, expected_formula_nodes) in cases {
-        let selected_claim = crate::claims::claim_refs(world.package.graph())
+        let selected_claim = crate::claims::claim_refs(world.package.checker_record())
             .into_iter()
             .find(|claim| claim.name() == name)
             .unwrap_or_else(|| panic!("{name} is a checked claim"));
@@ -2084,7 +2084,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
         ),
         "{minimum:#?}"
     );
-    let selected = crate::claims::claim_ref(world.package.graph(), "Nested");
+    let selected = crate::claims::claim_ref(world.package.checker_record(), "Nested");
     let identity = selected
         .claim().occurrence()
         .expect("the claim has a package identity");
@@ -2271,7 +2271,7 @@ fn settle_trio(
             simulation: world.request(),
             proof_bounds: Vec::new(),
         },
-        claim: crate::claims::claim_ref(world.package.graph(), claim),
+        claim: crate::claims::claim_ref(world.package.checker_record(), claim),
         limits: ExactProbLimits::default(),
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
@@ -2397,7 +2397,7 @@ fn assert_forged_initial_values_rejected(
         .collect();
     assert!(!initial_rows.is_empty(), "the exact value has initial rows");
     let identity = claim_identity(
-        crate::claims::claim_ref(world.package.graph(), claim),
+        crate::claims::claim_ref(world.package.checker_record(), claim),
     )
     .expect("an identity");
     for initial_row in initial_rows {
@@ -2405,7 +2405,7 @@ fn assert_forged_initial_values_rejected(
             let mut altered = document.clone();
             altered["values"][initial_row]["value"] = text(value);
             let checked = world.checker().check_document(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &identity,
                 &serde_json::to_vec(&altered).expect("serializes"),
                 fsl_replay::ProbabilityDocumentLimits {
@@ -3294,7 +3294,7 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
     let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
     let world = retx(GUARD, true, "", &every_window("Deep", ">= 0.99", formula));
     let probe = |sorted: bool| {
-        let claim = crate::claims::claim_ref(world.package.graph(), "Deep");
+        let claim = crate::claims::claim_ref(world.package.checker_record(), "Deep");
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(512 * 1024)

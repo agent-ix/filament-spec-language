@@ -835,8 +835,8 @@ impl World {
         check(
             "source",
             &source,
-            self.package.graph().probabilistic_model().claims(),
-            self.package.graph().probabilistic_facts(),
+            self.package.checked().probabilistic_model().claims(),
+            self.package.checker_record().probabilistic_facts(),
         );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit(
@@ -892,7 +892,7 @@ impl World {
     /// The reference of the object `key` of `model`'s object type.
     pub(crate) fn reference(&self, model: &Model, key: &str) -> filament_exact::ObjectReference {
         let (effective, universe) = declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &filament_checked::key::DeclarationKey {
@@ -911,7 +911,7 @@ impl World {
 
     /// The claim declared `name`.
     pub(crate) fn claim(&self, name: &str) -> fsl_replay::ClaimRef<'_> {
-        crate::claims::claim_ref(self.package.graph(), name)
+        crate::claims::claim_ref(self.package.checker_record(), name)
     }
 
     /// The model subject over the initial snapshot.
@@ -952,7 +952,7 @@ pub(crate) fn source_population(
     population: &str,
 ) -> filament_checked::key::DeclarationKey {
     package
-        .graph()
+        .checker_record()
         .source_packages()
         .iter()
         .flat_map(|source| &source.records)

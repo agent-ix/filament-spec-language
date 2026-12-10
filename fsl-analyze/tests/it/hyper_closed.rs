@@ -450,7 +450,7 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
     let subject = world.subject();
     let own = world
         .package
-        .graph()
+        .checked()
         .model_package_identity("V")
         .expect("V names a model")
         .to_owned();

@@ -2417,7 +2417,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         .into_value();
         let package = checked.package();
         let protocol = package
-            .graph()
+            .checked()
             .protocol("Flow")
             .expect("the checked protocol");
         let awaited = &protocol.awaits()[0];
@@ -2425,15 +2425,15 @@ protocol Flow using p over (input: M::Widget) on origin {
             sequence_authority: "caller-events".into(),
         };
         let selection = fsl_package::TemporalClockSelection::new(
-            package.graph().source().clone(),
-            package.graph().protocol_facts_of(protocol)
+            package.checker_record().source().clone(),
+            package.checker_record().protocol_facts_of(protocol)
                 .expect("the protocol's facts")
                 .await_span(0)
                 .expect("the await's span"),
             clock.clone(),
         );
         let provision =
-            super::super::SourceProvision::single(package.graph().source(), text.as_bytes())
+            super::super::SourceProvision::single(package.checker_record().source(), text.as_bytes())
                 .with_temporal_selections(vec![selection]);
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
         let binding = SubjectBinding {
@@ -2475,7 +2475,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: Some(&source_observation),
         };
         let keys = package
-            .graph()
+            .checked()
             .protocol_node_keys("Flow")
             .expect("the checked protocol identities");
         let anchor = keys.clause().clone().expect("the protocol clause identity");

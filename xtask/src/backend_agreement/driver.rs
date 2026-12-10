@@ -1097,7 +1097,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
         let clause = checked
             .package()
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| {
@@ -1110,7 +1110,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             .expect("the protocol formula has usable letters");
         let protocol = checked
             .package()
-            .graph()
+            .checked()
             .protocol(&protocol_binding.protocol)
             .expect("the selected protocol is in the checked package");
         let memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve(

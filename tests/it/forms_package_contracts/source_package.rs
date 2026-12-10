@@ -63,11 +63,11 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
         assert!(graph.function_identity("missing").is_none());
         let package = CheckedPackage::link(graph);
         assert_eq!(
-            package.graph().function_identity("callee"),
+            package.checker_record().function_identity("callee"),
             Some(callee_id.clone())
         );
         assert_eq!(
-            package.graph().function_identity("caller"),
+            package.checker_record().function_identity("caller"),
             Some(caller_id.clone())
         );
         let read = fsl_package::read_evaluation_package(

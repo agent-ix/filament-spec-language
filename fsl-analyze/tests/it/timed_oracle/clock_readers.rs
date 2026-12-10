@@ -144,7 +144,7 @@ fn wake() -> World {
 }
 
 fn template<'w>(world: &'w World, name: &str) -> fsl_replay::ClaimRef<'w> {
-    crate::claims::claim_ref(world.package.graph(), name)
+    crate::claims::claim_ref(world.package.checker_record(), name)
 }
 
 /// The checked `phase = 0` and `phase = 1` predicates of the `Ge` template.
@@ -607,7 +607,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let workload = world
         .package
-        .graph()
+        .checked()
         .probabilistic_model()
         .workload("W")
         .expect("the workload checks");

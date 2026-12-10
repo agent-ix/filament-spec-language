@@ -60,7 +60,7 @@ impl Negotiate for Recording {
 }
 
 fn plan(world: &World, steps: &[(&str, &str)], edges: &[(&str, &str)]) -> VerificationPlan {
-    let clause = &world.package.graph().temporal_clauses()[0];
+    let clause = &world.package.checked().temporal_clauses()[0];
     let nodes: Vec<_> = steps
         .iter()
         .map(|(name, method)| {
@@ -78,7 +78,7 @@ fn plan(world: &World, steps: &[(&str, &str)], edges: &[(&str, &str)]) -> Verifi
         })
         .collect();
     serde_json::from_value(json!({
-        "format": "filament.verification-plan/v1", "package": world.package.graph().package_name(),
+        "format": "filament.verification-plan/v1", "package": world.package.checked().package_name(),
         "plan": {"name": "Release", "qualified_name": ["Release"],
             "source_location": {"source": {"authority": "test", "identity": "plan"}, "start": 0, "end": 1}},
         "profile": "p", "nodes": nodes,
@@ -218,7 +218,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             else {
                 panic!("package identity owns the next refusal");
             };
-            assert_eq!(expected, world.package.graph().package_name());
+            assert_eq!(expected, world.package.checked().package_name());
             assert_eq!(actual, "different-package");
             document.package = expected;
             let failure = execute_plan(
@@ -263,8 +263,8 @@ fn select_value_claim(
     world: &World,
     node: &mut fsl_package::verification_plan::VerificationPlanNode,
 ) {
-    let graph = world.package.graph();
-    let callable = graph.callable("Subject").expect("value function");
+    let graph = world.package.checker_record();
+    let callable = graph.checked().functions().callable("Subject").expect("value function");
     let body = graph
         .semantic_graph()
         .node(callable.identity().clone())
@@ -996,7 +996,7 @@ fn contract_method_negotiates_an_operation_contract_item() {
     let mut plan = plan(&world, &[("contract", "contract_check")], &[]);
     let clause = world
         .package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "Inc")
@@ -1059,7 +1059,7 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
         ],
         &[],
     );
-    plan.package = world.package.graph().package_name().into();
+    plan.package = world.package.checked().package_name().into();
     let claim = world.package.checked().probabilistic_model().claims()[0]
         .occurrence()
         .expect("claim occurrence");
@@ -1272,7 +1272,7 @@ fn select_invariant(
 ) {
     let clause = world
         .package
-        .graph()
+        .checked()
         .state_clause("AtMostThree")
         .expect("the invariant");
     node.claim.node = serde_json::from_value(

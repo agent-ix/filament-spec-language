@@ -688,13 +688,13 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     let world = crate::graph_world::temporal_config_world();
     let claim = world.claim("ReachesTwo");
     let mut selections = crate::fill::tcb_01_event_position_selection(&world.package);
-    let hyper = &world.package.graph().hyper_clauses()[0];
+    let hyper = &world.package.checked().hyper_clauses()[0];
     // FR-640: a hyper clause is configured per quantified trace, so its
     // selection names the trace it serves.
     for quantifier in hyper.quantifiers() {
         let mut selection = fsl_package::TemporalClockSelection::new(
-            world.package.graph().source().clone(),
-            world.package.graph().hyper_clause_facts()[0].span(),
+            world.package.checker_record().source().clone(),
+            world.package.checker_record().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
@@ -791,13 +791,13 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let world = crate::graph_world::temporal_config_world();
     let claim = world.claim("ReachesTwo");
     let package = &world.package;
-    let temporal = package.graph().temporal_clauses()[0].clause();
-    let hyper = &package.graph().hyper_clauses()[0];
+    let temporal = package.checked().temporal_clauses()[0].clause();
+    let hyper = &package.checked().hyper_clauses()[0];
     let mut selections = crate::fill::tcb_01_event_position_selection(package);
     for quantifier in hyper.quantifiers() {
         let mut selection = fsl_package::TemporalClockSelection::new(
-            package.graph().source().clone(),
-            world.package.graph().hyper_clause_facts()[0].span(),
+            package.checker_record().source().clone(),
+            world.package.checker_record().hyper_clause_facts()[0].span(),
             fsl_package::ClockConfiguration::EventPosition {
                 sequence_authority: "test-hyper-events".into(),
             },
@@ -817,7 +817,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
-        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        fsl_semantics::library::LibraryName::new(package.checked().package_name())
             .expect("the package name is a library name"),
         world.packages(),
         emit.read_limits(),

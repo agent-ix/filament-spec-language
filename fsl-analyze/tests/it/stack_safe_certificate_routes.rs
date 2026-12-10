@@ -252,7 +252,7 @@ impl Counter {
         let mut documents = ModelDocuments::new(counter::document(false));
         let initial = documents.start("deep-start", &[("c", 0)]);
         let package = deep_unit(&documents.document, source.clone(), DEPTH + 16);
-        let site = &package.graph().temporal_clauses()[0];
+        let site = &package.checked().temporal_clauses()[0];
         assert_deep_atom(site);
         let clause = site.clause().clone();
         let claim = fsl_replay::node_occurrence(site);
@@ -393,7 +393,7 @@ fn stack_safe_closure_certificate_deep() {
             started.elapsed()
         );
         let system = world.system();
-        let site = &world.package.graph().temporal_clauses()[0];
+        let site = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(site).expect("source atom letters");
         let limits = world.identity_limits(&system);
         eprintln!(
@@ -443,7 +443,7 @@ fn stack_safe_component_certificate_deep() {
     on_small_stack(|| {
         let world = Counter::new(true);
         let system = world.system();
-        let site = &world.package.graph().temporal_clauses()[0];
+        let site = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(site).expect("source atom letters");
         let limits = world.identity_limits(&system);
         let ProofCertificate::Component(certificate) = world.proof(&letters, limits) else {
@@ -476,7 +476,7 @@ fn stack_safe_component_certificate_deep() {
 fn stack_safe_prove_provider_deep() {
     on_small_stack(|| {
         let world = Counter::new(false);
-        let site = &world.package.graph().temporal_clauses()[0];
+        let site = &world.package.checked().temporal_clauses()[0];
         let backend = BackendId::new("en-1");
         let candidate = Candidate::new(backend.clone());
         let mut item = ClaimItem::new(
@@ -513,7 +513,7 @@ fn stack_safe_prove_provider_deep() {
                 initial: subject.simulation.initial,
                 universes: subject.simulation.universes,
             },
-            &SourceProvision::single(world.package.graph().source(), world.source.as_bytes()),
+            &SourceProvision::single(world.package.checker_record().source(), world.source.as_bytes()),
             &[NegotiatedItem {
                 item,
                 disposition: RouteDisposition::Supported(candidate),
@@ -572,7 +572,7 @@ fn stack_safe_zone_certificate_deep() {
             ),
             DEPTH + 16,
         );
-        assert_deep_atom(&world.package.graph().temporal_clauses()[0]);
+        assert_deep_atom(&world.package.checked().temporal_clauses()[0]);
         let certificate = crate::zone_search::proved(crate::zone_search::claim(
             &world,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
@@ -608,7 +608,7 @@ fn stack_safe_hybrid_certificate_deep() {
         );
         let package = deep_unit(&counter::document(false), source, DEPTH + 16);
         eprintln!("hybrid deep: source admitted at {:?}", started.elapsed());
-        let graph = package.graph();
+        let graph = package.checker_record();
         let claim = &graph.hybrid_claims()[0];
         let HybridFormula::Always(_, body) = &claim.formula else {
             panic!("the temporal skeleton is always holds")

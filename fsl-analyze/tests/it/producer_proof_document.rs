@@ -112,7 +112,7 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
         let system = ModelSystem::new(fixture.subject().simulation).unwrap();
         let claim = fixture.claim("Likely");
         let item = claim_identity(claim).unwrap();
-        let claims = fixture.package.graph().probabilistic_model().claims();
+        let claims = fixture.package.checked().probabilistic_model().claims();
         let direct = cyclic_mdp_proof_document(
             &system,
             claim,

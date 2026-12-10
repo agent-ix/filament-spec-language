@@ -384,7 +384,7 @@ impl World {
     /// The original unit bytes keyed by the package graph's declared source.
     pub(crate) fn source_provision(&self) -> fsl_analyze::analyze::SourceProvision {
         fsl_analyze::analyze::SourceProvision::single(
-            self.package.graph().source(),
+            self.package.checker_record().source(),
             &self.extra.source,
         )
     }
@@ -487,12 +487,12 @@ impl World {
     /// The temporal clock selections the package's emission is read under.
     fn temporal_clock_selections(&self) -> Vec<fsl_package::TemporalClockSelection> {
         let mut selections = crate::fill::tcb_01_event_position_selection(&self.package);
-        let graph = self.package.graph();
-        for (hyper, facts) in graph.hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        let graph = self.package.checker_record();
+        for (hyper, facts) in graph.checked().hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
             // FR-640: a hyper clause is configured per quantified trace.
             for quantifier in hyper.quantifiers() {
                 let mut selection = fsl_package::TemporalClockSelection::new(
-                    self.package.graph().source().clone(),
+                    self.package.checker_record().source().clone(),
                     facts.span(),
                     fsl_package::ClockConfiguration::EventPosition {
                         sequence_authority: "test-hyper-events".into(),
@@ -518,7 +518,7 @@ impl World {
         limits: ReplayLimits,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
-        let original_source = self.package.graph().source();
+        let original_source = self.package.checker_record().source();
         let source_bytes = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
             output_owner,
@@ -619,7 +619,7 @@ impl World {
     /// The reference of the object `key` of the world's type.
     pub(crate) fn reference(&self, key: &str) -> ObjectReference {
         let (effective, universe) = declared_type_universe_for(
-            self.package.graph().model_selections(),
+            self.package.checked().model_selections(),
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &self.extra.model.key(self.extra.model.object),
@@ -632,7 +632,7 @@ impl World {
     /// The checked claim `name`.
     pub(crate) fn claim(&self, name: &str) -> &CheckedStateGraphClaim {
         self.package
-            .graph()
+            .checked()
             .state_graph_claims()
             .iter()
             .find(|claim| claim.name() == name)

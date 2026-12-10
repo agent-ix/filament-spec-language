@@ -152,9 +152,9 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         .unwrap()
         .into_value();
     let mut offered: Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
-    let graph = checked[0].package().graph();
+    let graph = checked[0].package().checker_record();
     let (_, refinement) = graph
-        .refinements()
+        .checked().refinements()
         .iter()
         .zip(graph.refinement_facts())
         .find(|(refinement, _)| refinement.name() == "CasTwice")

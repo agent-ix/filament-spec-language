@@ -194,7 +194,7 @@ fn optional_note_source(argument: &str) -> String {
 }
 
 fn capture_dispatch_decisions(checked: &CheckedUnit) -> Vec<CapturedDecision> {
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     graph
         .dispatch_producer_decisions()
         .iter()

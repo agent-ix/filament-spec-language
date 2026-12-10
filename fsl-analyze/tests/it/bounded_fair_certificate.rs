@@ -82,7 +82,7 @@ use filament_checked::model::probabilistic::ProbForm;
         panic!("the actual input must evaluate as undefined, not refuse or return false");
     };
     let result = subject.check_document(
-        undefined.package.graph().probabilistic_model().claims(),
+        undefined.package.checked().probabilistic_model().claims(),
         &item,
         &bytes,
         limits(),
@@ -106,7 +106,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     );
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
+    let claims = world.package.checked().probabilistic_model().claims();
     for phase in [
         BoundedFairProbabilityPhase::Intake,
         BoundedFairProbabilityPhase::Declaration,
@@ -338,7 +338,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let item = claim_identity(world.claim("Likely")).unwrap();
     assert!(matches!(
         subject.check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),

@@ -883,7 +883,7 @@ fn the_checker_resolves_each_clause_s_identity_from_the_package() {
     let [c, d] = clauses.as_slice() else {
         panic!("two declared clauses");
     };
-    let nodes = package.graph().temporal_clauses();
+    let nodes = package.checked().temporal_clauses();
     let [node_c, node_d] = nodes else {
         panic!("two clause declarations");
     };
@@ -963,7 +963,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         letters: &*invariant.letters,
     };
     let foreign_occurrence =
-        fsl_replay::node_occurrence(&other_package.graph().temporal_clauses()[0]);
+        fsl_replay::node_occurrence(&other_package.checked().temporal_clauses()[0]);
     let foreign_claim = CheckItem::Clause {
         claim: &foreign_occurrence,
     };
@@ -2104,7 +2104,7 @@ const AT_MOST: &str =
 fn state_clause<'w>(world: &'w World, name: &str) -> &'w filament_checked::model::state_clause::CheckedStateClause {
     world
         .package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == name)

@@ -60,7 +60,7 @@ fn node_of(make: fn(&str) -> Case, kind: &str, node: &str) -> usize {
     let case = make(&format!(
         "always[0,1] holds(present({read}) or not present({read}))"
     ));
-    let reads = fsl_eval::simulation::protocol::clause_step_reads(&case.checked.graph().temporal_clauses()[0]);
+    let reads = fsl_eval::simulation::protocol::clause_step_reads(&case.checked.checked().temporal_clauses()[0]);
     let ids = if kind == "message" {
         reads.message
     } else {
@@ -540,7 +540,7 @@ fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
     let model =
         ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
-    let node = &case.checked.graph().temporal_clauses()[0];
+    let node = &case.checked.checked().temporal_clauses()[0];
     let letters = model
         .clause_letters(node)
         .expect("the production letters build");

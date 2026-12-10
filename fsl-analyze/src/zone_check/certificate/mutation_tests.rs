@@ -126,8 +126,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         .expect("the fixture admits the timed model");
     let claim = world
         .package
-        .graph()
-        .state_graph_claim(claim_name)
+        .checked().state_graph_claims().iter().find(|claim| claim.name() == claim_name)
         .expect("the named authored state-graph claim");
     let occurrence = claim
         .occurrence()

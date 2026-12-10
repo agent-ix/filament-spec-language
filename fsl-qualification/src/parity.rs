@@ -1807,8 +1807,8 @@ fn finish_call(
     let signature = compiled
         .checked
         .package()
-        .graph()
-        .callable(function)
+        .checked()
+        .functions().callable(function)
         .ok_or_else(|| UnbuildableCause::UnknownFunction(function.to_owned()))?;
     let mut population_meter = fsl_semantics::model::population::AdmissionMeter::new(
         fsl_semantics::model::population::PopulationAdmissionLimits::default(),
@@ -1843,7 +1843,7 @@ fn finish_call(
 
 fn materialize_composite_arguments(package: &CheckedPackage, functions: &mut [ParityFunction]) {
     for function in functions {
-        let Some(signature) = package.graph().callable(&function.name) else {
+        let Some(signature) = package.checked().functions().callable(&function.name) else {
             continue;
         };
         for (tuple_index, tuple) in function.arguments.iter_mut().enumerate() {
@@ -2019,7 +2019,7 @@ fn admit_corpus_object_environment(
         .collect::<Vec<_>>();
     fsl_semantics::model::observation::admit_trace_snapshot(
         &models,
-        compiled.checked.package().graph().scope().types(),
+        compiled.checked.package().checked().scope().types(),
         &compiled.packages,
         SpineLimits::default().model,
         &provision,
@@ -2204,7 +2204,7 @@ fn admit_population(
         .collect::<Result<Vec<_>, _>>()?;
     let document = fsl_semantics::model::observation::admitted_population_document(
         &model.view,
-        compiled.checked.package().graph().scope().types(),
+        compiled.checked.package().checked().scope().types(),
         environment,
         &population_key,
         &member_order,
@@ -2594,13 +2594,13 @@ mod generator_tests {
                             String::from_utf8_lossy(&source)
                         )
                     });
-            let graph = checked.package().graph();
+            let graph = checked.package().checker_record();
             for function in functions {
                 let callable = graph
-                    .callable(&function.name)
+                    .checked().functions().callable(&function.name)
                     .expect("generated signature is checked");
                 let checked_function = graph
-                    .function_by_identity(callable.identity().clone())
+                    .checked().functions().function_by_identity(&callable.identity().clone())
                     .expect("generated body is checked");
                 let mut pending = vec![checked_function.body()];
                 let mut nodes = 0;

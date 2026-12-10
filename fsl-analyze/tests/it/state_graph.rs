@@ -4479,7 +4479,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let world = crate::graph_world::temporal_config_world();
-    let own = world.package.graph().hyper_clauses()[0]
+    let own = world.package.checked().hyper_clauses()[0]
         .occurrence()
         .expect("an assembled hyper clause has an occurrence")
         .clone();

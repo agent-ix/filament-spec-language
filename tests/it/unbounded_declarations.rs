@@ -371,7 +371,7 @@ fn domain_of_parameter(graph: &CheckedGraph) -> DomainKey {
 #[test]
 fn a_claim_over_an_unbounded_set_has_no_candidate_with_an_empty_registry() {
     let package = package(UNBOUNDED_CLAIM);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     let [item] = items.as_slice() else {
         panic!("one item for the `+`: {items:#?}");
@@ -403,7 +403,7 @@ fn a_claim_over_an_unbounded_set_has_no_candidate_with_an_empty_registry() {
 fn a_bounded_only_backend_leaves_the_unbounded_item_requiring_a_bound() {
     let package = package(UNBOUNDED_CLAIM);
     let (registry, kani) = registry(Capability::ValueValidity);
-    let items = items_from_requirements(package.graph().requirements(), &registry, None);
+    let items = items_from_requirements(package.checker_record().requirements(), &registry, None);
     let [item] = items.as_slice() else {
         panic!("one item: {items:#?}");
     };
@@ -427,7 +427,7 @@ fn a_bounded_only_backend_leaves_the_unbounded_item_requiring_a_bound() {
 #[test]
 fn a_bounded_request_is_its_own_item_distinct_per_bound() {
     let package = package(UNBOUNDED_CLAIM);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let records = graph.requirements();
     let (registry, kani) = registry(Capability::ValueValidity);
     let items = items_from_requirements(records, &registry, None);
@@ -505,7 +505,7 @@ fn a_bounded_request_is_its_own_item_distinct_per_bound() {
 #[test]
 fn a_quantity_root_leaves_no_finite_bound_available() {
     let package = package(UNBOUNDED_CLAIM);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let s = domain_of_parameter(graph);
     let quantity = DomainKey::Node {
         node: NodeKey::new("fixture", vec![PathSegment::Text("quantity".into())], 0)
@@ -646,7 +646,7 @@ const UNBOUNDED_QUANTIFIER: &str =
 #[test]
 fn a_quantifier_claim_over_an_unbounded_set_is_a_negotiated_item() {
     let package = package(UNBOUNDED_QUANTIFIER);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     let [item] = items.as_slice() else {
         panic!("one quantifier claim item: {items:#?}");

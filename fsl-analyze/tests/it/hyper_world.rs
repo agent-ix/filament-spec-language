@@ -789,7 +789,7 @@ impl World {
             )
             .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
-        let [clause] = package.graph().hyper_clauses() else {
+        let [clause] = package.checked().hyper_clauses() else {
             panic!("{declaration}: one checked hyper clause");
         };
         let clause = clause.clone();
@@ -1116,7 +1116,7 @@ impl World {
         );
         let span = self
             .package
-            .graph()
+            .checker_record()
             .hyper_clause_facts()
             .first()
             .expect("the clause has facts")

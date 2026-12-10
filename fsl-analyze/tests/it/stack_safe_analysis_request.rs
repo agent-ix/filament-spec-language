@@ -165,12 +165,12 @@ fn stack_safe_analysis_request_deep() {
                 LIBRARY,
                 top.as_ref().map(|(name, package)| (name.as_str(), package)),
             );
-            provision.insert(package.graph().source(), LIBRARY.as_bytes().to_vec());
+            provision.insert(package.checker_record().source(), LIBRARY.as_bytes().to_vec());
             top = Some((name, Arc::new(package)));
         }
         let (name, last) = top.expect("the chain has links");
         let package = link("test/root", UNIT, Some((&name, &last)));
-        let site = &package.graph().hybrid_claim_sites()[0];
+        let site = &package.checker_record().hybrid_claim_sites()[0];
         let candidate = Candidate::new(BackendId::new(BACKEND));
         let item = NegotiatedItem {
             item: ClaimItem {
@@ -194,7 +194,7 @@ fn stack_safe_analysis_request_deep() {
         let packages =
             fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model documents");
         let snapshots = DocumentProvision::new();
-        provision.insert(package.graph().source(), UNIT.as_bytes().to_vec());
+        provision.insert(package.checker_record().source(), UNIT.as_bytes().to_vec());
         let _ = analyze(
             &package,
             &AnalyzeRequest {

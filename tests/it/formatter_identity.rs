@@ -841,7 +841,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::CheckedGraph, source: &str
             .semantic_graph()
             .node(key.clone())
             .expect("the original subtype occurrence names a checked node");
-        assert_eq!(graph.occurrence(key.clone(), &origin), Some(location));
+        assert_eq!(graph.checked().occurrences().resolve(&key.clone(), &origin), Some(location));
         let region = graph.occurrence_region(key.clone(), &origin);
         eprintln!(
             "state fixture 13: occurrence={key:?}/{origin:?} location={location:?} region={region:?}"
@@ -884,7 +884,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::CheckedGraph, source: &str
                 eprintln!("state fixture 13: anchor root={root:?} authored bytes={bytes:?}");
                 if let Origin::StateClause { clause, index } = &root.origin {
                     assert_eq!(
-                        graph.state_clauses()[*index].name(),
+                        graph.checked().state_clauses()[*index].name(),
                         clause.as_str(),
                         "the anchor names its actual checked clause"
                     );
@@ -1009,8 +1009,8 @@ fn state_generated_occurrences_have_authored_regions() {
         )
         .expect("the original three clauses check before emission");
     let authored_names = ["ParentOrder", "NoCycle", "VersionUnchanged"];
-    assert_eq!(graph.state_clauses().len(), authored_names.len());
-    for (clause, expected) in graph.state_clauses().iter().zip(authored_names) {
+    assert_eq!(graph.checked().state_clauses().len(), authored_names.len());
+    for (clause, expected) in graph.checked().state_clauses().iter().zip(authored_names) {
         assert_eq!(clause.name(), expected, "original authored clause order");
     }
     let mut generated_zero = 0;
@@ -1069,7 +1069,7 @@ fn state_generated_occurrences_have_authored_regions() {
             .expect("the clause index names an original authored declaration");
         assert_eq!(name.as_str(), *expected, "authored clause name and index");
         assert_eq!(
-            graph.state_clauses()[*index].name(),
+            graph.checked().state_clauses()[*index].name(),
             name.as_str(),
             "the occurrence names its checked clause"
         );

@@ -227,7 +227,7 @@ fn bounded_undefined_observation_replays_on_source_and_package_routes() {
 fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ordinal() {
     let world = World::new(&prob_world::link(EXACT));
     let twin = World::new(&prob_world::link(EXACT));
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     let work = WorkScope::new(prob_world::UNLIMITED);
@@ -353,7 +353,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
 fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let world = availability();
     let twin = availability();
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let bytes = produce(&world, "Lower");
     let name = "Lower";
     world.on_both_routes(|route, subject, claims, _facts| {
@@ -449,7 +449,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
 fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let world = World::new(&prob_world::link(FAIR));
     let twin = World::new(&prob_world::link(FAIR));
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims, _facts| {
@@ -515,7 +515,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
 fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let world = mdp_world(">=", "x.phase = 1");
     let twin = mdp_world(">=", "x.phase = 1");
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims, _facts| {
@@ -622,7 +622,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
         "<= 4",
         true,
     ));
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let bytes = produce(&world, "Cost");
     let name = "Cost";
     world.on_both_routes(|route, subject, claims, _facts| {
@@ -689,7 +689,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
 fn reachability_over_no_instances_is_no_instance_on_both_routes() {
     let world = World::with_objects(&prob_world::link(EXACT), &[]);
     let twin = World::with_objects(&prob_world::link(EXACT), &[]);
-    let foreign = twin.package.graph().probabilistic_model().claims();
+    let foreign = twin.package.checked().probabilistic_model().claims();
     let item = {
         let occurrence = world
             .claim("Likely")

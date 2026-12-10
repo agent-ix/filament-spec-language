@@ -140,13 +140,13 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         &[start([0, 0, 0])],
         &KEYS,
     );
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     assert_eq!(
-        graph.state_clause("Low").expect("Low is checked").kind(),
+        graph.checked().state_clause("Low").expect("Low is checked").kind(),
         filament_semantic_value::temporal::StateClauseKind::Constraint
     );
     assert_eq!(
-        graph.state_clause("Wide").expect("Wide is checked").kind(),
+        graph.checked().state_clause("Wide").expect("Wide is checked").kind(),
         filament_semantic_value::temporal::StateClauseKind::Invariant
     );
     let outcome = world
@@ -166,8 +166,8 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         }
     ));
 
-    let low = graph.state_clause("Low").expect("Low remains checked");
-    let wide = graph.state_clause("Wide").expect("Wide remains checked");
+    let low = graph.checked().state_clause("Low").expect("Low remains checked");
+    let wide = graph.checked().state_clause("Wide").expect("Wide remains checked");
     let low_key = fsl_foundation::node_wire::node_key_to_json(&low.identity())
         .expect("the checked Low identity has a wire node key");
     assert_eq!(low_key["package"], "package");
@@ -1279,7 +1279,7 @@ fn a_constraint_preserves_full_model_obligation_identity() {
     let world = count(&[infinite("always holds(x.v <= 3)")]);
     let subject = world.subject();
     let context = SubjectContext::new(&subject).expect("the package emits");
-    let [clause] = world.package.graph().temporal_clauses() else {
+    let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
     let written = |reductions: Reductions| {
@@ -1888,7 +1888,7 @@ fn reductions_but_the_constraint_enter_the_obligation_identity() {
     let world = cycle(true, &[[0, 0, 0]], &[infinite("always holds(x.v <= 2)")]);
     let subject = world.subject();
     let context = SubjectContext::new(&subject).expect("the package emits");
-    let [clause] = world.package.graph().temporal_clauses() else {
+    let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
     let written = |reductions: Reductions| {

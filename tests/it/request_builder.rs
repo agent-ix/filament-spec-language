@@ -131,7 +131,7 @@ fn int(lower: i64, upper: i64) -> ValueType {
 #[test]
 fn tc_449_one_item_per_record_in_key_order() {
     let package = package(SQ);
-    let records = package.graph().requirements();
+    let records = package.checker_record().requirements();
     assert_eq!(records, check(SQ).requirements());
     let (registry, kani) = registry(Capability::ValueValidity);
     let items = items_from_requirements(records, &registry, None);
@@ -172,7 +172,7 @@ fn tc_449_one_item_per_record_in_key_order() {
 #[test]
 fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
     let package = package(BIG);
-    let graph = package.graph();
+    let graph = package.checker_record();
     let records = graph.requirements();
     let (registry, _) = registry(Capability::ValueValidity);
     let items = items_from_requirements(records, &registry, None);
@@ -235,7 +235,7 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
 #[test]
 fn tc_449_every_record_is_an_item_whatever_its_candidates() {
     let package = package(SQ);
-    let records = package.graph().requirements();
+    let records = package.checker_record().requirements();
     let (contracts, _) = registry(Capability::OperationContract);
     let items = items_from_requirements(records, &contracts, None);
     assert_eq!(items.len(), 3);
@@ -262,7 +262,7 @@ fn tc_449_a_package_with_no_records_gives_no_items() {
         package("function both using v(b: Boolean, c: Boolean): Boolean pure { b and c }");
     let (registry, _) = registry(Capability::ValueValidity);
     assert_eq!(
-        items_from_requirements(package.graph().requirements(), &registry, None),
+        items_from_requirements(package.checker_record().requirements(), &registry, None),
         []
     );
 }
@@ -274,7 +274,7 @@ fn tc_449_a_package_with_no_records_gives_no_items() {
 #[test]
 fn tc_449_two_items_at_one_node_carry_their_own_result_bounds() {
     let package = package(TWO_CALLEES);
-    let records = package.graph().requirements();
+    let records = package.checker_record().requirements();
     let (registry, _) = registry(Capability::ValueValidity);
     let items = items_from_requirements(records, &registry, None);
     let [first, second] = items.as_slice() else {
@@ -314,7 +314,7 @@ fn tc_449_two_items_at_one_node_carry_their_own_result_bounds() {
 #[test]
 fn tc_449_inc_item_carries_its_enclosing_narrow_as_conversion_context() {
     let package = package(INC);
-    let records = package.graph().requirements();
+    let records = package.checker_record().requirements();
     let (registry, _) = registry(Capability::ValueValidity);
     let items = items_from_requirements(records, &registry, None);
     let [item] = items.as_slice() else {
@@ -324,7 +324,7 @@ fn tc_449_inc_item_carries_its_enclosing_narrow_as_conversion_context() {
         .conversion_context()
         .expect("the narrowed add carries a conversion context");
     assert_ne!(context.node(), item.node());
-    let graph = package.graph().semantic_graph();
+    let graph = package.checker_record().semantic_graph();
     let narrow = graph
         .node(context.node().clone())
         .expect("the context names a graph node");
@@ -349,7 +349,7 @@ fn tc_449_inc_item_carries_its_enclosing_narrow_as_conversion_context() {
 #[test]
 fn tc_984_items_preserve_occurrence_path_conditions() {
     let checked = package(GUARDED);
-    let records = checked.graph().requirements();
+    let records = checked.checker_record().requirements();
     let (registry, _) = registry(Capability::ValueValidity);
     let items = items_from_requirements(records, &registry, None);
     let selected: Vec<_> = items
@@ -385,7 +385,7 @@ fn tc_984_items_preserve_occurrence_path_conditions() {
     assert!(!else_guard.holds());
 
     let unguarded = package(UNGUARDED);
-    let records = unguarded.graph().requirements();
+    let records = unguarded.checker_record().requirements();
     let items = items_from_requirements(records, &registry, None);
     let [item] = items.as_slice() else {
         panic!("one unguarded item: {items:#?}");
@@ -437,7 +437,7 @@ fn division_package(
             )
             .unwrap_or_else(|refusals| panic!("{operator}: {refusals:?}")),
     );
-    let graph = package.graph();
+    let graph = package.checker_record();
     let parameters = graph
         .semantic_graph()
         .node(graph.function_identity("q").expect("q is declared"))
@@ -482,7 +482,7 @@ fn request_items_keep_integer_division_domains_unbounded() {
         };
         for operator in ["div", "rem", "mod"] {
             let (package, integer_domains) = division_package(operator, role);
-            let graph = package.graph();
+            let graph = package.checker_record();
             let descriptor = backend("kani", (Capability::ValueValidity, Mode::Bounded));
             let kani = descriptor.candidate().clone();
             let mut bounded_alone = Registry::new();
@@ -563,7 +563,7 @@ fn requires_bound_division_items_route_to_no_target_in_both_runs() {
                 .expect("the SMT registration");
 
             for (registry, run) in [(&with_smt, "with cvc5"), (&bounded_alone, "bounded alone")] {
-                let items = items_from_requirements(package.graph().requirements(), registry, None);
+                let items = items_from_requirements(package.checker_record().requirements(), registry, None);
                 let division: Vec<_> = items
                     .iter()
                     .filter(|item| item.unbounded() == integer_domains)

@@ -981,7 +981,7 @@ mod receipt_tests {
                 long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
             filament_semantic_value::checking::CheckMode::Kernel,
         );
-        let claim = crate::test_claims::claim_ref(world.package.graph(), "Q");
+        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
         let cancel = Cancel::new();
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let ProbBuild::Undefined(path) = crate::exact_probabilistic::build_product(
@@ -1040,7 +1040,7 @@ mod receipt_tests {
             "a timed receipt cannot fall back to Identity(selected)"
         );
 
-        let every_claim = crate::test_claims::claim_ref(world.package.graph(), "EveryQ");
+        let every_claim = crate::test_claims::claim_ref(world.package.checker_record(), "EveryQ");
         let ProbBuild::Undefined(every_path) = crate::exact_probabilistic::build_product(
             ProductRequest {
                 subject: fsl_eval::model_subject::ModelSubject {

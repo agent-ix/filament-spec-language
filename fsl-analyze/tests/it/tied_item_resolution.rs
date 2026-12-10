@@ -533,7 +533,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         crate::counter::UNLIMITED,
     );
     let clause = package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == "Wrong")

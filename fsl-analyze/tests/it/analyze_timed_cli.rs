@@ -976,7 +976,7 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed model");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let inner = system.clause_letters(node).expect("clause letters");
     let letters = DifferentBindingAtoms {
         inner: &inner,
@@ -985,8 +985,8 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
-        facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-        model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+        facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+        model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: DigitalLimits {
             max_states: u64::MAX,
@@ -1131,7 +1131,7 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed model");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
     let letters = UndefinedOnIdleActivation {
         inner: &letters,
@@ -1140,8 +1140,8 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
-        facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-        model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+        facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+        model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: DigitalLimits {
             max_states: u64::MAX,
@@ -1213,13 +1213,13 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
         let world = undefined_beside_a_refuted_branch(&keys);
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("timed model");
-        let node = &world.package.graph().temporal_clauses()[0];
+        let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("clause letters");
         let request = DigitalRequest {
             subject: &timed,
             clause: node.clause(),
-            facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-            model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+            facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+            model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,
@@ -1773,13 +1773,13 @@ fn digital_on(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) -> ModelCheckOutcome {
     let timed = TimedSystem::new(system, "M").expect("timed model");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
-        facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-        model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+        facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+        model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: UNLIMITED,
     };
@@ -1793,13 +1793,13 @@ fn digital_on(
 fn digital_declines_fairness(world: &crate::timed_world::World) {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed model");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
-        facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-        model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+        facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+        model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: UNLIMITED,
     };
@@ -1993,14 +1993,14 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed model");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let inner = system.clause_letters(node).expect("clause letters");
     let letters = CountedLetters::new(&inner, undefine_first_false);
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
-        facts: crate::fixture_ids::temporal_facts(world.package.graph(), node),
-        model_facts: crate::fixture_ids::timed_facts(world.package.graph(), timed.model()),
+        facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
+        model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: UNLIMITED,
     };

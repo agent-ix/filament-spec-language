@@ -129,9 +129,9 @@ fn authored_uses(
     expected_uses: usize,
     spellings: &[&str],
 ) -> Vec<(usize, spine::RenderedClauseAtom)> {
-    let graph = compiled.unit.package().graph();
+    let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .find(|(node, _)| node.clause().name() == "Window")
@@ -228,7 +228,7 @@ fn monitor_samples(
 ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
     let package = compiled.unit.package();
     let sample_type = package
-        .graph()
+        .checked()
         .scope()
         .types()
         .composites()
@@ -405,9 +405,9 @@ fn duration_case() -> (ModelDocuments, Compiled) {
             timestamp_unit: "ix://example/config-version/unit/ms".into(),
         },
     );
-    let graph = compiled.unit.package().graph();
+    let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
-        .temporal_clauses()
+        .checked().temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .find(|(node, _)| node.clause().name() == "Window")

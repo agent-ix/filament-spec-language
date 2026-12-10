@@ -103,12 +103,12 @@ impl std::error::Error for TimedIdleError {}
 /// Returns an error when the checked package has no `Probe` claim or the
 /// statistical request is refused.
 pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdleError> {
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let claim = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claims()
         .iter()
-        .zip(world.package.graph().probabilistic_facts().claims())
+        .zip(world.package.checker_record().probabilistic_facts().claims())
         .find(|(claim, _)| claim.name() == "Probe")
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .ok_or(TimedIdleError::ClaimNotChecked)?;

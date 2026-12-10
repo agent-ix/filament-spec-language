@@ -144,7 +144,7 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
 
     let plumbing = checked
         .package()
-        .graph()
+        .checked()
         .protocols()
         .iter()
         .find(|protocol| protocol.name() == "Plumbing")

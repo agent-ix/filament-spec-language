@@ -1020,12 +1020,12 @@ fn witness_result(
             result: CaseResult::ToolFailure,
         };
     };
-    let graph = checked.package().graph();
+    let graph = checked.package().checker_record();
     // The witness item is the unit's one `invariant` clause (FSpec
     // FR-453-AC-8): the temporal witness also holds its guard and reset as
     // `pre` and `post` state clauses.
     let invariants: Vec<&CheckedStateClause> = graph
-        .state_clauses()
+        .checked().state_clauses()
         .iter()
         .filter(|clause| clause.is_invariant())
         .collect();

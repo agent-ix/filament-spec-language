@@ -216,7 +216,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         let bare_members = bare.call_requirements(function);
         assert_eq!(bare_members.len(), expected_count, "{function}");
         assert_eq!(bare_members.len(), source_members.len(), "{function}");
-        let requirements = checked.package().graph().requirements();
+        let requirements = checked.package().checker_record().requirements();
         for (bare_member, source_member) in bare_members.iter().zip(&source_members) {
             assert_eq!(
                 bare_member.occurrence(),

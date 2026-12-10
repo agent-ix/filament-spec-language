@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn identity_is_the_occurrence_node_no_model_and_its_ordinal() {
         let checked = link();
-        let claims = crate::test_claims::claim_refs(checked.package().graph());
+        let claims = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claims.as_slice() else {
             panic!("one probabilistic claim");
         };
@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn monitor_context_binds_the_over_parameter_to_the_instance_key() {
         let checked = link();
-        let claims = crate::test_claims::claim_refs(checked.package().graph());
+        let claims = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claims.as_slice() else {
             panic!("one probabilistic claim");
         };
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn unsupported_graph_refusals_name_the_claim_form_and_occurrence() {
         let checked = link();
-        let claim_list = crate::test_claims::claim_refs(checked.package().graph());
+        let claim_list = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claim_list.as_slice() else {
             panic!("one probabilistic claim");
         };
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn bounded_monitor_translation_refusal_names_the_claim_form_and_occurrence() {
         let checked = link();
-        let claim_list = crate::test_claims::claim_refs(checked.package().graph());
+        let claim_list = crate::test_claims::claim_refs(checked.package().checker_record());
         let [claim] = claim_list.as_slice() else {
             panic!("one probabilistic claim");
         };

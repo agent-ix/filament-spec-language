@@ -47,7 +47,7 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
         unit: "ticks".into(),
     };
     let selections = graph
-            .protocols()
+            .checked().protocols()
             .iter()
             .zip(graph.protocol_facts())
             .flat_map(|(protocol, facts)| {

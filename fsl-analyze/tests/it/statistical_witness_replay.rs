@@ -114,7 +114,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let ProbScheduler::Workload(name) = claim.scheduler() else {
         panic!("a workload claim");
     };
-    let evaluator_model = world.package.graph().probabilistic_model();
+    let evaluator_model = world.package.checked().probabilistic_model();
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
@@ -417,7 +417,7 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let ProbScheduler::Workload(name) = &checked.scheduler() else {
         panic!("a workload claim");
     };
-    let evaluator_model = world.package.graph().probabilistic_model();
+    let evaluator_model = world.package.checked().probabilistic_model();
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");

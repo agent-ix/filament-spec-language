@@ -187,7 +187,7 @@ fn bounded(
     over: &str,
     state: &ProtocolState<Sc>,
 ) -> ClaimReads {
-    let clause = &unit.checked.graph().temporal_clauses()[0];
+    let clause = &unit.checked.checked().temporal_clauses()[0];
     let atoms = translate(
         clause.clause(),
         1 << 20,

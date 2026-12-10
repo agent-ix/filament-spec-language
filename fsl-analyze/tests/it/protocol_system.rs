@@ -66,7 +66,7 @@ fn protocol_of<'g>(
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
-        .protocols()
+        .checked().protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == name)
@@ -1734,7 +1734,7 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 
     let any = Case::new(&fill_unit("self.v = 0", "terminal any;"), &[0]);
-    let (protocol, protocol_facts) = protocol_of(any.checked.graph(), "Fill");
+    let (protocol, protocol_facts) = protocol_of(any.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&any.checked, "Fill").1;
     let items = [ProtocolTemporalItem {
         occurrence: &occurrence,
@@ -1761,7 +1761,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
 
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
-    let (protocol, protocol_facts) = protocol_of(case.checked.graph(), "Fill");
+    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
     let models: Vec<_> = case
         .subject("Fill")
@@ -1873,7 +1873,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         analyze_items, derived_protocol_item, split_records, Engines, ProtocolItem,
     };
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
-    let (protocol, protocol_facts) = protocol_of(case.checked.graph(), "Fill");
+    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
     let models: Vec<_> = case
         .subject("Fill")
@@ -2150,7 +2150,7 @@ fn the_repaired_fill_is_deadlock_free_over_ten_states() {
         ),
         "{record:?}"
     );
-    let (protocol, protocol_facts) = protocol_of(case.checked.graph(), "Fill");
+    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
     let other = OccurrenceKey::generated(crate::fixture_ids::node_key([9]));
     let item = |occurrence| ProtocolTemporalItem {
@@ -2222,7 +2222,7 @@ fn a_protocol_model_check_is_deterministic() {
         [DomainKey::Node {
             node: counted
                 .checked
-                .graph()
+                .checked()
                 .protocol_node_keys("P")
                 .and_then(|keys| keys.binders().iter().find(|key| key.name() == "tally"))
                 .expect("the protocol keys its tally binder")
@@ -2355,7 +2355,7 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
         [DomainKey::Node {
             node: wide
                 .checked
-                .graph()
+                .checked()
                 .protocol_node_keys("P")
                 .and_then(|keys| keys.binders().iter().find(|key| key.name() == "e"))
                 .expect("the protocol keys its e binder")
@@ -2628,7 +2628,7 @@ fn analyzed(
     use fsl_analyze::analyze::ProtocolItem;
     use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
 
-    let (protocol, protocol_facts) = protocol_of(case.checked.graph(), "P");
+    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "P");
     let occurrence = protocol_anchor(&case.checked, "P").1;
     let subject = case.subject("P");
     let items = [ProtocolTemporalItem {

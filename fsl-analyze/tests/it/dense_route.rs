@@ -31,8 +31,8 @@ struct Routes {
 
 fn routes(world: &World) -> Routes {
     let registry = registry();
-    let graph = world.package.graph();
-    let [clause] = graph.temporal_clauses() else {
+    let graph = world.package.checker_record();
+    let [clause] = graph.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let occurrence = node_occurrence(clause);
@@ -111,7 +111,7 @@ fn timed_items_over_a_dense_subject_route_to_en6_alone() {
         worlds.push((Some(form), rpc_claim(4, TIMED, &clause("tt", body))));
     }
     for (form, world) in &worlds {
-        let [node] = world.package.graph().temporal_clauses() else {
+        let [node] = world.package.checked().temporal_clauses() else {
             panic!("one temporal clause");
         };
         assert_eq!(node.clause().timed_form(), form.as_ref());
@@ -177,7 +177,7 @@ fn analyzed(
 
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("letters");
     let reductions = Reductions::default();
     let item = TimedItem {
@@ -304,7 +304,7 @@ fn an_untimed_refinement_record_routes_to_explicit_state_alone() {
         .refinement()
         .facts().requirement_occurrence()
         .expect("the refinement has a record");
-    let records = world.package().graph().requirements();
+    let records = world.package().checker_record().requirements();
     assert!(!records
         .get(occurrence)
         .expect("its record")
@@ -348,7 +348,7 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
         ),
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let records = graph.requirements();
     let items = items_from_requirements(records, &registry(), None);
     let route = |occurrence: &filament_semantic_value::provenance::OccurrenceKey| {
@@ -365,7 +365,7 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
     };
     let clause = |name: &str| {
         let node = graph
-            .temporal_clauses()
+            .checked().temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
             .unwrap_or_else(|| panic!("the clause {name}"));
@@ -373,12 +373,12 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
     };
     let refined = |name: &str| {
         let refinement = graph
-            .refinements()
+            .checked().refinements()
             .iter()
             .find(|refinement| refinement.name() == name)
             .unwrap_or_else(|| panic!("the refinement {name}"));
         let index = graph
-            .refinements()
+            .checked().refinements()
             .iter()
             .position(|candidate| candidate.name() == refinement.name())
             .expect("the refinement is in the graph");
@@ -416,7 +416,7 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut record = analyzed(&world, &mut output_admission);
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node.identity().clone(),
         node.claim().clone(),

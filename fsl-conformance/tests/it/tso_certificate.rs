@@ -229,7 +229,7 @@ impl Documents {
         package: &'a CheckedPackage,
         selection: &'a [MemorySelection],
     ) -> ProtocolSubject<'a> {
-        let checked = package.graph().protocol("Spin").expect("protocol Spin");
+        let checked = package.checked().protocol("Spin").expect("protocol Spin");
         ProtocolSubject {
             model: ModelSubject {
                 simulation: ModelSimulationRequest {
@@ -387,7 +387,7 @@ fn selection() -> [MemorySelection; 1] {
 }
 
 fn clause(package: &CheckedPackage) -> &filament_checked::model::temporal::CheckedTemporalClause {
-    package.graph().temporal_clauses()[0].clause()
+    package.checked().temporal_clauses()[0].clause()
 }
 
 fn item(package: &CheckedPackage) -> ModelCheckItem<'_> {

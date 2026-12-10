@@ -47,7 +47,7 @@ fn world(domain: Domain) -> World {
 }
 
 fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> NegotiatedItem {
-    let node = &world.package.graph().temporal_clauses()[0];
+    let node = &world.package.checked().temporal_clauses()[0];
     let candidate = Candidate::new(BackendId::new(backend));
     NegotiatedItem {
         item: ClaimItem {
@@ -289,7 +289,7 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     let direct_system = ModelSystem::new(direct_subject.simulation.clone())
         .expect("the bounded model subject admits")
         .with_proof_bounds(&direct_subject.proof_bounds);
-    let direct_clause = &world.package.graph().temporal_clauses()[0];
+    let direct_clause = &world.package.checked().temporal_clauses()[0];
     let direct_letters = direct_system
         .clause_letters(direct_clause)
         .expect("the bounded subject reads the clause");
@@ -428,7 +428,7 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
 
     let mut absent = work(&world, "en-1", ClauseExplorationLimits::default());
     absent.item.claim = OccurrenceKey::new(
-        world.package.graph().temporal_clauses()[0].identity().clone(),
+        world.package.checked().temporal_clauses()[0].identity().clone(),
         Origin::new(Role::new("claim"), 99),
     );
     let record = through_analyze(&world, absent);

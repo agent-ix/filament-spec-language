@@ -49,7 +49,7 @@ fn world(extra: &str, start: i64) -> World {
 fn clause(world: &World, name: &str) -> OccurrenceKey {
     let clause = world
         .package
-        .graph()
+        .checked()
         .state_clauses()
         .iter()
         .find(|clause| clause.name() == name)
@@ -938,9 +938,9 @@ fn a_claim_that_selects_no_form_is_declined_invalid_input() {
 #[test]
 fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     let world = world("", 0);
-    let graph = world.package.graph();
+    let graph = world.package.checker_record();
     let clause = graph
-        .state_clauses()
+        .checked().state_clauses()
         .iter()
         .find(|clause| clause.kind() == StateClauseKind::Postcondition)
         .expect("CONFIG_CONTRACT's postcondition");
@@ -1357,7 +1357,7 @@ mod simulation {
         let world = Cas::new(&source);
         let clause = world
             .package()
-            .graph()
+            .checked()
             .state_clauses()
             .iter()
             .find(|clause| clause.name() == "Cross")
@@ -1652,7 +1652,7 @@ fn a_clause_item_over_an_unbounded_population_is_unbounded_with_one_population_d
     }
     let item_of = |world: &World| {
         let claim = clause(world, "Bounded");
-        let graph = world.package.graph();
+        let graph = world.package.checker_record();
         let record = graph.requirements().get(&claim).expect("its record");
         assert_eq!(
             record.requirements().kind(),
@@ -1839,8 +1839,8 @@ fn a_bound_step_relation_is_unsupported_with_no_implementation_engine() {
         ),
         &[&[("a", &[("versionNumber", 0)])]],
     );
-    let graph = world.package.graph();
-    let [relation] = graph.step_relations() else {
+    let graph = world.package.checker_record();
+    let [relation] = graph.checked().step_relations() else {
         panic!("one step relation");
     };
     let node = relation.identity().expect("assembled").clone();

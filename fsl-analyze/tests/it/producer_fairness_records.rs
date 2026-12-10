@@ -156,7 +156,7 @@ fn timed_world(fair: bool) -> timed_world::World {
 }
 
 fn timed_claim(world: &timed_world::World) -> fsl_replay::ClaimRef<'_> {
-    crate::claims::claim_ref(world.package.graph(), "MeanLow")
+    crate::claims::claim_ref(world.package.checker_record(), "MeanLow")
 }
 
 /// Timed expected-elapsed fair (FR-198-AC-6's `MeanLow`).
@@ -543,7 +543,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         let bytes =
             fsl_replay::write_long_run_probability_certificate(document, limits, &cancel).unwrap();
         world.checker().check_document(
-            world.package.graph().probabilistic_model().claims(),
+            world.package.checked().probabilistic_model().claims(),
             &item,
             &bytes,
             limits,
@@ -613,7 +613,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
     assert_eq!(document.weight.unit, None);
     let root = weighted
         .package
-        .graph()
+        .checker_record()
         .model_roots()
         .find(|(selection, _)| **selection == claim.subject().package)
         .map(|(_, node)| node)
