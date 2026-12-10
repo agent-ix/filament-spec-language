@@ -3559,10 +3559,10 @@ impl SourceCheckedGraph {
                     continue;
                 }
                 let template = declarations
-                    .clock_template(clock, clock_facts)
+                    .clock_template_rows(clock.path(), clock_facts.resolved_path())
                     .map_err(resolution)?;
                 let origin = declarations
-                    .clock_origin(clock, clock_facts)
+                    .clock_origin_rows(clock.path(), clock_facts.resolved_path())
                     .map_err(resolution)?;
                 locations.insert(origin.clone(), location.clone());
                 run_places.push((node.clone(), clock.owner().clone(), template.clone()));

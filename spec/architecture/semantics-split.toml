@@ -9,9 +9,9 @@ source = "fsl-semantics/src"
 surface = "spec/architecture/semantics-root-surface.txt"
 
 [ratchet]
-upward = 1
+upward = 0
 sideways = 0
-scc_modules = 4
+scc_modules = 2
 
 [[crates]]
 name = "value"

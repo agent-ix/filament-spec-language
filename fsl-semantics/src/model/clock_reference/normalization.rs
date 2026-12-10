@@ -459,17 +459,6 @@ impl SourceDeclarations {
         }
     }
 
-    /// Normalize an actual checked clock field using this graph's retained
-    /// declaration context. Inherited fields select their original first
-    /// declaring row, not their effective receiver type.
-    pub fn clock_template(
-        &self,
-        clock: &filament_checked::model::timed::CheckedClockField,
-        facts: &crate::check::source_facts::ClockFieldFacts,
-    ) -> Result<super::identity::PlaceTemplate, ClockDeclarationResolutionError> {
-        self.clock_template_rows(clock.path(), facts.resolved_path())
-    }
-
     /// Normalize the actual checked rows supplied by either route through
     /// the same original-declaration resolver and path normalizer.
     pub fn clock_template_rows(
@@ -491,17 +480,6 @@ impl SourceDeclarations {
             |declaring, member| self.member(declaring, member).map_err(Into::into),
             |text| self.row_scope(text),
         )
-    }
-
-    /// Recover the original named-member chain through the complete checked
-    /// declaring-type handles in the resolved path. Inline source fields
-    /// belong to their declaring type's actual source owner and name.
-    pub fn clock_origin(
-        &self,
-        clock: &filament_checked::model::timed::CheckedClockField,
-        facts: &crate::check::source_facts::ClockFieldFacts,
-    ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
-        self.clock_origin_rows(clock.path(), facts.resolved_path())
     }
 
     /// Recover the same original inline member chain from either route's
