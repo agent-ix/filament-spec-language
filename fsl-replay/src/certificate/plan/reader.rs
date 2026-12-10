@@ -751,25 +751,22 @@ impl<'a> CheckedPlanReader<'a> {
                 return None;
             }
             let value = Value::Reference(reference.clone());
-            if let Some(handle) = shape.receiver_union() {
-                let (_, case) = shape
-                    .receiver_cases()
-                    .iter()
-                    .find(|(ty, _)| ty == operation.declaring())?;
-                let CompositeShape::Union(members) =
-                    self.scope.types().composite(handle.clone())?.shape()
-                else {
-                    return None;
-                };
-                let member = members
-                    .iter()
-                    .find(|member| member.identifier() == case.as_str())?
-                    .member()?
-                    .clone();
-                Some(UnionValue::from_admitted(member, vec![value]))
-            } else {
+            let handle = shape.receiver_union()?;
+            let (_, case) = shape
+                .receiver_cases()
+                .iter()
+                .find(|(ty, _)| ty == operation.declaring())?;
+            let CompositeShape::Union(members) =
+                self.scope.types().composite(handle.clone())?.shape()
+            else {
                 return None;
-            }
+            };
+            let member = members
+                .iter()
+                .find(|member| member.identifier() == case.as_str())?
+                .member()?
+                .clone();
+            Some(UnionValue::from_admitted(member, vec![value]))
         } else {
             if step.receiver().is_some() {
                 return None;
@@ -1395,7 +1392,7 @@ impl<'a> CheckedPlanReader<'a> {
                     (ValueType::Reference(target), Value::Reference(reference)) => {
                         types.conforms(reference.object_type().clone(), target.clone())
                     }
-                    _ => declared.admits(&value),
+                    _ => declared.admits(value),
                 })
         {
             return None;
