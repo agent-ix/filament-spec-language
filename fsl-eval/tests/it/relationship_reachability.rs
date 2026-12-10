@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
@@ -28,11 +29,10 @@ use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
-    OperationMemberRecord, OperationParameterRecord, PopulationRecord,
-    RelationshipDirection, RelationshipEnd as DeclaredEnd, RelationshipRecord, ValueTypeRef,
+    OperationMemberRecord, OperationParameterRecord, PopulationRecord, RelationshipDirection,
+    RelationshipEnd as DeclaredEnd, RelationshipRecord, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
@@ -1478,7 +1478,10 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
     let orders = Orders::with_declarations(Shape::BASE, "bound OrdersBound on M::orders [2]\n");
     let population = key("orders").node;
     let observed = |count: u64| {
-        chain(&orders).with_population_sizes(BTreeMap::from([(population.clone(), count)]))
+        chain(&orders).with_population_sizes(BTreeMap::from([(
+            fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+            count,
+        )]))
     };
 
     let (at_the_bound, meter) = orders.reaches(
@@ -1537,7 +1540,10 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
     let (decided, _) = unbounded.reaches(
         &unbounded.order("o1"),
         &unbounded.order("o3"),
-        &chain(&unbounded).with_population_sizes(BTreeMap::from([(population, 3)])),
+        &chain(&unbounded).with_population_sizes(BTreeMap::from([(
+            fsl_semantics::model::key::PopulationKey::decode(population),
+            3,
+        )])),
         UNLIMITED,
     );
     assert!(boolean(decided));
@@ -1559,8 +1565,10 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
     let population = key("orders").node;
     for clause in ["PreContext", "PreShort"] {
         for (count, refused) in [(2_u64, false), (3, true)] {
-            let environment =
-                chain(&orders).with_population_sizes(BTreeMap::from([(population.clone(), count)]));
+            let environment = chain(&orders).with_population_sizes(BTreeMap::from([(
+                fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+                count,
+            )]));
             let (evaluation, meter) = orders.run(
                 clause,
                 &orders.order("o1"),
@@ -1702,7 +1710,10 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
             )]);
         orders
             .observe_with(held, vec![links(orders, next(), &[])], vec![orders.q()])
-            .with_population_sizes(BTreeMap::from([(population.clone(), count)]))
+            .with_population_sizes(BTreeMap::from([(
+                fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+                count,
+            )]))
     };
     let run = |orders: &Orders, count: u64| {
         orders.run_current(

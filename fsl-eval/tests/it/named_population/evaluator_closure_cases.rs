@@ -149,7 +149,9 @@ fn holds_distinguishes_complete_empty_from_missing_or_incomplete_populations() {
                         name: "validate".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: ident("widgets"),
+                        population: fsl_semantics::model::key::PopulationKey::decode(ident(
+                            "widgets",
+                        )),
                         key: "w1".to_owned(),
                     }),
                 },
