@@ -213,8 +213,8 @@ fn materialize_inner(
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     let mut item_meter = work.meter().with_cancel(cancel.clone());
     charge_undefined_materialization(&mut item_meter, cancel)?;
-    let item =
-        crate::engine_kernel::claim_identity::claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
+    let item = crate::engine_kernel::claim_identity::claim_identity(claim)
+        .map_err(|_| ProbabilityWitnessError::Refused)?;
     if path.initial_key.binding != path.binding
         || path.key.binding != path.binding
         || path.initial_key.activation_binding != path.key.activation_binding
@@ -232,7 +232,10 @@ fn materialize_inner(
         _ => return Err(ProbabilityWitnessError::Refused),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let instance = match (claim.activation().value_type(), &path.key.activation_binding) {
+    let instance = match (
+        claim.activation().value_type(),
+        &path.key.activation_binding,
+    ) {
         (None, None) => None,
         (Some(value_type), Some(selected)) => {
             let filament_exact::ValueType::Reference(object) = value_type else {
@@ -484,7 +487,7 @@ fn materialize_inner(
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::for_subject(system, &claim.subject())
+            TimedSystem::for_subject(system, claim.subject())
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -516,7 +519,7 @@ fn materialize_inner(
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::for_subject(system, &claim.subject()).ok())
+        .and_then(|_| TimedSystem::for_subject(system, claim.subject()).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),
@@ -1158,7 +1161,9 @@ mod receipt_tests {
 }
 
 /// The witness error of a plan fault.
-fn plan_fault_error(error: crate::engine_kernel::formula_monitor::PlanFault) -> ProbabilityWitnessError {
+fn plan_fault_error(
+    error: crate::engine_kernel::formula_monitor::PlanFault,
+) -> ProbabilityWitnessError {
     use crate::engine_kernel::formula_monitor::PlanFault;
     match error {
         PlanFault::Measure(error) => {

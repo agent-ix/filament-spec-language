@@ -8,6 +8,9 @@
 //! member again with its own code; neither calls the other, and nothing
 //! written here is acceptance.
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -18,9 +21,6 @@ use fsl_replay::{
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, WeightedLongRunProbabilityDocument,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::long_run_subject::{long_run_subject, LongRunSubject};
@@ -161,7 +161,7 @@ fn document(
     Ok((
         LongRunProbabilityDocument {
             identity: item.clone(),
-            optimization: optimization(&claim.scheduler(), bound),
+            optimization: optimization(claim.scheduler(), bound),
             fairness,
             predicate_states,
             values,

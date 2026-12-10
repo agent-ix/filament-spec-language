@@ -153,7 +153,7 @@ struct Live {
 /// The dense divergence clock follows the concrete clocks, the currently
 /// allocated abstract candidate blocks, and the optional horizon clock.
 fn divergence_clock(run: &Run<'_, '_, '_>, position: &RefinementPosition) -> usize {
-    run.dim_with_auxiliary_blocks(physical_clock_block_count(&position))
+    run.dim_with_auxiliary_blocks(physical_clock_block_count(position))
 }
 
 /// What a position's abstract candidates enable over the abstract clocks
@@ -1347,7 +1347,11 @@ impl Product<'_, '_> {
         live: &Live,
         cycle: &[usize],
     ) -> Result<Result<usize, Decided>, Halt> {
-        let count = self.refinement.facts().abstract_operation_fairness().count();
+        let count = self
+            .refinement
+            .facts()
+            .abstract_operation_fairness()
+            .count();
         for index in 0..count {
             match self.candidate_loop_has_fair_run(run, live, cycle, FairScope::Only(index))? {
                 Ok(false) => return Ok(Ok(index)),

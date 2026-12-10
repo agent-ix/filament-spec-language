@@ -17,6 +17,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Reservation, ReservationDenied};
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
@@ -32,11 +37,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::model_graph::poll;
@@ -79,7 +79,7 @@ fn measure_objective(
     let event_position_profile =
         fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::EventPositionFalseExtension);
-    let timed_subject = TimedSystem::for_subject(system, &claim.subject());
+    let timed_subject = TimedSystem::for_subject(system, claim.subject());
     if !(timed_profile && timed_subject.is_ok())
         && !(event_position_profile
             && matches!(timed_subject, Err(TimedSubjectRefusal::NoTimedModel { .. })))

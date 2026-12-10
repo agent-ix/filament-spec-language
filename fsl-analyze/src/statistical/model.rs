@@ -23,6 +23,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::probabilistic::Bound as CheckedBound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
@@ -44,22 +52,15 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, StatisticalConfidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
-    SampledWitness, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
-    TestProvenance, TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
+    ClaimForm, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
+    StatisticalConfidence, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
+    StatisticalRefusal, TestProvenance, TimedSampling, WitnessReadStop, WitnessReader,
+    WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
     DEFAULT_MAX_AUTOMATON_STATES,
 };
-use filament_checked::model::probabilistic::Bound as CheckedBound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedTemporalFormula;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::FractionMeasure;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::claim::{reduce_quantile, ClaimBound, Comparison, MeasureEvent, QuantileComparison};
@@ -69,9 +70,9 @@ use super::{
     UnitFraction, WalkStep, Weight,
 };
 use crate::engine_kernel::formula_monitor::{read_letter, PlanFault};
-use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
-use fsl_engine_kernel::model_check::reduce::admit;
 use crate::model_check::false_extension::false_extension_rejects;
+use fsl_engine_kernel::model_check::reduce::admit;
+use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use fsl_route::reductions::SymmetryDeclaration;
 
 pub(super) mod idle_clock;
@@ -130,9 +131,15 @@ fn read_on_each(
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
     match crate::engine_kernel::on_each_instancing::on_each_has_instance(&system, claim, cancel) {
-        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
-        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
-        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::Some) => OnEachRead::Unimplemented,
+        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInitialState) => {
+            OnEachRead::NoInitialState
+        }
+        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::NoInstance) => {
+            OnEachRead::NoInstance
+        }
+        Ok(crate::engine_kernel::on_each_instancing::OnEachInstances::Some) => {
+            OnEachRead::Unimplemented
+        }
         Err(error) => OnEachRead::Document(error),
     }
 }
@@ -182,13 +189,7 @@ pub(crate) enum StatisticalOutputRefusal {
 pub(crate) fn check_statistical_with_references(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
-) -> Result<
-    (
-        StatisticalOutcome,
-        StatisticalOutput,
-    ),
-    StatisticalOutputRefusal,
-> {
+) -> Result<(StatisticalOutcome, StatisticalOutput), StatisticalOutputRefusal> {
     use fsl_replay::ReferenceOutputKind;
     let mut converted = Ok(StatisticalOutput::default());
     let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
@@ -546,7 +547,7 @@ fn open<'s, 'a, 'c>(
             == Some(TemporalProfile::Timed)
         {
             Some(
-                TimedSystem::for_subject(system, &claim.subject()).map_err(|_| {
+                TimedSystem::for_subject(system, claim.subject()).map_err(|_| {
                     crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
                 })?,
             )
@@ -621,9 +622,11 @@ fn open_worker<'s, 'a, 'c>(
         if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
             == Some(TemporalProfile::Timed)
         {
-            Some(TimedSystem::new(system, &claim.subject().alias).map_err(|_| {
-                crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
-            })?)
+            Some(
+                TimedSystem::new(system, &claim.subject().alias).map_err(|_| {
+                    crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
+                })?,
+            )
         } else {
             None
         };
@@ -779,9 +782,7 @@ fn bindings(
             "over-is-an-object-type",
         ));
     };
-    let instances = system
-        .claim_instances(over.1)
-        .map_err(instancing_refusal)?;
+    let instances = system.claim_instances(over.1).map_err(instancing_refusal)?;
     instances
         .as_slice()
         .iter()
@@ -981,7 +982,7 @@ fn compile<'c>(
     let evaluator_formula = formula.formula();
     let evaluator_profile = profile;
     let automaton = translate_body(
-        &evaluator_formula,
+        evaluator_formula,
         evaluator_profile,
         DEFAULT_MAX_AUTOMATON_STATES,
         meter,

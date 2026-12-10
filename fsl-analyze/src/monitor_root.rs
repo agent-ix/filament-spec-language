@@ -255,7 +255,7 @@ pub fn emit_plan_root(
         .collect();
     let key = node.identity();
     let wire = MonitorPlanWire {
-        clause: &key,
+        clause: key,
         formula: plan.program().formula(),
         counter: &premises.counter,
         counter_width_bits: premises.counter_width_bits,

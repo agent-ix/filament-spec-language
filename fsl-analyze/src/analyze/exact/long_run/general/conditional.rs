@@ -995,7 +995,7 @@ pub(super) fn run_in_scope(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let timed = match TimedSystem::for_subject(&system, &claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -1077,7 +1077,7 @@ pub(super) fn run_in_scope(
     let failing = parts.iter().enumerate().find_map(|(part, data)| {
         data.roots
             .iter()
-            .find(|(_, value)| !holds(&bound, value))
+            .find(|(_, value)| !holds(bound, value))
             .map(|(state, _)| (part, *state))
     });
     let checker = match check_subject(&simulation, cancel) {

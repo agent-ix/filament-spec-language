@@ -17,6 +17,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -30,12 +36,6 @@ use fsl_replay::{
     ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
     ProbabilityStateEvent, ProofProfile,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
-use filament_checked::model::task::Workload;
 use ix_trace_rs::implements;
 
 use super::model_graph::{self, charge, poll, tick, Graph, Question, Reading, Scope};
@@ -328,7 +328,7 @@ pub(super) fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
 pub(super) fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::for_subject(system, &claim.subject()),
+        TimedSystem::for_subject(system, claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
@@ -827,7 +827,7 @@ pub(super) fn subject(
         ProbForm::Reach { bound, .. } | ProbForm::ExpectedReward { bound, .. } => bound,
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let optimization = claim_optimization(&claim.scheduler(), bound);
+    let optimization = claim_optimization(claim.scheduler(), bound);
     let plain = |graph, ranks| Subject {
         graph,
         optimization,
@@ -1564,7 +1564,7 @@ pub(super) fn bounded_proof_document(
             event: None,
             failures: Vec::new(),
             reward: None,
-            optimization: claim_optimization(&claim.scheduler(), bound),
+            optimization: claim_optimization(claim.scheduler(), bound),
             timed: None,
             values,
             ranking,

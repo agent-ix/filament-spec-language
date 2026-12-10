@@ -139,7 +139,7 @@ impl Compensation<'_> {
         obligations: &'view Obligations<'_>,
     ) -> Result<&'view str, RecordingRefusal> {
         match self {
-            Self::Source(value) => Ok(&value.name()),
+            Self::Source(value) => Ok(value.name()),
             Self::Package { index, .. } => obligations
                 .package
                 .as_ref()
@@ -156,7 +156,7 @@ impl Compensation<'_> {
     }
     pub(super) fn clock(&self) -> &str {
         match self {
-            Self::Source(value) => &value.clock(),
+            Self::Source(value) => value.clock(),
             Self::Package { clock, .. } => clock,
         }
     }
@@ -168,8 +168,8 @@ impl Compensation<'_> {
     }
     pub(super) fn commit(&self) -> filament_checked::model::protocol::CheckedCommit {
         match self {
-            Self::Source(value) => value.commit().clone(),
-            Self::Package { commit, .. } => commit.clone(),
+            Self::Source(value) => value.commit(),
+            Self::Package { commit, .. } => *commit,
         }
     }
     pub(super) fn maximum_attempts(&self, obligations: &Obligations<'_>) -> Option<u64> {
@@ -201,7 +201,7 @@ impl Await<'_> {
     }
     pub(super) fn clock(&self) -> &str {
         match self {
-            Self::Source(value) => &value.clock(),
+            Self::Source(value) => value.clock(),
             Self::Package { clock, .. } => clock,
         }
     }
@@ -280,7 +280,7 @@ impl ProtocolOrderKeys {
 
         let keys = owner
             .graph()
-            .protocol_node_keys(&source.name())
+            .protocol_node_keys(source.name())
             .ok_or_else(missing_key)?;
         let mut controls = keys
             .nodes()
@@ -479,7 +479,7 @@ impl<'a> Protocol<'a> {
                     .iter()
                     .map(|body| NodeBody {
                         node: body.node(),
-                        body: Body::Source(&body.body()),
+                        body: Body::Source(body.body()),
                     })
                     .collect(),
                 choices: source
@@ -493,7 +493,7 @@ impl<'a> Protocol<'a> {
                             .iter()
                             .map(|case| Case {
                                 name: case.name().to_owned(),
-                                guard: Body::Source(&case.guard()),
+                                guard: Body::Source(case.guard()),
                             })
                             .collect(),
                     })
@@ -1154,9 +1154,9 @@ pub(super) fn raw_budget_charge(
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<(), RecordingRefusal> {
     budget.accounted_charge(kind, amount, locus).map_err(|_| {
-        match fsl_package::NativeRowError::from_budget(&budget) {
+        match fsl_package::NativeRowError::from_budget(budget) {
             Some(error) => RecordingRefusal::native_denial(
-                fsl_package::NativeJoinFailure::Rows(error).with_budget(&budget),
+                fsl_package::NativeJoinFailure::Rows(error).with_budget(budget),
             ),
             None => RecordingRefusal::fault(
                 "recording-package-original-budget",

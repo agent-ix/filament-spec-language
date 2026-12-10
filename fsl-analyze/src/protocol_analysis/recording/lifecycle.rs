@@ -194,7 +194,7 @@ pub(super) struct PreparedLifecycle {
     /// Full original indices; no prefix slicing rewrites this correspondence.
     pub by_observation: Vec<Option<usize>>,
     pub binding_positions: Vec<Option<usize>>,
-    pub evidence: EvidenceIndex,
+    evidence: EvidenceIndex,
 }
 
 impl PartialEq for PreparedLifecycle {
@@ -1752,7 +1752,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         for index in 0..protocol.obligations.compensations.len() {
             prefix.admit_work(1)?;
             let definition = original_definition(prefix, protocol, index)?;
-            let expected = prefix.node_key_json(&definition)?;
+            let expected = prefix.node_key_json(definition)?;
             if prefix.wire_value_matches(evidence.definition(), &expected)? {
                 belongs = true;
                 break;
@@ -1801,18 +1801,17 @@ fn inspect_origin<'p, M: MemoryModel>(
             .ok_or(NativeProtocolPrefixRefusal::Fault(
                 "bound native transition",
             ))?;
-        if observation.kind != ObservationKind::Activate {
-            if !physical_kind(observation.kind, transition.kind())
-                || !node_matches(system, prefix, protocol, step, instance, observation)?
-            {
-                return evidence_invalid_at(
-                    prefix,
-                    "/lifecycle/bindings",
-                    prepared.binding_positions[original]
-                        .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
-                    "transition",
-                );
-            }
+        if observation.kind != ObservationKind::Activate
+            && (!physical_kind(observation.kind, transition.kind())
+                || !node_matches(system, prefix, protocol, step, instance, observation)?)
+        {
+            return evidence_invalid_at(
+                prefix,
+                "/lifecycle/bindings",
+                prepared.binding_positions[original]
+                    .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
+                "transition",
+            );
         }
         if observation.kind == ObservationKind::Attempt
             && observation
@@ -1828,13 +1827,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         {
             return evidence_invalid_at(prefix, "/observations", original, "instance");
         }
-        let (matches, admitted) = record_matches(
-            system,
-            prefix,
-            protocol,
-            step,
-            observation,
-        )?;
+        let (matches, admitted) = record_matches(system, prefix, protocol, step, observation)?;
         match matches {
             None => return Ok(incomplete()),
             Some(false) => return evidence_invalid_at(prefix, "/observations", original, "record"),
@@ -1863,10 +1856,10 @@ fn inspect_origin<'p, M: MemoryModel>(
                 return evidence_invalid_at(prefix, "/observations", original, "occurrence/path");
             }
         }
-        if observation.kind == ObservationKind::CompensationAttempt {
-            if observation.outcome.as_deref() != transition.compensation_outcome() {
-                return evidence_invalid_at(prefix, "/observations", original, "outcome");
-            }
+        if observation.kind == ObservationKind::CompensationAttempt
+            && observation.outcome.as_deref() != transition.compensation_outcome()
+        {
+            return evidence_invalid_at(prefix, "/observations", original, "outcome");
         }
         if !matches!(
             observation.kind,
@@ -1899,7 +1892,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     }
     let mut generations = Vec::<Generation<'p>>::new();
     let mut finished = None;
-    for step in 0..prefix.len() {
+    for (step, bound) in by_step.iter().enumerate() {
         prefix.admit_work(1)?;
         let transition = prefix
             .transition(step)
@@ -1939,14 +1932,14 @@ fn inspect_origin<'p, M: MemoryModel>(
             return Ok(incomplete());
         }
         if !covered_internal
-            && by_step[step]
+            && bound
                 .iter()
                 .all(|position| document.observations[*position].kind == ObservationKind::Activate)
         {
             return Ok(incomplete());
         }
-        for (index, left) in by_step[step].iter().enumerate() {
-            for right in by_step[step].iter().skip(index + 1) {
+        for (index, left) in bound.iter().enumerate() {
+            for right in bound.iter().skip(index + 1) {
                 prefix.admit_work(1)?;
                 let a = &document.observations[*left];
                 let b = &document.observations[*right];
@@ -2008,7 +2001,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 }
             };
             if closes
-                && !by_step[step].iter().any(|position| {
+                && !bound.iter().any(|position| {
                     document.observations[*position].kind == ObservationKind::Commit
                 })
             {
@@ -2041,7 +2034,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             }
             let definition = original_definition(prefix, protocol, current.template_index())?;
             if let Some(actual) = current.template_identity() {
-                let expected = prefix.node_key_json(&definition)?;
+                let expected = prefix.node_key_json(definition)?;
                 if !prefix.wire_value_matches(actual, &expected)? {
                     return Err(NativeProtocolPrefixRefusal::Fault(
                         "native template belongs to original checked declaration",
@@ -2058,7 +2051,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 {
                     return Ok(incomplete());
                 }
-                let Some(effect_observation) = by_step[step]
+                let Some(effect_observation) = bound
                     .iter()
                     .find(|position| {
                         document.observations[**position].kind == ObservationKind::Effect
@@ -2094,9 +2087,9 @@ fn inspect_origin<'p, M: MemoryModel>(
             if previous.is_some_and(|old| old.status() == Status::Registered)
                 && current.status() == Status::Activated
             {
-                let expected_definition = prefix.node_key_json(&definition)?;
+                let expected_definition = prefix.node_key_json(definition)?;
                 let mut activation = None;
-                for position in by_step[step].iter().copied() {
+                for position in bound.iter().copied() {
                     prefix.admit_work(prepared.evidence.len() as u128 + 1)?;
                     let Some(Evidence::Activation {
                         definition: offered,
@@ -2109,7 +2102,12 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
+                        prefix.admit_work(super::key_units(
+                            document,
+                            label,
+                            position,
+                            "registration",
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2182,9 +2180,9 @@ fn inspect_origin<'p, M: MemoryModel>(
             if let Some(outcome) = recovery_outcome(current.status())
                 .filter(|_| previous.is_some_and(|old| old.status() == Status::Activated))
             {
-                let expected_definition = prefix.node_key_json(&definition)?;
+                let expected_definition = prefix.node_key_json(definition)?;
                 let mut recovery = None;
-                for position in by_step[step].iter().copied() {
+                for position in bound.iter().copied() {
                     prefix.admit_work(prepared.evidence.len() as u128 + 1)?;
                     let Some(Evidence::Recovery {
                         definition: offered,
@@ -2197,7 +2195,12 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
+                        prefix.admit_work(super::key_units(
+                            document,
+                            label,
+                            position,
+                            "registration",
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2276,7 +2279,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 ) {
                     return Ok(incomplete());
                 }
-                let Some(position) = by_step[step].iter().copied().find(|position| {
+                let Some(position) = bound.iter().copied().find(|position| {
                     document.observations[*position].kind == ObservationKind::CompensationAttempt
                         && document.observations[*position].compensation_definition
                             == Some(current.template_index())
@@ -2651,7 +2654,11 @@ fn node_matches<M: MemoryModel>(
     }
     // The original checked by-role table is retained on both facades.
     prefix.admit_work(protocol.owners.len() as u128)?;
-    if let Some(owner) = protocol.owners.iter().find(|owner| owner.node() == expected) {
+    if let Some(owner) = protocol
+        .owners
+        .iter()
+        .find(|owner| owner.node() == expected)
+    {
         let role = protocol
             .roles
             .get(owner.role())
@@ -2696,7 +2703,8 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         return Ok(false);
     }
     prefix.admit_work(
-        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len()) as u128
+        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len())
+            as u128
             + 1,
     )?;
     prefix.admit_work(
@@ -2821,15 +2829,7 @@ fn inspect_on_each<M: MemoryModel>(
         {
             return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
         }
-        match record_matches(
-            system,
-            prefix,
-            protocol,
-            step,
-            observation,
-        )?
-        .0
-        {
+        match record_matches(system, prefix, protocol, step, observation)?.0 {
             None => return Ok(incomplete()),
             Some(false) => {
                 return evidence_invalid_at(prefix, "/observations", original, "record");
@@ -3670,13 +3670,9 @@ pub(super) fn deciding_key_legacy<'a>(
         | Subject::Compensation { effect: node, .. } => &node.anchor,
         Subject::Channel(key) | Subject::Requirement(key) | Subject::ClosureFact(key) => key,
         Subject::Closure => {
-            let Some((finish, _)) = protocol.finish.as_ref() else {
-                return None;
-            };
+            let (finish, _) = protocol.finish.as_ref()?;
             let controls = protocol.order_keys.control_subjects();
-            let Some(subject) = controls.get(finish) else {
-                return None;
-            };
+            let subject = controls.get(finish)?;
             &subject.anchor
         }
     };
@@ -4072,7 +4068,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         |prefix| {
             if protocol.on_each {
                 inspect_on_each(
-                    &system, &prefix, protocol, document, closure, indices, prepared, carrier,
+                    system, &prefix, protocol, document, closure, indices, prepared, carrier,
                 )
             } else {
                 inspect_origin(
@@ -4137,16 +4133,16 @@ fn native_delivery<'p, M: MemoryModel>(
         return Ok(None);
     };
     prefix.admit_work(instance_upper as u128 + 1)?;
-    let Some(mut queues) = system.recording_queued_entries(after, instance) else {
+    let Some(queues) = system.recording_queued_entries(after, instance) else {
         return Ok(None);
     };
     // The exact upper includes empty queue containers. Each inner iterator's
     // original length then covers its own entries before any next operation.
     prefix.admit_work(queue_count as u128 + 1)?;
     let mut found = None;
-    while let Some(mut entries) = queues.next() {
+    for mut entries in queues {
         prefix.admit_work(entries.len() as u128 + 1)?;
-        while let Some((actual_message, delivery, bytes)) = entries.next() {
+        for (actual_message, delivery, bytes) in entries.by_ref() {
             prefix.admit_work(bytes.len() as u128 + flow.entry.len() as u128 + 1)?;
             if bytes == flow.entry && same_message(prefix, actual_message, message)? {
                 if found.is_some() {

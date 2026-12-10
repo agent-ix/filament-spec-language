@@ -16,8 +16,8 @@
 //! target of the clause's declared name, the clause node's obligation
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -523,7 +523,10 @@ fn clause_has_reference_literal(
     conditions
         || aggregates
         || node.guard().is_some_and(|(body, _)| contains(body.root()))
-        || node.captures().iter().any(|(body, _)| contains(body.root()))
+        || node
+            .captures()
+            .iter()
+            .any(|(body, _)| contains(body.root()))
 }
 
 /// What a replay of an EN-1 counterexample reads of the run: the checked
@@ -862,7 +865,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .members
             .function
             .as_ref()
-            .and_then(|_| source_observation)
+            .and(source_observation)
             .map(
                 |source| filament_semantic_value::value_path::ObservationIdentity {
                     authority: source.authority.clone(),
@@ -1025,7 +1028,9 @@ fn retained_replay_envelope(
 }
 
 /// The `state_clause` target of a temporal clause: its declared name.
-pub(super) fn clause_name(node: &CheckedTemporalClauseNode) -> Result<QualifiedName, ClauseItemRefusal> {
+pub(super) fn clause_name(
+    node: &CheckedTemporalClauseNode,
+) -> Result<QualifiedName, ClauseItemRefusal> {
     let segment =
         Identifier::new(node.clause().name()).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
@@ -1122,7 +1127,7 @@ pub(crate) fn replay_protocol_over(
         observation: members
             .function
             .as_ref()
-            .and_then(|_| inputs.source_observation)
+            .and(inputs.source_observation)
             .map(
                 |source| filament_semantic_value::value_path::ObservationIdentity {
                     authority: source.authority.clone(),
@@ -1262,9 +1267,8 @@ impl<'a> PackageClauseSubject<'a> {
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
             .map_err(ClauseItemRefusal::from)?;
-        let identity =
-            fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
-                .map_err(|_| ClauseItemRefusal::UnknownClause)?;
+        let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
+            .map_err(|_| ClauseItemRefusal::UnknownClause)?;
         named(source_clause.name())?;
         Ok(Self {
             input,
@@ -1363,7 +1367,7 @@ impl<'a> PackageClauseSubject<'a> {
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed = match TimedSystem::with_max_clocks(&system, &binding.model(), max_clocks)
+                let timed = match TimedSystem::with_max_clocks(&system, binding.model(), max_clocks)
                 {
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
@@ -1399,7 +1403,7 @@ impl<'a> PackageClauseSubject<'a> {
                         },
                         certificate: fsl_replay::ZoneCertificateRequest {
                             subject: certificate_subject,
-                            model: &binding.model(),
+                            model: binding.model(),
                             max_clocks,
                             item: fsl_replay::CertifiedItem::Clause {
                                 claim: subject.occurrence.clone(),
@@ -2426,7 +2430,9 @@ protocol Flow using p over (input: M::Widget) on origin {
         };
         let selection = fsl_package::TemporalClockSelection::new(
             package.graph().source().clone(),
-            package.graph().protocol_facts_of(protocol)
+            package
+                .graph()
+                .protocol_facts_of(protocol)
                 .expect("the protocol's facts")
                 .await_span(0)
                 .expect("the await's span"),

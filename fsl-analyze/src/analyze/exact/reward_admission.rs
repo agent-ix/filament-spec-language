@@ -14,6 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -22,10 +26,6 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::task::Workload;
 
 use ix_trace_rs::implements;
 
@@ -169,7 +169,7 @@ fn infinite_trace(claim: fsl_replay::ClaimRef<'_>) -> bool {
 fn untimed(system: &ModelSystem<'_>, claim: fsl_replay::ClaimRef<'_>) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::for_subject(system, &claim.subject()),
+        TimedSystem::for_subject(system, claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }
@@ -455,7 +455,7 @@ pub(super) fn reward_objective(
     storage: &mut u64,
 ) -> Result<fsl_replay::ProbabilityRewardObjective, ProbabilityDocumentError> {
     let value_type = system
-        .reward_value_type(&claim.subject(), name.as_str())
+        .reward_value_type(claim.subject(), name.as_str())
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
     let unit = match value_type {
@@ -497,7 +497,8 @@ pub(super) fn reward_objective(
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
         let occurrence = claim
-            .facts().occurrence()
+            .facts()
+            .occurrence()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package
             .package()
