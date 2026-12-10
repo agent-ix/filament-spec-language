@@ -297,8 +297,9 @@ fn checked_dispatch_package() -> fsl_package::CheckedPackage {
 fn checked_dispatch_package_with_candidate(
     candidate: filament_checked::model::dispatch::DispatchCandidate,
 ) -> fsl_package::CheckedPackage {
+    use filament_checked::model::dispatch::DispatchOperation;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
-    use fsl_semantics::check::{DispatchOperation, PackageDeclarations};
+    use fsl_semantics::check::PackageDeclarations;
     let span = fsl_foundation::Span { start: 0, end: 0 };
     let owner = reference().object_type().clone();
     let (types, model) = admitted_owner_fixture(vec![]);

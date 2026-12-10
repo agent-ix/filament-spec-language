@@ -80,7 +80,7 @@ use crate::model::state::{CompositeBounds, MemberBound};
 use crate::value::definition::{admit_ieee_profile, AdmittedIeeeProfile, DefinitionRole};
 use crate::value::enumeration::{mint_variant_id, AdmittedEnumDeclaration};
 use filament_checked::key::DeclarationKey;
-pub use filament_checked::model::dispatch::DispatchOperation;
+use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::operation::OperationTable;
 use filament_checked::node::NodeId;
@@ -2919,7 +2919,7 @@ pub(crate) struct NamedPopulation {
     /// Its declared member types.
     pub(crate) members: Vec<EffectiveId>,
     /// The requirement-record domain it adds (FR-104 "Requirements").
-    pub(crate) domain: super::state_clause::PopulationDomain,
+    pub(crate) domain: filament_checked::model::population::PopulationDomain,
     /// The unit's authored bound on it (FR-380).
     pub(crate) bound: Option<filament_checked::node::AuthoredBound>,
 }

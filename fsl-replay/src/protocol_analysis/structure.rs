@@ -13,9 +13,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::Port;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Cancel, CancelCause};
-use fsl_package::protocol_view::{Port, PortRef};
+use fsl_package::protocol_view::PortRef;
 use ix_trace_rs::implements;
 
 use super::RunLimit;

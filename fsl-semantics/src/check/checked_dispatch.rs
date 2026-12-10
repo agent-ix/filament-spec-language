@@ -103,7 +103,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::check::{DispatchOperation, PackageDeclarations};
+use super::check::PackageDeclarations;
 use super::lowering::{AdmittedModel, ModelClause};
 use crate::model::accounting::NormalizationMeter;
 use crate::model::dispatch::{
@@ -113,6 +113,7 @@ use crate::model::dispatch::{
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, OperationMemberRecord};
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::dispatch::DispatchOperation;
 use std::ops::ControlFlow;
 
 use filament_exact::EffectiveId;

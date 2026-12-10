@@ -102,12 +102,13 @@ use ix_trace_rs::implements;
 use super::check::SourceScope;
 use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, SemanticCheckRefusal, TemporalCause, TimeUnitCause};
-use super::state_clause::{populations_overlapping, PopulationDomain};
+use super::state_clause::populations_overlapping;
 use super::Scope;
 use crate::family::requirements::{classify_domains, ClassifyFailure};
 use crate::family::requirements::{ClaimExtent, Requirements, UnsupportedItem};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::temporal::TemporalProfile;
 
 pub(crate) mod condition;

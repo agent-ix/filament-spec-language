@@ -28,7 +28,8 @@ use ix_trace_rs::string_edge;
 
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
-use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain};
+use super::state_clause::{ClauseDeclarations, ClauseView};
+use filament_checked::model::population::PopulationDomain;
 use super::SourceCheckedGraph;
 use super::SemanticNode;
 use crate::family::CheckContext;

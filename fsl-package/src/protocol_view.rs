@@ -61,7 +61,7 @@ use ix_trace_rs::implements;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
-pub use filament_checked::model::protocol::{EdgeKind, Port};
+use filament_checked::model::protocol::{EdgeKind, Port};
 
 mod preparation;
 pub(crate) use preparation::ControlSiteFailure;

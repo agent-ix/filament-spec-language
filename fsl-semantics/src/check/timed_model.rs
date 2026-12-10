@@ -69,8 +69,9 @@ use super::refusal::{
 };
 use super::state_clause::{
     check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseView,
-    PopulationDomain, StateClauseDeclaration,
+    StateClauseDeclaration,
 };
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::state_graph::StatePredicate;
 use super::temporal_clause::ModelTimeSource;
 use filament_checked::model::temporal::TimeSourceKind;

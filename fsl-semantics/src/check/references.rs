@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use filament_exact::{EffectiveId, ValueType};
 
-use super::state_clause::PopulationDomain;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::CheckedNode;
 
 /// What one requirement record references (ADR-017 AR-4).

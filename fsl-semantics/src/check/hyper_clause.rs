@@ -50,7 +50,7 @@ use ix_trace_rs::implements;
 use super::abstraction::{AbstractionKey, CheckedAbstractionRelation};
 use super::check::{HyperTyping, Signatures, Typer};
 use super::refusal::{CheckCause, Obligation, SemanticCheckRefusal, TemporalCause};
-use super::state_clause::{populations_overlapping, PopulationDomain};
+use super::state_clause::populations_overlapping;
 use super::temporal_clause::{
     self, build_formula, checked_constraint, checked_operators, in_safety_fragment, CheckedOperator,
     IntervalReading, TemporalDeclarations,
@@ -63,6 +63,7 @@ use crate::family::{CheckContext, CheckOutcome, FamilyContract};
 use crate::model::state::StateModel;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationLookup;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;

@@ -1200,7 +1200,7 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
         // upstream invariant is loud, not a quietly missing checked
         // type node (the review's own "or `expect`, if truly
         // unreachable" alternative for this exact site).
-        let variants: Vec<identity::SumVariant> = enum_binding
+        let variants: Vec<filament_checked::model::type_node::SumVariant> = enum_binding
             .members
             .iter()
             .map(|member| {
@@ -5460,13 +5460,13 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
     // clauses range over, which its refinement `Step` records add.
     let mut contract_populations: BTreeMap<
         (filament_exact::EffectiveId, String),
-        std::collections::BTreeSet<state_clause::PopulationDomain>,
+        std::collections::BTreeSet<PopulationDomain>,
     > = BTreeMap::new();
     // ... and the populations each clause ranges over, by its node, which
     // a hypothesis adds to every record.
     let mut clause_populations: BTreeMap<
         filament_exact::NodeKey,
-        std::collections::BTreeSet<state_clause::PopulationDomain>,
+        std::collections::BTreeSet<PopulationDomain>,
     > = BTreeMap::new();
     // FR-104 "Requirements": one `operation-contract` record per clause,
     // keyed by its `claim` occurrence, and one per frame of an operation
@@ -6202,7 +6202,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 frame,
                 frame_origin,
             } = lowered_attempt.binding.clone();
-            let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> = bound
+            let populations: Vec<(PopulationDomain, filament_exact::NodeKey)> = bound
                 .frame_population
                 .clone()
                 .zip(lowered_attempt.population_object.clone())
@@ -6289,7 +6289,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 frame,
                 frame_origin,
             } = lowered_template.binding.clone();
-            let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> =
+            let populations: Vec<(PopulationDomain, filament_exact::NodeKey)> =
                 template
                     .frame_population().cloned()
                     .zip(lowered_template.population_object.clone())
