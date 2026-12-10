@@ -18,6 +18,7 @@ use fsl_replay::{
     StateClauseCounterexample, StateEnvironment, SuppliedLibrary, WitnessEnvelope, WitnessPacket,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -465,7 +466,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
     let observation = ClauseSelectionInput::PreCall {
         snapshot: snapshot_ref.clone(),
         self_object: Some(SelectedObject {
-            population: HISTORY.to_owned(),
+            population: PopulationKey::decode(HISTORY.to_owned()),
             key: "d1".to_owned(),
         }),
         parameters: BTreeMap::new(),

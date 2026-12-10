@@ -35,6 +35,7 @@ use fsl_replay::spine::{
     RunRefusal, SpineLimits, SuppliedObservation,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
     DocumentRef, ObservationLimits, SelectedAnchor, SelectedObject,
@@ -519,7 +520,7 @@ fn current_selection(
                 name: "validate".to_owned(),
             },
             self_object: self_key.map(|key| SelectedObject {
-                population: POPULATION.to_owned(),
+                population: PopulationKey::decode(POPULATION.to_owned()),
                 key: key.to_owned(),
             }),
         },

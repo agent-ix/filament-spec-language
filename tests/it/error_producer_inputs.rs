@@ -1368,6 +1368,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
 fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
+    use fsl_semantics::model::key::PopulationKey;
     use fsl_semantics::model::observation::{
         admit_protocol_reference_seeds, admit_value_invariants_snapshot,
         declared_type_universe_for, AdmissionFailure, DocumentRef, ObservationLimits,
@@ -1460,7 +1461,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
         .expect("structurally valid snapshot admits");
         let node = observation
             .environment
-            .population_node(&population.key.node)
+            .population_node(&PopulationKey::from_declaration(&population.key))
             .expect("admitted provenance");
         let seed = |object| {
             (
@@ -1525,6 +1526,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
 #[trace("FR-106-AC-65")]
 fn selected_model_protocol_seeds_require_complete_present_targets() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::key::PopulationKey;
     use fsl_semantics::model::observation::{
         admit_protocol_reference_seeds, admit_value_invariants_snapshot,
         declared_type_universe_for, AdmissionFailure, DocumentRef, ObservationLimits,
@@ -1571,7 +1573,7 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
         .expect("well-formed state admits independently of seed reachability");
         let node = observation
             .environment
-            .population_node(&population_fixture::ident("others"))
+            .population_node(&PopulationKey::decode(population_fixture::ident("others")))
             .expect("admitted population provenance");
         for object in ["parcel-present", "parcel-missing"] {
             let reference = filament_exact::ObjectReference::new(
@@ -1741,6 +1743,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
 fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admission() {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::key::PopulationKey;
     use fsl_semantics::model::observation::{
         AnchorKind, ClauseSelectionInput, DocumentRef, SelectedAnchor, SelectedObject,
     };
@@ -1855,7 +1858,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
                 name: "Start".into(),
             },
             self_object: Some(SelectedObject {
-                population: population_fixture::ident("others"),
+                population: PopulationKey::decode(population_fixture::ident("others")),
                 key: "parcel-present".into(),
             }),
         },

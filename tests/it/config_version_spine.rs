@@ -407,7 +407,10 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         assert_eq!(self_object.key, "child");
         assert_eq!(
             self_object.population,
-            format!("ix://{}/config_history", spine::PACKAGE_IDENTITY)
+            fsl_semantics::model::key::PopulationKey::decode(format!(
+                "ix://{}/config_history",
+                spine::PACKAGE_IDENTITY
+            ))
         );
         assert_eq!(
             anchor.kind,

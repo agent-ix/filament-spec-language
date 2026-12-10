@@ -22,6 +22,7 @@ use fsl_replay::spine::{
     default_accounting, ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection,
     ClauseRunSource, DependencyInput, SpineLimits,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
     SelectedAnchor, SelectedObject,
@@ -170,7 +171,7 @@ fn write_current(
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: population_identity(),
+                population: PopulationKey::decode(population_identity()),
                 key: self_key.to_owned(),
             }),
         },

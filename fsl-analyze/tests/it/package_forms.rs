@@ -20,6 +20,7 @@ use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 
 use fsl_semantics::check::StateModelAssembly;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_trace_snapshot, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
@@ -1425,7 +1426,7 @@ fn package_state_clauses_equal_their_source_forms() {
         .expect("the handoff's supply joins the package");
     let source = handoff.compiled.checked();
     let counter_a = || SelectedObject {
-        population: "ix://test/counter/counters".to_owned(),
+        population: PopulationKey::decode("ix://test/counter/counters".to_owned()),
         key: "a".to_owned(),
     };
     let mut snapshots = BTreeMap::new();

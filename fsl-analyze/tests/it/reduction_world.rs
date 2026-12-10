@@ -41,6 +41,7 @@ use fsl_route::reductions::Reductions;
 
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -359,7 +360,7 @@ impl World {
                         name: "start".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: ident("counters"),
+                        population: PopulationKey::decode(ident("counters")),
                         key: "a".to_owned(),
                     }),
                 },

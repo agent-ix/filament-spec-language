@@ -4,6 +4,7 @@
 use filament_checked::model::hyper::CheckedHyperClause;
 use super::*;
 use fsl_eval::hyper::HyperSlot;
+use fsl_semantics::model::key::PopulationKey;
 
 
 const ASYMMETRIC: &str = "hyper Equal using t0 over behaviours (c: M::Counter) \
@@ -184,7 +185,9 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
                     if slot.trace() == missing {
                         HyperSlot::Absent {
                             key: reference.clone(),
-                            population: crate::counter::key("counters").node,
+                            population: PopulationKey::from_declaration(&crate::counter::key(
+                                "counters",
+                            )),
                         }
                     } else {
                         HyperSlot::Bound(Value::Reference(reference.clone()))
