@@ -639,7 +639,7 @@ fn a_model_enum_shape_row_pairs_the_checked_shape_with_the_final_node_ids() {
         "function pick using v(t: M::Tier): M::Tier pure { t }\n\
          function oddPick using v(t: M::Odd): M::Odd pure { t }",
     );
-    let Read::Verified { .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("the emitted model enums are admitted")
     };
     let rows = emitted.emission.selected_model_enum_shape_rows();
@@ -742,7 +742,7 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
     use crate::{BarePackage, BareSupply, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("the selected model admits")
     };
     let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -800,7 +800,7 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
     use crate::{IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let emitted = bare_enums();
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -915,7 +915,7 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
 fn model_enum_identity_and_full_projection_budgets_are_cumulative() {
     use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
     let emitted = bare_enums();
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
     let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -1018,7 +1018,7 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
             assert_eq!(case.rank, rank as u64);
         }
     }
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -1078,7 +1078,7 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
 fn model_union_identity_and_join_budgets_are_cumulative() {
     use filament_contract_model::{NativeJoinBudget, NativeJoinChargeKind};
     let emitted = bare_unions();
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
     let run = |budget: &mut NativeJoinBudget| {
@@ -1127,7 +1127,7 @@ fn a_malformed_model_union_witness_is_refused() {
     use crate::{IdentityFileRefusal, ReadIdentityRows};
     use filament_contract_model::NativeJoinBudget;
     let emitted = bare_unions();
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("selected model admits")
     };
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);

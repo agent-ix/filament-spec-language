@@ -1264,8 +1264,8 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
         rows.source_unions().to_vec(),
         rows.source_objects().to_vec(),
         rows.source_operations().to_vec(),
-        emission.source_object_member_facts.clone(),
-        emission.source_object_operations.clone(),
+        emission.source_object_member_facts().clone(),
+        emission.source_object_operations().clone(),
     );
     assert_eq!(
         constructed

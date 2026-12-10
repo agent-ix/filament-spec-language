@@ -1130,6 +1130,15 @@ pub struct RetainedNodes {
     pub(crate) function_modes: Arc<[(CheckedNodeId, Option<&'static str>)]>,
 }
 
+impl RetainedNodes {
+    /// The retained checked function modes in package graph order.
+    pub fn function_modes(
+        &self,
+    ) -> &[(filament_contract_model::CheckedNodeId, Option<&'static str>)] {
+        &self.function_modes
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 #[doc(hidden)]
 pub struct IdentityRowSelection {
@@ -1528,6 +1537,11 @@ impl TemporalBindingRows {
     /// before searching, without copying or reconstructing this table.
     pub fn declaration_rows(&self) -> &[(NodeKey, u64, filament_contract_model::CheckedNodeId)] {
         &self.declarations
+    }
+
+    /// The exact retained temporal binding rows in their original order.
+    pub fn rows(&self) -> &[(NodeKey, filament_contract_model::TemporalBinding)] {
+        &self.rows
     }
 
     /// The unscoped row of `declaration`'s claim occurrence `occurrence`,

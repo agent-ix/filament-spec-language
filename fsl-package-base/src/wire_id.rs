@@ -2362,7 +2362,7 @@ impl WireGraph {
     /// # Errors
     ///
     /// Refuses invalid slots, graph indices or structural identities.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn structural_value_in_row(
         &self,

@@ -86,7 +86,7 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
 
     // The same source recompiles to the same package bytes.
     let (_, recompiled) = emit_from_text(&format!("{SHAPE}{FUNCTIONS}"));
-    assert_eq!(recompiled.package().bytes(), emission.package.bytes());
+    assert_eq!(recompiled.package().bytes(), emission.package().bytes());
 }
 
 #[trace("FR-320-AC-2", "TC-827")]

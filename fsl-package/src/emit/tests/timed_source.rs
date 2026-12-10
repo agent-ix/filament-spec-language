@@ -553,7 +553,7 @@ fn a_tick_time_source_emits_its_exact_period_and_operation_anchor() {
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -713,7 +713,7 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
     let limits = V2ReadLimits::fixture().for_ir();
     let read =
         |bytes: &[u8]| filament_contract_model::read_checked_package(bytes, limits, &evidence);
-    let base = match read(emission.package.bytes()) {
+    let base = match read(emission.package().bytes()) {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(base) => base,
         other => panic!("the base reads: {other:?}"),
     };

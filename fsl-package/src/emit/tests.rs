@@ -849,8 +849,7 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
                     && serde_json::to_value(row.occurrence()).unwrap() == decision["occurrence"]
             })
             .expect("each serialized equality joins to its exact producer occurrence");
-        match crate::emit::equality_reader::admitted_equality(
-            &admitted,
+        match admitted.admitted_equality(
             row.checked_node(),
             row.occurrence(),
             &selected_rows,

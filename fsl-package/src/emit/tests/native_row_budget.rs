@@ -425,12 +425,14 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
 #[test]
 fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
     let emission = emission();
-    assert!(!emission.equality_fact_witness_rows.is_empty());
-    let mut facts = emission.equality_fact_witness_rows.clone();
+    assert!(!emission.equality_fact_witness_rows().is_empty());
+    let mut facts = emission.equality_fact_witness_rows().to_vec();
     let mut foreign = facts[0].clone();
-    foreign.checked_application.package = "different-application-package".into();
+    let (checked_application, _, _, _) =
+        fsl_package_base::internal::equality_fact_rekey_parts_mut(&mut foreign);
+    checked_application.package = "different-application-package".into();
     facts.push(foreign);
-    let omitted = facts[0].structural_node.clone();
+    let omitted = facts[0].structural_node().clone();
     let remaining: Vec<_> = typed_nodes(&emission)
         .iter()
         .filter(|node| node.node_id != omitted)
@@ -439,20 +441,24 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
     super::super::monitor_plan::refresh_equality_membership(&mut facts, &remaining);
     for row in &facts {
         assert_eq!(
-            row.selected_for_emission,
-            row.checked_application.package == row.structural_node.package
+            row.selected_for_emission(),
+            row.checked_application().package == row.structural_node().package
                 && remaining
                     .iter()
-                    .any(|node| node.node_id == row.structural_node)
+                    .any(|node| node.node_id == *row.structural_node())
         );
     }
-    assert!(!facts.last().expect("foreign control").selected_for_emission);
+    assert!(!facts
+        .last()
+        .expect("foreign control")
+        .selected_for_emission());
     assert!(
-        !facts[0].selected_for_emission,
+        !facts[0].selected_for_emission(),
         "omitted actual node is excluded"
     );
-    let mut retained = emission.clone();
-    retained.equality_fact_witness_rows = facts;
+    let mut parts = fsl_package_base::internal::into_emission_parts(emission.clone());
+    parts.equality_fact_witness_rows = facts;
+    let retained = fsl_package_base::internal::emission(parts);
     let renamed = CheckedNodeId {
         package: omitted.package.clone(),
         path: omitted.path.clone(),
@@ -472,15 +478,15 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
     );
     for row in &carried.equality_fact_witness_rows {
         assert_eq!(
-            row.selected_for_emission,
-            row.checked_application.package == row.structural_node.package
+            row.selected_for_emission(),
+            row.checked_application().package == row.structural_node().package
                 && final_nodes
                     .iter()
-                    .any(|node| node.node_id == row.structural_node)
+                    .any(|node| node.node_id == row.structural_node())
         );
     }
     assert!(
-        carried.equality_fact_witness_rows[0].selected_for_emission,
+        carried.equality_fact_witness_rows[0].selected_for_emission(),
         "final emitted rekey refreshes a stale omission hint"
     );
 }

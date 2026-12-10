@@ -905,7 +905,7 @@ fn a_record_with_map_fields_emits_map_rows_and_carries_their_key_nodes() {
         &crate::EmitRequest::new(crate::EmitLimits::fixture()).regions(&whole_unit),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let rows = emission.selected_source_collection_rows();
     assert_eq!(rows.len(), 2);

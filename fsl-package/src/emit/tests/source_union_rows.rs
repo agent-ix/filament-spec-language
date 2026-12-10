@@ -120,7 +120,7 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
 fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
     let (_, package) = package_from_text(declarations);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (package, emission, wire)
 }
@@ -143,7 +143,7 @@ pub(super) fn admit_bytes(emission: &Emission, wire: &Value) -> CheckedPackageV2
         evidence.support_feature(feature.as_str().unwrap());
     }
     match CheckedPackageV2::read(
-        emission.package.bytes(),
+        emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {

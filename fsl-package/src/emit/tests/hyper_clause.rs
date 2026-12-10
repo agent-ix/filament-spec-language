@@ -1631,7 +1631,7 @@ fn admitted(built: &Built) -> std::sync::Arc<filament_contract_model::CheckedPac
             .expect("a fresh evidence key");
     }
     crate::read::read_checked_package_v2(
-        built.emission.package.bytes(),
+        built.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -2467,7 +2467,7 @@ fn a_finite_hyper_clause_resolves_its_timestamp_unit_in_its_source_unit() {
         );
     }
     crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&wire),

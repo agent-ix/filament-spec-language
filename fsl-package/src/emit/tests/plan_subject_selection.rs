@@ -252,7 +252,7 @@ fn a_rekeyed_clause_declaration_is_selected_by_its_renamed_id() {
             .declaration,
         renamed(&first_id)
     );
-    for (_, _, declaration) in &rows.temporal_binding_rows.declarations() {
+    for (_, _, declaration) in rows.temporal_binding_rows.declaration_rows() {
         assert_ne!(declaration, &first_id, "the base id is gone");
     }
 }

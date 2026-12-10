@@ -54,16 +54,17 @@ fn composite() -> (Emission, Vec<CheckedNodeId>) {
         .extend(compound.equality_fact_witness_rows().iter().cloned());
     node_ids.extend(typed_node_ids(&compound));
     let enums = emitted_enums(UNIT);
-    base.selected_model_enum_declaration_rows = enums.selected_model_enum_declaration_rows.clone();
-    base.selected_model_enum_member_rows = enums.selected_model_enum_member_rows.clone();
+    base.selected_model_enum_declaration_rows =
+        enums.selected_model_enum_declaration_rows().to_vec();
+    base.selected_model_enum_member_rows = enums.selected_model_enum_member_rows().to_vec();
     let (_, source_enums) = emit_from_text(super::source_enum_rows::STATUS);
-    base.selected_enum_declaration_rows = source_enums.selected_enum_declaration_rows.clone();
-    base.selected_enum_member_rows = source_enums.selected_enum_member_rows.clone();
+    base.selected_enum_declaration_rows = source_enums.selected_enum_declaration_rows().to_vec();
+    base.selected_enum_member_rows = source_enums.selected_enum_member_rows().to_vec();
     node_ids.extend(typed_node_ids(&source_enums));
     let (_, source_unions) = emit_from_text(super::source_union_rows::SHAPE);
-    base.selected_source_union_rows = source_unions.selected_source_union_rows.clone();
+    base.selected_source_union_rows = source_unions.selected_source_union_rows().to_vec();
     let (_, source_records) = emit_from_text(super::source_record_rows::RECORDS);
-    base.selected_source_record_rows = source_records.selected_source_record_rows.clone();
+    base.selected_source_record_rows = source_records.selected_source_record_rows().to_vec();
     node_ids.extend(typed_node_ids(&source_records));
     node_ids.extend(typed_node_ids(&source_unions));
     base.equality_producer_identity_rows
@@ -183,48 +184,48 @@ fn renames_of(
 ) -> Vec<(CheckedNodeId, CheckedNodeId)> {
     let mut ids: Vec<CheckedNodeId> = node_ids.to_vec();
     let mut push = |id: &CheckedNodeId| ids.push(id.clone());
-    for row in &emission.selected_operation_member_rows() {
+    for row in emission.selected_operation_member_rows() {
         push(&row.anchor);
     }
-    for row in &emission.selected_tuple_declaration_rows() {
+    for row in emission.selected_tuple_declaration_rows() {
         push(&row.structural_node);
     }
-    for row in &emission.selected_source_unit_rows() {
+    for row in emission.selected_source_unit_rows() {
         push(&row.structural_node);
     }
-    for row in &emission.selected_source_record_rows() {
+    for row in emission.selected_source_record_rows() {
         push(&row.structural_node);
         row.members
             .iter()
             .filter_map(|m| m.type_node.as_ref())
             .for_each(&mut push);
     }
-    for row in &emission.selected_source_union_rows() {
+    for row in emission.selected_source_union_rows() {
         push(&row.structural_node);
         for member in &row.members {
             member.payload_nodes.iter().for_each(&mut push);
         }
     }
-    for row in &emission.selected_exact_declaration_rows() {
+    for row in emission.selected_exact_declaration_rows() {
         push(&row.structural_node);
     }
-    for row in &emission.selected_exact_field_rows() {
+    for row in emission.selected_exact_field_rows() {
         push(&row.record_node);
     }
-    for row in &emission.omitted() {
+    for row in emission.omitted() {
         push(&row.node);
         if let OmissionCause::NamesAbsentNode(id) | OmissionCause::NamesOmittedNode(id) = &row.cause
         {
             push(id);
         }
     }
-    for (_, row) in &emission.temporal_binding_rows().rows {
+    for (_, row) in emission.temporal_binding_rows().rows() {
         push(&row.declaration);
     }
-    for row in &emission.temporal_rows().clauses {
+    for row in emission.temporal_rows().clauses() {
         push(&row.declaration);
     }
-    for row in &emission.temporal_rows().bindings {
+    for row in emission.temporal_rows().bindings() {
         push(&row.declaration);
     }
     ids.sort();
@@ -277,7 +278,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_operation_member_rows
         .iter()
-        .zip(&emission.selected_operation_member_rows())
+        .zip(emission.selected_operation_member_rows())
     {
         assert_eq!(got.anchor, renamed(&was.anchor), "operation-member anchor");
     }
@@ -304,7 +305,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_model_enum_declaration_rows
         .iter()
-        .zip(&emission.selected_model_enum_declaration_rows())
+        .zip(emission.selected_model_enum_declaration_rows())
     {
         assert_eq!(got.structural_node, renamed(&was.structural_node), "enum");
     }
@@ -316,7 +317,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_model_enum_member_rows
         .iter()
-        .zip(&emission.selected_model_enum_member_rows())
+        .zip(emission.selected_model_enum_member_rows())
     {
         assert_eq!(got.structural_node, renamed(&was.structural_node), "member");
         assert_eq!(
@@ -334,7 +335,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_enum_declaration_rows
         .iter()
-        .zip(&emission.selected_enum_declaration_rows())
+        .zip(emission.selected_enum_declaration_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -348,7 +349,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_enum_member_rows
         .iter()
-        .zip(&emission.selected_enum_member_rows())
+        .zip(emission.selected_enum_member_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -360,7 +361,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_source_union_rows
         .iter()
-        .zip(&emission.selected_source_union_rows())
+        .zip(emission.selected_source_union_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -379,7 +380,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .selected_source_record_rows
         .iter()
-        .zip(&emission.selected_source_record_rows())
+        .zip(emission.selected_source_record_rows())
     {
         let mut want = was.clone();
         want.structural_node = renamed(&was.structural_node);
@@ -410,7 +411,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .equality_producer_identity_rows
         .iter()
-        .zip(&emission.equality_producer_identity_rows())
+        .zip(emission.equality_producer_identity_rows())
     {
         assert_eq!(*got.checked_node(), renamed(was.checked_node()));
         assert_eq!(
@@ -428,7 +429,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     for (got, was) in rows
         .equality_fact_witness_rows
         .iter()
-        .zip(&emission.equality_fact_witness_rows())
+        .zip(emission.equality_fact_witness_rows())
     {
         assert_eq!(
             *got.checked_application(),
@@ -471,20 +472,20 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
     assert_eq!(rows.temporal_binding_rows.len(), 1);
     assert_eq!(
         rows.temporal_binding_rows.rows()[0].1.declaration,
-        renamed(&emission.temporal_binding_rows().rows[0].1.declaration),
+        renamed(&emission.temporal_binding_rows().rows()[0].1.declaration),
         "temporal binding declaration"
     );
     assert_eq!(rows.temporal_rows.clauses().len(), 1);
     assert_eq!(
         rows.temporal_rows.clauses()[0].declaration,
-        renamed(&emission.temporal_rows().clauses[0].declaration),
+        renamed(&emission.temporal_rows().clauses()[0].declaration),
         "temporal clause reference"
     );
     assert_eq!(rows.temporal_rows.clauses()[0].occurrence, 0);
     assert_eq!(rows.temporal_rows.bindings().len(), 1);
     assert_eq!(
         rows.temporal_rows.bindings()[0].declaration,
-        renamed(&emission.temporal_rows().bindings[0].declaration),
+        renamed(&emission.temporal_rows().bindings()[0].declaration),
         "temporal row declaration"
     );
 }

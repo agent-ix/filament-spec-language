@@ -230,7 +230,7 @@ fn changing_source_owner_preserves_declared_structural_ids() {
     let b = point_and_list_under("example-b");
     verified(&a);
     verified(&b);
-    assert_ne!(a.package().bytes(), b.package.bytes());
+    assert_ne!(a.package().bytes(), b.package().bytes());
     let a_wire = wire(&a);
     let b_wire = wire(&b);
     let a_point = declared(&a_wire, "Point");
@@ -704,7 +704,7 @@ fn function_check_modes_key_an_indexed_function_id_by_its_operand_slot() {
         nodes,
         operand_rows,
     });
-    let modes = &retained.function_modes;
+    let modes = retained.function_modes();
     assert_eq!(modes[0].0, expected.node_id);
     assert!(modes
         .iter()

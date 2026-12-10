@@ -32,7 +32,7 @@ fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
         .expect("fixture checks");
     let package = CheckedPackage::link(graph);
     let emission = emit_checked(&package).expect("fixture emits");
-    assert!(emission.omitted().is_empty(), "{:?}", emission.omitted);
+    assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     (package, wire(&emission))
 }
 
@@ -640,6 +640,7 @@ fn reader_view_over_with_limits(
     let mut edited = wire(&emission);
     edit(&mut edited);
     emission = emission.with_package_bytes(jcs(&edited));
+    let identity = emission.package().identity().clone();
     let document = domain();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(

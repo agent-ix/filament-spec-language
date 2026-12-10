@@ -596,7 +596,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
     assert_eq!(emission.omitted(), []);
     assert_eq!(
         emission.package().bytes(),
-        baseline.emission.package.bytes()
+        baseline.emission.package().bytes()
     );
 }
 
