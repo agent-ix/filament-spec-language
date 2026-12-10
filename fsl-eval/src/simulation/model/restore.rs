@@ -74,7 +74,7 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
         &mut self,
         reference: &filament_exact::ObjectReference,
     ) -> fsl_eval_kernel::Enc {
-        super::reference_enc(reference)
+        super::encode::reference_enc(reference)
     }
 }
 
