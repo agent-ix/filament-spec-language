@@ -498,16 +498,17 @@ mod tests {
         control: MonitorState,
         accumulator: &Accumulator,
     ) -> Result<String, ProbabilityDocumentError> {
-        key_with_binding(None, control, accumulator)
+        key_with_binding(None, control, accumulator).map(|(key, _)| key)
     }
 
     fn key_with_binding(
         binding: Option<&ObjectReference>,
         control: MonitorState,
         accumulator: &Accumulator,
-    ) -> Result<String, ProbabilityDocumentError> {
+    ) -> Result<(String, u64), ProbabilityDocumentError> {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits().accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
         measure_product_key(
             binding,
             MODEL.as_bytes(),
@@ -518,9 +519,9 @@ mod tests {
             limits(),
             &cancel,
             &mut meter,
-            &mut 0,
+            &mut storage,
         )
-        .map(|key| String::from_utf8(key.as_bytes().to_vec()).unwrap())
+        .map(|key| (String::from_utf8(key.as_bytes().to_vec()).unwrap(), storage))
     }
 
     /// FR-196's eight members for an `on origin` steps measure: null binding,
@@ -582,10 +583,14 @@ mod tests {
             activated: true,
             amount: Amount::Exact(Rational::from_integer(1_i64.into())),
         };
-        let written = key_with_binding(Some(&binding), control, &accumulator)
+        let (written, charged_storage) = key_with_binding(Some(&binding), control, &accumulator)
             .expect("the charged sink can reborrow the budget after key projection");
         let reference = fsl_eval::simulation::model::reference_canonical_text(&binding)
             .expect("the model reference projection");
+        assert!(
+            charged_storage >= u64::try_from(written.len()).expect("key length fits u64"),
+            "the emitted bytes, including the reference at its FR-196 position, are admitted"
+        );
         assert_eq!(
             written,
             format!(

@@ -68,14 +68,6 @@ impl fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget for ProbabilisticKey
             .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })?;
         fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *self.budget))
     }
-
-    #[implements("FR-196-AC-6")]
-    fn reference_value(
-        &mut self,
-        reference: &filament_exact::ObjectReference,
-    ) -> fsl_eval_kernel::Enc {
-        super::encode::reference_enc(reference)
-    }
 }
 
 /// Key construction and scalar admission share the actual caller's accounting scope.

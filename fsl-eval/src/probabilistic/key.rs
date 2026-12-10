@@ -6,6 +6,7 @@ use crate::simulation::model::ModelKeyBudget;
 use filament_canonical::{Encode, Error, NodeRef, Sink, Writer};
 use filament_exact::{Integer, NodeKey, ObjectReference, UnitId};
 use fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget;
+use ix_trace_rs::implements;
 use std::cell::RefCell;
 
 /// Borrowed, checked reward descriptor used by accumulator identity.
@@ -148,21 +149,14 @@ impl MeasureProductKey<'_, '_> {
 }
 
 impl Encode for MeasureProductKey<'_, '_> {
+    #[implements("FR-196-AC-6", "FR-196-AC-9")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.validate()
             .map_err(|cause| Error::Serialize(cause.to_string()))?;
         writer.begin_array()?;
         writer.string("filament.probability-product-key/v1")?;
         match self.binding {
-            Some(binding) => {
-                let reference = {
-                    let mut budget = self.budget.borrow_mut();
-                    let mut adapter =
-                        crate::simulation::model::ProbabilisticKeyBudgetAdapter::new(&mut **budget);
-                    adapter.reference_value(binding)
-                };
-                reference.encode_into(writer)?;
-            }
+            Some(binding) => crate::simulation::model::encode_reference(binding, writer)?,
             None => writer.null()?,
         }
         writer.null()?;
