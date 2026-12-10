@@ -54,7 +54,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         // Only an untimed reachability claim has the on-each profile replay; a
         // timed claim's witness names its instance in the timed replay.
         if matches!(
-            TimedSystem::for_subject(system, &claim.subject()),
+            TimedSystem::for_subject(system, claim.subject()),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         ) {
             return super::super::document::replay_on_each_undefined_witness_with_work_scope(
@@ -80,7 +80,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
     if !matches!(
-        TimedSystem::for_subject(system, &claim.subject()),
+        TimedSystem::for_subject(system, claim.subject()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
@@ -116,7 +116,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             let context = probabilistic_formula_monitor_context(system, claim, reference)?;
             Some(
                 BoundedMonitor::new(
-                    &formula.formula(),
+                    formula.formula(),
                     &context,
                     limits.model.max_automaton_states,
                 )

@@ -182,7 +182,7 @@ fn enumerate_controlled(
     let mut monitor = BoundedMonitor::new(
         // The document ceiling counts product states, not internal NFA
         // states. Each newly queued product is checked against it below.
-        &evaluator_formula,
+        evaluator_formula,
         context,
         u64::MAX,
     )

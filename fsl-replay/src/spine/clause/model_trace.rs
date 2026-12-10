@@ -286,7 +286,7 @@ pub(super) fn run_model(
     let evaluated = match evaluate_model_trace(
         &system,
         &payload,
-        &evaluator_clause,
+        evaluator_clause,
         &letters,
         run.accounting,
     ) {
@@ -470,7 +470,7 @@ pub(super) fn run_behaviours(
     let evaluator_clause = clause;
     match crate::model_check::trace_engine::behaviour_valuations(
         &system,
-        &evaluator_clause,
+        evaluator_clause,
         &letters,
         &instances,
         max_steps,
@@ -575,7 +575,7 @@ pub fn run_package_behaviours(
     let evaluator_clause = clause;
     crate::model_check::trace_engine::behaviour_valuations(
         &system,
-        &evaluator_clause,
+        evaluator_clause,
         &letters,
         &instances,
         max_steps,

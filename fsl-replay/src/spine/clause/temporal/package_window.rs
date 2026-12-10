@@ -758,7 +758,7 @@ pub(super) fn progressed(
     };
     let evaluator_clause = clause;
     match TimestampedTrace::admit_progressed(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(evaluator_clause),
         trace.iter().map(super::observation_identity).collect(),
         assertion,
         meter,
