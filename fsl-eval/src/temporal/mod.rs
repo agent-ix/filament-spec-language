@@ -122,9 +122,9 @@ pub use tuple::{
     ComponentPosition, ComponentTrace, TupleLetters,
 };
 pub use window::{
-    AggregateAtom, AggregateKind, AggregateSample, AggregateTerm, InsufficientData, PastWindow,
-    SampledWindow, TermRefusal, WindowLimitReached, WindowRead, WindowRefusal, WindowSource,
-    WindowTrace, DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
+    AggregateAtom, AggregateSample, AggregateTerm, InsufficientData, PastWindow, SampledWindow,
+    TermRefusal, WindowLimitReached, WindowRead, WindowRefusal, WindowSource, WindowTrace,
+    DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 
 use filament_checked::model::temporal::CheckedTemporalClause;

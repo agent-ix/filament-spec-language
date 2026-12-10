@@ -3143,7 +3143,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 }
                 let data = match (
                     part.data(),
-                    self.elements(state, &vector.receiver, part.elements()),
+                    self.elements(state, &vector.receiver, part.elements(), None),
                 ) {
                     (None, _) => true,
                     (Some(_), None) => false,
@@ -3223,13 +3223,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let Some(place) = self.place_at(&vector.receiver, reset.clock(), &[slot]) else {
                     break;
                 };
-                let binding = filament_checked::construct::clock_element_binding(
-                    selection.name().to_owned(),
-                    selection.path().to_vec(),
-                    ClockSlotRef::Held(slot),
-                );
-                let Some(elements) =
-                    self.elements(post, &vector.receiver, std::slice::from_ref(&binding))
+                let Some(element) = self.element(post, &vector.receiver, selection.path(), slot)
                 else {
                     continue;
                 };
@@ -3244,7 +3238,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let selected = match selection.predicate() {
                     None => true,
                     Some(predicate) => {
-                        self.about_one(post, predicate, &vector.receiver, elements, || {
+                        self.about_one(post, predicate, &vector.receiver, vec![element], || {
                             TimedSite::Reset {
                                 clause: clause.to_owned(),
                             }
@@ -4080,15 +4074,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let slot = u64::try_from(slot).map_err(|_| stop(BROKEN))?;
                 let mut enabled = Vec::new();
                 for part in family.parts() {
-                    let elements: Vec<ClockElementBinding> = part
-                        .elements()
-                        .iter()
-                        .map(|binding| at_slot(binding, slot))
-                        .collect();
                     if !self.presences_hold(state, receiver, part.presences().iter().copied()) {
                         continue;
                     }
-                    let data = match (part.data(), self.elements(state, receiver, &elements)) {
+                    let elements = self.elements(state, receiver, part.elements(), Some(slot));
+                    let data = match (part.data(), elements) {
                         (None, _) => true,
                         (Some(_), None) => false,
                         (Some(data), Some(values)) => {
@@ -4163,26 +4153,41 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The element each of `elements` names of `object` at `state`: the
-    /// value its collection holds at its slot; `None` when the collection
-    /// does not hold one of the slots.
+    /// value its collection holds at its slot, a family's template slot read
+    /// at `family`; `None` when the collection does not hold one of the
+    /// slots, or a template slot is met with no `family`.
     fn elements(
         &self,
         state: &ModelSimState,
         object: &ObjectReference,
         elements: &[ClockElementBinding],
+        family: Option<u64>,
     ) -> Option<Vec<filament_exact::Value>> {
         elements
             .iter()
             .map(|element| {
-                self.collection(state, object, element.path())?
-                    .elements()
-                    .get(match element.slot() {
-                        ClockSlotRef::Held(slot) => usize::try_from(slot).ok()?,
-                        ClockSlotRef::Family => return None,
-                    })
-                    .cloned()
+                let slot = match element.slot() {
+                    ClockSlotRef::Held(slot) => slot,
+                    ClockSlotRef::Family => family?,
+                };
+                self.element(state, object, element.path(), slot)
             })
             .collect()
+    }
+
+    /// The value the collection of `object` at `path` holds at `slot` at
+    /// `state`; `None` when it does not hold the slot.
+    fn element(
+        &self,
+        state: &ModelSimState,
+        object: &ObjectReference,
+        path: &[String],
+        slot: u64,
+    ) -> Option<filament_exact::Value> {
+        self.collection(state, object, path)?
+            .elements()
+            .get(usize::try_from(slot).ok()?)
+            .cloned()
     }
 
     /// The collection `object` holds at `state` at the field path `path`:
@@ -4970,19 +4975,6 @@ fn slot_vectors(maxima: &[usize]) -> Vec<Vec<usize>> {
             })
             .collect()
     })
-}
-
-/// `binding` read at `slot` when it names a family's template slot.
-fn at_slot(binding: &ClockElementBinding, slot: u64) -> ClockElementBinding {
-    if binding.slot() == ClockSlotRef::Family {
-        filament_checked::construct::clock_element_binding(
-            binding.name().to_owned(),
-            binding.path().to_vec(),
-            ClockSlotRef::Held(slot),
-        )
-    } else {
-        binding.clone()
-    }
 }
 
 /// Every way to distribute `total` over `parts` counts, in lexicographic
