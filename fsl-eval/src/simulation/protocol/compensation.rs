@@ -23,9 +23,9 @@
 //! and thread takes its ordinal.
 
 use filament_checked::model::protocol::ProtocolNodeId;
+use filament_checked::CheckedBody;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
-use filament_checked::CheckedBody;
 use ix_trace_rs::implements;
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath, WaitCause};

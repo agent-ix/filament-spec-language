@@ -18,6 +18,7 @@ mod caller_engine_limits;
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
+#[path = "../support/counter.rs"]
 mod counter;
 mod fill;
 mod fixture_ids;
@@ -26,6 +27,7 @@ mod hybrid_provider;
 mod hybrid_reference;
 mod hybrid_requests;
 mod hyper_world;
+#[path = "../support/letters.rs"]
 mod letters;
 mod litmus;
 mod manifest_registry;
@@ -72,4 +74,5 @@ mod refinement_fixture;
 mod related_by_support;
 mod relation_claims_support;
 mod shared_wire_conformance;
+#[path = "../support/timed_world.rs"]
 mod timed_world;

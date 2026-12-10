@@ -28,7 +28,7 @@ pub enum ArenaError {
     ValueCopy(filament_exact::ValueFundingError<OutputAdmissionFailure>),
     /// The request owner refused funded comparison of the retained witness.
     #[error(transparent)]
-    WitnessComparison(#[from] crate::ReplayRefusal),
+    WitnessComparison(Box<crate::ReplayRefusal>),
     /// The request owner refused or could not type-check the protocol witness wire comparison.
     #[error(transparent)]
     WitnessCodec(#[from] crate::CauseCodecError),
@@ -47,6 +47,12 @@ pub enum ArenaError {
     /// A step names a node the linked package does not hold.
     #[error("the step at `{0}` names no node of the linked package")]
     UnnamedNode(String),
+}
+
+impl From<crate::ReplayRefusal> for ArenaError {
+    fn from(refusal: crate::ReplayRefusal) -> Self {
+        Self::WitnessComparison(Box::new(refusal))
+    }
 }
 
 impl From<ExpansionStop> for ArenaError {

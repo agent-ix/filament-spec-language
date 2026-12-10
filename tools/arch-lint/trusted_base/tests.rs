@@ -169,6 +169,23 @@ use fsl_eval::probabilistic::MeasurePlan;
 
 #[trace("FR-1051-AC-1")]
 #[test]
+fn checker_code_cannot_name_the_encoding_kernel() {
+    let fixture = Fixture::new();
+    fixture.checker("use fsl_eval_kernel::Enc;\n");
+    fixture.package(
+        "fsl-replay",
+        "fsl-eval = { path = \"../fsl-eval\" }\nfsl-eval-kernel = \"1\"\nfilament-exact = \"1\"\n",
+    );
+    let outcome = fixture.run(&BARE);
+    assert!(!outcome.passed());
+    assert_eq!(
+        outcome.findings,
+        ["checker code names fsl_eval_kernel::Enc outside the trusted base: fsl-replay/src/certificate.rs:1"]
+    );
+}
+
+#[trace("FR-1051-AC-1")]
+#[test]
 fn checker_code_naming_only_the_base_passes() {
     let fixture = Fixture::new();
     fixture.checker(

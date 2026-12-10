@@ -337,12 +337,22 @@ impl Lowering<'_> {
         occurrences: OccurrenceCount,
         depth: NestingDepth,
     ) -> Result<usize, AutomatonError> {
+        #[cfg(test)]
+        let positive = matches!(polarity, Polarity::Positive);
+        #[cfg(not(test))]
+        let positive = false;
+        #[cfg(test)]
+        let many = matches!(occurrences, OccurrenceCount::Many);
+        #[cfg(not(test))]
+        let many = false;
+        #[cfg(not(test))]
+        let _ = (polarity, occurrences);
         fold(
             &mut Lower(self),
             LowerNode {
                 id,
-                positive: matches!(polarity, Polarity::Positive),
-                many: matches!(occurrences, OccurrenceCount::Many),
+                positive,
+                many,
                 deep: matches!(depth, NestingDepth::Deep),
             },
         )
@@ -401,6 +411,7 @@ struct LowerNode {
 
 #[derive(Clone, Copy)]
 enum Polarity {
+    #[cfg(test)]
     Positive,
     Negative,
 }
@@ -408,6 +419,7 @@ enum Polarity {
 #[derive(Clone, Copy)]
 enum OccurrenceCount {
     One,
+    #[cfg(test)]
     Many,
 }
 

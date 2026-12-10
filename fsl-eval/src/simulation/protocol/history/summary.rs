@@ -300,8 +300,6 @@ impl Summary {
                         }
                     }
                     let record = witness::Record {
-                        thread: witness::Thread(thread.0),
-                        lineage,
                         ra,
                         reads: &effect.data().footprint.reads,
                         writes: &effect.data().footprint.writes,
@@ -322,7 +320,6 @@ impl Summary {
                     let step = witness::classify_using(
                         &record,
                         &shared,
-                        0,
                         native.owner,
                         &mut |left, right| native.locations_equal(left, right, producers),
                     )

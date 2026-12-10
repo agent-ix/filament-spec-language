@@ -47,7 +47,7 @@ pub(super) fn event(
                 return Ok(Produced::Rejected);
             }
             Binding::Unvisited => {
-                return Err(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                return Err(Stop::evaluation(DiagnosticEvaluation::Stopped {
                     cause: DiagnosticStop::ContextUnavailable(
                         DiagnosticContextUnavailable::DependencyUnvisited,
                     ),

@@ -443,7 +443,7 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
             Err(UnsettledRefusal::PredicateRefused(outcome))
         }
         ClauseOutcome::FamilyIncomplete(cause) => Ok(StatisticalRecord::of(
-            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(cause))),
+            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
         )),
         _ => unreachable!("the borrowed classifier settled every other predicate outcome"),
     }
@@ -506,7 +506,7 @@ mod tests {
     use super::*;
     use crate::outcome::{Operation, OutcomeDocument, OutcomeItem};
     use crate::statistical::{
-        StatisticalConfidence, Coverage, StatisticalBasis, StatisticalLimit, StatisticalProvenance,
+        Coverage, StatisticalBasis, StatisticalConfidence, StatisticalLimit, StatisticalProvenance,
         StatisticalVerdict, TestResult, UndecidedCause,
     };
 
@@ -546,8 +546,12 @@ mod tests {
         StatisticalBasis {
             method: StatisticalMethod::Okamoto,
             delay_grid_bits: None,
-            confidence: StatisticalConfidence::new(hundredth.clone(), hundredth.clone(), hundredth.clone())
-                .expect("confidence"),
+            confidence: StatisticalConfidence::new(
+                hundredth.clone(),
+                hundredth.clone(),
+                hundredth.clone(),
+            )
+            .expect("confidence"),
             samples: 23_026,
             draws: 23_026,
             tests: 1,
@@ -1122,7 +1126,7 @@ mod tests {
     #[test]
     fn shared_predicate_settlement_retains_the_original_family_cause() {
         use std::sync::Arc;
-        let source = Arc::new(ClauseOutcome::FamilyIncomplete(
+        let source = Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
             fsl_foundation::semantic_incomplete::SemanticIncomplete {
                 code: "unavailable_observation".into(),
                 cause: "missing-required-valuation".into(),
@@ -1131,7 +1135,7 @@ mod tests {
                 value_path: None,
                 source: None,
             },
-        ));
+        )));
         let ClauseOutcome::FamilyIncomplete(original) = source.as_ref() else {
             unreachable!("the fixture carries a family incomplete cause");
         };
@@ -1143,7 +1147,7 @@ mod tests {
         else {
             panic!("a shared family cause must remain a typed incomplete result");
         };
-        assert!(std::ptr::eq(retained.cause(), original));
+        assert!(std::ptr::eq(retained.cause(), original.as_ref()));
         assert_eq!(retained.cause().code, "unavailable_observation");
         assert_eq!(retained.cause().cause, "missing-required-valuation");
         assert_eq!(retained.cause().occurrence_index, Some(3));

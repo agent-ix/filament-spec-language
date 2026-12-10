@@ -47,6 +47,7 @@ pub struct ModelKey(
 
 pub(super) enum ModelKeyValue {
     Tree(Enc),
+    #[cfg(test)]
     Canonical(Arc<filament_canonical::Document>),
 }
 
@@ -55,6 +56,7 @@ impl Encode for ModelKeyValue {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         match self {
             Self::Tree(tree) => tree.encode_into(writer),
+            #[cfg(test)]
             Self::Canonical(document) => document.root().encode_into(writer),
         }
     }
@@ -66,6 +68,7 @@ impl ModelKey {
     /// The caller owns its admission, accounting and model-state provenance.
     /// This constructor stores the supplied handle without reading a model or
     /// deriving, parsing or validating a key.
+    #[cfg(test)]
     pub(crate) fn from_canonical_document(document: Arc<filament_canonical::Document>) -> Self {
         Self(
             ModelKeyValue::Canonical(document),

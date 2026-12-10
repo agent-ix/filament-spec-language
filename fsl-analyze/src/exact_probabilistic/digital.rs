@@ -17,7 +17,6 @@
 
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::model::timed::CheckedClockGuardPart;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -62,6 +61,7 @@ use num_traits::{ToPrimitive, Zero};
 use serde_json::{json, Value as JsonValue};
 
 use super::digital_grid;
+use super::model_constraints::model_constraints;
 use super::region::Region;
 use super::residual::{self, Residual};
 use super::store::ProductStateStore;
@@ -1693,87 +1693,6 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
         self.chain.pop();
         Ok(shape)
     }
-}
-
-/// Every atomic clock constraint of a convex part, families included, in
-/// pre-order: a part's own constraints, then each family's parts in turn.
-/// The nested parts wait on an explicit stack, so a part nested to any depth
-/// walks in constant native stack.
-#[implements("FR-356-AC-11")]
-fn constraints_of<'m>(
-    part: &'m CheckedClockGuardPart,
-    found: &mut Vec<&'m filament_checked::model::timed::CheckedClockConstraint>,
-) {
-    let mut pending = vec![part];
-    while let Some(part) = pending.pop() {
-        found.extend(part.clocks());
-        let first = pending.len();
-        pending.extend(part.families().iter().flat_map(|family| family.parts()));
-        pending[first..].reverse();
-    }
-}
-
-/// Every atomic clock constraint of a convex part with its site, families
-/// included, in the pre-order of [`constraints_of`].
-fn constraint_sites_of<'m>(
-    part: (
-        &'m CheckedClockGuardPart,
-        &'m fsl_semantics::source::PartFacts,
-    ),
-    found: &mut Vec<(
-        &'m filament_checked::model::timed::CheckedClockConstraint,
-        &'m fsl_semantics::source::TimedSite,
-    )>,
-) {
-    let mut pending = vec![part];
-    while let Some((part, facts)) = pending.pop() {
-        found.extend(fsl_semantics::source::part_constraints(part, facts));
-        let first = pending.len();
-        pending.extend(
-            part.families()
-                .iter()
-                .zip(facts.families())
-                .flat_map(|(family, family_facts)| family.parts().iter().zip(family_facts)),
-        );
-        pending[first..].reverse();
-    }
-}
-
-/// The model's clock constraints with their sites, in the order of
-/// [`model_constraints`].
-pub(crate) fn model_constraint_sites<'m>(
-    model: &'m filament_checked::model::timed::CheckedTimedModel,
-    facts: &'m fsl_semantics::source::TimedModelFacts,
-) -> Vec<(
-    &'m filament_checked::model::timed::CheckedClockConstraint,
-    &'m fsl_semantics::source::TimedSite,
-)> {
-    let mut found = Vec::new();
-    for (guard, guard_facts) in model.guards().iter().zip(facts.guards()) {
-        for part in guard.parts().iter().zip(guard_facts.parts()) {
-            constraint_sites_of(part, &mut found);
-        }
-    }
-    for index in 0..model.invariants().len() {
-        found.extend(fsl_semantics::source::invariant_bounds(model, facts, index));
-    }
-    found
-}
-
-/// The model's clock constraints in guard-then-invariant declaration order.
-pub(crate) fn model_constraints<'m>(
-    timed: &'m TimedSystem<'_, '_>,
-) -> Vec<&'m filament_checked::model::timed::CheckedClockConstraint> {
-    let mut found = Vec::new();
-    for guard in timed.model().guards() {
-        for part in guard.parts() {
-            constraints_of(part, &mut found);
-        }
-    }
-    for invariant in timed.model().invariants() {
-        found.extend(invariant.bounds());
-    }
-    found
 }
 
 /// FR-204 "Admission": the delay distributions and the form shape.
@@ -4587,7 +4506,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| fault("state-key-encodes"))?;
-        Err(crate::analyze::reference_output::not_markov(
+        Err(crate::exact_probabilistic::not_markov::not_markov(
             self.system,
             Box::new(NotMarkov {
                 state,
@@ -7860,7 +7779,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map_err(|_| fault("state-key-encodes"))?;
-                return Err(crate::analyze::reference_output::not_markov(
+                return Err(crate::exact_probabilistic::not_markov::not_markov(
                     self.system,
                     Box::new(NotMarkov {
                         state: source,

@@ -88,7 +88,7 @@ use super::divergence::Escape;
 use super::liveness::Liveness;
 use super::{scale_constants, Bound, Dbm, DbmError};
 use crate::model_check::instance_end::End;
-use crate::model_check::{admit, closure_under_limit, instance_groups, ClosureRefusal};
+use crate::model_check::reduce::{admit, closure_under_limit, instance_groups, ClosureRefusal};
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowAtomStop,
     WindowClaim, WindowFault, WindowRefusal,

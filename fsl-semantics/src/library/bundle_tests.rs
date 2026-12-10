@@ -592,7 +592,6 @@ fn catalog_and_link_resource_limits_have_exact_boundaries() {
         dependency_edges: 0,
         artifact_bytes,
         single_artifact_bytes: artifact_bytes,
-        ..ResolvedPackageLimits::default()
     };
     assert!(DefinitionCatalog::with_limits(definitions.clone(), exact).is_ok());
     assert_eq!(
@@ -833,7 +832,6 @@ fn dependency_edge_limits_admit_exactly_and_refuse_one_below() {
         dependency_edges: ResolvedPackageLimits::default().dependency_edges + 1,
         artifact_bytes: ResolvedPackageLimits::default().artifact_bytes + 1,
         single_artifact_bytes: ResolvedPackageLimits::default().single_artifact_bytes + 1,
-        ..ResolvedPackageLimits::default()
     };
     assert_eq!(
         link_roots(&definitions, 9, raised).unwrap().limits(),

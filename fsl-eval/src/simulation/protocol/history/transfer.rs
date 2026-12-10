@@ -152,10 +152,6 @@ impl<L: Copy + Eq, E: Copy + Eq> Transfer<L, E> {
     pub(super) fn pairs(&self) -> &[(E, E)] {
         &self.pairs
     }
-
-    pub(super) fn pending(&self) -> &[(Thread, L, E)] {
-        &self.pending
-    }
 }
 
 /// One case for every possible FINAL sharing selection, including selections

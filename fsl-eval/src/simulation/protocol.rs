@@ -1371,7 +1371,7 @@ pub fn protocol_domains(
             let node = keys.compensations().get(&index)?;
             Some((
                 node.clone(),
-                super::model::root_classification_type(&template.attempt_type()),
+                super::model::root_classification_type(template.attempt_type()),
             ))
         });
     binders.chain(attempts).collect()
@@ -1687,7 +1687,7 @@ fn over_values(
         return over_value(model, protocol, over).map(BoundedDomain::single);
     }
     if !model
-        .enumerates(&input.value_type())
+        .enumerates(input.value_type())
         .map_err(ProtocolRefusal::InitialStop)?
     {
         return Err(ProtocolRefusal::Unsupported(
@@ -1695,7 +1695,7 @@ fn over_values(
         ));
     }
     model
-        .bounded_domain(&input.value_type(), &[])
+        .bounded_domain(input.value_type(), &[])
         .map_err(ProtocolRefusal::InitialStop)
 }
 
@@ -2964,21 +2964,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         }
     }
 
-    /// Borrow the actual native selected-over reference and its ORIGINAL P.
-    /// No legacy iterator/nth, clone, type/name lookup, reference equality or
-    /// observed-population membership inference occurs on this consumer path.
-    #[implements("FR-125-AC-9")]
-    pub(crate) fn selected_diagnostic_over(
-        &self,
-    ) -> Result<Option<(&filament_checked::key::DeclarationKey, &ObjectReference)>, ProtocolRefusal>
-    {
-        preparation::selected_diagnostic_over(
-            &self.model,
-            &self.over_values,
-            self.selected_over_population,
-        )
-    }
-
     /// The checked protocol clause.
     pub fn protocol(&self) -> &'a CheckedProtocol {
         self.protocol
@@ -3052,7 +3037,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .controls()
                 .controls()
                 .iter()
-                .filter(|control| matches(&control.path()));
+                .filter(|control| matches(control.path()));
             let (Some(control), None) = (controls.next(), controls.next()) else {
                 return Vec::new();
             };
@@ -4358,7 +4343,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         transition: Option<&Self::TransitionId>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
         protocol_step_position(
-            &self.model.input(),
+            self.model.input(),
             &self.protocol_name,
             transition,
             self.identity_limits().input_bytes,
@@ -4627,6 +4612,14 @@ enum BorrowedKeyPart<'a> {
     Unsupported(&'static str),
 }
 
+struct BorrowedStateMembers<'a> {
+    control: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    queues: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    roles: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    observations: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+    bounds: Vec<(BorrowedKeyPart<'a>, BorrowedKeyPart<'a>)>,
+}
+
 trait KeyPartsAdmission {
     type Error;
     fn work(&self, units: usize) -> Result<(), Self::Error>;
@@ -4867,9 +4860,8 @@ impl crate::simulation::model::ModelKeyBudget for ProtocolModelBudget<'_, '_> {
             filament_exact::ReservationDenied
         })?;
         let result = self.0.budget.borrow_mut().integer(value);
-        result.map_err(|error| {
+        result.inspect_err(|_error| {
             self.0.fail(crate::simulation::model::ModelKeyError::Denied);
-            error
         })?;
         self.0.poll().map_err(|error| {
             self.0.fail(error);
@@ -4925,7 +4917,6 @@ impl BorrowedKeyPart<'_> {
     fn write<M: MemoryModel, S: Sink + ?Sized>(
         &self,
         system: &ProtocolSystem<'_, M>,
-        state: &ProtocolState<M>,
         scope: &ProtocolKeyScope<'_>,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), Error> {
@@ -4973,14 +4964,14 @@ impl BorrowedKeyPart<'_> {
                 }
                 for (name, value) in members {
                     writer.name(name)?;
-                    value.write(system, state, scope, writer)?;
+                    value.write(system, scope, writer)?;
                 }
                 writer.end_object()
             }
             Self::Array(items) => {
                 writer.begin_array()?;
                 for item in items {
-                    item.write(system, state, scope, writer)?;
+                    item.write(system, scope, writer)?;
                 }
                 writer.end_array()
             }
@@ -4989,7 +4980,7 @@ impl BorrowedKeyPart<'_> {
                 for (at, (key, _)) in entries.iter().enumerate() {
                     scope.work(1).map_err(|error| scope.fail(error))?;
                     let bytes = scope
-                        .canonical(|writer| key.write(system, state, scope, writer))
+                        .canonical(|writer| key.write(system, scope, writer))
                         .map_err(|error| scope.fail(error))?;
                     scope
                         .push(&mut keys, (bytes, at))
@@ -5009,9 +5000,9 @@ impl BorrowedKeyPart<'_> {
                 for (_, at) in keys {
                     writer.begin_object()?;
                     writer.name("key")?;
-                    entries[at].0.write(system, state, scope, writer)?;
+                    entries[at].0.write(system, scope, writer)?;
                     writer.name("value")?;
-                    entries[at].1.write(system, state, scope, writer)?;
+                    entries[at].1.write(system, scope, writer)?;
                     writer.end_object()?;
                 }
                 writer.end_array()?;
@@ -5057,7 +5048,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             writer.begin_object()?;
             for (name, value) in &members {
                 writer.name(name)?;
-                value.write(self, state, &scope, writer)?;
+                value.write(self, &scope, writer)?;
             }
             writer.name(Envelope::<M::Component>::MEMORY)?;
             self.memory
@@ -5515,20 +5506,34 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 )?;
             }
         }
-        self.borrowed_state_members(state, scope, control, queues, roles, observations, bounds)
+        self.borrowed_state_members(
+            state,
+            scope,
+            BorrowedStateMembers {
+                control,
+                queues,
+                roles,
+                observations,
+                bounds,
+            },
+        )
     }
 
     #[implements("FR-205-AC-9")]
+
     fn borrowed_state_members<'p, A: KeyPartsAdmission>(
         &self,
         state: &'p ProtocolState<M>,
         scope: &A,
-        control: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        queues: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        roles: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        observations: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
-        bounds: Vec<(BorrowedKeyPart<'p>, BorrowedKeyPart<'p>)>,
+        parts: BorrowedStateMembers<'p>,
     ) -> Result<Vec<(&'static str, BorrowedKeyPart<'p>)>, A::Error> {
+        let BorrowedStateMembers {
+            control,
+            queues,
+            roles,
+            observations,
+            bounds,
+        } = parts;
         use BorrowedKeyPart as Part;
         let mut members = Vec::new();
         scope.push(&mut members, ("type", Part::Text("simulation-state")))?;
@@ -5613,8 +5618,6 @@ impl PackageProgramRefusal {
         }
     }
 }
-
-include!("protocol_tests.rs");
 
 #[implements("FR-895-AC-54")]
 fn own_bound(
@@ -5857,3 +5860,36 @@ fn own_finding(
         }
     }
 }
+
+// Original protocol owner: all fields are borrowed before their row transfer.
+impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
+    /// Admit the authentic state/optional transition's shallow logical ownership.
+    ///
+    /// This currently supports the actual selected Sc owner only. It does not
+    /// encode memory, substitute a memory model, or inspect shared descendants.
+    /// Physical engine, identity and retained-exploration policies are separate.
+    #[implements("FR-895-AC-54", "FR-895-AC-59")]
+    pub fn admit_prefix_ownership(
+        &self,
+        state: &ProtocolState<M>,
+        transition: Option<&ProtocolTransition>,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        let scope = crate::simulation::model::OwnershipScope::new(budget, cancel);
+        scope.visit()?;
+        let Some(memory) = (self.memory() as &dyn std::any::Any).downcast_ref::<Sc>() else {
+            return Err(crate::simulation::model::ModelKeyError::Unsupported(
+                "native prefix memory ownership",
+            ));
+        };
+        state.admit_prefix_ownership(&scope)?;
+        memory.admit_prefix_ownership(&scope)?;
+        if let Some(transition) = transition {
+            transition.admit_prefix_ownership(&scope)?;
+        }
+        Ok(())
+    }
+}
+
+include!("protocol_tests.rs");

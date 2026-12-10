@@ -26,7 +26,8 @@ pub fn alias_provisions(
     clause: &CheckedHyperClause,
 ) -> Vec<Option<DocumentProvision>> {
     clause
-        .identity().aliases()
+        .identity()
+        .aliases()
         .iter()
         .map(|alias| {
             let package = simulation.source_package()?;

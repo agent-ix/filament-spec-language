@@ -16,11 +16,9 @@ pub mod composite;
 mod expression;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_clause_set;
-pub(crate) use expression::evaluate_generated_package_protocol_frame_diagnostic;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
-pub(crate) use expression::evaluate_generated_package_protocol_slot_diagnostic;
+#[cfg(test)]
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
-pub(crate) use expression::evaluate_prepared_package_state_clause_frame_diagnostic;
 pub(crate) use expression::evaluate_protocol_slot_diagnostic;
 pub(crate) use expression::native_frame_key_work;
 pub(crate) use expression::native_frame_keys_equal;
@@ -36,9 +34,8 @@ pub use expression::{
     ModelRelationEvaluation, S6aRewardEvaluator,
 };
 pub(crate) use expression::{
-    evaluate_clause_set_policy, evaluate_clause_set_using,
-    evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple,
-    evaluate_state_clause_frame_diagnostic, ClauseHost, ClauseSetPolicy,
+    evaluate_clause_set_policy,
+    evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple, ClauseSetPolicy,
 };
 pub(crate) use expression::{
     evaluate_join_predicate_with_points_diagnostic,

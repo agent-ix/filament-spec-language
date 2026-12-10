@@ -9,7 +9,7 @@ use num_bigint::BigInt;
 
 use super::super::{close_law_cell, intersect_actual_region, intersect_bound, Geometry, LawCell};
 use crate::exact_probabilistic::region::Region;
-use crate::zone_check::{Bound, Dbm};
+use crate::zone_check::dbm::{Bound, Dbm};
 
 /// One identity's whole legal proposal region. The native source planner
 /// supplies one entry for every current racing Schedule, including losers.

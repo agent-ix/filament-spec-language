@@ -290,7 +290,6 @@ const CLASSES: Classes = Classes {
         "fsl-semantics",
         "fsl-package",
         "fsl-route",
-        "fsl-eval-kernel",
         "fsl-eval",
     ],
     producer_crates: &[
@@ -303,6 +302,7 @@ const CLASSES: Classes = Classes {
         "fsl-inspect",
         "fsl-conformance",
         "fsl-jit",
+        "fsl-eval-kernel",
         "tools/fsl-hybrid-test-provider",
         "filament-spec-language",
         "fsl-model-intake",

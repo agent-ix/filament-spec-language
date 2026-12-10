@@ -40,7 +40,7 @@ use super::{
     trace_index, trace_indices_fit, Budgets, Halt, InstanceView,
 };
 use crate::model_check::check::BOUND_POSITIONS;
-use crate::model_check::ModelCheckRefusal;
+use crate::model_check::refusal::ModelCheckRefusal;
 
 /// An instance's identity within the request: item and instance index.
 type InstanceKey = (usize, usize);

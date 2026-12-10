@@ -148,10 +148,14 @@ fn native_budget(stop: &native::Stop) -> Option<&BudgetStop> {
         | native::Stop::Frame(fsl_foundation::diagnostic::DiagnosticFrameError::Budget(original)) => {
             Some(original)
         }
-        native::Stop::Evaluation(DiagnosticEvaluation::Stopped {
-            cause: DiagnosticStop::Budget(original),
-            ..
-        }) => Some(original),
+        native::Stop::Evaluation(evaluation)
+            if let DiagnosticEvaluation::Stopped {
+                cause: DiagnosticStop::Budget(original),
+                ..
+            } = evaluation.as_ref() =>
+        {
+            Some(original)
+        }
         _ => None,
     }
 }
@@ -179,8 +183,8 @@ fn budget(stream: &OwnedDiagnosticStream<()>) -> Option<&BudgetStop> {
         return None;
     };
     match cause {
-        SetupStop::Native(original) => native_budget(original),
-        SetupStop::Driver(original) => driver_budget(original),
+        SetupStop::Native(original) => native_budget(original.as_ref()),
+        SetupStop::Driver(original) => driver_budget(original.as_ref()),
         _ => None,
     }
 }

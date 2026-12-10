@@ -25,7 +25,7 @@ mod analyze_family_support;
     dead_code,
     reason = "shared integration fixture helpers span multiple test binaries"
 )]
-#[path = "it/counter.rs"]
+#[path = "support/counter.rs"]
 mod counter;
 #[path = "it/external_oracle/mod.rs"]
 pub(crate) mod external_oracle;
@@ -35,7 +35,7 @@ mod external_oracle_rows;
 mod external_oracle_timed;
 #[path = "it/fixture_ids.rs"]
 mod fixture_ids;
-#[path = "it/letters.rs"]
+#[path = "support/letters.rs"]
 mod letters;
 #[path = "it/litmus.rs"]
 mod litmus;
@@ -55,7 +55,7 @@ mod prob_world;
     reason = "shared integration fixture helpers span multiple test binaries"
 )]
 mod probability_forgery_support;
-#[path = "it/timed_world.rs"]
+#[path = "support/timed_world.rs"]
 mod timed_world;
 #[path = "it/zone_replay.rs"]
 mod zone_replay;

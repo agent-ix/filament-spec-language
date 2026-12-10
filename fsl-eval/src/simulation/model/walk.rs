@@ -25,6 +25,19 @@ use super::{
 };
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 
+pub(crate) type TypeArcBuilder<'a> = &'a mut dyn FnMut(
+    &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+) -> Result<
+    std::sync::Arc<filament_exact::ValueType>,
+    super::ModelKeyExpansionError,
+>;
+pub(crate) type StateOriginWritesBuilder<'a> = &'a mut dyn FnMut(
+    &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+) -> Result<
+    std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
+    super::ModelKeyExpansionError,
+>;
+
 /// Fund original chooser paths/population metadata through the same actual
 /// diagnostic owner, whether the chooser belongs to a Walk or stored OVER.
 #[implements("FR-226-AC-13")]
@@ -281,34 +294,23 @@ type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, 
 
 /// The actual typed call accepted by the original recommendations-only
 /// precondition branch, before any result or post-state is generated.
-pub(crate) struct DiagnosticRecommendation<'call> {
-    pub(crate) population: &'call DeclarationKey,
-    pub(crate) receiver: &'call ObjectReference,
-    pub(crate) arguments: &'call [(String, Value)],
-    pub(crate) argument_origins: &'call [ReferenceOrigins],
-}
+pub(crate) struct DiagnosticRecommendation;
 
 /// Consume an original accepted call while its native frame remains borrowed.
 /// The caller funds any actual retained data before promoting those originals.
 pub(crate) type DiagnosticRecommendationVisitor<'visitor> =
-    dyn for<'call> Fn(DiagnosticRecommendation<'call>) -> Result<(), ExpansionStop> + 'visitor;
+    dyn Fn(DiagnosticRecommendation) -> Result<(), ExpansionStop> + 'visitor;
 
 /// Borrowed native data after the selected postconditions hold, before a
 /// successor or result text is allocated. The actual row retains population
 /// authority without a receiver-value or membership inference.
 pub(crate) struct DiagnosticOutcome<'o> {
-    pub(crate) population: &'o DeclarationKey,
     pub(crate) receiver: &'o ObjectReference,
     pub(crate) arguments: &'o [(String, Value)],
-    pub(crate) argument_origins: &'o [ReferenceOrigins],
     pub(crate) state: &'o ModelState,
-    pub(crate) post_observation: &'o Observation,
     pub(crate) result: Option<&'o Value>,
     pub(crate) result_origins: Option<&'o ReferenceOrigins>,
     pub(crate) transition: &'o ModelTransition,
-    /// Native effect metadata before any result text is materialized.
-    /// The current typed result is supplied separately above.
-    pub(crate) effect: &'o super::StepEffect,
 }
 
 /// Consume one borrowed native outcome. The caller admits any retained data
@@ -347,13 +349,6 @@ pub(crate) type DiagnosticClauseStorage<'s> = dyn Fn(
         filament_eval::CallFailure,
     > + 's;
 
-/// The original new-node factory, invoked once by its actual construction
-/// owner with the same work/storage admission before adopting that root.
-pub(crate) type DiagnosticNodeBuild<'build> = dyn FnMut(
-        &mut dyn filament_exact::IntegerDecimalBudget,
-    ) -> Result<filament_exact::NodeKey, super::ModelKeyExpansionError>
-    + 'build;
-
 /// Construction authority for the actual borrowed inputs of the native
 /// chooser. These hooks retain original shared backing before a real clone;
 /// they grant no independent counters or caller-claimed paid status.
@@ -367,18 +362,6 @@ pub(crate) trait DiagnosticValueAdmission:
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
     ) -> Result<(), super::ModelKeyExpansionError>;
-    fn retain_state_population_input(
-        &mut self,
-        original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-    fn retain_state_object_input(
-        &mut self,
-        original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
-    ) -> Result<(), super::ModelKeyExpansionError>;
-    fn retain_state_object_key_input(
-        &mut self,
-        original: &std::sync::Arc<str>,
-    ) -> Result<(), super::ModelKeyExpansionError>;
     /// Immediate successful ORIGINAL first-generator return, after all mutable
     /// construction. Only newly constructed parent pins/inspection are new.
     fn adopt_constructed_state(
@@ -388,14 +371,10 @@ pub(crate) trait DiagnosticValueAdmission:
     ) -> Result<(), super::ModelKeyExpansionError>;
     /// The original optional-field descriptor factory pays its real copy and
     /// new std Arc under this same budget, then pins that exact output once.
+    ///
     fn construct_type_arc(
         &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            std::sync::Arc<filament_exact::ValueType>,
-            super::ModelKeyExpansionError,
-        >,
+        build: TypeArcBuilder<'_>,
     ) -> Result<std::sync::Arc<filament_exact::ValueType>, super::ModelKeyExpansionError>;
 
     /// Register the actual shared custody roots before the original state
@@ -436,17 +415,13 @@ pub(crate) trait DiagnosticValueAdmission:
     /// Only the original typed state's funded mask writer supplies this
     /// synchronous build. Its actual returned root is pinned immediately;
     /// known inputs and constructor-paid owned fields are never rebilled.
+    ///
     fn construct_state_origin_writes(
         &mut self,
         original: Option<
             &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         >,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<
-            std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-            super::ModelKeyExpansionError,
-        >,
+        build: StateOriginWritesBuilder<'_>,
     ) -> Result<
         std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
         super::ModelKeyExpansionError,
@@ -523,10 +498,6 @@ pub(crate) trait DiagnosticValueAdmission:
         left: &filament_exact::NodeKey,
         right: &filament_exact::NodeKey,
     ) -> Result<bool, super::ModelKeyExpansionError>;
-    fn construct_node(
-        &mut self,
-        build: &mut DiagnosticNodeBuild<'_>,
-    ) -> Result<filament_exact::NodeKey, super::ModelKeyExpansionError>;
     fn borrowed_value(&mut self, value: &Value) -> Result<(), super::ModelKeyExpansionError>;
     fn borrowed_type(
         &mut self,
@@ -1008,14 +979,6 @@ impl<'s, 'a> Walk<'s, 'a> {
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    pub(super) fn copied_population_choice(
-        &self,
-        population: &filament_exact::NodeKey,
-    ) -> Result<filament_exact::NodeKey, ExpansionStop> {
-        copied_population_choice(self.system, population)
-    }
-
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(super) fn diagnostic_reference_choices(
         &self,
     ) -> Result<(Vec<ObjectReference>, Vec<filament_exact::NodeKey>), ExpansionStop> {
@@ -1110,28 +1073,12 @@ impl<'s, 'a> Walk<'s, 'a> {
             self.diagnostic_value_constructor
                 .ok_or_else(|| stop(BROKEN))?,
             &|cause| self.record_scalar_stop(cause),
-            &Self::origin_failure,
         )
     }
 
     #[implements("FR-226-AC-13")]
     pub(super) fn record_scalar_stop(&self, cause: fsl_foundation::budget::DiagnosticStop) {
         record_scalar_stop(self.system, self.diagnostic_stop, cause)
-    }
-
-    #[implements("FR-226-AC-13")]
-    pub(super) fn construct_native_value(
-        &self,
-        build: &mut impl FnMut(
-            &mut super::domain::values::Values<'_>,
-        ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
-    ) -> Result<Option<Value>, ExpansionStop> {
-        construct_native_value(
-            self.system,
-            self.diagnostic_value_constructor
-                .ok_or_else(|| stop(BROKEN))?,
-            build,
-        )
     }
 
     #[implements("FR-226-AC-13")]
@@ -2639,6 +2586,109 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
     rows
 }
 
+/// The original scalar stop slot and immutable converted owner, shared by
+/// Walk construction and first-state preparation without another observer.
+#[implements("FR-226-AC-13")]
+pub(super) fn record_scalar_stop(
+    system: &ModelSystem<'_>,
+    witness: Option<&super::DiagnosticStopSlot>,
+    cause: fsl_foundation::budget::DiagnosticStop,
+) {
+    if let Err(cause) = system.remember_diagnostic_stop(cause) {
+        if let Some(witness) = witness {
+            let mut first = witness.lock().expect("diagnostic stop lock");
+            if first.is_none() {
+                *first = Some(cause);
+            }
+        }
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn construct_native_value(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    build: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
+) -> Result<Option<Value>, ExpansionStop> {
+    let witness = &system
+        .diagnostic_budget
+        .as_ref()
+        .ok_or_else(|| stop(BROKEN))?
+        .stopped;
+    construct(&mut |meter, _session, budget| {
+        let record = |cause| record_scalar_stop(system, Some(witness), cause);
+        let mut admission = super::domain::values::Values {
+            meter,
+            budget,
+            record: &record,
+            stopped: None,
+        };
+        let result = build(&mut admission);
+        if let Some(error) = admission.stopped {
+            return Err(error);
+        }
+        result
+    })
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn prepare_native_values<T>(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    prepare: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<T, super::ModelKeyExpansionError>,
+) -> Result<T, ExpansionStop> {
+    prepare_diagnostic_metadata(system, construct, prepare)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn population_choice(
+    system: &ModelSystem<'_>,
+    population: &DeclarationKey,
+) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
+        &population.package,
+        "relation",
+        "population",
+        &population.node,
+    )
+    .map_err(|_| stop(BROKEN))?;
+    let key = identity
+        .try_to_node_key_with(
+            &mut |units| fund_reference_origins(system, 0, units),
+            &mut |bytes| fund_reference_origins(system, bytes, 0),
+        )
+        .map_err(|failure| match failure {
+            filament_exact::NodeKeyConstructionError::Policy(error) => Walk::origin_failure(error),
+            filament_exact::NodeKeyConstructionError::Construction(
+                filament_exact::InvalidNodeKey::Allocation { .. },
+            ) => stop(EXHAUSTED),
+            filament_exact::NodeKeyConstructionError::Construction(_) => stop(BROKEN),
+        })?;
+    Ok(key)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn copied_population_choice(
+    system: &ModelSystem<'_>,
+    population: &filament_exact::NodeKey,
+) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    population
+        .try_clone_with(&mut |bytes| {
+            let work =
+                u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
+            fund_reference_origins(system, bytes, work)
+        })
+        .map_err(|error| match error {
+            filament_exact::IdentityCopyError::Policy(error) => Walk::origin_failure(error),
+            filament_exact::IdentityCopyError::Allocation { .. }
+            | filament_exact::IdentityCopyError::Capacity { .. } => stop(EXHAUSTED),
+        })
+}
+
 #[cfg(test)]
 mod selected_cache_tests {
     use super::walk_of;
@@ -2752,107 +2802,4 @@ mod selected_cache_tests {
             "actual operations have separate metadata"
         );
     }
-}
-
-/// The original scalar stop slot and immutable converted owner, shared by
-/// Walk construction and first-state preparation without another observer.
-#[implements("FR-226-AC-13")]
-pub(super) fn record_scalar_stop(
-    system: &ModelSystem<'_>,
-    witness: Option<&super::DiagnosticStopSlot>,
-    cause: fsl_foundation::budget::DiagnosticStop,
-) {
-    if let Err(cause) = system.remember_diagnostic_stop(cause) {
-        if let Some(witness) = witness {
-            let mut first = witness.lock().expect("diagnostic stop lock");
-            if first.is_none() {
-                *first = Some(cause);
-            }
-        }
-    }
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn construct_native_value(
-    system: &ModelSystem<'_>,
-    construct: &DiagnosticValueConstructor<'_>,
-    build: &mut impl FnMut(
-        &mut super::domain::values::Values<'_>,
-    ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
-) -> Result<Option<Value>, ExpansionStop> {
-    let witness = &system
-        .diagnostic_budget
-        .as_ref()
-        .ok_or_else(|| stop(BROKEN))?
-        .stopped;
-    construct(&mut |meter, _session, budget| {
-        let record = |cause| record_scalar_stop(system, Some(witness), cause);
-        let mut admission = super::domain::values::Values {
-            meter,
-            budget,
-            record: &record,
-            stopped: None,
-        };
-        let result = build(&mut admission);
-        if let Some(error) = admission.stopped {
-            return Err(error);
-        }
-        result
-    })
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn prepare_native_values<T>(
-    system: &ModelSystem<'_>,
-    construct: &DiagnosticValueConstructor<'_>,
-    prepare: &mut impl FnMut(
-        &mut super::domain::values::Values<'_>,
-    ) -> Result<T, super::ModelKeyExpansionError>,
-) -> Result<T, ExpansionStop> {
-    prepare_diagnostic_metadata(system, construct, prepare)
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn population_choice(
-    system: &ModelSystem<'_>,
-    population: &DeclarationKey,
-) -> Result<filament_exact::NodeKey, ExpansionStop> {
-    let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
-        &population.package,
-        "relation",
-        "population",
-        &population.node,
-    )
-    .map_err(|_| stop(BROKEN))?;
-    let key = identity
-        .try_to_node_key_with(
-            &mut |units| fund_reference_origins(system, 0, units),
-            &mut |bytes| fund_reference_origins(system, bytes, 0),
-        )
-        .map_err(|failure| match failure {
-            filament_exact::NodeKeyConstructionError::Policy(error) => Walk::origin_failure(error),
-            filament_exact::NodeKeyConstructionError::Construction(
-                filament_exact::InvalidNodeKey::Allocation { .. },
-            ) => stop(EXHAUSTED),
-            filament_exact::NodeKeyConstructionError::Construction(_) => stop(BROKEN),
-        })?;
-    Ok(key)
-}
-
-#[implements("FR-226-AC-13")]
-pub(super) fn copied_population_choice(
-    system: &ModelSystem<'_>,
-    population: &filament_exact::NodeKey,
-) -> Result<filament_exact::NodeKey, ExpansionStop> {
-    population
-        .try_clone_with(&mut |bytes| {
-            let work =
-                u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
-            fund_reference_origins(system, bytes, work)
-        })
-        .map_err(|error| match error {
-            filament_exact::IdentityCopyError::Policy(error) => Walk::origin_failure(error),
-            filament_exact::IdentityCopyError::Allocation { .. }
-            | filament_exact::IdentityCopyError::Capacity { .. } => stop(EXHAUSTED),
-        })
 }

@@ -1438,6 +1438,7 @@ impl Canonicalizer {
     /// # Errors
     ///
     /// The refusal `filament_canonical::to_vec(value, limits)` gives.
+    #[implements("FR-120-AC-42")]
     pub fn to_vec(&self, value: &Enc, limits: Limits) -> Result<Vec<u8>, Error> {
         match self.written(value, limits) {
             Some(bytes) => Ok(bytes),
@@ -1450,6 +1451,7 @@ impl Canonicalizer {
     ///
     /// `None` when `value` has no encoding or exceeds `limits`:
     /// `filament_canonical::to_vec` then decides the refusal.
+    #[implements("FR-120-AC-42")]
     pub fn written(&self, value: &Enc, limits: Limits) -> Option<Vec<u8>> {
         let mut out = Out::new(limits.max_bytes());
         self.write(value, &mut out)?;

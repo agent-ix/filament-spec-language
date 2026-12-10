@@ -31,7 +31,7 @@ mod support;
 mod temporal_clock_identity;
 mod temporal_evaluation;
 mod timed_interval_stage_boundaries;
-#[path = "../../../fsl-analyze/tests/it/timed_world.rs"]
+#[path = "../../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
 mod tso_certificate;
 mod type_decision_cases;

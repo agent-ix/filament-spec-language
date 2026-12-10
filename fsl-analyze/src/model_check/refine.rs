@@ -76,7 +76,7 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 use super::refinement_kernel::{check_protocol_initial, check_protocol_step};
 
-use super::check::{fault, not_simulated, widen, ModelCheckRefusal, BOUND_POSITIONS};
+use super::check::{not_simulated, widen, BOUND_POSITIONS};
 use super::fair_summary::{
     candidate_steps_relation, candidate_stutter_relation, compose_candidate_relations,
     compose_fair_labels, concrete_label_is_fair, idempotent_has_fair_candidate,
@@ -88,8 +88,8 @@ use super::fingerprint::fingerprint;
 use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
 use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
-use super::FingerprintOptions;
-use crate::analyze::EngineBounds;
+use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
+use crate::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 
@@ -441,7 +441,7 @@ fn check_opened(
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| EngineBounds::default().item_budget(simulation.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(simulation.meter, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
         queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
@@ -4192,7 +4192,7 @@ mod tests {
             meter: UNLIMITED,
             max_candidates: systems.abstract_system.max_candidates(),
             cancel: &cancel,
-            retained: EngineBounds::default().item_budget(UNLIMITED, &cancel),
+            retained: published_item_budget(UNLIMITED, &cancel),
             nodes: Vec::new(),
             known: SeenSet::new(),
             fingerprint: None,

@@ -1205,7 +1205,7 @@ fn halted(
     match product.take_halt() {
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
-            Ok(ModelTraceSettlement::FamilyIncomplete(cause))
+            Ok(ModelTraceSettlement::FamilyIncomplete(*cause))
         }
         Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
             reached: ReachedLimit {
@@ -1624,7 +1624,7 @@ fn first_closed_undefined(
             return Ok(Some(ClosedFirst::NoValue));
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
-            return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
+            return Ok(Some(ClosedFirst::FamilyIncomplete(*cause)));
         }
         ClosedVerdict::FamilyIncompleteShared(cause) => {
             return Ok(Some(ClosedFirst::FamilyIncompleteShared(cause)));
@@ -2129,7 +2129,9 @@ fn closed(
             ClosedVerdict::MatchUndetermined { .. }
             | ClosedVerdict::Undefined(_)
             | ClosedVerdict::Incomplete { .. } => no_value(),
-            ClosedVerdict::FamilyIncomplete(cause) => ModelTraceSettlement::FamilyIncomplete(cause),
+            ClosedVerdict::FamilyIncomplete(cause) => {
+                ModelTraceSettlement::FamilyIncomplete(*cause)
+            }
             ClosedVerdict::FamilyIncompleteShared(cause) => {
                 ModelTraceSettlement::FamilyIncompleteShared(cause)
             }

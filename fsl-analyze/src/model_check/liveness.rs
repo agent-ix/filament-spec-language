@@ -152,10 +152,10 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::ample::{Atoms, Por};
-use super::check::{
-    atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read,
-    Admitted, ModelCheckRefusal, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
-};
+use super::fair_walk::LoopEdge;
+use crate::model_check::refusal::LivenessRefusal;
+use super::check::{atom_refusal, claim_bindings, empty_cause, not_simulated, precheck, refuse_capture_read, Admitted, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::refusal::ModelCheckRefusal;
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
@@ -166,7 +166,7 @@ use super::graph::{
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
 use super::quotient::{
-    Analysis as QuotientAnalysis, Analyzer, LoopEdge, Quotient, QuotientConstraint, QuotientEdge,
+    Analysis as QuotientAnalysis, Analyzer, Quotient, QuotientConstraint, QuotientEdge,
     QuotientStop,
 };
 use super::reduce;
@@ -176,20 +176,6 @@ mod component;
 /// `resource_exhausted`/`insufficient-next-charge`, the code of an expansion
 /// that stopped; [`Halt`] records which budget it was.
 const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
-
-/// Why EN-1 refused a liveness clause, or could not settle one it explored.
-#[derive(Debug, thiserror::Error)]
-pub enum LivenessRefusal {
-    /// The clause has no property automaton.
-    #[error(transparent)]
-    Automaton(#[from] AutomatonError),
-    /// A fairness constraint names an operation the subject does not admit.
-    #[error("the fairness constraint on `{name}` names an operation the subject does not declare")]
-    UnknownOperation {
-        /// The operation's resolved name.
-        name: String,
-    },
-}
 
 /// Decide a TP-4 clause (FR-126 first and second phase).
 ///
@@ -225,10 +211,9 @@ pub(super) fn check<'a>(
             request.temporal_clock_selections,
             cancel,
         ),
-        (None, Some(admitted)) => ClauseIdentity::of_admitted(
-            &fsl_package::BarePackage::new(admitted),
-            &clause,
-        ),
+        (None, Some(admitted)) => {
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+        }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -417,10 +402,9 @@ where
             temporal_clock_selections,
             cancel,
         ),
-        (None, Some(admitted)) => ClauseIdentity::of_admitted(
-            &fsl_package::BarePackage::new(admitted),
-            &clause,
-        ),
+        (None, Some(admitted)) => {
+            ClauseIdentity::of_admitted(&fsl_package::BarePackage::new(admitted), &clause)
+        }
         (None, None) => return Err(fault("liveness-reads-a-package")),
     };
     let root_cancelled = match identity {
@@ -2671,7 +2655,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     });
                 }
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                    return Err(self.record(Halt::FamilyIncomplete(cause)));
+                    return Err(self.record(Halt::FamilyIncomplete(*cause)));
                 }
                 Err(stop) => return Err(self.record(Halt::Expansion(stop))),
             }
@@ -3453,7 +3437,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         });
         self.lasso(run, entry, |sigma| {
             if greedy {
-                let fair_model = FairModel::build(self.system, self.fairness, run)?;
+                let fair_model = build_fair_model(self.system, self.fairness, run)?;
                 let vertices: Vec<Vertex> = fair_model.vertices().collect();
                 let vertex = |id: &ProductStateId| {
                     vertices
@@ -4462,7 +4446,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         constraint_undefined = Some((name, cause));
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                        run.product.record(Halt::FamilyIncomplete(cause));
+                        run.product.record(Halt::FamilyIncomplete(*cause));
                         stop(&mut phase)?;
                         return Ok(phase);
                     }
@@ -4818,7 +4802,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         if run.binding.applied.is_some() {
             return S::reduced_second_phase(self, run);
         }
-        let model = FairModel::build(self.system, self.fairness, run)?;
+        let model = build_fair_model(self.system, self.fairness, run)?;
         let all: BTreeSet<Vertex> = model.vertices().collect();
         let analyses = match analyze(&model.graph, &all, &model.constraints, self.cancel) {
             Ok(analyses) => analyses,
@@ -4831,7 +4815,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             return Ok(Second::NoneFair);
         };
         if let Some(full_fairness) = self.diagnostic_fairness {
-            let full_model = FairModel::build(self.system, full_fairness, run)?;
+            let full_model = build_fair_model(self.system, full_fairness, run)?;
             let full_vertices: BTreeSet<Vertex> = full_model.vertices().collect();
             let full_analyses = match analyze(
                 &full_model.graph,
@@ -5054,7 +5038,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         });
         self.lasso(run, entry, |sigma| {
             if greedy {
-                let model = FairModel::build(self.system, self.fairness, run)?;
+                let model = build_fair_model(self.system, self.fairness, run)?;
                 let vertices: Vec<Vertex> = model.vertices().collect();
                 let vertex = |id: &ProductStateId| {
                     vertices
@@ -5191,101 +5175,99 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     }
 }
 
-impl FairModel {
-    fn build<'g, S: LiveSubject>(
-        system: &S,
-        fairness: &[Fair<S>],
-        run: &'g Explored<'_, S>,
-    ) -> Result<FairModel<LiveFairGraph<'g, S>>, ModelCheckRefusal> {
-        let graph = &run.graph;
-        let mut seen: BTreeSet<&Tr<S>> = BTreeSet::new();
-        for edge in graph.edges() {
-            if let Some(ProductTransition::Model(transition)) = graph.transition(edge) {
-                seen.insert(transition);
-            }
+fn build_fair_model<'g, S: LiveSubject>(
+    system: &S,
+    fairness: &[Fair<S>],
+    run: &'g Explored<'_, S>,
+) -> Result<FairModel<LiveFairGraph<'g, S>>, ModelCheckRefusal> {
+    let graph = &run.graph;
+    let mut seen: BTreeSet<&Tr<S>> = BTreeSet::new();
+    for edge in graph.edges() {
+        if let Some(ProductTransition::Model(transition)) = graph.transition(edge) {
+            seen.insert(transition);
         }
-        for state in graph.states() {
-            for finding in &state.findings {
-                if let Finding::Enabled(enabled) = finding {
-                    seen.extend(enabled);
-                }
-            }
-        }
-        let transitions: Vec<Tr<S>> = seen.into_iter().cloned().collect();
-        let numbered: BTreeMap<&Tr<S>, Identity> = transitions
-            .iter()
-            .enumerate()
-            .map(|(index, transition)| (transition, Identity::new(widen(index))))
-            .collect();
-        let identity = |transition: &Tr<S>| {
-            numbered
-                .get(transition)
-                .copied()
-                .ok_or_else(|| fault("every-seen-transition-is-numbered"))
-        };
-        let fair = Self::graph(run, &identity)?;
-        let constraints = system.constraints(fairness, &transitions, &identity)?;
-        Ok(FairModel {
-            graph: fair,
-            constraints,
-        })
     }
+    for state in graph.states() {
+        for finding in &state.findings {
+            if let Finding::Enabled(enabled) = finding {
+                seen.extend(enabled);
+            }
+        }
+    }
+    let transitions: Vec<Tr<S>> = seen.into_iter().cloned().collect();
+    let numbered: BTreeMap<&Tr<S>, Identity> = transitions
+        .iter()
+        .enumerate()
+        .map(|(index, transition)| (transition, Identity::new(widen(index))))
+        .collect();
+    let identity = |transition: &Tr<S>| {
+        numbered
+            .get(transition)
+            .copied()
+            .ok_or_else(|| fault("every-seen-transition-is-numbered"))
+    };
+    let fair = fair_product_graph(run, &identity)?;
+    let constraints = system.constraints(fairness, &transitions, &identity)?;
+    Ok(FairModel {
+        graph: fair,
+        constraints,
+    })
+}
 
-    /// The fairness graph of `run`'s retained states, numbering each
-    /// transition by `identity`.
-    #[implements("FR-126-AC-13", "FR-126-AC-18")]
-    fn graph<'g, S: LiveSubject>(
-        run: &'g Explored<'_, S>,
-        identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
-    ) -> Result<LiveFairGraph<'g, S>, ModelCheckRefusal> {
-        let graph = &run.graph;
-        let mut enabled_at = Vec::with_capacity(graph.states().len());
-        for state in graph.states() {
-            let mut enabled = Vec::new();
-            for finding in &state.findings {
-                if let Finding::Enabled(transitions) = finding {
-                    for transition in transitions {
-                        enabled.push(identity(transition)?);
-                    }
+/// The fairness graph of `run`'s retained states, numbering each
+/// transition by `identity`.
+#[implements("FR-126-AC-13", "FR-126-AC-18")]
+fn fair_product_graph<'g, S: LiveSubject>(
+    run: &'g Explored<'_, S>,
+    identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
+) -> Result<LiveFairGraph<'g, S>, ModelCheckRefusal> {
+    let graph = &run.graph;
+    let mut enabled_at = Vec::with_capacity(graph.states().len());
+    for state in graph.states() {
+        let mut enabled = Vec::new();
+        for finding in &state.findings {
+            if let Finding::Enabled(transitions) = finding {
+                for transition in transitions {
+                    enabled.push(identity(transition)?);
                 }
             }
-            enabled_at.push(enabled.into_iter().collect());
         }
-        let labels = graph
-            .transitions()
-            .iter()
-            .map(|transition| match transition {
-                ProductTransition::Model(transition) => {
-                    identity(transition).map(EdgeLabel::Transition)
-                }
-                ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
-                    Ok(EdgeLabel::Stutter)
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut acceptance = Vec::new();
-        let acceptance_set_count = {
-            let automaton = run.product.automaton.borrow();
-            automaton.acceptance_set_count()
-        };
-        for set in 0..acceptance_set_count {
-            let mut members = Vec::new();
-            for (index, state) in graph.states().iter().enumerate() {
-                let is_accepting = match &state.reconstruction.property {
-                    Property::After(at) => {
-                        let automaton = run.product.automaton.borrow();
-                        automaton.is_accepting_in(set, *at)
-                    }
-                    Property::Undefined { .. } => false,
-                };
-                if is_accepting {
-                    members.push(Vertex::new(index));
-                }
-            }
-            acceptance.push(members.into_iter().collect());
-        }
-        Ok(RetainedFairGraph::new(
-            graph, labels, enabled_at, acceptance,
-        ))
+        enabled_at.push(enabled.into_iter().collect());
     }
+    let labels = graph
+        .transitions()
+        .iter()
+        .map(|transition| match transition {
+            ProductTransition::Model(transition) => {
+                identity(transition).map(EdgeLabel::Transition)
+            }
+            ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
+                Ok(EdgeLabel::Stutter)
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut acceptance = Vec::new();
+    let acceptance_set_count = {
+        let automaton = run.product.automaton.borrow();
+        automaton.acceptance_set_count()
+    };
+    for set in 0..acceptance_set_count {
+        let mut members = Vec::new();
+        for (index, state) in graph.states().iter().enumerate() {
+            let is_accepting = match &state.reconstruction.property {
+                Property::After(at) => {
+                    let automaton = run.product.automaton.borrow();
+                    automaton.is_accepting_in(set, *at)
+                }
+                Property::Undefined { .. } => false,
+            };
+            if is_accepting {
+                members.push(Vertex::new(index));
+            }
+        }
+        acceptance.push(members.into_iter().collect());
+    }
+    Ok(RetainedFairGraph::new(
+        graph, labels, enabled_at, acceptance,
+    ))
 }

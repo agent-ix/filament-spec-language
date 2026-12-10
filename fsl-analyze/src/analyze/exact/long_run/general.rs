@@ -218,7 +218,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     if bindings.is_empty() {
         return EngineReport::Exact(Box::new(ExactReport::NoInstance));
     }
-    let identity = match claim_subject::claim_identity(claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
