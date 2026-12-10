@@ -684,8 +684,8 @@ impl SourceGraph {
         ) {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
-                claim: claim.facts().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+                claim: claim.claim().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim()),
             });
         }
         let scoped = system
@@ -708,8 +708,8 @@ impl SourceGraph {
         if timed.carries_clocks() {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
-                claim: claim.facts().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+                claim: claim.claim().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim()),
             });
         }
         // The existing source cap owner converts every model bound to an
@@ -731,8 +731,8 @@ impl SourceGraph {
         {
             return Err(ProductRefusal::TimedFormShape {
                 span: claim.facts().span(),
-                claim: claim.facts().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+                claim: claim.claim().occurrence().cloned(),
+                member: fsl_semantics::check::timed_form_member_path(claim.claim()),
             });
         }
         let form = Form::Labels(Vec::new());
@@ -949,10 +949,9 @@ impl SourceGraph {
                     if identity == earlier {
                         return Err(ProductRefusal::TimedFormShape {
                             span: claim.facts().span(),
-                            claim: claim.facts().occurrence().cloned(),
+                            claim: claim.claim().occurrence().cloned(),
                             member: fsl_semantics::check::timed_form_member_path(
                                 claim.claim(),
-                                claim.facts(),
                             ),
                         }
                         .into());

@@ -626,7 +626,7 @@ fn an_own_clock_scalar_read_retains_its_invalid_timed_model_cause() {
 /// The occurrence of the checked claim `name` of `world`.
 fn source_claim_occurrence<'w>(world: &'w timed_world::World, name: &str) -> &'w OccurrenceKey {
     crate::claims::claim_ref(world.package.graph(), name)
-        .facts()
+        .claim()
         .occurrence()
         .expect("the source claim holds its occurrence")
 }

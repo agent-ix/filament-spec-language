@@ -34,7 +34,7 @@ pub fn alias_provisions(
             if simulation.input.model_selections.len() < 2 {
                 return None;
             }
-            let identity = package.graph().model_package_identity(alias.as_str())?;
+            let identity = package.checked().model_package_identity(alias.as_str())?;
             Some(
                 simulation
                     .snapshots
@@ -91,7 +91,7 @@ pub fn alias_system<'p>(
 pub(super) fn alias_system_for_clause<'p>(
     simulation: &ModelSimulationRequest<'p>,
     provision: Option<&'p DocumentProvision>,
-    (clause, facts): (&CheckedHyperClause, &HyperClauseFacts),
+    clause: &CheckedHyperClause,
     alias: &str,
 ) -> Result<ModelSystem<'p>, AdmissionFailure> {
     let mut request = simulation.clone();
@@ -99,7 +99,7 @@ pub(super) fn alias_system_for_clause<'p>(
         request.snapshots = provision;
     }
     let evaluator_clause = clause;
-    match facts.package_subject_models() {
+    match clause.package_subject_models() {
         Some(models) => ModelSystem::for_hyper_alias_with_package_models(
             request,
             &evaluator_clause,

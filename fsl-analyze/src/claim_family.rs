@@ -94,7 +94,7 @@ pub fn claim_family(
     claim: &OccurrenceKey,
 ) -> Option<DeclarationFamily> {
     match item_kind {
-        ItemKind::Formula => node_family(package.graph(), claim),
+        ItemKind::Formula => node_family(package.checker_record(), claim),
         kind => kind_family(kind),
     }
 }
@@ -196,7 +196,7 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
     refinement
         .or_else(|| {
             graph
-                .task_sets()
+                .checked().task_sets()
                 .claims()
                 .iter()
                 .any(|schedule| schedule.node() == Some(key))

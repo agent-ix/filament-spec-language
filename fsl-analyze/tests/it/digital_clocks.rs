@@ -471,7 +471,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             matches!(built, Ok(ProbBuild::Built(_))),
             "the timed form builds a product: {built:?}"
         );
-        let identity = claim.facts().occurrence().cloned().expect("package identity");
+        let identity = claim.claim().occurrence().cloned().expect("package identity");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -1960,7 +1960,7 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
         crate::claims::claim_refs(world.package.graph())
             .into_iter()
             .find(|claim| claim.name() == name)
-            .and_then(|claim| claim.facts().occurrence().cloned())
+            .and_then(|claim| claim.claim().occurrence().cloned())
             .expect("the claim has a package identity")
     };
 
@@ -2010,7 +2010,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
         let (claim, member) = timed_form_shape(&world, name);
         assert_eq!(
             claim,
-            selected_claim.facts().occurrence().cloned(),
+            selected_claim.claim().occurrence().cloned(),
             "{name} refusal retains the selected claim identity"
         );
         let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
@@ -2086,7 +2086,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     );
     let selected = crate::claims::claim_ref(world.package.graph(), "Nested");
     let identity = selected
-        .facts().occurrence()
+        .claim().occurrence()
         .expect("the claim has a package identity");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,

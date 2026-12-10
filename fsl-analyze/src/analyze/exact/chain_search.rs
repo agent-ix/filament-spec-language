@@ -832,7 +832,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         },
         timed: Some(TimedProbabilityObjective {
             route: request.route,
-            unit: request.timed.source().unit_node.clone(),
+            unit: request.timed.source().unit_node().clone(),
             scale,
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: Some(chain),

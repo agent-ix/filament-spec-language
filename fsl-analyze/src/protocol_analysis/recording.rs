@@ -1934,7 +1934,7 @@ fn resolve_protocol<'a>(
 ) -> Result<Option<CheckedProtocol<'a>>, RecordingRefusal> {
     match package {
         CheckedPackage::Source(package) => package
-            .graph()
+            .checked()
             .protocol(name)
             .map(|protocol| CheckedProtocol::source(protocol, package))
             .transpose(),
@@ -5024,11 +5024,11 @@ fn requirement_obligations(
             CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_) => None,
         };
         let temporal =
-            source.and_then(|package| package.graph().temporal_clauses().get(requirement.temporal()));
+            source.and_then(|package| package.checked().temporal_clauses().get(requirement.temporal()));
         let result = temporal.and_then(|clause| {
             let subject = clause.clause().over().1.clone();
             let package = source?;
-            let types = package.graph().scope().types();
+            let types = package.checked().scope().types();
             let samples = causal_topological_order(protocol, document)
                 .into_iter()
                 .filter_map(|position| {
@@ -6263,7 +6263,7 @@ fn evaluate_fifo_channel_key(
             },
         ) => {
             let payload =
-                recording_value(record, &binder.value_type(), package.graph().scope().types())?;
+                recording_value(record, &binder.value_type(), package.checked().scope().types())?;
             fsl_eval::value::evaluate_protocol_slot(
                 package,
                 key,

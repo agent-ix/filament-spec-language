@@ -71,10 +71,10 @@ fn operation_key(
     declaring: EffectiveId,
     name: &str,
 ) -> Result<OperationKey, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     Ok(OperationKey {
         declaring: graph
-            .object_type_key(declaring)
+            .checked().object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
         operation: Identifier::new(name)
@@ -142,7 +142,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let value = |value: &Value| {
             let encoded = match (self.package, self.simulation) {
                 (Some(package), _) => {
-                    let scope = package.graph().scope();
+                    let scope = package.checked().scope();
                     fsl_eval::simulation::model::typed_value_json(
                         value,
                         scope.types(),
@@ -386,7 +386,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     fn anchor_of(&self, declaring: &EffectiveId, name: &str) -> Option<NodeKey> {
         self.package
-            .and_then(|package| package.graph().operation_anchor_of(declaring.clone(), name))
+            .and_then(|package| package.checker_record().operation_anchor_of(declaring.clone(), name))
     }
 
     fn operation_cases(
@@ -456,7 +456,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ) -> ContractExecution {
         let operation = operation.and_then(|(declaring, name)| {
             self.package
-                .and_then(|package| package.graph().operation_anchor_of(declaring, name))
+                .and_then(|package| package.checker_record().operation_anchor_of(declaring, name))
         });
         self.execution_anchor(context, operation, pre, step)
     }

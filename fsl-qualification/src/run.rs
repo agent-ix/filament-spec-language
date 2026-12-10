@@ -600,12 +600,12 @@ impl Subject {
         let graph = self.checked.package().graph();
         let claim = |name: &str| {
             graph
+                .checked()
                 .probabilistic_model()
                 .claims()
                 .iter()
-                .zip(graph.probabilistic_facts().claims())
-                .find(|(claim, _)| claim.name() == name)
-                .and_then(|(_, facts)| facts.occurrence().cloned())
+                .find(|claim| claim.name() == name)
+                .and_then(|claim| claim.occurrence().cloned())
                 .ok_or(CaseError::at(CaseStage::Check))
         };
         let request_index = RequestIndex::new(0);

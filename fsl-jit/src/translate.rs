@@ -579,7 +579,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     Err(Failure::Unsupported(_)) => {
                         let key = self
                             .graph
-                            .node_key(node)
+                            .checked().node_key(node)
                             .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
                         return Err(Failure::Unsupported(Outside {
                             construct: filament_eval::UntranslatableConstruct::Operation(
@@ -771,7 +771,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             if self.analyzed_functions.contains(&index) || edges.contains_key(&index) {
                 continue;
             }
-            let Some(function) = self.graph.function_state(index) else {
+            let Some(function) = self.graph.checked().functions().function_state(index) else {
                 return Err(fault("jit-function-index").into());
             };
             let mut calls = Vec::new();
@@ -866,17 +866,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
     ) -> Result<Option<FunctionCompileFrame<'a>>, Failure> {
         let graph = self.graph;
         let (Some(function), Some(identity)) = (
-            graph.function_state(index),
+            graph.checked().functions().function_state(index),
             graph.function_identity_at(index),
         ) else {
             return Err(fault("jit-function-index").into());
         };
-        let Some(callable) = graph.callable_by_identity(identity) else {
+        let Some(callable) = graph.checked().functions().callable_by_identity(&identity) else {
             self.state.insert(index, State::Unsupported);
             return Ok(None);
         };
         let outside =
-            first_outside_body(graph, callable.parameters(), function.body(), self.coverage)
+            first_outside_body(graph.checked(), callable.parameters(), function.body(), self.coverage)
                 .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
         if let Some(outside) = outside {
             self.state.insert(index, State::Unsupported);
@@ -921,7 +921,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
         let key = self
             .graph
-            .node_key(node)
+            .checked().node_key(node)
             .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
         Ok(Outside {
             construct: filament_eval::UntranslatableConstruct::Operation(key.clone()),
@@ -930,7 +930,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     }
 
     fn placeholder(&self, index: usize) -> Failure {
-        match self.graph.function_state(index) {
+        match self.graph.checked().functions().function_state(index) {
             Some(function) => Failure::Unsupported(untranslated(function.body())),
             None => fault("jit-function-index").into(),
         }
@@ -1151,7 +1151,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((_, parameter_type)) = self
             .graph
-            .function_state(*function)
+            .checked().functions().function_state(*function)
             .and_then(|function| function.parameters().get(position))
         else {
             return Err(fault("jit-call-parameter-present").into());
@@ -1167,7 +1167,7 @@ impl Emitter<'_, '_, '_> {
     }
 
     fn unsupported_operation(&self, node: CheckedNode<'_>) -> Failure {
-        let Some(key) = self.graph.node_key(node) else {
+        let Some(key) = self.graph.checked().node_key(node) else {
             return fault("jit-unsupported-operation-has-node-key").into();
         };
         Failure::Unsupported(Outside {

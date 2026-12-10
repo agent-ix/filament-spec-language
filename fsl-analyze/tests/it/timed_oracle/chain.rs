@@ -143,7 +143,7 @@ fn chain_document(
         optimization,
         timed: Some(TimedProbabilityObjective {
             route,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             // The plain LCD: 3.9 ms has denominator 10.
             scale: 10,
             form: TimedProbabilityForm::ExpectedElapsed,
@@ -437,7 +437,7 @@ fn a_chain_document_is_not_a_value_certificate() {
         optimization: ProbabilityObjective::Maximum,
         timed: Some(TimedProbabilityObjective {
             route,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: 10,
             form: TimedProbabilityForm::ExpectedElapsed,
             chain: Some(chain_of(&world, &ratio(49, 25), ratio(98, 25))),

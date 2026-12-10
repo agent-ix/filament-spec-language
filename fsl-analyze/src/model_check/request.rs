@@ -105,7 +105,7 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
             .simulation
             .source_package()
             .ok_or_else(no_record)?
-            .graph();
+            .checker_record();
         let record = package
             .requirements()
             .get(&occurrence)
@@ -149,7 +149,7 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
             .simulation
             .source_package()
             .ok_or_else(missing)?
-            .graph();
+            .checker_record();
         let facts =
             package.refinement_facts_of(refinement).ok_or_else(missing)?;
         let record = facts

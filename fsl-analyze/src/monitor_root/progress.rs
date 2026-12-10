@@ -405,7 +405,7 @@ impl AdmittedPlanAuthority {
     pub fn checked_time_source(&self) -> &ModelTimeSource {
         // The constructor selects this slot from this immutable root's slice.
         // No public method can replace the root or mutate its checked graph.
-        &self.root.checked_unit().package().graph().time_sources()[self.time_source_slot]
+        &self.root.checked_unit().package().checker_record().time_sources()[self.time_source_slot]
     }
 
     /// The exact IR period copied once from this admitted emission; absent for dense time.

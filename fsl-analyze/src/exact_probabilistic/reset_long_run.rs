@@ -223,7 +223,7 @@ pub(crate) fn source(
         return Err(BuildError::OutsideStage);
     }
     if !matches!(
-        timed.source().source,
+        timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         // dense free delays are required.

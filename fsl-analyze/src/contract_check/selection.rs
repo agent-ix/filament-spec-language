@@ -22,10 +22,10 @@ fn operation_key(
     declaring: EffectiveId,
     name: &str,
 ) -> Result<OperationKey, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     Ok(OperationKey {
         declaring: graph
-            .object_type_key(declaring)
+            .checked().object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
         operation: Identifier::new(name)
@@ -66,7 +66,7 @@ pub fn select_contract(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Result<ContractClaim, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     // The roles that select a contract form; every other role selects none.
     let role = [
         CheckedOccurrenceRole::Declaration,
@@ -114,7 +114,7 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Claim, Some(node))
             if graph
-                .step_relations()
+                .checked().step_relations()
                 .iter()
                 .any(|relation| relation.identity() == Some(&node)) =>
         {
@@ -122,7 +122,7 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Claim, Some(node)) => {
             let clause = graph
-                .state_clauses()
+                .checked().state_clauses()
                 .iter()
                 .find(|clause| clause.identity() == node && clause.claim() == claim.origin())
                 .ok_or(ContractSelection::NoForm)?;
@@ -207,7 +207,7 @@ pub fn select_contract(
                     // A row is named by its declaration position.
                     let source = usize::try_from(row.index())
                         .ok()
-                        .filter(|source| *source < graph.refinements()[refinement].steps().len())
+                        .filter(|source| *source < graph.checked().refinements()[refinement].steps().len())
                         .ok_or(ContractSelection::MissingNode)?;
                     Some(source)
                 }
@@ -233,9 +233,9 @@ fn step_relation(
     claim: &OccurrenceKey,
     node: NodeKey,
 ) -> Result<ContractClaim, ContractSelection> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let relation = graph
-        .step_relations()
+        .checked().step_relations()
         .iter()
         .find(|relation| relation.identity() == Some(&node))
         .ok_or(ContractSelection::NoForm)?;
@@ -282,7 +282,7 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = package.graph().refinements_with_facts().any(|(refinement, facts)| {
+    let names = package.checker_record().refinements_with_facts().any(|(refinement, facts)| {
         !facts.proof_eligible()
             && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
             && refinement.identity() == Some(claim.node())

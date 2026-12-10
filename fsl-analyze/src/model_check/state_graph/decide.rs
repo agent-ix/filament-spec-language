@@ -32,7 +32,7 @@ use fsl_replay::{
     GraphUndefined, GraphWitness, ModelPath, ModelStep, OpenCause, RunEnd, StateGraphCertificate,
     StateGraphOutcome, WitnessSource,
 };
-use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::state_graph::PredicateRole;
 
 use super::explore::StateReplay;
 use super::{ExploredStateGraph, GraphNode, InstanceView, NodeIndex};
@@ -768,7 +768,7 @@ mod tests {
         GraphWitness, ModelPath, OpenCause, RunEnd, StateGraphOutcome, WitnessSource,
     };
     use fsl_route::StateGraphFormKind;
-    use fsl_semantics::check::PredicateRole;
+    use filament_checked::model::state_graph::PredicateRole;
 
     use super::super::{
         ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,

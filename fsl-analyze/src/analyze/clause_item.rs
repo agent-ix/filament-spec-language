@@ -210,7 +210,7 @@ impl<'a> ClauseSubject<'a> {
     ) -> Result<Self, ClauseItemRefusal> {
         let (package, input) = (analysis.package, &analysis.model);
         let node = package
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.identity() == key.node() && node.claim() == key.origin())
@@ -459,7 +459,7 @@ impl<'a> ClauseSubject<'a> {
         };
         let envelope = match retained {
             Some(envelope) => envelope,
-            None if clause_has_reference_literal(self.package.graph(), self.node) => {
+            None if clause_has_reference_literal(self.package.checker_record(), self.node) => {
                 replay_wire(&inputs, shape, payload, output_owner)?.1
             }
             None => return replay_over(&inputs, shape, payload, output_owner),
@@ -493,7 +493,7 @@ fn clause_has_reference_literal(
         while let Some(node) = pending.pop() {
             if let filament_checked::NodeKind::Call { function, .. } = node.kind() {
                 if visited_functions.insert(*function) {
-                    if let Some(function) = graph.function_state(*function) {
+                    if let Some(function) = graph.checked().functions().function_state(*function) {
                         pending.push(function.body());
                     }
                 }

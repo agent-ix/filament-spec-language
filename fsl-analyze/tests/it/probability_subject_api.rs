@@ -693,7 +693,7 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
     let item = {
         let occurrence = world
             .claim("Likely")
-            .facts()
+            .claim()
             .occurrence()
             .expect("a package identity");
         ObligationIdentity::new(occurrence.node().clone(), None, 0)

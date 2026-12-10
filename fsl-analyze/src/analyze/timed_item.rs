@@ -49,7 +49,7 @@ use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneChe
 /// timed subject is read under (FR-230); `None` for an untimed package.
 pub(super) fn timed_model(package: &CheckedPackage) -> Option<String> {
     package
-        .graph()
+        .checker_record()
         .time_sources()
         .first()
         .map(|source| source.model.clone())
@@ -69,7 +69,7 @@ pub(super) fn zone_clause_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
@@ -564,7 +564,7 @@ pub(super) fn zone_derived_item<'a>(
                                 inputs.cancel,
                             )
                         }),
-                        package.graph().terminal_keys(),
+                        package.checked().terminal_keys(),
                     ),
                 };
                 settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)

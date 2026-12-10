@@ -292,7 +292,7 @@ fn subject_of(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
 ) -> Result<(ScheduleSubject, String, String), Lowering> {
-    let model = package.graph().task_sets();
+    let model = package.checked().task_sets();
     let checked = model
         .claims()
         .iter()

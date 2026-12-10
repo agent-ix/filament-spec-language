@@ -29,7 +29,6 @@ use crate::model_check::{check_hyper_capturing_reductions, manifest, HyperCheckR
 pub(super) struct PackageHyperSubject<'a> {
     input: ModelCheckInput<'a>,
     source_clause: filament_checked::model::hyper::CheckedHyperClause,
-    facts: fsl_semantics::source::HyperClauseFacts,
     source: fsl_semantics::source::HyperClauseMetadata,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
@@ -40,7 +39,6 @@ impl<'a> PackageHyperSubject<'a> {
     pub(super) fn new(
         input: &'a PackageModelInput<'a>,
         source_clause: filament_checked::model::hyper::CheckedHyperClause,
-        facts: fsl_semantics::source::HyperClauseFacts,
         source: fsl_semantics::source::HyperClauseMetadata,
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
@@ -48,7 +46,6 @@ impl<'a> PackageHyperSubject<'a> {
         Self {
             input: input.input(),
             source_clause,
-            facts,
             source,
             binding,
             limits,
@@ -214,7 +211,6 @@ impl<'a> PackageHyperSubject<'a> {
                         .spill_memory_ceiling_bytes,
                     clause: source_clause,
                     evaluator_clause: &evaluator_clause,
-                    facts: &self.facts,
                     subjects: subjects
                         .iter()
                         .map(|subject| ModelSubject {

@@ -1415,7 +1415,7 @@ impl Shared<'_, '_, '_> {
                 .filter(|timed| !timed.is_free_delay())
                 .map(|timed| MeasureHorizon::Time {
                     value: value.clone(),
-                    unit: timed.source().unit.clone(),
+                    unit: timed.source().unit().to_owned(),
                 }),
             None => Some(MeasureHorizon::Steps(measure.within)),
         }

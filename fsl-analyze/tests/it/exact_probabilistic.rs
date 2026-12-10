@@ -484,7 +484,7 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
         "probabilistic FairTerminates using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.99 [ eventually holds(p.done) ] }",
     ));
     let claim = world.claim("FairTerminates");
-    let occurrence = claim.facts().occurrence().expect("the package claim occurrence");
+    let occurrence = claim.claim().occurrence().expect("the package claim occurrence");
     let boolean = crate::fixture_ids::node_key([99]);
     let record = RequirementRecord::model_claim(
         fsl_semantics::check::probabilistic_claim_requirements(

@@ -103,7 +103,7 @@ pub(super) fn run(
                     bound
                 }
             };
-            let Some(occurrence) = claim.facts().occurrence() else {
+            let Some(occurrence) = claim.claim().occurrence() else {
                 return broken();
             };
             let wire = fsl_replay::probabilistic_undefined_wire(

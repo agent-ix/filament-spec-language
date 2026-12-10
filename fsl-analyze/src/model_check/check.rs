@@ -269,7 +269,7 @@ impl<'a> ModelCheckRequest<'a> {
         subject
             .simulation
             .source_package()?
-            .graph()
+            .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.clause() == clause)
@@ -340,7 +340,7 @@ fn unavailable_protocol_step_read(
             };
             let selected_protocol = input
                 .source_package()?
-                .graph()
+                .checked()
                 .protocols()
                 .iter()
                 .position(|candidate| candidate.name() == protocol)?;

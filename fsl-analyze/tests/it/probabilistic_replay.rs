@@ -376,7 +376,7 @@ fn duplicate_paths_live_prefixes_and_threshold_equality_have_no_token() {
     equal.item = fsl_package::ObligationIdentity::new(
         equal_world
             .claim("TooMuch")
-            .facts()
+            .claim()
             .occurrence()
             .unwrap()
             .node()
@@ -537,7 +537,7 @@ fn claim_and_package_mismatches_are_refused() {
     let other = fsl_package::ObligationIdentity::new(
         world
             .claim("TooLittle")
-            .facts()
+            .claim()
             .occurrence()
             .unwrap()
             .node()
@@ -701,7 +701,7 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
     let cyclic = World::new(&model);
     let mut changed = witness;
     changed.item = fsl_package::ObligationIdentity::new(
-        cyclic.claim("TooMuch").facts().occurrence().unwrap().node().clone(),
+        cyclic.claim("TooMuch").claim().occurrence().unwrap().node().clone(),
         None,
         0,
     );
@@ -725,7 +725,7 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
     changed.item = fsl_package::ObligationIdentity::new(
         target_cycle
             .claim("TooMuch")
-            .facts()
+            .claim()
             .occurrence()
             .unwrap()
             .node()
@@ -1369,7 +1369,7 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
     };
     let claim = world
         .claim("TooMuch")
-        .facts()
+        .claim()
         .occurrence()
         .expect("the claim has an occurrence");
     let undefined_path = |enums: &[EnumBinding]| {

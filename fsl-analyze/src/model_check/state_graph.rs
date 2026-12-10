@@ -52,7 +52,7 @@ use fsl_replay::{
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
-use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::state_graph::PredicateRole;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::check::BOUND_POSITIONS;

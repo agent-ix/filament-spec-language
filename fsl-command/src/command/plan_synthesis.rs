@@ -713,7 +713,7 @@ fn render(
     let Some(reported) = reported_plan else {
         return Ok(None);
     };
-    let scope = package.checker_record().scope();
+    let scope = package.checked().scope();
     let steps = reported
         .steps
         .iter()
@@ -792,7 +792,7 @@ fn method_failure(reason: &str) -> RunCause {
 #[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
-    scope: &fsl_semantics::check::Scope,
+    scope: &filament_checked::model::scope::CheckedScopeView,
     state: &ModelSimState,
 ) -> Option<Json> {
     let mut populations = Vec::new();

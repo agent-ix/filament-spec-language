@@ -45,7 +45,7 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     );
 
     let occurrence = claim
-        .facts().occurrence()
+        .claim().occurrence()
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();
@@ -90,7 +90,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     );
 
     let occurrence = claim
-        .facts().occurrence()
+        .claim().occurrence()
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();

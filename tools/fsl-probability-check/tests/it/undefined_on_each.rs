@@ -33,7 +33,7 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
     let (checked, packages) = super::bounded::compile_kernel_source_with(&source, DOMAIN);
     let claim = super::bounded::claim_named(checked.package().graph(), "E");
     let item = fsl_package::ObligationIdentity::from_claim_occurrence(
-        claim.facts().occurrence().expect("claim occurrence"),
+        claim.claim().occurrence().expect("claim occurrence"),
     )
     .expect("claim identity");
     let snapshot: Value = serde_json::from_slice(SNAPSHOT).expect("snapshot");

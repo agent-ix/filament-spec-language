@@ -192,7 +192,7 @@ fn elapsed_document(
         optimization: fsl_replay::ProbabilityObjective::Minimum,
         timed: Some(fsl_replay::TimedProbabilityObjective {
             route: fsl_replay::TimedProbabilityRoute::Region,
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: 1,
             form,
             chain: None,

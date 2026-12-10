@@ -295,7 +295,7 @@ fn build_configured(
         filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
     let (plan, reads) = Plan::of(claim, limits.max_automaton_states, automaton_meter)
-        .map_err(|fault| plan_refusal(fault, claim.facts().occurrence(), fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts())))?;
+        .map_err(|fault| plan_refusal(fault, claim.claim().occurrence(), fsl_semantics::check::timed_form_member_path(claim.claim())))?;
     let bindings = match &claim.over() {
         None => vec![(None, None)],
         Some(over) => {

@@ -53,12 +53,12 @@ pub(super) fn digital_clause_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let package = analysis.package;
     let node = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
-    let facts = package.graph().temporal_clause_facts_of(node)?;
+    let facts = package.checker_record().temporal_clause_facts_of(node)?;
     clause_name(node).ok()?;
     let (binding, form, input, invocation, source_observation) = (
         binding.clone(),
@@ -92,7 +92,7 @@ pub(super) fn digital_clause_item<'a>(
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
-                let Some(model_facts) = package.graph().timed_model_facts_of(timed.model()) else {
+                let Some(model_facts) = package.checker_record().timed_model_facts_of(timed.model()) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let Ok(letters) = system.clause_letters(node) else {

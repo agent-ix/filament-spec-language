@@ -159,7 +159,7 @@ pub(super) fn same_original_scope<M: fsl_eval::simulation::protocol::MemoryModel
                 .reference_source_owner()
                 .is_some_and(|owner| std::ptr::eq(*source, owner))
                 && source
-                    .graph()
+                    .checked()
                     .protocol(protocol)
                     .is_some_and(|selected| std::ptr::eq(selected, system.protocol()))
         }

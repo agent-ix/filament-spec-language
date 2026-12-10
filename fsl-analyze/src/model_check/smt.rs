@@ -69,7 +69,7 @@ impl<'a> BoundSmtProofRequest<'a> {
         };
         let claim_matches = *claim == item.claim
             && package
-                .graph()
+                .checked()
                 .temporal_clauses()
                 .iter()
                 .any(|node| fsl_replay::node_occurrence(node) == item.claim);

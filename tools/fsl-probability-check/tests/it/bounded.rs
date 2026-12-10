@@ -940,7 +940,7 @@ fn bounded_claim_over_is_a_real_s3_parameter_with_its_actual_model_type() {
         .expect("S3 retains the real parameter node");
     assert_eq!(node.node_tag(), NodeTag::Value);
     assert_eq!(node.semantic_form(), "parameter");
-    assert_ne!(parameter, claim.facts().occurrence().unwrap().node());
+    assert_ne!(parameter, claim.claim().occurrence().unwrap().node());
     let reference_type = graph.node(node.semantic_type().unwrap()).unwrap();
     assert_eq!(reference_type.semantic_form(), "reference");
     let BodyTerm::Aggregate(body) = reference_type.body() else {
@@ -956,7 +956,7 @@ fn bounded_claim_over_is_a_real_s3_parameter_with_its_actual_model_type() {
     assert_eq!(owner.identity(), "test/link");
     assert_eq!(owner.node(), "ix://test/link/Msg");
     let root = graph
-        .node(claim.facts().occurrence().unwrap().node().clone())
+        .node(claim.claim().occurrence().unwrap().node().clone())
         .unwrap();
     assert!(matches!(root.body(), BodyTerm::Aggregate(body) if body.members.is_empty()));
 }
@@ -1063,7 +1063,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
             root: fsl_eval::automaton::ContextRoot::Clause(
-                claim.facts().occurrence().unwrap().clone(),
+                claim.claim().occurrence().unwrap().clone(),
             ),
             profile: filament_checked::model::temporal::TemporalProfile::ALL
                 .into_iter()

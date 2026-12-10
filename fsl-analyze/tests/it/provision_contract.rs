@@ -93,7 +93,7 @@ fn exact(world: &prob_world::World, limits: ExactProbLimits) -> NegotiatedItem {
             request_index: RequestIndex::new(0),
             claim: world
                 .claim("Likely")
-                .facts()
+                .claim()
                 .occurrence()
                 .expect("the authored occurrence")
                 .clone(),

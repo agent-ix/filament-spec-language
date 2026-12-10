@@ -71,7 +71,7 @@ pub(super) fn hybrid_item<'a>(
     candidates: Vec<fsl_foundation::BackendId>,
     spelling: Spelling<'a>,
 ) -> Option<AnalyzeItem<'a>> {
-    let graph = package.graph();
+    let graph = package.checker_record();
     let position = graph
         .hybrid_claim_sites()
         .iter()

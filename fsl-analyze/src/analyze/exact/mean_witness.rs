@@ -222,7 +222,7 @@ pub(super) fn refute(
         optimization: ProbabilityObjective::Maximum,
         timed: Some(TimedProbabilityObjective {
             route: request.route,
-            unit: request.timed.source().unit_node.clone(),
+            unit: request.timed.source().unit_node().clone(),
             scale: match crate::exact_probabilistic::timed_certificate_scale(
                 request.system,
                 request.timed,

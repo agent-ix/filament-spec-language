@@ -168,7 +168,7 @@ fn refute_symbolic(
             } else {
                 TimedProbabilityRoute::Digital
             },
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale,
             form: TimedProbabilityForm::ElapsedQuantile,
             chain: None,
@@ -484,7 +484,7 @@ pub(super) fn run(
                 } else {
                     TimedProbabilityRoute::Digital
                 },
-                unit: timed.source().unit_node.clone(),
+                unit: timed.source().unit_node().clone(),
                 scale: certificate_scale,
                 form: TimedProbabilityForm::ElapsedQuantile,
                 chain: None,
@@ -695,7 +695,7 @@ pub(super) fn run(
             } else {
                 TimedProbabilityRoute::Digital
             },
-            unit: timed.source().unit_node.clone(),
+            unit: timed.source().unit_node().clone(),
             scale: certificate_scale,
             form: TimedProbabilityForm::ElapsedQuantile,
             chain: None,

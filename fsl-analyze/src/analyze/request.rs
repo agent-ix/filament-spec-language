@@ -235,7 +235,7 @@ impl ClaimItem {
         kind: Capability,
         extent: ExtentClassification,
     ) -> Result<Self, ClaimRefusal> {
-        let graph = package.graph();
+        let graph = package.checker_record();
         let family = crate::claim_family::claim_family(package, ItemKind::Formula, &claim);
         // A task-set claim's node is minted beside the semantic graph
         // (FSpec FR-482), so its occurrence is the checked claim's own.
@@ -243,7 +243,7 @@ impl ClaimItem {
             .occurrences()
             .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin())
             || graph
-                .task_sets()
+                .checked().task_sets()
                 .claims()
                 .iter()
                 .any(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim));
@@ -818,7 +818,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     };
     let mut dependency_graphs = BTreeMap::new();
     for dependency in package.dependencies().values().chain(components.values()) {
-        let name = dependency.graph().package_name().to_owned();
+        let name = dependency.checked().package_name().to_owned();
         if dependency_graphs.contains_key(&name) {
             continue;
         }
@@ -1008,10 +1008,10 @@ fn check_provision(
     let mut pending = vec![package];
     let mut visited = std::collections::BTreeSet::new();
     while let Some(package) = pending.pop() {
-        if !visited.insert(package.graph().package_name()) {
+        if !visited.insert(package.checked().package_name()) {
             continue;
         }
-        for source in package.graph().sources() {
+        for source in package.checker_record().sources() {
             if provision.get(source).is_none() {
                 return Err(ProvisionRefusal {
                     authority: source.authority().to_owned(),
@@ -1093,7 +1093,7 @@ pub(super) fn dependency_wires(
             fsl_replay::DependencyEntryWire {
                 identity: identity.to_string(),
                 sources: package
-                    .graph()
+                    .checker_record()
                     .sources()
                     .into_iter()
                     .map(|source| (source.authority().to_owned(), source.identity().to_owned()))
@@ -1158,13 +1158,13 @@ fn probability_work<'a>(
     limits: &super::AnalyzeLimits,
 ) -> Option<ProbabilityWork<'a>> {
     let simulation = probability_simulation(&analysis.model, binding, limits);
-    let graph = analysis.package.graph();
+    let graph = analysis.package.checker_record();
     let claim = graph
-        .probabilistic_model()
+        .checked().probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
-        .find(|(_, facts)| facts.occurrence() == Some(occurrence))
+        .find(|(claim, _)| claim.occurrence() == Some(occurrence))
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts));
     match (claim, form.evidence, form.limits.under(&limits.engines)) {
         (Some(claim), EvidenceKind::Exact, ProbabilisticLimits::Exact(exact)) => Some(
@@ -1254,7 +1254,7 @@ fn protocol_analysis_work<'a>(
     protocol_analysis_item(
         package,
         &analysis.model,
-        analysis.package.graph().package_name(),
+        analysis.package.checked().package_name(),
         binding,
         item,
         limits,
@@ -1415,7 +1415,7 @@ fn work<'a>(
     } else {
         crate::claim_family::claim_family(package, temporal_kind, &item.claim)
     };
-    let wrong_occurrence = names_other_occurrence(package.graph(), &item.claim);
+    let wrong_occurrence = names_other_occurrence(package.checker_record(), &item.claim);
     let family = if wrong_occurrence { None } else { family };
     let absent = || AnalyzeItem::unadapted(item.request_index, item.kind, family);
     // FR-243: an item naming `options.method` `digital-clocks` negotiated to
@@ -1450,9 +1450,9 @@ fn work<'a>(
                 )
                 .unwrap_or_else(absent)
             } else {
-                let protocol = package.graph().protocols().iter().find(|protocol| {
+                let protocol = package.checked().protocols().iter().find(|protocol| {
                     package
-                        .graph()
+                        .checked()
                         .protocol_node_keys(&protocol.name())
                         .and_then(|keys| keys.clause())
                         == Some(item.claim.node())
@@ -1533,7 +1533,7 @@ fn work<'a>(
         Some(ItemForm::Temporal(form))
             if item.kind == Capability::TemporalSatisfaction
                 && package
-                    .graph()
+                    .checked()
                     .hyper_clauses()
                     .iter()
                     .any(|clause| clause.occurrence() == Some(&item.claim)) =>
@@ -1552,7 +1552,7 @@ fn work<'a>(
         Some(ItemForm::Temporal(form))
             if item.kind == Capability::TemporalSatisfaction
                 && package
-                    .graph()
+                    .checked()
                     .step_relations()
                     .iter()
                     .any(|relation| relation.occurrence() == Some(&item.claim)) =>
@@ -1733,7 +1733,7 @@ fn work<'a>(
         }
         None if item.kind == Capability::ValueValidity => {
             let selection = package
-                .graph()
+                .checker_record()
                 .semantic_graph()
                 .nodes()
                 .filter_map(|node| node.declaration())
@@ -1785,9 +1785,9 @@ fn work<'a>(
             }
         }
         None if item.kind == Capability::FiniteReplay => {
-            let protocol = package.graph().protocols().iter().find(|protocol| {
+            let protocol = package.checked().protocols().iter().find(|protocol| {
                 package
-                    .graph()
+                    .checked()
                     .protocol_node_keys(&protocol.name())
                     .and_then(|keys| keys.clause())
                     == Some(item.claim.node())
@@ -2143,13 +2143,14 @@ pub(super) fn contract_checker_bound<'a>(
 fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &OccurrenceKey) -> bool {
     let temporal = || {
         graph
-            .temporal_clauses()
+            .checked().temporal_clauses()
             .iter()
             .filter(|clause| clause.identity() == claim.node())
     };
     let probabilistic = || {
         graph
-            .probabilistic_facts()
+            .checked()
+            .probabilistic_model()
             .claims()
             .iter()
             .filter_map(|checked| checked.occurrence())
@@ -2283,14 +2284,14 @@ mod tests {
                 .expect("the probability adapter constructs engine work");
             let simulation = match (evidence, work) {
                 (fsl_route::EvidenceKind::Exact, super::ProbabilityWork::Exact(request)) => {
-                    assert_eq!(request.claim.facts().occurrence(), Some(occurrence));
+                    assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
                 (
                     fsl_route::EvidenceKind::Statistical,
                     super::ProbabilityWork::Statistical(request),
                 ) => {
-                    assert_eq!(request.claim.facts().occurrence(), Some(occurrence));
+                    assert_eq!(request.claim.claim().occurrence(), Some(occurrence));
                     request.subject.simulation
                 }
                 _ => panic!("the adapter must construct the requested evidence kind"),

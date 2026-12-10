@@ -2429,18 +2429,18 @@ where
     else {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         }));
     };
     if !matches!(
-        timed.source().source,
+        timed.source().source().clone(),
         filament_checked::model::temporal::TimeSourceKind::Dense
     ) {
         return Err(Error::Product(ProductRefusal::TimedFormShape {
             span: claim.facts().span(),
-            claim: claim.facts().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(claim.claim(), claim.facts()),
+            claim: claim.claim().occurrence().cloned(),
+            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
         }));
     }
     if scale == 0 || caps.len() != timed.places().len() {

@@ -43,7 +43,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
-use fsl_semantics::check::{PredicateRole};
+use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::instance_records::{decisive, undecided};
@@ -112,7 +112,7 @@ pub(super) fn state_graph_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let claim = package
-        .graph()
+        .checked()
         .state_graph_claims()
         .iter()
         .find(|claim| claim.occurrence() == Some(key))?;
@@ -188,7 +188,7 @@ impl<'a> Run<'_, 'a> {
         match &self.source {
             Source::Checked { package, .. } => {
                 package
-                    .graph()
+                    .checker_record()
                     .state_graph_claim_facts_of(self.claim)
                     .map(|facts| facts.span())
             }
@@ -432,7 +432,7 @@ fn run_digital(
         .input
         .time_sources
         .first()
-        .map(|source| source.model.clone())
+        .map(|source| source.model().to_owned())
     else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
@@ -1405,7 +1405,7 @@ fn run_timed(
         .input
         .time_sources
         .first()
-        .map(|source| source.model.clone())
+        .map(|source| source.model().to_owned())
     else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
@@ -2089,7 +2089,7 @@ fn replay_instance(
             read.input
                 .time_sources
                 .first()
-                .map(|source| source.model.clone())
+                .map(|source| source.model().to_owned())
         })
         .flatten()
         .map(|model| fsl_replay::TimedReplay {

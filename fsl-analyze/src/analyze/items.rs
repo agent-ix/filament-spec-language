@@ -33,7 +33,7 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
-use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
+use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -1265,7 +1265,7 @@ impl JoinPackage<'_> {
     fn anchors(&self, claim: &OccurrenceKey) -> bool {
         match self {
             Self::Source(package) => package
-                .graph()
+                .checker_record()
                 .model_roots()
                 .any(|(_, root)| OccurrenceKey::generated(root) == *claim),
             Self::Package(selections, _) => selections
@@ -1278,7 +1278,7 @@ impl JoinPackage<'_> {
     /// Each selected model's terminal node key.
     fn terminal_keys(&self) -> TerminalKeys {
         match self {
-            Self::Source(package) => package.graph().terminal_keys(),
+            Self::Source(package) => package.checked().terminal_keys(),
             Self::Package(_, keys) => keys.clone(),
         }
     }

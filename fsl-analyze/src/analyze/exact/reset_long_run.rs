@@ -254,7 +254,7 @@ pub(super) fn run(
         &source,
         &parts,
         &system,
-        timed.source().unit_node.clone(),
+        timed.source().unit_node().clone(),
         &mut candidate,
     ) {
         Ok(document) => document,
@@ -347,7 +347,7 @@ pub(super) fn run(
         Err(error) => return document_failure(error, subject),
     };
     let claims = match simulation.source_package() {
-        Some(package) => package.graph().probabilistic_model().claims(),
+        Some(package) => package.checked().probabilistic_model().claims(),
         None => return broken(),
     };
     let checked = checker.check_document_as_with_work_scope(
@@ -423,9 +423,9 @@ pub(super) fn outside_stage(
         && simulation.input.time_sources.iter().any(|source| {
             claim
                 .subject()
-                .owns(&source.model, source.model_node.package())
+                .owns(source.model(), source.model_node().package())
                 && matches!(
-                    source.source,
+                    source.source().clone(),
                     filament_checked::model::temporal::TimeSourceKind::Dense
                 )
         });
@@ -701,7 +701,7 @@ fn product_key(
             .map_err(|_| ProbabilityDocumentError::Malformed)?,
         unit: json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node)
+            fsl_foundation::node_wire::node_key_to_json(&timed.source().unit_node())
                 .map_err(|_| ProbabilityDocumentError::Malformed)?
         ]),
         scale: source.scale,

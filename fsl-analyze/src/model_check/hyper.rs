@@ -231,9 +231,6 @@ pub struct HyperCheckRequest<'a> {
     /// The provider projection that owns the evaluator-readable formula and
     /// operation keys for this source clause.
     pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
-    /// The facts the checker keeps beside the clause: its package subject
-    /// models.
-    pub facts: &'a fsl_semantics::source::HyperClauseFacts,
     /// One model subject per distinct alias, in the order of
     /// [`CheckedHyperClause::aliases`]. Two variables of one alias range over
     /// the same subject.
@@ -338,7 +335,7 @@ fn check_hyper_inner(
             alias::alias_system_for_clause(
                 &subject.simulation,
                 provision,
-                (clause, request.facts),
+                clause,
                 alias.as_str(),
             )
             .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
@@ -383,7 +380,7 @@ fn check_hyper_inner(
         instances
     };
     let evaluator_clause = clause;
-    let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
+    let copy = clause.fairness_preserving_copy_group();
     let run = Run {
         accounting: accounting.map(RefCell::new),
         used_reductions,
@@ -393,7 +390,7 @@ fn check_hyper_inner(
         keys,
         admitted,
         symmetric,
-        copy,
+        copy: copy.clone(),
         slots,
         empty,
         witness: matches!(clause.form(), Some(HyperForm::ForallExistsSafety)),

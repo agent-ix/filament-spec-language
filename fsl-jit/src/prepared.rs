@@ -178,7 +178,7 @@ impl Jit {
         let mut unsupported = Vec::new();
         let mut translated = Vec::new();
         let mut translated_clauses = Vec::new();
-        let graph = package.graph();
+        let graph = package.checker_record();
         {
             let mut compiler = Compiler::new(
                 machine.module(),
@@ -220,12 +220,12 @@ impl Jit {
                 if selection.kind() == EntryKind::Clause {
                     // The interpreter refuses an unknown clause at the call;
                     // so does this backend.
-                    let Some(clause) = graph.state_clause(&name_string) else {
+                    let Some(clause) = graph.checked().state_clause(&name_string) else {
                         continue;
                     };
                     let body = clause.body().root();
                     match fsl_eval::execution::coverage::first_outside_body(
-                        graph,
+                        graph.checked(),
                         &[],
                         body,
                         coverage(),
@@ -260,7 +260,7 @@ impl Jit {
                     }
                     continue;
                 }
-                let Some(callable) = graph.callable(&name_string) else {
+                let Some(callable) = graph.checked().functions().callable(&name_string) else {
                     continue;
                 };
                 let Some(index) = compiler.index_of(callable.identity()) else {
@@ -288,8 +288,8 @@ impl Jit {
         let mut compiled_clauses = BTreeMap::new();
         for (name, index, entry) in translated {
             let (Some(function), Some(callable)) = (
-                graph.function_state(index),
-                graph.callable(&name.render_double_colon()),
+                graph.checked().functions().function_state(index),
+                graph.checked().functions().callable(&name.render_double_colon()),
             ) else {
                 return Err(fault("jit-callable-vanished"));
             };
@@ -309,7 +309,7 @@ impl Jit {
             );
         }
         for (name, entry) in translated_clauses {
-            let Some(clause) = graph.state_clause(&name.render_double_colon()) else {
+            let Some(clause) = graph.checked().state_clause(&name.render_double_colon()) else {
                 return Err(fault("jit-clause-vanished"));
             };
             compiled_clauses.insert(
@@ -454,9 +454,9 @@ impl PreparedEntries for PreparedJit<'_> {
         let Some(compiled) = self.compiled_clauses.get(clause) else {
             return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
         };
-        let graph = self.package.graph();
+        let graph = self.package.checker_record();
         let checked_clause = graph
-            .state_clause(&clause.render_double_colon())
+            .checked().state_clause(&clause.render_double_colon())
             .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
@@ -545,7 +545,7 @@ impl PreparedEntries for PreparedJit<'_> {
     #[implements("FR-279-AC-6")]
     fn evaluate_expression(
         &self,
-        _expression: &fsl_semantics::ExpressionRecord,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &CallLimits,
@@ -648,9 +648,9 @@ impl<'p> PreparedJit<'p> {
         }) {
             return Err(CallFailure::Unsupported(reason.clone()));
         }
-        let graph = self.package.graph();
+        let graph = self.package.checker_record();
         let callable = graph
-            .callable(&function.render_double_colon())
+            .checked().functions().callable(&function.render_double_colon())
             .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
         // A function the caller did not select at `prepare` has no generated
         // code, and this backend never runs what it did not translate

@@ -189,7 +189,7 @@ fn clause_of<'p>(
     name: &str,
 ) -> Result<&'p filament_checked::model::temporal::CheckedTemporalClauseNode, PlanRootRefusal> {
     let mut named = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
         .filter(|node| node.clause().name() == name);

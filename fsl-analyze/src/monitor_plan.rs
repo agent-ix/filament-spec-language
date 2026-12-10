@@ -97,12 +97,12 @@ impl<'a> Ticks<'a> {
     ) -> Result<Self, MonitorPlanRefusal> {
         if let Some(binding) = facts.time_binding() {
             let source_scale = package
-                .graph()
+                .checker_record()
                 .time_unit_scale(binding.unit())
                 .map_err(|_| MonitorPlanRefusal::InvalidTimeUnit {
                     unit: binding.unit().to_owned(),
                 })?;
-            let target_scale = package.graph().time_unit_scale(&target.unit).map_err(|_| {
+            let target_scale = package.checker_record().time_unit_scale(&target.unit).map_err(|_| {
                 MonitorPlanRefusal::InvalidTimeUnit {
                     unit: target.unit.clone(),
                 }
@@ -224,10 +224,10 @@ pub fn produce(
     }
 
     let (node, facts) = package
-        .graph()
+        .checked()
         .temporal_clauses()
         .iter()
-        .zip(package.graph().temporal_clause_facts())
+        .zip(package.checker_record().temporal_clause_facts())
         .find(|(node, _)| node.clause() == clause)
         .ok_or(MonitorPlanRefusal::ClauseNotInPackage)?;
     let ticks = Ticks::of(package, (clause, facts), target)?;
@@ -344,7 +344,7 @@ pub fn produce(
     .with_exact_positions(exact_positions)
     .with_step_reads(
         {
-            let reads = fsl_semantics::source::clause_step_reads(node);
+            let reads = fsl_eval::simulation::protocol::clause_step_reads(node);
             if reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty() {
                 fsl_eval::simulation::protocol::StepReads::Unread
             } else {
@@ -376,7 +376,7 @@ fn call_closure<'b>(
 ) -> Result<BTreeMap<NodeKey, CheckedBody>, MonitorPlanRefusal> {
     let mut helpers = BTreeMap::new();
     let mut pending: Vec<(&CheckedGraph, CheckedBody)> =
-        roots.map(|body| (package.graph(), body.clone())).collect();
+        roots.map(|body| (package.checker_record(), body.clone())).collect();
     while let Some((graph, body)) = pending.pop() {
         // Only the nodes the root reaches are ever read (`CheckedBody`).
         let mut seen = BTreeSet::new();
@@ -401,7 +401,7 @@ fn call_closure<'b>(
                 }
                 NodeKind::Dispatch { table, .. } => {
                     let linked = graph
-                        .dispatch_tables()
+                        .checked().dispatch_tables()
                         .get(*table)
                         .ok_or(MonitorPlanRefusal::MissingDispatchTable { table: *table })?;
                     for (_, candidate) in linked.entries() {
@@ -424,7 +424,7 @@ fn call_closure<'b>(
                     continue;
                 }
                 let callee = owner
-                    .function_state(index)
+                    .checked().functions().function_state(index)
                     .ok_or(missing)?
                     .body()
                     .body()
