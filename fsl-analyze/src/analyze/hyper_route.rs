@@ -273,7 +273,7 @@ pub(super) fn hyper_item<'a>(
                                 cancel,
                             ) {
                                 Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
-                                Err(cause) => EngineReport::Refused(cause),
+                                Err(cause) => EngineReport::Refused(*cause),
                             }
                         }
                         Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
@@ -488,7 +488,7 @@ fn single(
                     Err(original)
                         if super::is_replay_materialization_failure(original.as_ref()) =>
                     {
-                        return Err(super::AnalyzeRefusal::ReplayMaterialization(*original))
+                        return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
                     Ok(false) | Err(_) => {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
@@ -875,7 +875,7 @@ fn run_relation(
                     cancel,
                 ) {
                     Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
-                    Err(cause) => EngineReport::Refused(cause),
+                    Err(cause) => EngineReport::Refused(*cause),
                 }
             }
             Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {

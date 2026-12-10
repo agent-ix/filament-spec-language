@@ -24,6 +24,7 @@ use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
+use fsl_foundation::ident::PopulationName;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
@@ -34,6 +35,7 @@ use fsl_replay::{
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{DocumentProvision};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -105,7 +107,7 @@ fn unique_source_population(
     let declarations: BTreeSet<_> = declarations.into_iter().collect();
     if declarations.len() > 1 {
         return Err(AmbiguousSourcePopulation {
-            population: population.to_owned(),
+            population: PopulationName::decode(population.to_owned()),
             declarations: declarations.into_iter().collect(),
         });
     }
@@ -125,7 +127,7 @@ pub struct OverSelection {
 #[serde(deny_unknown_fields)]
 pub struct ReferenceSelection {
     /// The population identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object key.
     pub key: String,
 }
@@ -388,7 +390,7 @@ impl ProtocolSelection {
             protocol: self.protocol.clone(),
             over: self.over.as_ref().map(|over| {
                 (
-                    over.reference.population.clone(),
+                    over.reference.population.to_string(),
                     over.reference.key.clone(),
                 )
             }),
@@ -562,11 +564,11 @@ impl SubjectSelection {
                 // A hyper subject can share one snapshot across selected
                 // models. Its `model` header names one model, while each
                 // population identity names its own declaring package.
-                let source_declaration = if population.population.starts_with("ix://") {
+                let source_declaration = if population.population.as_str().starts_with("ix://") {
                     None
                 } else {
                     unique_source_population(
-                        &population.population,
+                        population.population.as_str(),
                         source_packages
                             .iter()
                             .flat_map(|source| &source.records)
@@ -584,16 +586,17 @@ impl SubjectSelection {
                 };
                 let declaration = population
                     .population
+                    .as_str()
                     .strip_prefix("ix://")
                     .and_then(|identity| identity.rsplit_once('/'))
                     .map(|(package, _)| DeclarationKey {
                         package: package.to_owned(),
-                        node: population.population.clone(),
+                        node: population.population.to_string(),
                     })
                     .or(source_declaration)
                     .unwrap_or_else(|| DeclarationKey {
                         package: read.model.identity.clone(),
-                        node: population.population.clone(),
+                        node: population.population.to_string(),
                     });
                 let (keys, seen) = universes.entry(declaration).or_default();
                 for object in &population.objects {
@@ -670,7 +673,7 @@ impl SubjectSelection {
 #[error("source population `{population}` is ambiguous among {declarations:?}")]
 pub struct AmbiguousSourcePopulation {
     /// The population name from the snapshot.
-    pub population: String,
+    pub population: PopulationName,
     /// The declarations and source identities that share that name.
     pub declarations: Vec<DeclarationKey>,
 }
@@ -689,7 +692,7 @@ impl AmbiguousSourcePopulation {
         fsl_semantics::model::observation::AdmissionRecord {
             catalog: CatalogCode::new("ambiguous_declaration", "ambiguous-name"),
             fields: BTreeMap::from([
-                ("population", self.population.clone()),
+                ("population", self.population.to_string()),
                 ("declarations", declarations),
             ]),
             path: Vec::new(),
@@ -720,7 +723,8 @@ mod source_population_resolution_tests {
         let refusal = unique_source_population("lamps", declarations.clone())
             .expect_err("multiple source declarations must not be resolved by order");
 
-        assert_eq!(refusal.population, "lamps");
+        assert_eq!(refusal.population.as_str(), "lamps");
+        assert_eq!(refusal.population.to_string(), "lamps");
         assert_eq!(refusal.declarations, declarations);
         let rendered = refusal.to_string();
         assert!(rendered.contains("unit-a"), "{rendered}");
@@ -746,7 +750,7 @@ pub enum UniverseRefusal {
     #[error("population {population} of a universe snapshot is incomplete")]
     Incomplete {
         /// The population's declaration identity.
-        population: String,
+        population: PopulationKey,
     },
 }
 
@@ -779,7 +783,7 @@ struct SnapshotAnchor {
 
 #[derive(Deserialize)]
 struct SnapshotPopulation {
-    population: String,
+    population: PopulationKey,
     complete: bool,
     #[serde(default)]
     objects: Vec<SnapshotObject>,

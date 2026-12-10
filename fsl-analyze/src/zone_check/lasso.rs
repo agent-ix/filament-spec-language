@@ -21,9 +21,8 @@
 
 use std::collections::BTreeSet;
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, Rational};
-use fsl_eval::simulation::model::PlaceConstraint;
+use fsl_eval::simulation::model::{ClockOp, PlaceConstraint};
 use num_bigint::BigInt;
 
 use super::concretise::NotConcretised;

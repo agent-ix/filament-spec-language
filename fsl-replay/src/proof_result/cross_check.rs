@@ -10,7 +10,6 @@ use super::cross_check_vocabulary::{
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::shared_wire::TransitionIdentity;
@@ -180,43 +179,36 @@ pub struct CrossCheckRefused {
     pub record: TerminalRecord,
 }
 
-impl InconclusiveCause {
-    /// Read a serialized `cross-check-disagreement{tool, primary,
-    /// cross_check}` cause (FR-286, `kind` spelling) back into its variant.
-    /// `None` for another `kind`, a missing or unknown member, an empty
-    /// `tool` or a result outside FSpec FR-331's three.
-    #[implements("FR-290-AC-16")]
-    pub fn read_cross_check_disagreement(cause: &Value) -> Option<Self> {
-        #[derive(Deserialize)]
-        enum Kind {
-            #[serde(rename = "cross-check-disagreement")]
-            CrossCheckDisagreement,
-        }
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            #[serde(rename = "kind")]
-            _kind: Kind,
-            #[serde(deserialize_with = "tool_name")]
-            tool: String,
-            primary: CrossCheckVerdict,
-            cross_check: CrossCheckVerdict,
-        }
-        let Wire {
-            tool,
-            primary,
-            cross_check,
-            ..
-        } = Wire::deserialize(cause).ok()?;
-        Some(Self::CrossCheckDisagreement {
-            tool,
-            primary,
-            cross_check,
-        })
-    }
-}
-
 impl TerminalRecord {
+    /// A temporal SMT proof accepted by FR-314's certificate checker.
+    ///
+    /// A record is produced only from the matching certified settlement;
+    /// callers cannot label an uncertified result as an accepted SMT proof.
+    #[implements("FR-290-AC-16")]
+    pub fn proved_by_smt_proof(
+        request_index: RequestIndex,
+        backend: BackendId,
+        settlement: SmtProofSettlement,
+    ) -> Option<Self> {
+        if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
+            || !matches!(
+                settlement.value(),
+                TerminalValue::Proved {
+                    certification: Certification::Certified,
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        // A cross-check the table refuses yields no record: the caller faults
+        // rather than settling a proof whose cross-check was lost.
+        let (value, _, _, cross_check) = settlement.into_parts();
+        Self::with_backend(request_index, backend, value)
+            .settled_beside_handed_cross_check(cross_check)
+            .ok()
+    }
+
     /// The record of the SMT backend's proof settlement: its value, with the
     /// certification FR-314's check alone gave it, under `backend`.
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
@@ -361,14 +353,6 @@ impl TerminalRecord {
         Ok(record)
     }
 
-    /// The independent solver's result a `proved` record holds.
-    pub fn cross_check(&self) -> Option<&CrossCheck> {
-        match &self.cross_check {
-            Some(CrossCheckRun::Ran(check)) => Some(check),
-            Some(CrossCheckRun::Absent { .. }) | None => None,
-        }
-    }
-
     /// The warning of a record settled with no cross-check.
     pub fn cross_check_warning(&self) -> Option<RecordedWarning> {
         match &self.cross_check {
@@ -376,16 +360,6 @@ impl TerminalRecord {
                 Some(RecordedWarning::CrossCheckAbsent { tool: tool.clone() })
             }
             Some(CrossCheckRun::Ran(_)) | None => None,
-        }
-    }
-
-    /// The bytes the record's cross-check report retains.
-    pub(super) fn cross_check_bytes(&self) -> usize {
-        match &self.cross_check {
-            Some(CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) => {
-                tool.len()
-            }
-            None => 0,
         }
     }
 }

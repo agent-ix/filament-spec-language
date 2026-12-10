@@ -1925,7 +1925,9 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
         .collect();
     let names = ["Bounded", "Reaches", "Small"];
     let over = || OverObject {
-        population: "ix://test/counter/counters".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            "ix://test/counter/counters".to_owned(),
+        ),
         key: "c1".to_owned(),
     };
     let cancel = Cancel::new();
@@ -2059,7 +2061,10 @@ use fsl_replay::spine::{
     ClauseTraceKind,
 };
 
-fn clause_node<'a>(world: &'a World, name: &str) -> &'a filament_checked::model::temporal::CheckedTemporalClauseNode {
+fn clause_node<'a>(
+    world: &'a World,
+    name: &str,
+) -> &'a filament_checked::model::temporal::CheckedTemporalClauseNode {
     world
         .unit
         .package()
@@ -3771,7 +3776,9 @@ fn each_snapshot_advance_reports_the_batch_report_over_the_prefix() {
         .map(|reference| provision.get(reference).expect("provisioned").as_slice())
         .collect();
     let over = OverObject {
-        population: "ix://test/counter/counters".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            "ix://test/counter/counters".to_owned(),
+        ),
         key: "c1".to_owned(),
     };
     let sources = [source];
@@ -3930,7 +3937,9 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
         .map(|(reference, bytes)| (reference.clone(), bytes.clone()))
         .collect();
     let over = OverObject {
-        population: "ix://test/counter/counters".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(
+            "ix://test/counter/counters".to_owned(),
+        ),
         key: "c1".to_owned(),
     };
     let binding = TraceBinding {
@@ -5120,7 +5129,12 @@ fn qsl_2750_atom(world: &World) -> u64 {
             .formula()
             .nodes()
             .iter()
-            .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Aggregate { .. }))
+            .position(|node| {
+                matches!(
+                    node,
+                    filament_checked::model::temporal::FormulaNode::Aggregate { .. }
+                )
+            })
             .expect("the real checked clause contains its aggregate atom"),
     )
     .unwrap()

@@ -498,10 +498,19 @@ mod tests {
         control: MonitorState,
         accumulator: &Accumulator,
     ) -> Result<String, ProbabilityDocumentError> {
+        key_with_binding(None, control, accumulator).map(|(key, _)| key)
+    }
+
+    fn key_with_binding(
+        binding: Option<&ObjectReference>,
+        control: MonitorState,
+        accumulator: &Accumulator,
+    ) -> Result<(String, u64), ProbabilityDocumentError> {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits().accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
         measure_product_key(
-            None,
+            binding,
             MODEL.as_bytes(),
             control,
             accumulator,
@@ -510,9 +519,9 @@ mod tests {
             limits(),
             &cancel,
             &mut meter,
-            &mut 0,
+            &mut storage,
         )
-        .map(|key| String::from_utf8(key.as_bytes().to_vec()).unwrap())
+        .map(|key| (String::from_utf8(key.as_bytes().to_vec()).unwrap(), storage))
     }
 
     /// FR-196's eight members for an `on origin` steps measure: null binding,
@@ -553,6 +562,40 @@ mod tests {
         assert!(
             censored.ends_with(r#"["measure","0","censored"],["steps",true,["censored"]],null]"#),
             "{censored}"
+        );
+    }
+
+    /// Encoding a bound key through the charged sink must release the model
+    /// budget borrow before the sink asks that same budget for output bytes.
+    #[trace("FR-196-AC-6")]
+    #[test]
+    fn bound_measure_key_releases_budget_before_charged_sink_writes() {
+        let binding = ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            crate::test_ids::effective_id([2]),
+            filament_exact::ObjectId::new("c").expect("a key"),
+        );
+        let control = MonitorState::Measure {
+            remaining: 3,
+            phase: MeasurePhase::Active,
+        };
+        let accumulator = Accumulator::Steps {
+            activated: true,
+            amount: Amount::Exact(Rational::from_integer(1_i64.into())),
+        };
+        let (written, charged_storage) = key_with_binding(Some(&binding), control, &accumulator)
+            .expect("the charged sink can reborrow the budget after key projection");
+        let reference = fsl_eval::simulation::model::reference_canonical_text(&binding)
+            .expect("the model reference projection");
+        assert!(
+            charged_storage >= u64::try_from(written.len()).expect("key length fits u64"),
+            "the emitted bytes, including the reference at its FR-196 position, are admitted"
+        );
+        assert_eq!(
+            written,
+            format!(
+                r#"["filament.probability-product-key/v1",{reference},null,null,["filament.simulation.state-key/v1",{MODEL}],["measure","3","active"],["steps",true,"1"],null]"#
+            )
         );
     }
 

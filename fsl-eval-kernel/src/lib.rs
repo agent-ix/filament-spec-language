@@ -4,6 +4,8 @@
 pub mod automaton;
 mod encoding;
 mod key;
+pub mod probabilistic;
+pub mod timed;
 
 pub use encoding::{
     encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,
@@ -13,3 +15,4 @@ pub use key::{
     canonical_bytes, canonical_state_key, plain_digest, state_key, EncodingRefusal, IdentityMap,
     IdentitySet, StateKey, StateKeyMap, StateKeySet,
 };
+pub use timed::{ClockOp, ClockValues, PlaceConstraint};

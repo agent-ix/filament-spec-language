@@ -8,8 +8,11 @@ use std::fmt;
 
 use filament_exact::{Cancel, Integer, NodeKey, Rational};
 use fsl_package::wire_id::WireGraph;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex, VariableIndex};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{
+    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex,
+    VariableIndex,
+};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -18,10 +21,10 @@ use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, ExpressionSite, HybridCertificate,
     HybridCounterexample, RefusalCode, TermLocus,
 };
-use crate::proof_result::{
+use crate::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause_over,
-    InconclusiveCause, PluginResultRefusal, ProofBasis, ValueFault,
 };
+use crate::proof_result::{InconclusiveCause, PluginResultRefusal, ProofBasis, ValueFault};
 
 /// One hybrid item's solve request (FR-750): the checked claim and the model
 /// it ranges over, the resolved `hybrid.limits`, the FSpec FR-331 `options`

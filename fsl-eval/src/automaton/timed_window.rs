@@ -40,12 +40,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::simulation::model::PlaceConstraint;
 use crate::temporal::{
     AtomReading, InsufficientDataEvaluation, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
 };
-use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_checked::model::temporal::{
@@ -54,6 +52,7 @@ use filament_checked::model::temporal::{
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
+use fsl_eval_kernel::{ClockOp, PlaceConstraint};
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 

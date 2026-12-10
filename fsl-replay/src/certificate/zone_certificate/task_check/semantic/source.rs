@@ -5,9 +5,10 @@ use ix_trace_rs::implements;
 
 use super::funding::{self, Checked};
 
-use filament_checked::model::task::{Arrival, ClockOp};
+use filament_checked::model::task::Arrival;
 use filament_exact::Rational;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::ClockOp;
 use fsl_eval::simulation::model::{
     ClockAtom, ClockCarry, ClockReset, CriticalityMode, EdgeKind, JobPhase, LiveJob, LocationInfo,
     Overflow, PlaceConstraint, Successors, TaskAutomatonRefusal, TaskControl, TaskEdge,

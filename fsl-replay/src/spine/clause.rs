@@ -121,7 +121,7 @@ pub enum ClauseArgumentValue {
     /// `{"reference": {population, key}}`.
     Reference {
         /// The population identity.
-        population: String,
+        population: fsl_semantics::model::key::PopulationKey,
         /// The object's declared key.
         key: String,
     },
@@ -4688,7 +4688,7 @@ fn run_function(
                 };
                 let Some(reference) = environment.objects().find(universe, key) else {
                     let mut fields = BTreeMap::new();
-                    fields.insert("population", population.clone());
+                    fields.insert("population", population.to_string());
                     fields.insert("object", key.clone());
                     return Ok(report(ClauseDisposition::Admit(AdmissionFailure::Refused(
                         Box::new(AdmissionRecord {

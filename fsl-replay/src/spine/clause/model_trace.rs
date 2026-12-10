@@ -77,7 +77,7 @@ struct ModelRead {
 
 #[derive(Deserialize)]
 struct PopulationRead {
-    population: String,
+    population: fsl_semantics::model::key::PopulationKey,
     #[serde(default)]
     complete: bool,
     #[serde(default)]
@@ -108,7 +108,7 @@ pub(super) fn universes(
             let (keys, seen) = found
                 .entry(DeclarationKey {
                     package: read.model.identity.clone(),
-                    node: population.population.clone(),
+                    node: population.population.to_string(),
                 })
                 .or_default();
             for object in &population.objects {
@@ -267,7 +267,7 @@ pub(super) fn run_model(
             refused(
                 "wrong-role-mapping",
                 BTreeMap::from([
-                    ("population", over.population.clone()),
+                    ("population", over.population.to_string()),
                     ("object", over.key.clone()),
                 ]),
             ),

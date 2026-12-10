@@ -7,6 +7,7 @@ use filament_exact::{IeeeWidth, Integer, Rational, ScalarLimits, ValueType};
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::ident::PopulationName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
@@ -168,7 +169,7 @@ pub enum PlanModelError {
     /// The initial snapshot violates a declared population bound.
     PopulationOutOfBound {
         /// The bounded population's authored name.
-        population: String,
+        population: PopulationName,
         /// The observed number of instances.
         count: usize,
         /// The checked maximum.
@@ -221,7 +222,7 @@ pub fn admit_plan_model<'a>(
                 .map_or(0, |objects| objects.len());
             if u64::try_from(count).unwrap_or(u64::MAX) > bound.maximum() {
                 return Err(PlanModelError::PopulationOutOfBound {
-                    population: population.field().to_owned(),
+                    population: PopulationName::decode(population.field().to_owned()),
                     count,
                     maximum: bound.maximum(),
                 });

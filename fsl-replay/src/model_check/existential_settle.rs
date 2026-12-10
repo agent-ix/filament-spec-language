@@ -9,11 +9,12 @@ use ix_trace_rs::implements;
 
 use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
 use super::graph_hyper::atom_location;
-use super::graph_settle::{GraphReplaySettlement, StateGraphMethod, StateGraphRecord};
+use super::graph_settle::{StateGraphMethod, StateGraphRecord};
 use super::settle::Row;
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
+use crate::proof_result::graph_replay_values::GraphReplaySettlement;
 use crate::proof_result::SharedCertificateLocus;
 use crate::{
     Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,

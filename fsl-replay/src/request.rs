@@ -1154,7 +1154,7 @@ fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
     }
     add(wire.replay_target.members.measured_bytes());
     if let Some(over) = &wire.replay_target.over {
-        add(over.population.len());
+        add(over.population.as_str().len());
         add(over.key.len());
     }
     add(wire.backend.len());
@@ -2388,9 +2388,11 @@ mod tests {
     #[test]
     fn an_unobserved_temporal_request_round_trips_its_over_binding() {
         let binding = ReplayOverBinding {
-            population: "Counters".to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode("Counters".to_owned()),
             key: "c1".to_owned(),
         };
+        assert!(serde_json::to_string(&binding.population)
+            .is_ok_and(|serialized| serialized == "\"Counters\""));
         let mut wire = wire(1);
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
         wire.invocation = None;

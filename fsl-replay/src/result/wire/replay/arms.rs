@@ -11,7 +11,7 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 
 use super::{limit_wire, Charges, LimitWire};
-use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
+use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::protocol_analysis::{ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement};
 use crate::result::wire::{CauseCodecError, CauseWire};
 use crate::spine::{replay_locus_wire, replay_outcome_wire};

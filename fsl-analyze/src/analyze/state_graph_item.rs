@@ -585,7 +585,7 @@ fn run_digital(
         if let Some(constraint) = read.form.reductions.constraint.as_deref() {
             match digital_constraint_undefined(&system, &graph.nodes, constraint) {
                 Ok(found) => undefined_candidates.extend(found),
-                Err(refusal) => return EngineReport::Refused(refusal),
+                Err(refusal) => return EngineReport::Refused(*refusal),
             }
         }
         let decision = prefer_digital_undefined(&graph, decision, undefined_candidates);
@@ -683,7 +683,7 @@ fn run_digital(
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(*refusal));
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                     }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -844,7 +844,7 @@ fn digital_constraint_undefined(
     system: &ModelSystem<'_>,
     nodes: &[TimedState],
     constraint: &str,
-) -> Result<Vec<(usize, fsl_replay::GraphUndefined)>, Refusal> {
+) -> Result<Vec<(usize, fsl_replay::GraphUndefined)>, Box<Refusal>> {
     let mut undefined = Vec::new();
     for (node, timed) in nodes.iter().enumerate() {
         let value = system
@@ -1577,7 +1577,7 @@ fn run_timed(
                 Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     if super::is_replay_materialization_failure(refusal.as_ref()) {
-                        return EngineReport::Refused(Refusal::ReplayMaterialization(*refusal));
+                        return EngineReport::Refused(Refusal::ReplayMaterialization(refusal));
                     }
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));

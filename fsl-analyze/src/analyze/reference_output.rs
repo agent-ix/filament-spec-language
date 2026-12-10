@@ -30,7 +30,7 @@ pub(super) fn hyper(
     systems: &[ModelSystem<'_>],
     owner_of: impl Fn(&str, &str) -> Option<usize>,
     cancel: &Cancel,
-) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
+) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     use super::items::BROKEN;
     use fsl_replay::{HyperCounterexampleKind, ReferenceOutputKind};
     let Some(found) = &record.counterexample else {
@@ -47,7 +47,7 @@ pub(super) fn hyper(
             .iter()
             .any(|system| system.input().reference_budget().is_none())
     {
-        return Err(super::Refusal::Failed(BROKEN));
+        return Err(Box::new(super::Refusal::Failed(BROKEN)));
     }
     let owners = found
         .traces
@@ -56,12 +56,12 @@ pub(super) fn hyper(
         .collect::<Option<Vec<_>>>()
         .ok_or(super::Refusal::Failed(BROKEN))?;
     if owners.iter().any(|owner| *owner >= systems.len()) {
-        return Err(super::Refusal::Failed(BROKEN));
+        return Err(Box::new(super::Refusal::Failed(BROKEN)));
     }
     let guard_owner = match &found.kind {
         HyperCounterexampleKind::Undefined(undefined) if undefined.transition.is_some() => {
             let [(variable, alias)] = undefined.variables.as_slice() else {
-                return Err(super::Refusal::Failed(BROKEN));
+                return Err(Box::new(super::Refusal::Failed(BROKEN)));
             };
             Some(
                 owner_of(variable, alias)
@@ -205,7 +205,7 @@ pub(super) fn refinement(
     mapped: Option<&serde_json::Value>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     cancel: &Cancel,
-) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
+) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     refinement_for_systems(
         &systems.concrete,
         &systems.abstract_system,
@@ -224,7 +224,7 @@ pub(super) fn refinement_for_systems(
     mapped: Option<&serde_json::Value>,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     cancel: &Cancel,
-) -> Result<Option<fsl_replay::ReferenceOutput>, super::Refusal> {
+) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     if concrete_system.input().reference_budget().is_none()
         && abstract_system.input().reference_budget().is_none()
     {
@@ -268,13 +268,13 @@ pub(super) fn refinement_for_systems(
     })
     .map_err(|cause| super::Refusal::ReferenceOutput(Box::new(cause)))?;
     output.map(Some).ok_or_else(|| {
-        super::Refusal::ReferenceOutput(Box::new(
+        Box::new(super::Refusal::ReferenceOutput(Box::new(
             ReferenceCodecError::Refused {
                 reason: ReferenceFailure::ForeignCatalog,
                 pointer: "/refinement_failure/transition".to_owned(),
             }
             .into(),
-        ))
+        )))
     })
 }
 

@@ -20,9 +20,8 @@
 //!
 //! Reference-bearing certificates supply the original package-bound codec.
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
-use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
+use fsl_eval::simulation::model::{ClockOp, PlaceConstraint, TimedSystem};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 

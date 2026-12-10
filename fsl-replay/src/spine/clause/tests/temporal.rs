@@ -774,7 +774,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
 
 fn over(key: &str) -> OverObject {
     OverObject {
-        population: fixture::id("counters"),
+        population: fsl_semantics::model::key::PopulationKey::decode(fixture::id("counters")),
         key: key.to_owned(),
     }
 }
@@ -1633,7 +1633,7 @@ fn observed_replay_request(
         target.clone(),
     );
     wire.replay_target.over = Some(ReplayOverBinding {
-        population: fixture::id("counters"),
+        population: fsl_semantics::model::key::PopulationKey::decode(fixture::id("counters")),
         key: "c1".to_owned(),
     });
     let kind = match expectation {

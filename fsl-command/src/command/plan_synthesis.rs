@@ -345,7 +345,7 @@ pub(super) fn run(
                             "above-maximum",
                         ),
                         fields: std::collections::BTreeMap::from([
-                            ("population", population),
+                            ("population", population.to_string()),
                             ("count", count.to_string()),
                             ("maximum", maximum.to_string()),
                         ]),

@@ -9,6 +9,11 @@
 //! (FSpec FR-322) and is sampled (FR-254-AC-11, AC-12, AC-14); the reads
 //! with no package form are refused (FR-254-AC-13, AC-15).
 
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
 use filament_exact::{
@@ -30,11 +35,6 @@ use fsl_replay::statistical::{
 };
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{CheckCause, TemporalCause, TimedConstruct};
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::trace;
 
 use super::clock_readers::{after_go, settle, verdict};
@@ -947,7 +947,7 @@ impl ClockStart<'_, '_, '_> {
         TimedReading::Clocked(if holds {
             vec![vec![PlaceConstraint::new(
                 place,
-                evaluator_clock_op(self.op),
+                fsl_eval::simulation::model::evaluator_clock_op(self.op),
                 self.bound.clone(),
             )]]
         } else {
@@ -973,18 +973,6 @@ impl WindowStart for ClockStart<'_, '_, '_> {
 
 fn ms(value: i64) -> Rational {
     Rational::from_integer(Integer::from(value))
-}
-
-fn evaluator_clock_op(op: ClockOp) -> filament_checked::model::task::ClockOp {
-    use filament_checked::model::task::ClockOp as EvaluatorClockOp;
-
-    match op {
-        ClockOp::Less => EvaluatorClockOp::Less,
-        ClockOp::LessOrEqual => EvaluatorClockOp::LessOrEqual,
-        ClockOp::Equal => EvaluatorClockOp::Equal,
-        ClockOp::GreaterOrEqual => EvaluatorClockOp::GreaterOrEqual,
-        ClockOp::Greater => EvaluatorClockOp::Greater,
-    }
 }
 
 /// `Wake` with a claim over the discrete `phase` only, whose `A` is the data

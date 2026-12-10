@@ -1201,7 +1201,7 @@ fn refute_mean(
             return EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
     };
-    let [first] = initials.as_slice() else {
+    let Some(first) = single_initial(initials.as_slice()) else {
         return not_yet(NOT_YET);
     };
     let initial_key = match product

@@ -206,7 +206,9 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         authentication: None,
         packages: request.packages,
         over: Some(OverObject {
-            population: timed_world::ident("calls"),
+            population: fsl_semantics::model::key::PopulationKey::decode(timed_world::ident(
+                "calls",
+            )),
             key: "c".to_owned(),
         }),
         limits: CarriedClauseLimits {

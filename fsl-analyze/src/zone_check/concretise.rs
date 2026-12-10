@@ -10,8 +10,8 @@
 //! otherwise the midpoint of a bounded set, otherwise its lower end plus one
 //! unit; a closed zone guarantees that every earlier choice extends.
 
-use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, Rational};
+use fsl_eval::simulation::model::ClockOp;
 use fsl_eval::simulation::model::{
     ClockValuation, GuardedStep, PlaceConstraint, TimedState, TimedSystem,
 };

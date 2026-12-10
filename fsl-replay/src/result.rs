@@ -33,16 +33,14 @@ use crate::model_check::counterexample::ObservedTemporalKind;
 mod cause_codec;
 mod wire;
 use crate::identity::TracePosition;
+pub(crate) use cause_codec::{validate_state_element, DecisiveWire};
 pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
-pub(crate) use wire::{
-    decode_state_value, encode_state_value, validate_state_element, DecisiveWire,
-    ProtocolWitnessWire, RecordWire,
-};
+pub(crate) use wire::{decode_state_value, encode_state_value, ProtocolWitnessWire, RecordWire};
 
 /// Serialize the canonical runtime value path for value-invariant items and
 /// semantic-incomplete outcomes.
@@ -675,7 +673,7 @@ pub struct SeparatingWitnessRecord {
 pub(crate) fn same_element(left: &Value, right: &Value) -> bool {
     match compare_keys(left, right) {
         Some(order) => order == std::cmp::Ordering::Equal,
-        None => wire::same_encoding(left, right),
+        None => cause_codec::same_encoding(left, right),
     }
 }
 
@@ -1465,7 +1463,7 @@ pub enum ReplayResult {
     /// An observed temporal counterexample result (FR-331).
     ObservedTemporal(ObservedTemporalResult),
     /// State-graph evidence replay (FR-170).
-    ModelGraph(crate::model_check::graph_settle::GraphReplayResult),
+    ModelGraph(crate::proof_result::graph_replay_values::GraphReplayResult),
     /// A protocol analysis counterexample replay (ADR-036 PA-20).
     ProtocolAnalysis(crate::protocol_analysis::ProtocolReplayResult),
     /// A hybrid counterexample replay of a claim selected by `state_clause`
@@ -1640,13 +1638,13 @@ impl ReplayResult {
             Self::Input(result) => result.category(),
             Self::ObservedTemporal(result) => result.category(),
             Self::ModelGraph(result) => match &result.settlement {
-                crate::model_check::graph_settle::GraphReplaySettlement::Reproduced => {
+                crate::proof_result::graph_replay_values::GraphReplaySettlement::Reproduced => {
                     Category::Success
                 }
-                crate::model_check::graph_settle::GraphReplaySettlement::Inconclusive(_) => {
-                    Category::Inconclusive
-                }
-                crate::model_check::graph_settle::GraphReplaySettlement::Stopped(_) => {
+                crate::proof_result::graph_replay_values::GraphReplaySettlement::Inconclusive(
+                    _,
+                ) => Category::Inconclusive,
+                crate::proof_result::graph_replay_values::GraphReplaySettlement::Stopped(_) => {
                     Category::Incomplete
                 }
             },
@@ -1670,9 +1668,9 @@ impl ReplayResult {
             Self::Input(result) => result.disagreement(),
             Self::ObservedTemporal(_) | Self::ProtocolAnalysis(_) => None,
             Self::ModelGraph(result) => match &result.settlement {
-                crate::model_check::graph_settle::GraphReplaySettlement::Inconclusive(cause) => {
-                    Some(cause)
-                }
+                crate::proof_result::graph_replay_values::GraphReplaySettlement::Inconclusive(
+                    cause,
+                ) => Some(cause),
                 _ => None,
             },
             Self::Hybrid(_) => None,

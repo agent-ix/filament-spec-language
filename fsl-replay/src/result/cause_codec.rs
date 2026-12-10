@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The cause codec's refusal type and its borrowed catalog classification.
+//! The cause codec's refusal type, its borrowed catalog classification, the
+//! state element shape check and FR-283's decisive wire form.
 
+use filament_canonical::NodeRef;
+use filament_exact::Value;
 use filament_semantic_value::declaration::EnvironmentFailure;
+use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
+use fsl_foundation::value_wire::{encode_element, validate_element_shape};
+use serde::Serialize;
+use serde_json::value::RawValue;
+
+use super::TemporalDecisive;
 
 mod diagnostic;
 
@@ -134,4 +143,47 @@ pub enum IncompleteProjectionNativeFailure {
         /// Number of bytes required by the projected layout.
         requested: usize,
     },
+}
+
+/// Package-independent shape check for a `/2` deciding element.
+pub(crate) fn validate_state_element(node: NodeRef<'_>) -> Result<(), CauseCodecError> {
+    validate_element_shape(node).map_err(|_| CauseCodecError::Shape("deciding_element"))
+}
+
+/// FR-283's `decisive` member of a temporal violation's monitor record and
+/// item: `quantifier` and `index` absent when no quantifier decides.
+#[derive(Serialize)]
+pub(crate) struct DecisiveWire {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quantifier: Option<OccurrenceWire>,
+    element: Box<RawValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<u64>,
+    value_path: RuntimeValuePathWire,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aggregate: Option<OccurrenceWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<u64>,
+}
+
+impl DecisiveWire {
+    pub(crate) fn of(decisive: &TemporalDecisive) -> Result<Self, CauseCodecError> {
+        Ok(Self {
+            quantifier: decisive.quantifier.as_ref().map(OccurrenceWire::of),
+            element: encode_element(&decisive.element)?,
+            index: decisive.index,
+            value_path: RuntimeValuePathWire::of(&decisive.value_path)?,
+            aggregate: decisive.aggregate.as_ref().map(OccurrenceWire::of),
+            position: decisive.position,
+        })
+    }
+}
+
+/// Whether `left` and `right` have the same typed value encoding; a value
+/// with no encoding is the same as nothing.
+pub(super) fn same_encoding(left: &Value, right: &Value) -> bool {
+    matches!(
+        (encode_element(left), encode_element(right)),
+        (Ok(left), Ok(right)) if left.get() == right.get()
+    )
 }

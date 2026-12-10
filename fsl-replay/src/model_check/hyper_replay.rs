@@ -1504,7 +1504,7 @@ fn closed_undefined(
         }
         ClosedFirst::NoValue => return Ok(no_value()),
         ClosedFirst::FamilyIncomplete(cause) => {
-            return Ok(ModelTraceSettlement::FamilyIncomplete(cause));
+            return Ok(ModelTraceSettlement::FamilyIncomplete(*cause));
         }
         ClosedFirst::FamilyIncompleteShared(cause) => {
             return Ok(ModelTraceSettlement::FamilyIncompleteShared(cause));
@@ -1569,7 +1569,7 @@ enum ClosedFirst {
     /// The reading stopped before it found a value.
     NoValue,
     /// A semantic family incomplete result.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A semantic family incomplete result retained in its original Arc.
     FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
 }
@@ -1624,7 +1624,7 @@ fn first_closed_undefined(
             return Ok(Some(ClosedFirst::NoValue));
         }
         ClosedVerdict::FamilyIncomplete(cause) => {
-            return Ok(Some(ClosedFirst::FamilyIncomplete(*cause)));
+            return Ok(Some(ClosedFirst::FamilyIncomplete(cause)));
         }
         ClosedVerdict::FamilyIncompleteShared(cause) => {
             return Ok(Some(ClosedFirst::FamilyIncompleteShared(cause)));
