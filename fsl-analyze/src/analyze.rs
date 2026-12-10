@@ -3458,7 +3458,7 @@ pub(crate) enum Refusal {
     /// Original typed catalog/codec output refusal, retained through settlement.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The original owned or shared exact-product physical failure source.
-    NativeExactBuild(Box<fsl_replay::ExactProbBuildIssue>),
+    NativeExactBuild(fsl_replay::ExactProbBuildIssue),
     /// A graph stop whose original source survived refused request admission.
     GraphStopRetention {
         original: Box<fsl_replay::RunEnd>,

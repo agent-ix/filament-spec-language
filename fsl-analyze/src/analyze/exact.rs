@@ -6365,7 +6365,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
     match settle_product_refusal(refusal, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(ProductRefusal::BuildIssue(issue)) => {
-            EngineReport::Refused(super::Refusal::NativeExactBuild(issue))
+            EngineReport::Refused(super::items::native_exact_build_issue(*issue))
         }
         Err(ProductRefusal::ReferenceOutput(cause)) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))

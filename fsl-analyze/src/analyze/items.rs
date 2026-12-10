@@ -3111,7 +3111,7 @@ pub(super) fn product_settlement_refusal(
 /// Retain the original exact-product construction source through settlement.
 #[implements("FR-286-AC-43")]
 pub(crate) fn native_exact_build_issue(issue: fsl_replay::ExactProbBuildIssue) -> Refusal {
-    Refusal::NativeExactBuild(Box::new(issue))
+    Refusal::NativeExactBuild(issue)
 }
 
 /// Preserve the original physical native clause failure at an engine boundary.
