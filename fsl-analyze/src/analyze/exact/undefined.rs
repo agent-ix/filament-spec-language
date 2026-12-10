@@ -214,7 +214,7 @@ fn materialize_inner(
     let mut item_meter = work.meter().with_cancel(cancel.clone());
     charge_undefined_materialization(&mut item_meter, cancel)?;
     let item =
-        claim_subject::claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
+        crate::engine_kernel::claim_identity::claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
     if path.initial_key.binding != path.binding
         || path.key.binding != path.binding
         || path.initial_key.activation_binding != path.key.activation_binding
@@ -1130,7 +1130,7 @@ mod receipt_tests {
     /// FR-203-AC-33 states the replay outcome, this asserts only the mapping.
     #[test]
     fn a_plan_translation_stopped_by_cancel_or_work_is_not_a_refused_witness() {
-        use crate::exact_probabilistic::plan::PlanFault;
+        use crate::engine_kernel::formula_monitor::PlanFault;
         use fsl_eval::automaton::AutomatonError;
         let cancelled = plan_fault_error(PlanFault::Automaton(AutomatonError::Cancelled(
             filament_exact::CancelCause::Requested,
@@ -1158,8 +1158,8 @@ mod receipt_tests {
 }
 
 /// The witness error of a plan fault.
-fn plan_fault_error(error: crate::exact_probabilistic::plan::PlanFault) -> ProbabilityWitnessError {
-    use crate::exact_probabilistic::plan::PlanFault;
+fn plan_fault_error(error: crate::engine_kernel::formula_monitor::PlanFault) -> ProbabilityWitnessError {
+    use crate::engine_kernel::formula_monitor::PlanFault;
     match error {
         PlanFault::Measure(error) => {
             ProbabilityWitnessError::from(fsl_replay::ProbabilityDocumentError::from(error))

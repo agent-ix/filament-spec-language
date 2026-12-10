@@ -14,6 +14,9 @@ use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
+#[cfg(test)]
+use crate::engine_kernel::claim_identity::claim_identity;
+
 /// Preserve the active source or package value owners when writing evidence.
 #[implements("FR-940-AC-39")]
 pub(super) fn value_schema<'a>(
@@ -26,34 +29,6 @@ pub(super) fn value_schema<'a>(
         None => schema,
     }
 }
-
-test_support_public!(pub(crate),
-/// The claim's request-item identity: its occurrence node, no model, and its
-/// occurrence ordinal, which must fit a `u32`.
-///
-/// # Errors
-/// `ClaimNotBound` for an unassembled claim; `ClaimIdentity` with
-/// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
-#[implements("FR-201-AC-87")]
-fn claim_identity(
-    claim: fsl_replay::ClaimRef<'_>,
-) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
-    let occurrence = claim
-        .facts().occurrence()
-        .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let ordinal = occurrence.origin().ordinal();
-    let ordinal = u32::try_from(ordinal).map_err(|_| {
-        ExactProbabilityGraphError::ClaimIdentity(
-            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
-        )
-    })?;
-    Ok(ObligationIdentity::new(
-        occurrence.node().clone(),
-        None,
-        ordinal,
-    ))
-}
-);
 
 test_support_public!(pub(crate),
 /// The one instance a claim's `over` parameter binds in `system`, or `None`

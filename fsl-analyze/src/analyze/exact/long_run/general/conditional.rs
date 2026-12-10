@@ -461,7 +461,7 @@ fn prepare(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(Failure::Unavailable);
     };
-    let identity = claim_subject::claim_identity(claim)
+    let identity = crate::engine_kernel::claim_identity::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
     let bindings = reset_long_run::bindings(system, claim)?;
     let instances = system

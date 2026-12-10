@@ -54,7 +54,7 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     };
     let claims = probabilistic.claims();
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
@@ -1133,7 +1133,7 @@ fn refute_mean(
     work: &filament_exact::WorkScope,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let item = match claim_subject::claim_identity(claim) {
+    let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
         Err(_) => return broken(),
     };

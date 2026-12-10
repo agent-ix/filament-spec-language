@@ -36,14 +36,15 @@ ticket = "QSL-4411"
 
 [ratchet]
 upward = 16
-sideways = 13
+sideways = 4
 scc_modules = 13
 
 [[crates]]
 name = "fsl-engine-kernel"
 rank = 0
 paths = [
-    "claim_family", "extent_failure", "analyze::accounting",
+    "claim_family", "extent_failure", "analyze::accounting", "engine_kernel",
+    "contract_check::selection",
     "model_check::graph", "model_check::scc", "model_check::product",
     "model_check::reduce", "model_check::fair_walk",
     "model_check::fair_summary", "model_check::false_extension",

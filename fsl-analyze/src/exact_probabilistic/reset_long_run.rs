@@ -537,7 +537,7 @@ fn observed_fields(
 ) -> BuildResult<Vec<bool>> {
     budget.reserve(timed.model().clocks().len())?;
     let mut retained = vec![false; timed.model().clocks().len()];
-    for constraint in super::digital::model_constraints(timed) {
+    for constraint in super::model_constraints::model_constraints(timed) {
         budget.step()?;
         *retained
             .get_mut(constraint.clock().index())
@@ -831,7 +831,7 @@ fn scale_and_caps(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Admission<'_>,
 ) -> BuildResult<(u64, Vec<u64>)> {
-    let constants = super::digital::model_constraints(timed);
+    let constants = super::model_constraints::model_constraints(timed);
     let mut scale = BigInt::one();
     let reset_values = source_reset_values_with_budget(timed, |bytes, work| {
         budget.reserve(bytes)?;

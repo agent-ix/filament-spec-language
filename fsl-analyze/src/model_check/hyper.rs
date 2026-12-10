@@ -99,7 +99,6 @@
 mod certificate;
 mod closed;
 mod closed_read;
-mod instance_tuples;
 mod lift;
 mod reductions;
 
@@ -177,7 +176,7 @@ mod single;
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
-pub(crate) use instance_tuples::{claim_instance_tuples, parameter_instances, ParameterRequest};
+use crate::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 pub(crate) use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};

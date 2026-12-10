@@ -30,6 +30,7 @@ mod class_rows;
 pub(crate) use class_rows::target as race_class_target;
 mod digital;
 pub(crate) mod digital_grid;
+pub(crate) mod model_constraints;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
 pub(crate) fn timed_measure_objective(
@@ -230,7 +231,6 @@ pub use build::{
     BudgetedProductError,
 };
 pub(crate) use digital::elapsed_region;
-pub(crate) use digital::{model_constraint_sites, model_constraints};
 pub(crate) use digital::symbolic_elapsed_claim;
 #[cfg(feature = "test-support")]
 pub use digital::WindowKeyProbe;

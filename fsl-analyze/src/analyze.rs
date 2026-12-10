@@ -119,7 +119,7 @@ pub use diagnostics::{
     NativeCauseProtocolRecord, NativeProtocolRecord, RecordedProtocolRecord,
 };
 #[cfg(not(feature = "test-support"))]
-pub(crate) use exact::claim_identity;
+pub(crate) use crate::engine_kernel::claim_identity::claim_identity;
 #[cfg(feature = "test-support")]
 pub use exact::{
     acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject,
@@ -132,7 +132,9 @@ pub use exact::{
     ExactWorkCheckpoint, ExactWorkPhase, LongRunSubject,
 };
 #[cfg(feature = "test-support")]
-pub use exact::{claim_binding, claim_identity, monitor_context};
+pub use exact::{claim_binding, monitor_context};
+#[cfg(feature = "test-support")]
+pub use crate::engine_kernel::claim_identity::claim_identity;
 #[cfg(feature = "test-support")]
 pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
@@ -142,7 +144,6 @@ pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
 pub use exact::{
     measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,
 };
-pub(crate) use exact::{on_each_has_instance, OnEachInstances};
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;

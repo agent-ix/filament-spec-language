@@ -30,7 +30,8 @@ use filament_checked::model::probabilistic::CheckedPredicate;
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
-use super::plan::{Plan, PlanFault, Reads};
+use super::plan::{Plan, Reads};
+use crate::engine_kernel::formula_monitor::PlanFault;
 use super::store::ProductStateStore;
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,

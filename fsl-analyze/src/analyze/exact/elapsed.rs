@@ -102,7 +102,7 @@ fn refute_symbolic(
         })) => {}
         Err(refusal) => return build_refusal(refusal, request.subject),
     }
-    let identity = match claim_subject::claim_identity(request.claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(request.claim) {
         Ok(identity) => identity,
         Err(error) => {
             return graph_failure_at_claim(
@@ -459,7 +459,7 @@ pub(super) fn run(
         )
     });
     if !activated {
-        let identity = match claim_subject::claim_identity(claim) {
+        let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
             Ok(identity) => identity,
             Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
         };
@@ -644,7 +644,7 @@ pub(super) fn run(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match claim_subject::claim_identity(claim) {
+    let identity = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
