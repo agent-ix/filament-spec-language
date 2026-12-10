@@ -149,11 +149,13 @@ each.
   `check::node_key`, each an exhaustive `match`, and give the same labels.
 
 `CheckedGraph` splits. Its evaluation-visible content moves: functions,
-dispatch tables, the scope view, the occurrence map, parameter occurrences,
-model correspondence, type nodes, the semantic-graph projection, effective
-limits, model selections (`DomainPackageRef`), every clause record above,
-operation frames, model objects, object types and nodes, population domains,
-keys and bounds, declaration keys and the identity limits. The rest stays in
+dispatch tables, the scope view, the occurrence map (which holds each
+parameter's occurrences), model correspondence, type nodes, the semantic-graph
+projection, effective limits, model selections (`DomainPackageRef`), every
+clause record above, operation frames, model objects, object types and nodes,
+population domains, keys and bounds, and declaration keys. The source spans of
+parameter occurrences stay with the source-region tables. The identity limits
+are an input of checking that no checked graph retains. The rest stays in
 `fsl-semantics` in a checker-side record that holds the moved `CheckedGraph`:
 the source reference, the source-region tables, the `abstraction`
 declaration forms and model names it checks, the full `SemanticGraph`, the
