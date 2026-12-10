@@ -800,9 +800,10 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
     }))
 }
 
+#[cfg(feature = "test-support")]
 /// Emit the `filament.checked-package/v2` bytes of `request`'s source through
 /// the spine's parse, select, check and package operations.
-fn emit_inner(request: &Request) -> Result<Vec<u8>, Error> {
+pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
     let parser = fsl_cst::ParserContext::new();
     Ok(compile(&parser, request)?
         .emitted
@@ -812,19 +813,8 @@ fn emit_inner(request: &Request) -> Result<Vec<u8>, Error> {
 }
 
 #[cfg(feature = "test-support")]
-/// Emit the checked-package bytes for the parsed request.
-pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
-    emit_inner(request)
-}
-
-#[cfg(not(feature = "test-support"))]
-/// Emit the checked-package bytes for the parsed request.
-pub(crate) fn emit(request: &Request) -> Result<Vec<u8>, Error> {
-    emit_inner(request)
-}
-
 /// Parse `arguments`, emit, and write the bytes to `--out` or `stdout`.
-fn run_inner(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
+pub fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
     let request = Request::parse(arguments)?;
     let bytes = emit(&request)?;
     match &request.out {
@@ -837,16 +827,4 @@ fn run_inner(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result
             source,
         }),
     }
-}
-
-#[cfg(feature = "test-support")]
-/// Parse arguments, emit the package and write it to the selected destination.
-pub fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
-    run_inner(arguments, stdout)
-}
-
-#[cfg(not(feature = "test-support"))]
-/// Parse arguments, emit the package and write it to the selected destination.
-pub(crate) fn run(arguments: &[OsString], stdout: &mut impl std::io::Write) -> Result<(), Error> {
-    run_inner(arguments, stdout)
 }

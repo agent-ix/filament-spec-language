@@ -187,7 +187,8 @@ impl AnalyzeSession {
 pub(in crate::command) struct RetainedRecordingResult {
     // Accounting-publication errors retain their actual owner in RunCause;
     // successful-completion acquisition failures retain this original session.
-    session: Option<Rc<AnalyzeSession>>,
+    // Held for ownership only, so it is never read.
+    _session: Option<Rc<AnalyzeSession>>,
     items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
 }
 impl RetainedRecordingResult {
@@ -288,10 +289,6 @@ impl<'a> AnalyzeCompute<'a> {
         if owner.document.is_none() {
             return Ok((result, owner.into_observations()));
         }
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "recording_result_observation",
-        };
         // Duplicate only native recording terminals under their original
         // pre-execution-funded text/capacity. Ordinary records and origins move unchanged.
         for slot in &owner.recording_settlements {
@@ -421,7 +418,7 @@ impl<'a> AnalyzeCompute<'a> {
                         storage,
                     ) {
                         failure.recording_retained = Some(RetainedRecordingResult {
-                            session: None,
+                            _session: None,
                             items,
                         });
                     }
@@ -761,7 +758,7 @@ fn retain_bound_recording_read_error(
         cause: RunCause::RecordingResultRead(error),
         sources: sources.clone(),
         recording_retained: items.map(|items| RetainedRecordingResult {
-            session: Some(session.clone()),
+            _session: Some(session.clone()),
             items,
         }),
     })
@@ -1076,39 +1073,6 @@ impl<'a> AnalyzeReadContext<'a> {
             .materialize_recording_read_json(bytes, limits.bytes, original.value(), locus)
             .map_err(recording_materialization_error)?;
         Ok(fsl_replay::outcome::read_outcome_document_owned(owned)?)
-    }
-
-    /// Bind only the original private compute result before observations escape.
-    #[implements("FR-621-AC-42")]
-    fn bind_recording_completion(
-        &self,
-        owner: OriginalAnalyzeCompletion,
-    ) -> Result<(), AnalyzeReadError> {
-        self.session
-            .completion
-            .set(owner)
-            .map_err(|_| AnalyzeReadError::Context("/recording-owner-reuse"))
-    }
-
-    /// Retain the same original session and pre-funded safe items on acquisition failure.
-    #[implements("FR-621-AC-42")]
-    fn recording_result_error_retaining(
-        &self,
-        error: AnalyzeReadError,
-        items: std::sync::Arc<Vec<fsl_replay::OutcomeItem>>,
-    ) -> Result<Box<RunError>, AnalyzeReadError> {
-        self.session
-            .completion
-            .get()
-            .ok_or(AnalyzeReadError::Context("/owner"))?;
-        Ok(Box::new(RunError {
-            cause: RunCause::RecordingResultRead(error),
-            sources: self.sources.clone(),
-            recording_retained: Some(RetainedRecordingResult {
-                session: Some(self.session.clone()),
-                items,
-            }),
-        }))
     }
 
     #[implements("FR-621-AC-35", "FR-621-AC-36")]

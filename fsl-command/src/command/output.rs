@@ -266,13 +266,6 @@ impl NativeResult {
     pub fn as_value(&self) -> &Value {
         self.0.value()
     }
-
-    /// Mutable access for a sibling outcome adapter that adds typed fields
-    /// after the shared result document has been constructed.
-    pub(super) fn as_value_mut(&mut self) -> &mut Value {
-        self.1 = None;
-        self.0.ordinary_mut()
-    }
 }
 
 impl std::fmt::Display for NativeResult {
@@ -552,9 +545,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
             types::Details::Object(details.clone()),
         ),
-        RunCause::ClauseOutput(_) | RunCause::AnalyzeAccounting(_) => {
-            (types::Stage::Output, types::Details::Empty {})
-        }
+        RunCause::ClauseOutput(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::Identifier { diagnostic, .. } => (
             types::Stage::Request,
             types::Details::Identifier(diagnostic),

@@ -9,6 +9,7 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
 #[cfg(test)]
 use fsl_route::CandidateOutcome;
+#[cfg(test)]
 use serde_json::Value;
 
 use super::{analyze, RunResult};
