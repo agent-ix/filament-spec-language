@@ -437,6 +437,7 @@ impl EffectiveDeclarationPreimage {
                         position,
                         ordinal: fact.ordinal,
                     }),
+                    #[cfg(feature = "test-support")]
                     detail: format!(
                         "{} derivation fact at position {position} has ordinal {}, not {position}",
                         self.original.node, fact.ordinal
@@ -455,6 +456,7 @@ impl EffectiveDeclarationPreimage {
                             earlier,
                             later,
                         }),
+                        #[cfg(feature = "test-support")]
                         detail: format!(
                             "{} derivation retains the same input path at positions {earlier} and {later}",
                             self.original.node
@@ -483,7 +485,6 @@ pub struct DerivationDefect {
 #[derive(Debug)]
 struct DerivationDefect {
     cause: Box<ModelRefusalCause>,
-    detail: String,
 }
 
 /// A lowercase hex encoding of `bytes`.
