@@ -18,6 +18,7 @@ paths = [
     "native_row",
     "number",
     "obligation_identity",
+    "read_limits",
     "term_scan",
 ]
 

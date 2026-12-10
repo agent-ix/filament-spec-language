@@ -136,6 +136,8 @@ mod checked;
 #[cfg(feature = "std")]
 mod read;
 #[cfg(feature = "std")]
+mod read_limits;
+#[cfg(feature = "std")]
 pub mod checked_views;
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
@@ -220,13 +222,15 @@ pub use read::{
     CheckedTimeSourceKind, ClauseRoot, ClauseRootUnresolved, ClockComparison, ClockConstraintNode,
     ClockGuardNode, ClockPathStep, ClockResetNode, EvaluationWitnessSupplier, EvaluationWitnesses,
     HybridRead, HybridReadError, HyperRoot, HyperRootUnresolved, ImportViewRefusal,
-    NativeJoinLimits, PackageTerminal, PackageTerminalDeclaration, ReadHybridClaim,
+    PackageTerminal, PackageTerminalDeclaration, ReadHybridClaim,
     ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, ResolvedClockPathStep,
     SchedulabilityRoot, SourceMapDefect, SourceRead, SourceWitnessSupplier, StateGraphKind,
     StateGraphRoot, TerminalResolveRefusal, TimeInvariantNode, TimedLiteralTypes, TimedModelError,
-    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadLimits, V2ReadRefusal,
+    TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode, V2ReadRefusal,
     WitnessSupplyFailure,
 };
+#[cfg(feature = "std")]
+pub use read_limits::{NativeJoinLimits, V2ReadLimits};
 #[cfg(feature = "std")]
 pub use checked_views::BareHyperTerm;
 #[cfg(feature = "std")]
