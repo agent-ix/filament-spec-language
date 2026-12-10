@@ -4,6 +4,7 @@
 pub mod automaton;
 mod encoding;
 mod key;
+pub mod probabilistic;
 
 pub use encoding::{
     encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,
