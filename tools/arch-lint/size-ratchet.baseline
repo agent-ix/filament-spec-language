@@ -430,7 +430,7 @@ baseline	file	fsl-semantics/src/check/mod.rs	-	6339
 baseline	file	fsl-semantics/src/check/probabilistic/claim.rs	-	3902
 baseline	file	fsl-semantics/src/check/refinement.rs	-	6008
 baseline	file	fsl-semantics/src/check/refusal.rs	-	5055
-baseline	file	fsl-semantics/src/check/retaining.rs	-	4935
+baseline	file	fsl-semantics/src/check/retaining.rs	-	4932
 baseline	file	fsl-semantics/src/check/timed_model.rs	-	8154
 baseline	file	fsl-semantics/src/model/intake.rs	-	12087
 baseline	file	fsl-semantics/src/model/normalize.rs	-	5627
