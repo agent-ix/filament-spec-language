@@ -178,7 +178,7 @@ fn a_channel_emits_only_its_declared_connection_reference() {
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let channels = nodes(&wire)
         .iter()
@@ -422,7 +422,7 @@ fn compensation_wire(source: &str) -> (Value, Vec<u8>) {
         .expect("the compensation fixture checks");
     let emission =
         emit_checked(&CheckedPackage::link(graph)).expect("the compensation fixture emits");
-    assert!(emission.omitted.is_empty());
+    assert!(emission.omitted().is_empty());
     let wire = wire(&emission);
     assert!(
         matches!(read_protocol_over(&wire, &document), Read::Verified { .. }),
@@ -999,7 +999,7 @@ fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
         super::super::monitor_plan::PlanGraph {
             nodes: base.resolved_graph().nodes.clone(),
             source_map: base.source_map().to_vec(),
-            inspection_source_map: (*retained.source_map).clone(),
+            inspection_source_map: (*retained.source_map()).clone(),
         },
         limits,
         &mut crate::UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
@@ -1701,7 +1701,7 @@ fn admitted_config(declarations: &str) -> Value {
         )
         .unwrap_or_else(|refusals| panic!("{unit}\n{refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -1714,7 +1714,7 @@ fn admitted_config(declarations: &str) -> Value {
         )
         .expect("a fresh evidence key");
     crate::read::read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -2338,7 +2338,7 @@ fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
         )
         .expect("E checks");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("E emits");
-    assert!(emission.omitted.is_empty());
+    assert!(emission.omitted().is_empty());
     let wire = wire(&emission);
     let positive = read_protocol_over(&wire, &document);
     assert!(

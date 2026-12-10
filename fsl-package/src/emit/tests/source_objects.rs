@@ -1249,12 +1249,12 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     let CheckedPackageV2ReadResult::Admitted(package) = read else {
         panic!("QC-30 intake admits source object package: {read:?}");
     };
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("source identity rows join");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("source identity rows join");
     let bytes = rows.to_bytes(&package).expect("identity rows encode");
     let constructed = crate::ReadIdentityRows::of_rows_with_source_rows(
         &package,
@@ -1417,12 +1417,12 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
     let CheckedPackageV2ReadResult::Admitted(package) = read else {
         panic!("QC-30 intake admits source object package: {read:?}");
     };
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("source identity rows join");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("source identity rows join");
     let bytes = rows.to_bytes(&package).expect("identity rows encode");
     let identity_json: Value = serde_json::from_slice(&bytes).expect("identity JSON parses");
     let objects = identity_json["source_objects"].as_array().expect("rows");
@@ -2380,12 +2380,12 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
     assert_published_checked_package_schema(emission.package().bytes());
     let wire = wire(&emission);
     let package = strict_read(emission.package().bytes(), &wire);
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("source identity rows join");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("source identity rows join");
     let bytes = rows.to_bytes(&package).expect("identity rows encode");
     (wire, package, bytes)
 }

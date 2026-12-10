@@ -101,7 +101,7 @@ fn checked_document(
 }
 
 fn emitted_from(emission: Emission, document: Vec<u8>) -> Emitted {
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -181,7 +181,7 @@ fn assert_enum_equality_reader_outcomes(emitted: &Emitted) {
         .all(|decision| !decision["enum_members"].as_array().unwrap().is_empty()));
     super::assert_equality_reader_outcomes(
         &emitted.emission,
-        emitted.read(emitted.emission.package.bytes()),
+        emitted.read(emitted.emission.package().bytes()),
     );
 }
 
@@ -229,7 +229,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         "function pick using v(t: M::Tier): M::Tier pure { t }\n\
          function oddPick using v(t: M::Odd): M::Odd pure { t }",
     );
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("the emitted model enums are admitted")
     };
     let declarations = emitted.emission.selected_model_enum_declaration_rows();
@@ -384,7 +384,7 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
         .expect("all rows join");
     let Read::Verified {
         admitted: foreign, ..
-    } = emitted.read(emitted.emission.package.bytes())
+    } = emitted.read(emitted.emission.package().bytes())
     else {
         panic!("a second reader admits an independent package")
     };
@@ -530,16 +530,20 @@ fn model_enum_equality_emits_exact_member_identities() {
 #[test]
 fn retained_model_enum_equality_facts_form_native_decisions() {
     let emitted = emit_unit(UNIT);
-    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package.bytes()) else {
+    let Read::Verified { admitted, .. } = emitted.read(emitted.emission.package().bytes()) else {
         panic!("actual emitted enums admit")
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     assert_eq!(emitted.emission.equality_producer_identity_rows().len(), 4);
     for row in emitted.emission.equality_producer_identity_rows() {
-        let decision = emitted
-            .emission
-            .admitted_equality(&admitted, row.checked_node(), row.occurrence(), &mut budget)
-            .expect("complete local model enum equality witness");
+        let decision = crate::emit::equality_reader::admitted_equality(
+            &emitted.emission,
+            &admitted,
+            row.checked_node(),
+            row.occurrence(),
+            &mut budget,
+        )
+        .expect("complete local model enum equality witness");
         assert_eq!(
             decision.schedule(),
             filament_semantic_value::declaration::EqualitySchedule::Enum
@@ -742,10 +746,9 @@ fn model_enums_round_trip_unused_declarations_and_canonical_runtime_members() {
         panic!("the selected model admits")
     };
     let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let original = emitted
-        .emission
-        .identity_rows(&admitted, &mut budget)
-        .expect("producer rows");
+    let original =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget)
+            .expect("producer rows");
     let bytes = original.to_bytes(&admitted).expect("carrier");
     let value: Value = serde_json::from_slice(&bytes).expect("JSON");
     assert_eq!(value["format"], crate::IDENTITIES_FORMAT);
@@ -801,10 +804,9 @@ fn model_enum_carrier_refuses_missing_repeated_foreign_and_conflicting_evidence(
         panic!("selected model admits")
     };
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = emitted
-        .emission
-        .identity_rows(&admitted, &mut budget())
-        .expect("rows");
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
+            .expect("rows");
     let bytes = rows.to_bytes(&admitted).expect("carrier");
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     for channel in [
@@ -917,9 +919,7 @@ fn model_enum_identity_and_full_projection_budgets_are_cumulative() {
         panic!("selected model admits")
     };
     let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let rows = emitted
-        .emission
-        .identity_rows(&admitted, &mut budget)
+    let rows = crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget)
         .expect("rows");
     let identities = rows
         .selected(&admitted, &mut budget)
@@ -947,16 +947,15 @@ fn model_enum_identity_and_full_projection_budgets_are_cumulative() {
         (need.work, 0, Some(NativeJoinChargeKind::Storage)),
     ] {
         let mut exact = NativeJoinBudget::new(work, storage);
-        let result = emitted
-            .emission
-            .identity_rows(&admitted, &mut exact)
-            .ok()
-            .and_then(|rows| rows.selected(&admitted, &mut exact).ok())
-            .and_then(|identities| {
-                admitted
-                    .project_selected_type_declarations(&identities, &[], &[], &mut exact)
-                    .ok()
-            });
+        let result =
+            crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut exact)
+                .ok()
+                .and_then(|rows| rows.selected(&admitted, &mut exact).ok())
+                .and_then(|identities| {
+                    admitted
+                        .project_selected_type_declarations(&identities, &[], &[], &mut exact)
+                        .ok()
+                });
         if let Some(kind) = denied {
             assert!(result.is_none());
             assert_eq!(exact.first_unpaid().expect("original denial").kind, kind);
@@ -1023,10 +1022,9 @@ fn model_union_rows_round_trip_and_refuse_missing_foreign_and_reordered_evidence
         panic!("selected model admits")
     };
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let carried = emitted
-        .emission
-        .identity_rows(&admitted, &mut budget())
-        .expect("rows");
+    let carried =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
+            .expect("rows");
     let bytes = carried.to_bytes(&admitted).expect("carrier");
     let read = ReadIdentityRows::read(&bytes, &admitted, &mut budget()).expect("round trip");
     assert_eq!(read.model_unions().len(), 2);
@@ -1084,9 +1082,7 @@ fn model_union_identity_and_join_budgets_are_cumulative() {
         panic!("selected model admits")
     };
     let run = |budget: &mut NativeJoinBudget| {
-        emitted
-            .emission
-            .identity_rows(&admitted, budget)
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, budget)
             .ok()
             .and_then(|rows| rows.selected(&admitted, budget).ok())
             .map(|identities| identities.model_union_rows().count())
@@ -1135,12 +1131,11 @@ fn a_malformed_model_union_witness_is_refused() {
         panic!("selected model admits")
     };
     let budget = || NativeJoinBudget::new(10_000_000, 10_000_000);
-    let bytes = emitted
-        .emission
-        .identity_rows(&admitted, &mut budget())
-        .expect("rows")
-        .to_bytes(&admitted)
-        .expect("carrier");
+    let bytes =
+        crate::emit::identity_rows::identity_rows(&emitted.emission, &admitted, &mut budget())
+            .expect("rows")
+            .to_bytes(&admitted)
+            .expect("carrier");
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     for edit in ["clock_type", "unknown_member", "payload_kind"] {
         let mut changed = value.clone();

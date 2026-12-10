@@ -57,6 +57,7 @@ pub(super) fn with_identity_row_selection(
     emission
 }
 
+/// Derive reader identity rows from one emission and its admitted package.
 #[implements("FR-531-AC-21")]
 pub fn identity_rows(
     emission: &Emission,
@@ -72,7 +73,7 @@ pub fn identity_rows(
     identity_output_rows(emission, package, &joined, budget)
 }
 
-fn identity_input_rows(
+pub(crate) fn identity_input_rows(
     emission: &Emission,
     budget: &mut NativeJoinBudget,
 ) -> Result<(Vec<SelectedExactDeclarationRow>, Vec<SelectedExactFieldRow>), IdentityFileRefusal> {
@@ -105,7 +106,7 @@ fn identity_input_rows(
     Ok((declarations, fields))
 }
 
-fn identity_output_rows(
+pub(crate) fn identity_output_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
     joined: &SelectedExactIdentities,

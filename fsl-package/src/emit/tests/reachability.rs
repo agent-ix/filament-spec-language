@@ -279,7 +279,7 @@ pub(super) fn lower_package(
         crate::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let occurrences = package.protocol_occurrence_schemas();
     let mut evidence = read_evidence(&emission);
     evidence
@@ -288,7 +288,7 @@ pub(super) fn lower_package(
     let raw = crate::emit::tests::raw_wire(&emission);
     let wire = wire(&emission);
     let ir = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {

@@ -83,7 +83,7 @@ fn emit_document(document: Value, operations: &[&str]) -> Emitted {
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -118,7 +118,7 @@ fn emit_without_operation_posts(operations: &[&str], overrides: &[(&str, Value)]
         )
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -676,7 +676,7 @@ fn same_operation_name_keeps_its_document_and_declaring_identity() {
         .insert_domain_package_document(package_identity(&second_bytes), second_bytes.as_slice())
         .unwrap();
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,

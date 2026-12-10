@@ -139,7 +139,7 @@ pub(super) fn compile_with(
         crate::EmitLimits::fixture(),
     )
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     Compiled {
         clauses,
@@ -487,11 +487,11 @@ fn three_temporal_bindings_observe_i2_input_byte_bounds() {
     .join("\n");
     let source = unit(EVENT, &declarations);
     let compiled = compile(&source);
-    let bytes = compiled.emission.package.bytes();
+    let bytes = compiled.emission.package().bytes();
     let wire = &compiled.wire;
     assert_eq!(wire["temporal_bindings"].as_array().unwrap().len(), 3);
     let retried = compile(&source);
-    assert_eq!(retried.emission.package.bytes(), bytes);
+    assert_eq!(retried.emission.package().bytes(), bytes);
 
     let evidence = evidence(wire);
     let exact = V2ReadLimits {
@@ -593,8 +593,11 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
         crate::EmitLimits::fixture(),
     )
     .expect("the exact-limit graph emits");
-    assert_eq!(emission.omitted, []);
-    assert_eq!(emission.package.bytes(), baseline.emission.package.bytes());
+    assert_eq!(emission.omitted(), []);
+    assert_eq!(
+        emission.package().bytes(),
+        baseline.emission.package.bytes()
+    );
 }
 
 /// FR-322-AC-294: the compatibility entry point cannot invent a selection
@@ -707,7 +710,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         .temporal_clauses()
         .iter()
         .filter_map(|node| {
-            Some(crate::crate::emit::temporal_clock_selection(
+            Some(crate::emit::temporal_clock_selection(
                 graph.source().clone(),
                 crate::emit::tests::temporal_span(&graph, node),
                 fixture_clock(node.clause().profile())?,
@@ -979,12 +982,12 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
         )
         .expect("the selection that names the clause's own law emits");
         assert_eq!(
-            emission.temporal_rows.profile_selections().len(),
+            emission.temporal_rows().profile_selections().len(),
             1,
             "the lock names the one law the selection was joined to"
         );
         assert_eq!(
-            emission.temporal_rows.profile_selections()[0].definition,
+            emission.temporal_rows().profile_selections()[0].definition,
             selected.definition
         );
 
@@ -1076,7 +1079,7 @@ fn temporal_clock_bindings_follow_node_reference_order() {
     let emission = emit_selected(&package, &reversed, crate::EmitLimits::fixture())
         .expect("selection order is independent of emitted binding order");
     let wire = wire(&emission);
-    let bytes = emission.package.bytes();
+    let bytes = emission.package().bytes();
     let read = read_v2(bytes, library(), V2ReadLimits::fixture(), &evidence(&wire));
     let Read::Verified { admitted, .. } = read else {
         panic!("the canonical binding order is admitted: {read:?}");
@@ -1301,7 +1304,7 @@ pub(super) fn admit(
     compiled: &Compiled,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
     let read = crate::read::read_checked_package_v2(
-        compiled.emission.package.bytes(),
+        compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence(&compiled.wire),
@@ -1456,7 +1459,7 @@ fn reaches_two_emits_as_a_v2_temporal_clause_node_the_i2_read_admits() {
         json!([{"role": "claim", "ordinal": 0}])
     );
     // FSL's I2 read admits the package by its selected library name.
-    let Read::Verified { .. } = read_bytes(compiled.emission.package.bytes(), wire) else {
+    let Read::Verified { .. } = read_bytes(compiled.emission.package().bytes(), wire) else {
         panic!("the I2 read admits the clause");
     };
 }
@@ -1569,7 +1572,7 @@ fn each_interval_form_emits_its_temporal_interval_member() {
         );
         assert!(
             matches!(
-                read_bytes(compiled.emission.package.bytes(), wire),
+                read_bytes(compiled.emission.package().bytes(), wire),
                 Read::Verified { .. }
             ),
             "{body}: the I2 read admits it"

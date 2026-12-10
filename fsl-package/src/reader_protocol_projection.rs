@@ -8063,9 +8063,9 @@ mod order_tests {
             other => panic!("authentic consuming rows admit: {other:?}"),
         };
         let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission
-            .identity_rows(&admitted, &mut supply_budget)
-            .unwrap();
+        let identities =
+            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
+                .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8246,9 +8246,9 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             other => panic!("authentic consuming rows admit: {other:?}"),
         };
         let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission
-            .identity_rows(&admitted, &mut supply_budget)
-            .unwrap();
+        let identities =
+            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
+                .unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8413,7 +8413,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             other => panic!("source-emitted package must be admitted: {other:?}"),
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+        let identities =
+            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {
@@ -8649,7 +8650,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             other => panic!("the authentic emitted body must read: {other:?}"),
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-        let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+        let identities =
+            crate::emit::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
         let package = crate::BarePackage::new(&admitted)
             .with_supply(
                 crate::BareSupply {

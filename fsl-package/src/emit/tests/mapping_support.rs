@@ -830,7 +830,7 @@ fn timed_classifications_named(name: &str, body: &str) -> Vec<Classification> {
         super::hybrid::slow_enough_named(name, "t", body)
     ));
     let Read::Verified { admitted, .. } = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         LibraryName::new("example").expect("a library name"),
         V2ReadLimits::fixture(),
         &read_evidence(&emission),

@@ -165,7 +165,7 @@ fn source_declared_nodes_carry_their_source_owner() {
             .expect("the package checks"),
     );
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = assert_owners(&package, &emission, verified);
     let a_u = owner_json("a", "u");
     for name in ["P", "Tree", "keep"] {
@@ -230,7 +230,7 @@ fn changing_source_owner_preserves_declared_structural_ids() {
     let b = point_and_list_under("example-b");
     verified(&a);
     verified(&b);
-    assert_ne!(a.package.bytes(), b.package.bytes());
+    assert_ne!(a.package().bytes(), b.package.bytes());
     let a_wire = wire(&a);
     let b_wire = wire(&b);
     let a_point = declared(&a_wire, "Point");
@@ -472,7 +472,7 @@ fn model_declaration_nodes_and_clause_functions_carry_their_model_owner() {
     for root in ["Order/size", "Order/count", "Sub/size"] {
         let checked = acme_dispatch_package(root);
         let emission = emit(&checked);
-        assert_eq!(emission.omitted, []);
+        assert_eq!(emission.omitted(), []);
         let read = |emission: &Emission| {
             assert!(
                 matches!(read_acme(emission), Read::Verified { .. }),
@@ -532,7 +532,7 @@ fn model_declaration_nodes_and_clause_functions_carry_their_model_owner() {
 #[test]
 fn an_aliasless_models_rows_name_emitted_declaring_nodes() {
     let emission = emit(&acme_dispatch_package("Order/count"));
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let declaring_owner = |row: &Value| {
         let node = nodes(&wire)
@@ -580,7 +580,7 @@ fn a_source_enum_and_member_carry_structural_ids_path_and_source_owner() {
     );
     let package = declared_types(vec![status], Vec::new());
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     verified(&emission);
     let wire = wire(&emission);
     let declaration = declared(&wire, "Status");

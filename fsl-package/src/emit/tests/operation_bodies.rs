@@ -430,7 +430,7 @@ fn the_timed_model_writer_carries_the_operation_bodies() {
         .insert_domain_package_document(package_identity(&document), &*document)
         .expect("the selected document is retained as evidence");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {

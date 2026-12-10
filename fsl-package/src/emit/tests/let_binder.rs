@@ -10,7 +10,7 @@ use super::*;
 fn emitted_package(declarations: &str) -> Emission {
     let (_, package) = package_from_text(declarations);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, [], "nothing is omitted");
+    assert_eq!(emission.omitted(), [], "nothing is omitted");
     assert!(
         matches!(read_back(&emission), Read::Verified { .. }),
         "IR admits the emitted binder link and its dependencies"
@@ -161,8 +161,8 @@ fn an_unread_binder_is_a_dependency_and_its_annotation_is_part_of_the_identity()
         "the binder's annotation is part of the let's structural identity"
     );
     assert_ne!(
-        emission.package.bytes(),
-        wider_emission.package.bytes(),
+        emission.package().bytes(),
+        wider_emission.package().bytes(),
         "the canonical emitted packages retain the annotation distinction"
     );
 }

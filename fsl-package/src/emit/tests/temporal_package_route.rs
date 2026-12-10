@@ -500,7 +500,7 @@ fn consuming_rows_are_required_by_strict_admission() {
 #[test]
 fn checked_package_admission_recognizes_builtin_temporal_selections() {
     let compiled = compile_with(&unit(EVENT, &declared("Only", BODY)), &authority);
-    let mut wire: Value = serde_json::from_slice(compiled.emission.package.bytes())
+    let mut wire: Value = serde_json::from_slice(compiled.emission.package().bytes())
         .expect("emitted checked package JSON");
     let selections = wire["lock"]["definition_selections"]
         .as_array_mut()
@@ -555,7 +555,7 @@ fn the_emission_returns_the_clause_refs_and_rows_it_wrote() {
     for order in [["First", "Second"], ["Second", "First"]] {
         let compiled = compile_with(&twins(order), &authority);
         let rows = compiled.emission.temporal_rows();
-        let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+        let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
 
         let names = package.temporal_clause_names().expect("name rows");
         assert_eq!(rows.clauses().len(), names.len());
@@ -622,7 +622,7 @@ fn each_node_reads_its_own_clock_row() {
         ),
         &authority,
     );
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let ids = clause_ids(&package);
     assert_eq!(ids.len(), 2, "two nodes");
     let mut seen = Vec::new();
@@ -781,7 +781,7 @@ fn the_formula_graph_lists_each_node_with_its_operand_positions() {
         EVENT,
         &declared("Due", "always[0,30] holds(c.versionNumber <= 1)"),
     ));
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
     let view = temporal_subject(&package, &node).unwrap();
     let graph: Vec<_> = view
@@ -812,7 +812,7 @@ fn the_formula_graph_lists_each_node_with_its_operand_positions() {
              and holds(c.versionNumber >= 13))",
         ),
     ));
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
     let view = temporal_subject(&package, &node).unwrap();
     let graph: Vec<_> = view
@@ -858,7 +858,7 @@ fn atoms(order: [usize; 4]) -> String {
 
 fn bound(unit: &str) -> Vec<bool> {
     let compiled = compile(unit);
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let [node] = clause_ids(&package).try_into().expect("one clause");
     let view = temporal_subject(&package, &node).unwrap();
     assert_eq!(view.predicate_leaves().len(), 4, "the guard is no atom");
@@ -891,7 +891,7 @@ fn aggregate_formula_graph_retains_members_and_capture_binding() {
          }}\n"
     );
     let compiled = compile(&source);
-    let package = admit_bytes(compiled.emission.package.bytes(), &compiled.wire);
+    let package = admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
     let node = clause_ids(&package).pop().expect("one temporal clause");
     let view = temporal_subject(&package, &node).expect("aggregate is a readable formula atom");
     let aggregate = view

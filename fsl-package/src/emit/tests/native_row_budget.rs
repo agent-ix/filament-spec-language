@@ -129,9 +129,10 @@ fn boundaries<T: std::fmt::Debug + PartialEq>(
 fn equality_witness_materializes_complete_original_rows_at_exact_shared_bounds() {
     let emission = emission();
     let package = native(&emission);
-    boundaries(|budget| emission.equality_witness(&package, budget));
-    let witness = emission
-        .equality_witness(&package, &mut ample())
+    boundaries(|budget| {
+        crate::emit::equality_reader::equality_witness(&emission, &package, budget)
+    });
+    let witness = crate::emit::equality_reader::equality_witness(&emission, &package, &mut ample())
         .expect("real witness");
     let applications = emission.equality_producer_identity_rows();
     assert_eq!(witness.applications().len(), applications.len());
@@ -173,14 +174,24 @@ fn equality_witness_materializes_complete_original_rows_at_exact_shared_bounds()
 #[test]
 fn enum_and_collection_conversions_preserve_owner_values_and_one_shared_allowance() {
     let emission = mixed_emission();
-    let source_need = boundaries(|budget| emission.selected_source_enum_rows(budget));
-    let model_need = boundaries(|budget| emission.selected_ir_model_enum_shape_rows(budget));
+    let source_need = boundaries(|budget| {
+        crate::emit::selected_rows::selected_source_enum_rows(&emission, budget)
+    });
+    let model_need = boundaries(|budget| {
+        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(&emission, budget)
+    });
     let collection_need = emission
         .selected_source_collection_rows()
         .iter()
         .enumerate()
         .fold(NativeJoinCharge::default(), |mut total, (index, row)| {
-            let need = boundaries(|budget| row.to_ir(budget, collection_locus(index)));
+            let need = boundaries(|budget| {
+                crate::emit::selected_rows::selected_source_collection_row_to_ir(
+                    row,
+                    budget,
+                    collection_locus(index),
+                )
+            });
             total.work += need.work;
             total.storage += need.storage;
             total
@@ -189,19 +200,22 @@ fn enum_and_collection_conversions_preserve_owner_values_and_one_shared_allowanc
         source_need.work + model_need.work + collection_need.work,
         source_need.storage + model_need.storage + collection_need.storage,
     );
-    let source = emission
-        .selected_source_enum_rows(&mut shared)
+    let source = crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut shared)
         .expect("source rows");
-    let model = emission
-        .selected_ir_model_enum_shape_rows(&mut shared)
-        .expect("model shape rows");
+    let model =
+        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(&emission, &mut shared)
+            .expect("model shape rows");
     let collections: Vec<_> = emission
         .selected_source_collection_rows()
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            row.to_ir(&mut shared, collection_locus(index))
-                .expect("selected collection row")
+            crate::emit::selected_rows::selected_source_collection_row_to_ir(
+                row,
+                &mut shared,
+                collection_locus(index),
+            )
+            .expect("selected collection row")
         })
         .collect();
     assert_eq!(shared.consumed().work, shared.work_limit());
@@ -287,8 +301,7 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
     let mut error = None;
     let allocations = allocation_counter::measure(|| {
         error = Some(
-            emission
-                .selected_source_enum_rows(&mut budget)
+            crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut budget)
                 .expect_err("prior denial"),
         );
     });
@@ -312,9 +325,12 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
         .find(|(_, row)| row.key_node.is_none())
         .expect("same emission retains a representable collection");
     let mut conversion_budget = ample();
-    let converted = supported
-        .to_ir(&mut conversion_budget, collection_locus(supported_index))
-        .expect("unrelated map must not poison selected collection conversion");
+    let converted = crate::emit::selected_rows::selected_source_collection_row_to_ir(
+        supported,
+        &mut conversion_budget,
+        collection_locus(supported_index),
+    )
+    .expect("unrelated map must not poison selected collection conversion");
     assert_eq!(converted.value_type, supported.value_type);
     assert!(
         matches!(&converted.value_type, ValueType::Collection(value) if value.kind() == CollectionKind::Sequence)
@@ -336,19 +352,27 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
         .enumerate()
         .find(|(_, row)| row.key_node.is_some())
         .expect("same emission retains map");
-    let need = boundaries(|budget| map_row.to_ir(budget, collection_locus(map_index)));
+    let need = boundaries(|budget| {
+        crate::emit::selected_rows::selected_source_collection_row_to_ir(
+            map_row,
+            budget,
+            collection_locus(map_index),
+        )
+    });
     let mut shared = NativeJoinBudget::new(need.work + 10_000_000, need.storage + 10_000_000);
-    let converted = map_row
-        .to_ir(&mut shared, collection_locus(map_index))
-        .expect("selected map preserves its real key and value");
+    let converted = crate::emit::selected_rows::selected_source_collection_row_to_ir(
+        map_row,
+        &mut shared,
+        collection_locus(map_index),
+    )
+    .expect("selected map preserves its real key and value");
     assert_eq!(converted.key_node, map_row.key_node);
     assert_eq!(converted.element_node, map_row.element_node);
     assert_eq!(converted.value_type, map_row.value_type);
     assert!(matches!(&converted.value_type, ValueType::Map(_)));
     assert_ne!(converted.key_node.as_ref(), Some(&converted.element_node));
     let original_key = converted.key_node.clone().expect("the original map key");
-    let identity_rows = maps
-        .identity_rows(&package, &mut shared)
+    let identity_rows = crate::emit::identity_rows::identity_rows(&maps, &package, &mut shared)
         .expect("authentic record witnesses");
     let identities = identity_rows
         .selected(&package, &mut shared)
@@ -369,9 +393,12 @@ fn adapters_preserve_an_earlier_owner_denial_and_maps_never_lose_their_keys() {
     missing_key.key_node = None;
     let mut wrong_key = converted.clone();
     wrong_key.key_node = Some(converted.element_node.clone());
-    let mut misplaced_key = supported
-        .to_ir(&mut ample(), collection_locus(supported_index))
-        .expect("the unrelated sequence still converts");
+    let mut misplaced_key = crate::emit::selected_rows::selected_source_collection_row_to_ir(
+        supported,
+        &mut ample(),
+        collection_locus(supported_index),
+    )
+    .expect("the unrelated sequence still converts");
     misplaced_key.key_node = Some(original_key);
     for candidate in [missing_key, wrong_key, misplaced_key] {
         let requested = candidate.structural_node.clone();
@@ -470,8 +497,7 @@ fn collection_locus(index: usize) -> NativeJoinLocus {
 fn second_retained_enum_row_keeps_its_first_unpaid_locus() {
     let emission = emission();
     let mut complete = ample();
-    emission
-        .selected_source_enum_rows(&mut complete)
+    crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut complete)
         .expect("complete real population");
     let second = NativeJoinLocus {
         source: NativeJoinLocusSource::AdapterRow(1),
@@ -480,9 +506,9 @@ fn second_retained_enum_row_keeps_its_first_unpaid_locus() {
     let (mut budget, error) = (0..complete.consumed().work)
         .find_map(|limit| {
             let mut budget = NativeJoinBudget::new(limit, complete.consumed().storage);
-            let error = emission
-                .selected_source_enum_rows(&mut budget)
-                .expect_err("short work allowance");
+            let error =
+                crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut budget)
+                    .expect_err("short work allowance");
             (error.locus() == Some(second)).then_some((budget, error))
         })
         .expect("a real charge in the second retained declaration exhausts");
@@ -495,7 +521,10 @@ fn second_retained_enum_row_keeps_its_first_unpaid_locus() {
     );
     assert_eq!(budget.first_unpaid_locus(), Some(second));
     assert_eq!(budget.consumed(), consumed);
-    assert_eq!(emission.selected_source_enum_rows(&mut budget), Err(error));
+    assert_eq!(
+        crate::emit::selected_rows::selected_source_enum_rows(&emission, &mut budget),
+        Err(error)
+    );
     assert_eq!(budget.first_unpaid_locus(), Some(second));
     assert_eq!(budget.consumed(), consumed);
 }
@@ -640,10 +669,9 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
         form: "equality_fact_row",
     };
     let mut measure = ample();
-    let expected = emission
-        .clone()
-        .equality_witness(&package, &mut measure)
-        .expect("independent complete materialization");
+    let expected =
+        crate::emit::equality_reader::equality_witness(&emission.clone(), &package, &mut measure)
+            .expect("independent complete materialization");
     let need = measure.consumed();
     let _ = allocation_counter::measure(|| {});
     for (work, storage, kind) in [
@@ -656,7 +684,11 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
         let mut budget = NativeJoinBudget::new(work, storage);
         let mut outcome = None;
         let observed = allocation_counter::measure(|| {
-            outcome = Some(cold.equality_witness(&package, &mut budget));
+            outcome = Some(crate::emit::equality_reader::equality_witness(
+                &cold,
+                &package,
+                &mut budget,
+            ));
         });
         let error = outcome.expect("adapter ran").expect_err("zero allowance");
         assert_eq!(observed.count_total, 0);
@@ -690,8 +722,7 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
                 let candidate = emission.clone();
                 let (work, storage) = limits(*bound);
                 let mut budget = NativeJoinBudget::new(work, storage);
-                candidate
-                    .equality_witness(&package, &mut budget)
+                crate::emit::equality_reader::equality_witness(&candidate, &package, &mut budget)
                     .expect_err("one resource remains short")
                     .locus()
                     == Some(locus)
@@ -702,7 +733,11 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
         let mut budget = NativeJoinBudget::new(work, storage);
         let mut result = None;
         let allocations = allocation_counter::measure(|| {
-            result = Some(cold.equality_witness(&package, &mut budget));
+            result = Some(crate::emit::equality_reader::equality_witness(
+                &cold,
+                &package,
+                &mut budget,
+            ));
         });
         let error = result
             .expect("real adapter ran")
@@ -718,7 +753,11 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
         assert!(prefix.work > 0 && prefix.storage > 0);
         let mut retried = None;
         let repeated = allocation_counter::measure(|| {
-            retried = Some(cold.equality_witness(&package, &mut budget));
+            retried = Some(crate::emit::equality_reader::equality_witness(
+                &cold,
+                &package,
+                &mut budget,
+            ));
         });
         assert_eq!(retried.expect("adapter retried"), Err(error));
         assert_eq!(repeated.count_total, 0);
@@ -730,7 +769,9 @@ fn cold_integer_adapter_controls(emission: Emission) -> crate::ReadEqualityRows 
     let fresh = emission.clone();
     let mut copied = None;
     let admitted = allocation_counter::measure(|| {
-        copied = Some(fresh.equality_witness(&package, &mut exact));
+        copied = Some(crate::emit::equality_reader::equality_witness(
+            &fresh, &package, &mut exact,
+        ));
     });
     assert!(
         admitted.count_total > 0,
@@ -969,7 +1010,13 @@ fn map_key_copy_is_precharged_before_its_record_value_without_partial_materializ
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let observed = allocation_counter::measure(|| {
-        result = Some(row.to_ir(&mut budget, locus));
+        result = Some(
+            crate::emit::selected_rows::selected_source_collection_row_to_ir(
+                row,
+                &mut budget,
+                locus,
+            ),
+        );
     });
     let refused = result
         .expect("the adapter ran")

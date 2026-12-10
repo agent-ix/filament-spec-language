@@ -8,7 +8,7 @@ pub(crate) use fsl_package_base::internal::term_scan::{first_literal_type, step_
 /// apart with [`dismantle`] rather than letting it drop.
 #[cfg(test)]
 pub(crate) mod deep {
-    use super::{CheckedNodeId, CheckedTerm};
+    use filament_contract_model::{CheckedNodeId, CheckedTerm};
 
     /// A deep nesting that overflows a 512 KiB stack when walked recursively.
     pub(crate) const DEPTH: usize = 100_000;

@@ -326,7 +326,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
                 .expect("the actual selected Model document is supplied once");
         }
         let admitted = read_checked_package_v2(
-            emission.package.bytes(),
+            emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
             &evidence,
@@ -594,7 +594,7 @@ fn read_back(document: &[u8]) -> Result<Vec<TimedModelNodes>, String> {
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -779,7 +779,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
         .insert_domain_package_document(package_identity(&document), document)
         .expect("evidence");
     let admitted = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1114,7 +1114,7 @@ fn read_back_with(document: &[u8], body: &str) -> Result<Vec<TimedModelNodes>, S
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1799,7 +1799,7 @@ fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() 
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("a fresh evidence key");
     let read = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1915,7 +1915,7 @@ fn renamed_timed_nodes_are_sorted_again_in_the_dependencies_of_a_holder() {
         .insert_domain_package_document(package_identity(&document), document.clone())
         .expect("a fresh evidence key");
     let admitted = read_checked_package_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,

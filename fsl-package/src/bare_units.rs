@@ -653,8 +653,11 @@ mod tests {
              dimension Money; unit U : Money = rational(1, 1);",
         );
         let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
-        let identities = emission.identity_rows(&package, &mut budget).unwrap();
-        let equality = emission.equality_witness(&package, &mut budget).unwrap();
+        let identities =
+            crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget).unwrap();
+        let equality =
+            crate::emit::equality_reader::equality_witness(&emission, &package, &mut budget)
+                .unwrap();
         let bare = crate::BarePackage::new(&package)
             .with_supply(
                 crate::BareSupply {
@@ -866,15 +869,21 @@ mod tests {
             1
         );
         let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
-        let root_equality = root_emission
-            .equality_witness(&admitted, &mut budget)
-            .expect("the original root's unit witnesses");
-        let identities = dependency_emission
-            .identity_rows(&dependency, &mut budget)
-            .expect("dependency identities");
-        let equality = dependency_emission
-            .equality_witness(&dependency, &mut budget)
-            .expect("dependency unit witnesses");
+        let root_equality =
+            crate::emit::equality_reader::equality_witness(&root_emission, &admitted, &mut budget)
+                .expect("the original root's unit witnesses");
+        let identities = crate::emit::identity_rows::identity_rows(
+            &dependency_emission,
+            &dependency,
+            &mut budget,
+        )
+        .expect("dependency identities");
+        let equality = crate::emit::equality_reader::equality_witness(
+            &dependency_emission,
+            &dependency,
+            &mut budget,
+        )
+        .expect("dependency unit witnesses");
         let artifacts = [crate::DependencyArtifact {
             identity: dependency.name().to_owned(),
             bytes: dependency_emission.package().bytes().into(),

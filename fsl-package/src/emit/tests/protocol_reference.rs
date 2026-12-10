@@ -118,7 +118,7 @@ fn a_post_test_repeat_in_an_attempt_protocol_emits() {
         .unwrap_or_else(|refusals| panic!("the post-test repeat checks: {refusals:?}"));
     let package = CheckedPackage::link(graph);
     let emission = emit_checked(&package).expect("the post-test repeat emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
 }
 
 /// FR-383-AC-18, TC-1297: a refused earlier declaration does not shift the
@@ -372,7 +372,7 @@ pub(super) fn reference_unit() -> String {
 fn a_reference_emits_the_target_node_and_one_carrier_the_reader_admits() {
     let text = reference_unit();
     let (emission, wire, read) = emit_model_unit(&text, None);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
 
     let protocol_nodes: Vec<&Value> = nodes(&wire)
@@ -461,7 +461,7 @@ fn repeated_references_share_one_carrier_and_retain_both_occurrences() {
         protocol("Fill")
     ));
     let (emission, wire, read) = emit_model_unit(&text, None);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
 
     let clauses: Vec<&Value> = nodes(&wire)
@@ -603,7 +603,7 @@ fn a_trigger_nested_runs_roles_and_scheduling_emit_what_the_reader_admits() {
          }\n",
     );
     let (emission, wire, read) = emit_model_unit(&text, None);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
     let clause = node_of(&wire, "protocol", "protocol_clause");
     let reference = |value: &Value| node_by_id(&wire, &value["target"]);
@@ -781,7 +781,7 @@ fn a_role_on_a_model_has_one_outcome() {
         )
         .unwrap_or_else(|refusals| panic!("whole-model role should be admitted: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let clause = node_of(&wire, "protocol", "protocol_clause");
     let role_nodes: Vec<&Value> = clause_argument(clause, "roles")["members"]
@@ -837,7 +837,7 @@ fn a_role_on_a_model_has_one_outcome() {
             .expect("each selected model document is I2 evidence");
     }
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -1224,7 +1224,7 @@ fn a_reference_to_an_attempt_protocol_is_written() {
 
     let package = CheckedPackage::link(referred);
     let emission = emit_checked(&package).expect("the attempt references emit");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let nodes = nodes(&wire);
     let position = |matches: &dyn Fn(&Value) -> bool, description: &str| {

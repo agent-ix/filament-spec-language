@@ -511,12 +511,12 @@ mod tests {
             &crate::EmitRequest::new(crate::EmitLimits::fixture()),
         )
         .unwrap();
-        let wire: serde_json::Value = serde_json::from_slice(emission.package.bytes()).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
         let CheckedPackageV2ReadResult::Admitted(admitted) = CheckedPackageV2::read(
-            emission.package.bytes(),
+            emission.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) else {
@@ -540,10 +540,9 @@ mod tests {
         fixture: &Fixture,
         budget: &mut NativeJoinBudget,
     ) -> Result<SourceEnumCatalog, BuildStop> {
-        let sources = fixture
-            .emission
-            .selected_source_enum_rows(budget)
-            .map_err(BuildStop::Adapter)?;
+        let sources =
+            crate::emit::selected_rows::selected_source_enum_rows(&fixture.emission, budget)
+                .map_err(BuildStop::Adapter)?;
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, sources, budget)
             .map_err(BuildStop::Join)?;
@@ -555,10 +554,9 @@ mod tests {
     fn source_enum_catalog_retains_real_unused_cases_order_keys_and_shared_members() {
         let fixture = fixture(ENUMS, false);
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let original = fixture
-            .emission
-            .selected_source_enum_rows(&mut budget)
-            .unwrap();
+        let original =
+            crate::emit::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
+                .unwrap();
         let catalog = build(&fixture, &mut budget).unwrap();
         let cloned = catalog.clone();
         assert!(Arc::ptr_eq(&catalog.0, &cloned.0));
@@ -622,10 +620,12 @@ mod tests {
     fn source_enum_catalog_refuses_paired_variant_identity_changes_accepted_by_native_join() {
         let fixture = fixture(ENUMS, false);
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let original = fixture
-            .emission
-            .identity_rows(&fixture.admitted, &mut budget)
-            .unwrap();
+        let original = crate::emit::identity_rows::identity_rows(
+            &fixture.emission,
+            &fixture.admitted,
+            &mut budget,
+        )
+        .unwrap();
         let bytes = original.to_bytes(&fixture.admitted).unwrap();
         let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(file["format"], "filament.checked-handoff.identities/7");
@@ -700,14 +700,14 @@ mod tests {
             true,
         );
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let sources = fixture
-            .emission
-            .selected_source_enum_rows(&mut budget)
-            .unwrap();
-        let models = fixture
-            .emission
-            .selected_ir_model_enum_shape_rows(&mut budget)
-            .unwrap();
+        let sources =
+            crate::emit::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
+                .unwrap();
+        let models = crate::emit::selected_rows::selected_ir_model_enum_shape_rows(
+            &fixture.emission,
+            &mut budget,
+        )
+        .unwrap();
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, sources.clone(), &mut budget)
             .unwrap()
@@ -819,10 +819,9 @@ mod tests {
     fn source_enum_catalog_charges_already_joined_source_rows() {
         let fixture = fixture(ENUMS, false);
         let mut setup = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let source_rows = fixture
-            .emission
-            .selected_source_enum_rows(&mut setup)
-            .expect("source rows materialize");
+        let source_rows =
+            crate::emit::selected_rows::selected_source_enum_rows(&fixture.emission, &mut setup)
+                .expect("source rows materialize");
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, source_rows, &mut setup)
             .expect("actual source enum rows join");
@@ -905,10 +904,11 @@ mod tests {
     fn source_enum_catalog_construction_denial_precedes_any_catalog_allocation() {
         let fixture = fixture(ENUMS, false);
         let mut preparation = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let rows = fixture
-            .emission
-            .selected_source_enum_rows(&mut preparation)
-            .unwrap();
+        let rows = crate::emit::selected_rows::selected_source_enum_rows(
+            &fixture.emission,
+            &mut preparation,
+        )
+        .unwrap();
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows(&fixture.admitted, rows, &mut preparation)
             .unwrap();
@@ -944,10 +944,9 @@ mod tests {
             true,
         );
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let rows = fixture
-            .emission
-            .selected_source_enum_rows(&mut budget)
-            .unwrap();
+        let rows =
+            crate::emit::selected_rows::selected_source_enum_rows(&fixture.emission, &mut budget)
+                .unwrap();
         let generated = rows
             .iter()
             .find(|row| row.declaration.qualified_declaration.len() > 1)

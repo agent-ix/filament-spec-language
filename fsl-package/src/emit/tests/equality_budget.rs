@@ -26,27 +26,29 @@ fn producer_and_bytes_equality_share_exact_owner_charges_and_denials() {
     let [row] = emission.equality_producer_identity_rows() else {
         panic!("one equality")
     };
-    let witness = emission
-        .equality_witness(&admitted, &mut NativeJoinBudget::new(1_000_000, 1_000_000))
-        .expect("budgeted witness");
+    let witness = crate::emit::equality_reader::equality_witness(
+        &emission,
+        &admitted,
+        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+    )
+    .expect("budgeted witness");
     let bytes = witness
         .to_bytes(&admitted)
         .expect("authentic equality bytes");
     let read = ReadEqualityRows::read(&bytes, &admitted).expect("bytes read");
     let mut materialize = NativeJoinBudget::new(1_000_000, 1_000_000);
-    emission
-        .equality_rows(&mut materialize)
+    crate::emit::equality_reader::equality_rows(&emission, &mut materialize)
         .expect("actual producer materialization");
     let prefix = materialize.consumed();
     let mut measure = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let expected = emission
-        .admitted_equality(
-            &admitted,
-            row.checked_node(),
-            row.occurrence(),
-            &mut measure,
-        )
-        .expect("producer decision");
+    let expected = crate::emit::equality_reader::admitted_equality(
+        &emission,
+        &admitted,
+        row.checked_node(),
+        row.occurrence(),
+        &mut measure,
+    )
+    .expect("producer decision");
     assert_eq!(
         expected.schedule(),
         filament_semantic_value::declaration::EqualitySchedule::Text
@@ -86,14 +88,14 @@ fn producer_and_bytes_equality_share_exact_owner_charges_and_denials() {
             }
         };
         let mut producer = NativeJoinBudget::new(work, storage);
-        let failure = emission
-            .admitted_equality(
-                &admitted,
-                row.checked_node(),
-                row.occurrence(),
-                &mut producer,
-            )
-            .expect_err("one short refuses the native reader after the admitted adapter prefix");
+        let failure = crate::emit::equality_reader::admitted_equality(
+            &emission,
+            &admitted,
+            row.checked_node(),
+            row.occurrence(),
+            &mut producer,
+        )
+        .expect_err("one short refuses the native reader after the admitted adapter prefix");
         let NativeJoinFailure::Equality(native) = failure.native() else {
             panic!("row materialization fits; the actual owner read refuses")
         };
@@ -116,13 +118,23 @@ fn producer_and_bytes_equality_share_exact_owner_charges_and_denials() {
         assert_eq!(producer.first_unpaid(), bytes.first_unpaid());
     }
     let mut shared = NativeJoinBudget::new(total.work * 2 - 1, total.storage * 2);
-    emission
-        .admitted_equality(&admitted, row.checked_node(), row.occurrence(), &mut shared)
-        .expect("first read");
+    crate::emit::equality_reader::admitted_equality(
+        &emission,
+        &admitted,
+        row.checked_node(),
+        row.occurrence(),
+        &mut shared,
+    )
+    .expect("first read");
     let first = shared.consumed();
-    let error = emission
-        .admitted_equality(&admitted, row.checked_node(), row.occurrence(), &mut shared)
-        .expect_err("second read spends the same allowance");
+    let error = crate::emit::equality_reader::admitted_equality(
+        &emission,
+        &admitted,
+        row.checked_node(),
+        row.occurrence(),
+        &mut shared,
+    )
+    .expect_err("second read spends the same allowance");
     let NativeJoinFailure::Equality(native) = error.native() else {
         panic!("second row prefix fits before the owner denial")
     };
@@ -141,12 +153,18 @@ fn bare_admission_retains_equality_and_reports_its_denial_after_projection() {
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("native reader admits")
     };
-    let identities = emission
-        .identity_rows(&admitted, &mut NativeJoinBudget::new(1_000_000, 1_000_000))
-        .expect("original identities");
-    let witness = emission
-        .equality_witness(&admitted, &mut NativeJoinBudget::new(1_000_000, 1_000_000))
-        .expect("budgeted witness");
+    let identities = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &admitted,
+        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+    )
+    .expect("original identities");
+    let witness = crate::emit::equality_reader::equality_witness(
+        &emission,
+        &admitted,
+        &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+    )
+    .expect("budgeted witness");
     let bytes = witness.to_bytes(&admitted).expect("owner bytes");
     let equality = ReadEqualityRows::read(&bytes, &admitted).expect("read owner bytes");
     let supply = BareSupply {

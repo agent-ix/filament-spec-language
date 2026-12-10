@@ -442,7 +442,7 @@ pub(super) fn body_rows(
 
 /// The emitted package's own JSON, operand slots and rows as written.
 pub(super) fn raw_wire(emission: &Emission) -> Value {
-    serde_json::from_slice(emission.package.bytes()).expect("the wire is JSON")
+    serde_json::from_slice(emission.package().bytes()).expect("the wire is JSON")
 }
 
 /// The emitted graph's typed nodes as IR's reader admits them from the bytes,
@@ -450,7 +450,7 @@ pub(super) fn raw_wire(emission: &Emission) -> Value {
 /// were encoded from (an emission does not retain them).
 pub(crate) fn typed_nodes(emission: &Emission) -> Vec<CheckedSemanticNodeV2> {
     match filament_contract_model::CheckedPackageV2::read(
-        emission.package.bytes(),
+        emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
@@ -544,7 +544,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
         [7, 2, 7].map(CheckedOperandEntry::Node)
     );
     let (_, emission) = emit_from_text("function f using v(): Integer pure { 1 }\n");
-    let graph = WireGraph::read_package_bytes(emission.package.bytes()).unwrap();
+    let graph = WireGraph::read_package_bytes(emission.package().bytes()).unwrap();
     let mut nodes = typed_nodes(&emission);
     let foreign = CheckedTerm::DependencyReference {
         package: "dependency".into(),
@@ -649,7 +649,7 @@ fn read_evidence(emission: &Emission) -> CheckedPackageEvidence {
 /// FSL's full I2 read of `emission` against `evidence`.
 fn read_with(emission: &Emission, evidence: &CheckedPackageEvidence) -> Read {
     read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         evidence,
@@ -849,7 +849,8 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
                     && serde_json::to_value(row.occurrence()).unwrap() == decision["occurrence"]
             })
             .expect("each serialized equality joins to its exact producer occurrence");
-        match admitted.admitted_equality(
+        match crate::emit::equality_reader::admitted_equality(
+            &admitted,
             row.checked_node(),
             row.occurrence(),
             &selected_rows,
@@ -1047,18 +1048,18 @@ fn verified_exports(emission: &Emission) -> BTreeMap<String, String> {
 #[test]
 fn emitted_package_envelope_is_canonical_deterministic_and_self_identifying() {
     let emission = emit(&package(vec![f()]));
-    let bytes = emission.package.bytes();
+    let bytes = emission.package().bytes();
     // Canonical: re-encoding the parsed envelope reproduces the bytes.
     let wire: Value = serde_json::from_slice(bytes).expect("the envelope is JSON");
     assert_eq!(
         crate::emit::tests::wire_bytes(&wire).expect("a Value serializes"),
         bytes
     );
-    assert_eq!(emission.package.name(), "pkg");
+    assert_eq!(emission.package().name(), "pkg");
     // Deterministic bytes and independently admitted structure.
-    assert_eq!(emit(&package(vec![f()])).package.bytes(), bytes);
+    assert_eq!(emit(&package(vec![f()])).package().bytes(), bytes);
     let other = emit(&package(vec![f(), t()]));
-    assert_ne!(other.package.bytes(), emission.package.bytes());
+    assert_ne!(other.package().bytes(), emission.package.bytes());
     assert!(
         matches!(read_back(&emission), Read::Verified { .. }),
         "the golden envelope must be reader-admitted"
@@ -1102,7 +1103,7 @@ fn a_function_identity_survives_emission_and_the_i2_read() {
             .function_identity("t")
             .expect("t is declared");
         let emission = emit(&package);
-        assert_eq!(emission.omitted, []);
+        assert_eq!(emission.omitted(), []);
         let after_read = verified_exports(&emission)["t"].clone();
         assert_eq!(after_check, after_link);
         assert_eq!(after_read, after_check.to_string());
@@ -1647,7 +1648,7 @@ fn a_function_with_parameters_is_written_whole() {
     let package = package(vec![both(), t()]);
     let both_key = package.graph().function_identity("both").unwrap();
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let parameters = nodes(&wire)
         .iter()
@@ -1746,7 +1747,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
         );
     }
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let exports = verified_exports(&emission);
     let wire = wire(&emission);
     for (name, form) in [("Point", "record"), ("Pair", "tuple")] {
@@ -1909,7 +1910,7 @@ fn one_enum_declaration_bound_twice_is_declared_once() {
 fn a_recursive_record_is_written_with_its_declaration() {
     let package = tree();
     let emission = emit(&package);
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     assert!(verified_exports(&emission).contains_key("Tree"));
     let wire = wire(&emission);
     let record = declared(&wire, "Tree");
@@ -2012,7 +2013,7 @@ fn enum_declaration_and_member_nodes_are_written() {
     let keep_key = package.graph().function_identity("keep").unwrap();
     let emission = emit(&package);
     let omitted: BTreeMap<NodeKey, &OmissionCause> = emission
-        .omitted
+        .omitted()
         .iter()
         .map(|omission| {
             let wire = serde_json::to_value(&omission.node).expect("an omitted node id encodes");
@@ -2118,7 +2119,7 @@ fn a_recursion_group_holding_an_application_is_written() {
             "{function}'s group holds application nodes"
         );
         let emission = emit(&package);
-        assert_eq!(emission.omitted, [], "{function}");
+        assert_eq!(emission.omitted(), [], "{function}");
         let wire = wire(&emission);
         let written = nodes(&wire)
             .iter()
@@ -2217,7 +2218,7 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
     fn classify(result: Result<Emission, EmitRefusal>) -> Seen {
         match result {
             Ok(emission) => Seen::Written {
-                omitting: !emission.omitted.is_empty(),
+                omitting: !emission.omitted().is_empty(),
             },
             Err(EmitRefusal::NothingToEmit { .. }) => {
                 panic!("the fixture is a checked package with nodes to emit")
@@ -2814,7 +2815,7 @@ fn source_text_compiles_through_the_spine_and_reads_back_verified() {
             .expect("the package checks"),
     );
     let emission = emit_checked(&package).expect("the package emits with its source map");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let exports = verified_exports(&emission);
     assert!(exports.contains_key("Point"), "{exports:?}");
     assert!(exports.contains_key("one"), "{exports:?}");
@@ -3058,7 +3059,7 @@ fn a_fault_injected_partway_through_node_emission_writes_nothing() {
 #[test]
 fn the_spine_compile_fixture_reads_back_verified_with_nothing_omitted() {
     let emission = emit_checked(&spine_compile_package()).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let exports = verified_exports(&emission);
     for name in ["Point", "seven", "px"] {
         assert!(
@@ -3448,7 +3449,7 @@ fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Va
         )
         .expect("the package checks");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -3461,7 +3462,7 @@ fn emit_model_unit(unit: &str, evidence_identity: Option<&str>) -> (Emission, Va
         )
         .expect("a fresh evidence key");
     let read = read_v2(
-        emission.package.bytes(),
+        emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
         &evidence,
@@ -3645,7 +3646,7 @@ fn a_recursion_group_deref_keeps_its_body_location_row() {
         )
         .expect("a fresh evidence key");
     let admitted = match filament_contract_model::read_checked_package(
-        emission.package.bytes(),
+        emission.package().bytes(),
         V2ReadLimits::fixture().for_ir(),
         &evidence,
     ) {
@@ -3704,18 +3705,18 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
         let Read::Verified { admitted, .. } = read else {
             panic!("the emitted reference comparison is admitted");
         };
-        let identities = emission
-            .identity_rows(
-                &admitted,
-                &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
-            )
-            .expect("the original identity rows");
-        let equality = emission
-            .equality_witness(
-                &admitted,
-                &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
-            )
-            .expect("the retained producer equality witness");
+        let identities = crate::emit::identity_rows::identity_rows(
+            &emission,
+            &admitted,
+            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+        )
+        .expect("the original identity rows");
+        let equality = crate::emit::equality_reader::equality_witness(
+            &emission,
+            &admitted,
+            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+        )
+        .expect("the retained producer equality witness");
         let bytes = equality.to_bytes(&admitted).expect("the equality handoff");
         let equality = crate::ReadEqualityRows::read(&bytes, &admitted)
             .expect("the admitted equality handoff rows");

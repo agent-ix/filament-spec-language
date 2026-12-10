@@ -1103,7 +1103,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
         "foreign operands retain both authenticated owners"
     );
 
-    let mut evidence = emission.evidence.clone();
+    let mut evidence = emission.evidence().clone();
     for (identity, document) in &models {
         evidence
             .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
@@ -1212,7 +1212,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
             u64::try_from(start + member.len()).expect("member end")
         );
     }
-    let mut evidence = emission.evidence.clone();
+    let mut evidence = emission.evidence().clone();
     for (identity, document) in &models {
         evidence
             .insert_domain_package_document(identity.as_str(), document.to_json_bytes())

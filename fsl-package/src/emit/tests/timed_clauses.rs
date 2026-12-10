@@ -1287,7 +1287,7 @@ fn an_unwritten_presence_claim_is_an_omitted_node_its_record_names() {
     );
     let graph = checked.unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
-    let omitted: Vec<&crate::emit::OmittedNode> = emission.omitted.iter().collect();
+    let omitted: Vec<&crate::emit::OmittedNode> = emission.omitted().iter().collect();
     let claims: Vec<_> = omitted
         .iter()
         .filter(|omission| matches!(omission.cause, crate::emit::OmissionCause::NoClauseNode))
@@ -1569,7 +1569,7 @@ fn a_point_bound_clock_clause_names_its_point_anchor() {
         "{operation}"
     );
     // The point-bound guard reads back through I2 (FSpec FR-342-AC-13).
-    read_presence_package(&document, emission.package.bytes(), &wire)
+    read_presence_package(&document, emission.package().bytes(), &wire)
         .unwrap_or_else(|failure| panic!("the point-bound guard reads back: {failure}"));
 }
 
@@ -1676,7 +1676,7 @@ fn a_point_free_and_a_point_bound_pre_make_one_guard() {
         2,
         "the one guard holds both clauses"
     );
-    read_presence_package(&document, emission.package.bytes(), &wire)
+    read_presence_package(&document, emission.package().bytes(), &wire)
         .unwrap_or_else(|failure| panic!("the one guard reads back: {failure}"));
 }
 
@@ -1700,7 +1700,7 @@ fn a_point_free_and_a_point_bound_reset_share_one_anchor() {
         let anchor = target(&wire, member(&reset["body"], "point_anchor"));
         assert!(anchor["body"].to_string().contains("execution_point"));
     }
-    read_presence_package(&document, emission.package.bytes(), &wire)
+    read_presence_package(&document, emission.package().bytes(), &wire)
         .unwrap_or_else(|failure| panic!("the point-bound resets read back: {failure}"));
 }
 
@@ -1804,7 +1804,7 @@ fn an_element_presence_quantifier_is_scoped_in_its_predicate() {
             !presence_read_bodies(&wire).is_empty(),
             "a presence_read at the binder"
         );
-        read_presence_package(&document, emission.package.bytes(), &wire)
+        read_presence_package(&document, emission.package().bytes(), &wire)
             .unwrap_or_else(|failure| panic!("{quantifier}: I2 admits: {failure}"));
     }
 
@@ -1823,7 +1823,7 @@ fn an_element_presence_quantifier_is_scoped_in_its_predicate() {
         predicate_operation(&wire, predicate),
         "filament.op.collection.forall"
     );
-    read_presence_package(&document, emission.package.bytes(), &wire)
+    read_presence_package(&document, emission.package().bytes(), &wire)
         .unwrap_or_else(|failure| panic!("the invariant reads back: {failure}"));
 
     let (_, emission, wire) = emit(&format!("urgent HasElement when {{ {quantifier} }};"));
@@ -1831,7 +1831,7 @@ fn an_element_presence_quantifier_is_scoped_in_its_predicate() {
         panic!("one urgency");
     };
     assert!(members_named(&urgency["body"], "binders").is_empty());
-    read_presence_package(&document, emission.package.bytes(), &wire)
+    read_presence_package(&document, emission.package().bytes(), &wire)
         .unwrap_or_else(|failure| panic!("the urgency reads back: {failure}"));
 
     // FR-930-AC-3: a body that constrains its binder's clock is a quantified
@@ -2012,7 +2012,7 @@ fn a_presence_quantifier_is_emitted_over_its_slot_domain() {
         "integer",
         "Sequence selectors and the binder are Integer"
     );
-    read_presence_package(&document, emission.package.bytes(), &wire)
+    read_presence_package(&document, emission.package().bytes(), &wire)
         .unwrap_or_else(|failure| panic!("I2 admits the slot domain: {failure}"));
     let document = slot_presence_map_document();
     let (_, map_checked) = self::checked(
@@ -2066,7 +2066,7 @@ fn a_presence_quantifier_is_emitted_over_its_slot_domain() {
         "text",
         "Map keys and the binder are Text"
     );
-    read_presence_package(&document, emission.package.bytes(), &map_wire)
+    read_presence_package(&document, emission.package().bytes(), &map_wire)
         .unwrap_or_else(|failure| panic!("I2 admits the Map slot domain: {failure}"));
 }
 

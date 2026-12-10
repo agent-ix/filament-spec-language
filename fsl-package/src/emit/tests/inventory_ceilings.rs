@@ -11,7 +11,7 @@ use super::*;
 /// FSL's I2 read of the compiled package with `i2.nodes` at `bound`.
 fn read_nodes(compiled: &temporal_clause::Compiled, bound: u64) -> Read {
     read_v2(
-        compiled.emission.package.bytes(),
+        compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture().with_nodes(bound),
         &evidence(&compiled.wire),

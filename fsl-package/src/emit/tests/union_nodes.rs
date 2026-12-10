@@ -31,7 +31,7 @@ fn of_form<'w>(wire: &'w Value, form: &str) -> Vec<&'w Value> {
 fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_the_i2_read() {
     let (_, package) = package_from_text(&format!("{SHAPE}{FUNCTIONS}"));
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, [], "nothing is omitted");
+    assert_eq!(emission.omitted(), [], "nothing is omitted");
     let wire = wire(&emission);
 
     // FSpec's spelling: one `composite_type`/`union`, one `union_value`, one
@@ -86,7 +86,7 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
 
     // The same source recompiles to the same package bytes.
     let (_, recompiled) = emit_from_text(&format!("{SHAPE}{FUNCTIONS}"));
-    assert_eq!(recompiled.package.bytes(), emission.package.bytes());
+    assert_eq!(recompiled.package().bytes(), emission.package.bytes());
 }
 
 #[trace("FR-320-AC-2", "TC-827")]
@@ -122,7 +122,7 @@ fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
     let union = id_of("union");
     let cause_of = |id: &CheckedNodeId| {
         emission
-            .omitted
+            .omitted()
             .iter()
             .find(|omission| omission.node == *id)
             .map(|omission| &omission.cause)
@@ -156,7 +156,7 @@ fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
         assert!(
             matches!(cause_of(function), Some(OmissionCause::NamesOmittedNode(_))),
             "{function:?}: {:?}",
-            emission.omitted
+            emission.omitted()
         );
     }
     // The scalar `Integer` node names no union and is written.
@@ -167,7 +167,7 @@ fn an_ir_that_cannot_decode_the_union_omits_it_and_every_node_naming_it() {
     let wire = wire(&emission);
     let graph = crate::wire_id::WireGraph::of_package_value(&wire).unwrap();
     let written: BTreeSet<NodeKey> = graph.keys().iter().cloned().collect();
-    for omission in &emission.omitted {
+    for omission in &emission.omitted() {
         let id = serde_json::to_value(&omission.node).expect("an omitted id encodes");
         let key =
             fsl_foundation::node_wire::node_key_from_json(&id).expect("an omitted structural key");
@@ -224,7 +224,7 @@ fn records_go_with_their_applications(
         .expect("the remaining nodes emit");
     let cause_of = |id: &CheckedNodeId| {
         emission
-            .omitted
+            .omitted()
             .iter()
             .find(|omission| omission.node == *id)
             .map(|omission| &omission.cause)
@@ -251,7 +251,7 @@ fn records_go_with_their_applications(
                 Some(OmissionCause::NamesOmittedNode(_))
             ),
             "{claim:?}: the owner is omitted: {:?}",
-            emission.omitted
+            emission.omitted()
         );
     }
     // An application is omitted exactly when every record of it has an
@@ -265,7 +265,7 @@ fn records_go_with_their_applications(
             assert!(
                 cause_of(&node_id(claim.node())).is_some(),
                 "{claim:?}: no record of the application survives: {:?}",
-                emission.omitted
+                emission.omitted()
             );
         }
     }
@@ -285,7 +285,7 @@ fn records_go_with_their_applications(
         .map(|node| node_id(node.key()))
         .collect();
     let record_omissions: Vec<&OmittedNode> = emission
-        .omitted
+        .omitted()
         .iter()
         .filter(|omission| !graph_ids.contains(&omission.node))
         .collect();
@@ -293,7 +293,7 @@ fn records_go_with_their_applications(
         record_omissions.len(),
         omitted_owners.len(),
         "{:?}",
-        emission.omitted
+        emission.omitted()
     );
     for omission in &record_omissions {
         assert!(
@@ -306,7 +306,7 @@ fn records_go_with_their_applications(
     let wire = wire(&emission);
     let graph = WireGraph::of_package_value(&wire).unwrap();
     let omitted_keys: BTreeSet<NodeKey> = emission
-        .omitted
+        .omitted()
         .iter()
         .map(|omission| {
             let id = serde_json::to_value(&omission.node).expect("an omitted id encodes");
@@ -448,7 +448,7 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
     let application = node_id(claim.node());
     let function = |name: &str| node_id(package.graph().function_identity(name).unwrap());
     let omitted: Vec<&CheckedNodeId> = emission
-        .omitted
+        .omitted()
         .iter()
         .map(|omission| &omission.node)
         .collect();
@@ -456,11 +456,11 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
     assert!(!omitted.contains(&&function("b")), "{omitted:?}");
     assert!(!omitted.contains(&&application), "{omitted:?}");
     assert!(
-        emission.omitted.iter().any(|omission| omission.cause
+        emission.omitted().iter().any(|omission| omission.cause
             == OmissionCause::NamesOmittedNode(function("a"))
             && omission.node != application),
         "`a`'s record is omitted naming `a`: {:?}",
-        emission.omitted
+        emission.omitted()
     );
 
     let wire = wire(&emission);
@@ -562,14 +562,14 @@ fn a_shared_application_is_omitted_once_every_owner_is() {
     assert!(
         matches!(
             emission
-                .omitted
+                .omitted()
                 .iter()
                 .find(|omission| omission.node == node_id(claim.node()))
                 .map(|omission| &omission.cause),
             Some(OmissionCause::NamesOmittedNode(_))
         ),
         "{:?}",
-        emission.omitted
+        emission.omitted()
     );
 }
 
@@ -580,7 +580,7 @@ fn a_construction_is_emitted_with_its_application_preimage_key() {
         "{SHAPE}function empty using v(): Shape pure {{ Shape::Empty }}\n\
          function rect using v(a: Integer, b: Integer): Shape pure {{ Shape::Rect(a, b) }}\n"
     ));
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let values = of_form(&wire, "union_value");
     assert_eq!(
@@ -800,7 +800,7 @@ fn a_function_naming_an_omitted_node_is_omitted_and_the_other_is_written() {
     );
     let cause_of = |id: &CheckedNodeId| {
         emission
-            .omitted
+            .omitted()
             .iter()
             .find(|omission| omission.node == *id)
             .map(|omission| &omission.cause)
@@ -1105,7 +1105,7 @@ fn a_union_payload_argument_takes_the_exact_conversion_a_call_argument_takes() {
          function plain using v(n: Integer): Reading pure {{ Reading::Raw(n) }}\n\
          function literal using v(): Reading pure {{ Reading::Raw(7) }}\n"
     ));
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     verified_exports(&emission);
 

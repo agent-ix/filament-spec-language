@@ -194,7 +194,7 @@ fn counter_unit(archive: bool, declarations: &str) -> (Emission, Read) {
     )
     .expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let mut evidence = read_evidence(&emission);
     for (identity, document) in checked.packages.iter() {
         evidence

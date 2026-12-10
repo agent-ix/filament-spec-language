@@ -19,7 +19,7 @@ pub(super) const RECORDS: &str = "record Point { x: Integer; y: Integer; }\n\
 fn emitted(declarations: &str) -> (CheckedPackage, Emission, Value) {
     let (_, package) = package_from_text(declarations);
     let emission = emit_checked(&package).expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     (package, emission, wire)
 }
@@ -252,7 +252,7 @@ fn ir_admits_the_row_nodes_as_record_declarations_and_their_type_nodes() {
         evidence.support_feature(feature.as_str().unwrap());
     }
     let CheckedPackageV2ReadResult::Admitted(admitted) = CheckedPackageV2::read(
-        emission.package.bytes(),
+        emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) else {
@@ -293,12 +293,12 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     ) else {
         panic!("the genuine record package admits");
     };
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .expect("final producer rows");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("final producer rows");
     assert_eq!(rows.source_records().len(), 2);
     let bytes = rows
         .to_bytes(&package)
@@ -375,12 +375,12 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     ) else {
         panic!("the genuine package admits");
     };
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .unwrap();
     let bytes = rows.to_bytes(&package).unwrap();
     let good: Value = serde_json::from_slice(&bytes).unwrap();
     let mut missing = good.clone();
@@ -496,12 +496,12 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
     ) else {
         panic!("the genuine record package admits");
     };
-    let rows = emission
-        .identity_rows(
-            &package,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
-        )
-        .unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .unwrap();
     let mut key = NodeKey::new(
         "deep-original",
         vec![filament_exact::PathSegment::Text("leaf".into())],

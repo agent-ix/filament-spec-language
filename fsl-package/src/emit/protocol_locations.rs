@@ -704,7 +704,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
             super::super::EmitLimits::fixture(),
         )
         .expect("the actual emitted protocol and all its locations admit");
-        let wire: serde_json::Value = serde_json::from_slice(read.emission().package.bytes())
+        let wire: serde_json::Value = serde_json::from_slice(read.emission().package().bytes())
             .expect("the actual emitted wire");
         let structural = crate::read::wire_graph(read.admitted())
             .expect("the admitted structural correspondence");

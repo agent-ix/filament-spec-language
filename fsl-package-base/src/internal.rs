@@ -97,6 +97,44 @@ pub fn emission(parts: EmissionParts) -> crate::Emission {
     }
 }
 
+/// Split the writer's final carrier into the same private-field input used to
+/// construct it, so its crate can compose and rekey retained rows.
+pub fn into_emission_parts(emission: crate::Emission) -> EmissionParts {
+    EmissionParts {
+        package: emission.package,
+        artifact_identity: emission.artifact_identity,
+        omitted: emission.omitted,
+        evidence: emission.evidence,
+        capability_report: emission.capability_report,
+        source_map: emission.source_map,
+        selected_operation_member_rows: emission.selected_operation_member_rows,
+        selected_tuple_declaration_rows: emission.selected_tuple_declaration_rows,
+        selected_source_unit_rows: emission.selected_source_unit_rows,
+        selected_model_enum_declaration_rows: emission.selected_model_enum_declaration_rows,
+        selected_model_enum_member_rows: emission.selected_model_enum_member_rows,
+        selected_enum_declaration_rows: emission.selected_enum_declaration_rows,
+        selected_enum_member_rows: emission.selected_enum_member_rows,
+        selected_source_union_rows: emission.selected_source_union_rows,
+        selected_source_record_rows: emission.selected_source_record_rows,
+        selected_source_object_rows: emission.selected_source_object_rows,
+        source_object_member_facts: emission.source_object_member_facts,
+        source_object_operations: emission.source_object_operations,
+        selected_source_operation_rows: emission.selected_source_operation_rows,
+        selected_source_tuple_rows: emission.selected_source_tuple_rows,
+        selected_model_enum_shape_rows: emission.selected_model_enum_shape_rows,
+        selected_model_union_rows: emission.selected_model_union_rows,
+        selected_source_collection_rows: emission.selected_source_collection_rows,
+        selected_exact_declaration_rows: emission.selected_exact_declaration_rows,
+        selected_exact_field_rows: emission.selected_exact_field_rows,
+        identity_row_selection: emission.identity_row_selection,
+        equality_producer_identity_rows: emission.equality_producer_identity_rows,
+        equality_fact_witness_rows: emission.equality_fact_witness_rows,
+        retained_nodes: emission.retained_nodes,
+        temporal_binding_rows: emission.temporal_binding_rows,
+        temporal_rows: emission.temporal_rows,
+    }
+}
+
 /// Replace the evidence payload after monitor-plan rekeying.
 pub fn set_emission_evidence(
     emission: &mut crate::Emission,

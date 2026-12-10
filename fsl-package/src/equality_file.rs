@@ -1667,26 +1667,26 @@ impl ReadEqualityRows {
             .ok_or(EqualityDecisionFailure::Witness(
                 EqualityWitnessRefusal::Unknown,
             ))?;
-        package
-            .admitted_equality(
-                application,
-                &row.occurrence,
-                &self.applications,
-                &self.facts,
-                &self.source_units,
-                budget,
-            )
-            .map_err(|error: AdmittedEqualityReadError| {
-                if matches!(
-                    error.code,
-                    filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit
-                        | filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit
-                ) {
-                    EqualityDecisionFailure::Exhausted(Box::new(error))
-                } else {
-                    EqualityDecisionFailure::Witness(EqualityWitnessRefusal::Unknown)
-                }
-            })
+        crate::emit::equality_reader::admitted_equality(
+            &package,
+            application,
+            &row.occurrence,
+            &self.applications,
+            &self.facts,
+            &self.source_units,
+            budget,
+        )
+        .map_err(|error: AdmittedEqualityReadError| {
+            if matches!(
+                error.code,
+                filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit
+                    | filament_contract_model::AdmittedEqualityReadErrorCode::StorageLimit
+            ) {
+                EqualityDecisionFailure::Exhausted(Box::new(error))
+            } else {
+                EqualityDecisionFailure::Witness(EqualityWitnessRefusal::Unknown)
+            }
+        })
     }
 
     /// Whether these rows were produced for `package` (FR-531-AC-16).

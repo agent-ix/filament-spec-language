@@ -139,7 +139,7 @@ fn emit_with(bindings: Option<&[AuthoredBinding]>) -> Emitted {
             .or_else(|| Some(SourceRegion::new(source.clone(), 0, 1).expect("a nonempty region")))
     })
     .expect("the package emits");
-    assert_eq!(emission.omitted, []);
+    assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {

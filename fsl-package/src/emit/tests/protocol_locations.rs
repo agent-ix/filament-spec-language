@@ -32,7 +32,7 @@ fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
         .expect("fixture checks");
     let package = CheckedPackage::link(graph);
     let emission = emit_checked(&package).expect("fixture emits");
-    assert!(emission.omitted.is_empty(), "{:?}", emission.omitted);
+    assert!(emission.omitted().is_empty(), "{:?}", emission.omitted);
     (package, wire(&emission))
 }
 
@@ -639,12 +639,7 @@ fn reader_view_over_with_limits(
     let mut emission = emit_checked(&package).expect("fixture emits");
     let mut edited = wire(&emission);
     edit(&mut edited);
-    let identity = emission.package.identity().clone();
-    emission.package =
-        fsl_package_base::internal::emitted_package(&identity.name, &identity.lock, |_| {
-            Ok::<_, ()>(jcs(&edited))
-        })
-        .unwrap();
+    emission = emission.with_package_bytes(jcs(&edited));
     let document = domain();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let read = crate::read_evaluation_emission(
@@ -1146,9 +1141,9 @@ fn deep_projection(
                 .expect("the deep unit checks");
             let package = CheckedPackage::link(graph);
             let emission = emit_checked(&package).expect("the deep unit emits");
-            let name = emission.package.name().to_owned();
+            let name = emission.package().name().to_owned();
             let limits = V2ReadLimits {
-                artifact_bytes: emission.package.bytes().len(),
+                artifact_bytes: emission.package().bytes().len(),
                 nodes: u64::MAX,
                 edges: u64::MAX,
                 occurrences: u64::MAX,
@@ -1358,7 +1353,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     let second = crate::read_evaluation_emission(
         &package,
         &emission,
-        LibraryName::new(emission.package.name()).unwrap(),
+        LibraryName::new(emission.package().name()).unwrap(),
         &packages,
         V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
@@ -1373,7 +1368,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         let read = crate::read_evaluation_emission(
             &package,
             &emission,
-            LibraryName::new(emission.package.name()).unwrap(),
+            LibraryName::new(emission.package().name()).unwrap(),
             &packages,
             V2ReadLimits::fixture(),
             crate::EmitLimits::fixture(),
@@ -1392,7 +1387,8 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     );
     assert_eq!(
         reason(&|_, budget| {
-            let rows = emission.identity_rows(other, budget).expect("other rows");
+            let rows = crate::emit::identity_rows::identity_rows(&emission, other, budget)
+                .expect("other rows");
             Some(rows.selected(other, budget).expect("other identities"))
         }),
         UnsupportedReason::ForeignIdentityWitness
@@ -1410,9 +1406,9 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     };
     assert_eq!(
         reason(&|_, budget| {
-            let rows = different
-                .identity_rows(&different_admitted, budget)
-                .expect("different rows");
+            let rows =
+                crate::emit::identity_rows::identity_rows(&different, &different_admitted, budget)
+                    .expect("different rows");
             Some(
                 rows.selected(&different_admitted, budget)
                     .expect("different identities"),
@@ -1422,7 +1418,8 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     );
     assert_eq!(
         reason(&|admitted, budget| {
-            let rows = emission.identity_rows(admitted, budget).expect("own rows");
+            let rows = crate::emit::identity_rows::identity_rows(&emission, admitted, budget)
+                .expect("own rows");
             let mut fields = rows.fields().to_vec();
             fields.pop().expect("fixture E selects a record field");
             Some(
