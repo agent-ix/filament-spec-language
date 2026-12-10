@@ -138,7 +138,6 @@ mod read;
 #[cfg(feature = "std")]
 mod read_limits;
 #[cfg(feature = "std")]
-mod read_error;
 #[cfg(feature = "std")]
 pub mod checked_views;
 #[cfg(feature = "std")]
@@ -254,7 +253,7 @@ pub use equality_file::{
     EqualityFileRefusal, EqualityWitnessRefusal, ReadEqualityRows, EQUALITY_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use evaluation_view::NativeJoinLimitError;
+pub use base::NativeJoinLimitError;
 pub use evaluation_view::{
     AdmittedEvaluationView, AdmittedProtocolObservation, ProtocolSource, SelectedProtocolTerm,
     TermHandle, ViewFailure,

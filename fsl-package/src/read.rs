@@ -29,7 +29,7 @@ use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
 
-pub use crate::read_error::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
+pub use crate::base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
 pub(crate) use crate::V2ReadLimits;
 
 use crate::checked::{CheckedPackage, EmitLimits};
