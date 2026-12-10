@@ -286,6 +286,9 @@ pub struct EngineLimits {
     /// `plan_search.max_states`, `.max_work`, `.max_certificate_entries`,
     /// `.max_check_work` and `.max_state_key_bytes` (FR-1011), in that order.
     pub plan_search: [u64; 5],
+    /// `task_product.max_work` (FR-249), read and set through
+    /// [`SettingLimits`].
+    pub(crate) task_product_max_work: u64,
 }
 
 impl Default for EngineLimits {
@@ -313,6 +316,11 @@ impl Default for EngineLimits {
             smt_encoding: SmtEncodingLimits::default(),
             smt: SmtRunLimits::default(),
             plan_search: PLAN_SEARCH_DEFAULTS,
+            task_product_max_work: const {
+                Setting::TaskProductMaxWork
+                    .default_bound()
+                    .expect("FR-255 tabulates a default")
+            },
         }
     }
 }
@@ -330,6 +338,7 @@ fn narrow32(bound: u64) -> u32 {
 }
 
 impl SettingLimits for EngineLimits {
+    #[implements("FR-255-AC-3")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let model = &self.model_check;
         let exact = &self.exact_prob;
@@ -403,6 +412,7 @@ impl SettingLimits for EngineLimits {
                 Setting::ZoneCheckMaxCheckWork,
                 self.certificate.max_check_work,
             ),
+            (Setting::TaskProductMaxWork, self.task_product_max_work),
             (Setting::AnalysisRetainedBytes, self.analysis_retained_bytes),
             (
                 Setting::CertificateCheckMaxCertificateEdges,
@@ -446,6 +456,7 @@ impl SettingLimits for EngineLimits {
         bounds
     }
 
+    #[implements("FR-255-AC-3")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let model = &mut self.model_check;
         let exact = &mut self.exact_prob;
@@ -488,6 +499,7 @@ impl SettingLimits for EngineLimits {
             Setting::ZoneCheckMaxAutomatonStates => self.zone_check[2] = bound,
             Setting::ZoneCheckMaxZoneBytes => self.zone_check[3] = bound,
             Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
+            Setting::TaskProductMaxWork => self.task_product_max_work = bound,
             Setting::AnalysisRetainedBytes => self.analysis_retained_bytes = bound,
             Setting::CertificateCheckMaxCertificateEdges => {
                 self.certificate.max_certificate_edges = bound;
