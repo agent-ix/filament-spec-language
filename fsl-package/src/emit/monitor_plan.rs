@@ -408,7 +408,7 @@ fn emit_monitor_plan(
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
     let inspection = super::inspection_source_map(ids, &source_map, None, None, &mut use_budget)?;
-    let clause_id = fsl_semantics::check::wire_id::structural_id(plan.clause);
+    let clause_id = crate::wire_id::structural_id(plan.clause);
     let mut clauses = nodes
         .iter()
         .enumerate()

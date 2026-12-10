@@ -74,7 +74,9 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::footprint::Location;
 use crate::simulation::key::{self, EncodingRefusal};
-use crate::simulation::model::encode::{self, map_enc, value_enc, Canonicalizer, Enc};
+use crate::simulation::model::encode::{
+    self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
+};
 use crate::simulation::model::{
     verdict, BoundedDomain, ClauseEvaluationVerdict, ClauseOutcome, ModelEvaluator, ModelFinding,
     ModelSimState, ModelSystem, Observed, TerminalClass, BROKEN,
@@ -5054,7 +5056,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .map_err(|error| scope.fail(error))?;
             writer.end_object()
         })?;
-        let result = crate::simulation::StateKey::from_canonical_bytes_with_budget(
+        let result = crate::simulation::model::from_canonical_bytes_with_budget(
             bytes,
             &mut ProtocolModelBudget(&scope),
             cancel,

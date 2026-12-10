@@ -11,7 +11,7 @@ description = "ADR-011 §6.1 layer 3: semantic values, the model and library lay
 default = []
 # Unit-test modules with the 100,000-depth stress cases run under this
 # feature; the default variant excludes those modules.
-test-heavy = []
+test-heavy = ["fsl-semantics-value/test-heavy"]
 # Allocation measurement is isolated to its integration-test target so its
 # global allocator does not conflict with the library's failing allocator.
 allocation-counter-tests = ["dep:allocation-counter"]
@@ -34,6 +34,7 @@ allocation-counter = { version = "0.8.1", optional = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
+fsl-semantics-value = { path = "../fsl-semantics-value" }
 filament-exact = { workspace = true }
 # ADR-011 §6.1 layer C: the checked terms the evaluator reads (FR-400).
 filament-checked = { workspace = true, features = ["construct"] }
@@ -90,10 +91,6 @@ tempfile = "3.27.0"
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-[[test]]
-name = "native_slot_accounted"
-path = "tests/it/native_slot_accounted.rs"
 
 [[test]]
 name = "it_model_dispatch"

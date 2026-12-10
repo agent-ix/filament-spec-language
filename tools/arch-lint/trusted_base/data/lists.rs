@@ -72,9 +72,9 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::request::ReplayRequest::decode",
     "fsl_replay::request::ReplayRequest::decode_package_route",
     "fsl_replay::request::ReplayRequest::decode_model_subject",
-    "fsl_replay::spine::call::default_accounting",
+    "fsl_replay::limits::spine_limits::default_accounting",
     "fsl_replay::spine::native_result::temporal::undefined_cause",
-    "fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT",
+    "fsl_replay::limits::spine_limits::I2_NATIVE_JOIN_STORAGE_DEFAULT",
     "fsl_replay::spine::identity_form::is_effective_form",
     "fsl_replay::spine::lifecycle::check",
     "fsl_replay::spine::lifecycle::package",
@@ -284,6 +284,9 @@ pub(super) const B13_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::automaton::policy::PolicyStateError",
     "fsl_eval::automaton::policy::StepPolicy",
 ];
+
+pub(super) const B14: &[&str] = &[];
+pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::StateKey"];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
 pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
@@ -623,7 +626,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::write_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::reset::read_general_long_run_reset_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::general_long_run::envelope::reset::write_general_long_run_reset_probability_certificate", "C-1"),
-    ("fsl_replay::probability_certificate::document::key::ModelKeyScope::new", "C-4"),
+    ("fsl_replay::shared_wire::key_scope::ModelKeyScope::new", "C-4"),
     ("fsl_replay::product_action::Schedule::from_node_with_scope", "C-1"),
     ("fsl_replay::product_action::Schedule::read_canonical", "C-1"),
     ("fsl_replay::product_action::Schedule::read_canonical_with_budget", "C-1"),
@@ -708,7 +711,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
     ("fsl_replay::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentError::from", "C-4"),
-    ("fsl_replay::probability_certificate::document::ProbabilityDocumentIoLimits::default", "C-4"),
+    ("fsl_replay::model_check::limits::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),
@@ -716,10 +719,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::witness::ProbabilityWitnessError::from", "C-4"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire", "C-1"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire_with_source", "C-1"),
-    ("fsl_replay::certificate::zone_certificate::CertificateCheckLimits::default", "C-4"),
+    ("fsl_replay::limits::CertificateCheckLimits::default", "C-4"),
     ("fsl_replay::certificate::zone_certificate::UNDEFINED_POSITION_STATE", "C-1"),
-    ("fsl_replay::certificate::task_product::wire::ACTIONS", "C-1"),
-    ("fsl_replay::certificate::task_product::wire::action_name", "C-1"),
+    ("fsl_replay::task_transition::ACTIONS", "C-1"),
+    ("fsl_replay::task_transition::action_name", "C-1"),
     ("fsl_replay::certificate::task_product::wire::rational", "C-1"),
     ("fsl_replay::hybrid_replay::certificate::wire::read_certificate", "C-1"),
     ("fsl_replay::hybrid_replay::trace::ExactInterval::new", "C-2"),

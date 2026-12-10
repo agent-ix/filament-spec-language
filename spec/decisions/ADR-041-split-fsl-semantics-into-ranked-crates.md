@@ -83,7 +83,7 @@ A crate may refer only to crates of a lower rank.
 | 0 | `fsl-semantics-value` | `value` without `model_query`; the node identity vocabulary from `check` (`node_path.rs`, and from `node_key/mod.rs` `NodeTag`, `NodeRef` unless QSL-4412 moves it to `filament-checked` (FR-400), `PlaceholderId`, `SourceOwner`, `InvalidSourceOwner`, `Owner`, `ModelOwner`, `ModelRootOwner`); the unlimited scalar-limit constant; the primitive fault constructor | about 4,500 |
 | 1 | `fsl-semantics-model` | `model`, `value::model_query`, and the items moved down by cuts C-1 to C-5 and C-6a | about 68,500 |
 | 2 | `fsl-semantics-library` | `library` | 2,776 |
-| 3 | `fsl-semantics-check` | `check`, `family`, `source.rs`, the check-side fault builders, and the items moved up by cuts C-6b and C-7 | about 201,000 before QSL-4412 |
+| 3 | `fsl-semantics-check` | `check`, `family`, `source.rs`, the check-side fault builders, the checked integer-division admission functions (`admit_integer_division`, `admit_integer_division_with`, FR-226-AC-13), and the items moved up by cuts C-6b and C-7 | about 201,000 before QSL-4412 |
 | top | `fsl-semantics` | The facade: explicit `pub use` lists of named items only | no code of its own |
 
 `family` is the check core's family contract (ADR-011 layer 3, ADR-012). It
@@ -103,9 +103,10 @@ fsl-eval, fsl-package, fsl-analyze, fsl-replay, driver, codegen
 ```
 
 Each lower crate keeps the external dependencies it uses today and no more.
-`filament-checked` with `construct` stays on the check crate only (FB-14).
-The model crate depends on `filament-checked` without `construct`, as
-FR-400 allows for layer-3 `model`.
+`filament-checked` with `construct` stays on the check crate only (FB-14);
+the value crate reads the admitted division term used by `divide` without
+enabling construction. The model crate likewise depends on
+`filament-checked` without `construct`, as FR-400 allows for layer-3 `model`.
 This record names no temporal-logic owner: none of the four member crates
 takes `tl-syntax`, `tl-mltl` or `filament-mltl`, so TL lowering does not
 move into them.

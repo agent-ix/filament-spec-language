@@ -52,6 +52,7 @@ name = "filament-spec-language"
 layer = "root"
 core = false
 normal = [
+    "filament-checked",
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -322,36 +323,6 @@ normal = [
 dev = ["fsl-bench", "fsl-model-intake"]
 build = []
 
-# QSL-4182 / ADR-039: planned rows for the `fsl-replay` split, activated with the
-# crate that each names (the check refuses a policy row for a package that is not
-# in the workspace). Order is rank, lowest first; a crate lists only lower ranks.
-# Third-party and first-party dependencies each crate needs are set when it moves.
-#
-# [[packages]]
-# name = "fsl-replay-base"                  # rank 0: envelopes
-# layer = "6"
-# core = true
-# normal = [<the layer-6 leaf dependencies it uses>]
-#
-# [[packages]]
-# name = "fsl-replay-spine"                 # rank 1
-# normal = ["fsl-replay-base", <layers 1 to 5, F, K as fsl-replay has them today>]
-#
-# [[packages]]
-# name = "fsl-replay-certificate-check"     # rank 2: the independent checker
-# normal = ["fsl-replay-base", "fsl-replay-spine"]
-#
-# [[packages]]
-# name = "fsl-replay-engine"                # rank 3: producers
-# normal = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"]
-#
-# [[packages]]
-# name = "fsl-replay-clause"                # rank 4
-# normal = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine"]
-# (`fsl-replay-settle` and `fsl-replay-planner` have the same rank-4 normal list)
-#
-# `fsl-replay` stays: layer "6", normal = every crate above, no code of its own.
-
 [[packages]]
 name = "fsl-source"
 layer = "I3"
@@ -377,17 +348,43 @@ exact_normal = [
 ]
 
 [[packages]]
+name = "fsl-semantics-value"
+layer = "3"
+core = true
+normal = [
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "filament-canonical",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-checked",
+    "filament-contract-model",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-foundation",
+    "filament-canonical",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-semantics"
 layer = "3"
 core = true
 normal = [
-    # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
     "fsl-forms",
     "fsl-foundation",
+    "fsl-semantics-value",
     "filament-canonical",
 ]
 dev = ["filament-specification-qualification", "fsl-cst", "fsl-proptest-policy"]
@@ -447,14 +444,14 @@ sideways = 0
 [[module_rules]]
 name = "fsl-semantics"
 plan = "spec/architecture/semantics-split.toml"
-upward = 19
+upward = 0
 sideways = 0
 
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 116
-sideways = 10
+upward = 89
+sideways = 5
 
 [[module_rules]]
 name = "fsl-eval"
@@ -480,10 +477,38 @@ exact_normal = [
 no_build = true
 
 [[packages]]
+name = "fsl-eval-kernel"
+layer = "5-kernel"
+core = true
+normal = [
+    "filament-checked",
+    "filament-canonical",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-checked",
+    "filament-canonical",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-walk",
+    "fsl-foundation",
+    "ix-trace-rs",
+    "serde",
+    "serde_json",
+    "thiserror",
+]
+
+[[packages]]
 name = "fsl-eval"
 layer = "5"
 core = true
 normal = [
+    "fsl-eval-kernel",
     "filament-eval",
     "filament-exact",
     "filament-observation",
@@ -701,7 +726,6 @@ name = "fsl-definitional-reference"
 layer = "acceptance-support"
 core = false
 normal = [
-    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-foundation",

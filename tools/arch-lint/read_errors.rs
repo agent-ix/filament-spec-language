@@ -85,7 +85,7 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
         "EvidenceLedgerReadError",
         "fsl-replay/src/spine/clause/correction.rs",
     ),
-    ("KeyReadError", "fsl-replay/src/protocol_analysis.rs"),
+    ("KeyReadError", "fsl-replay/src/spine/analysis_key.rs"),
     (
         "NativeRunReadError",
         "fsl-replay/src/spine/native_result.rs",

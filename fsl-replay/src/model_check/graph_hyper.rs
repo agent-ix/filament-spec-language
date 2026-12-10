@@ -481,7 +481,7 @@ fn replay_undefined(
                 }
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
-                    return Err(ReplayRefusal::FamilyIncomplete(*cause));
+                    return Err(ReplayRefusal::FamilyIncomplete(cause));
                 }
                 Err(AtomStop::Incomplete(_) | AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
                     return Ok(false);
@@ -947,7 +947,7 @@ fn product_halt_result(
         HyperProductHalt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
         HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause))
         | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
-            return Err(ReplayRefusal::FamilyIncomplete(*cause));
+            return Err(ReplayRefusal::FamilyIncomplete(cause));
         }
         HyperProductHalt::AutomatonKey(error) => {
             return Err(refused(ModelTraceRefusal::Automaton(error)));

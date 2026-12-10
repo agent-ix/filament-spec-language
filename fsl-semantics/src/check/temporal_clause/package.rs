@@ -157,15 +157,14 @@ pub fn package_model_time_clause(
                 .ok_or(PackageClauseRefusal::Shape)?;
             if first_punctual
                 .as_ref()
-                .is_none_or(|(ordinal, _)| source.source_ordinal < *ordinal)
+                .is_none_or(|(ordinal, _)| source.source_ordinal() < *ordinal)
             {
+                let (start, end) = source.region();
                 let span = Span {
-                    start: usize::try_from(source.region.start)
-                        .map_err(|_| PackageClauseRefusal::Shape)?,
-                    end: usize::try_from(source.region.end)
-                        .map_err(|_| PackageClauseRefusal::Shape)?,
+                    start: usize::try_from(start).map_err(|_| PackageClauseRefusal::Shape)?,
+                    end: usize::try_from(end).map_err(|_| PackageClauseRefusal::Shape)?,
                 };
-                first_punctual = Some((source.source_ordinal, span));
+                first_punctual = Some((source.source_ordinal(), span));
             }
         }
     }

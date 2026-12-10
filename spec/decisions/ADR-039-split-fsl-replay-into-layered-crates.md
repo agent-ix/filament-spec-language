@@ -14,7 +14,8 @@ relationships:
 
 Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of ADR-011 section
 6.1: `fsl-replay` stays the one crate that consumers name, and its body moves
-into the crates below.
+into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document
+crate, settled cut 2, criterion 3 and the extraction plan.
 
 ## Context
 
@@ -39,8 +40,10 @@ first:
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
-| 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses |
-| 4 | `fsl-replay-clause`, `fsl-replay-settle`, `fsl-replay-planner` | The clause runner; settlement of results; the planner. Equal rank, no reference between them |
+| 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
+| 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner; settlement of results. Equal rank, no reference between them (see the extraction plan) |
+| 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
+| 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
 
 The checker sits below the engine because the engine calls it: the producer
@@ -48,8 +51,17 @@ hands its run to the checker, which shares nothing with the producer's
 internals (CE-7, CF-3 and CF-6 of the independent-checker design). Behaviour
 submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
 `result::wire`, `outcome::accounting`) belong to settle and are mapped by path
-in `replay-split.toml`, so the type stays in the base crate and its behaviour
-goes up with no code change.
+in `replay-split.toml`. A behaviour submodule goes up whole only for types it
+defines. An inherent method on a lower-crate type either moves down with its
+type, when it needs only lower items, or becomes a free function or an
+extension trait in the higher crate. Decision tables (settlement, soundness,
+coverage) stay in the crate that owns the decision. Only wire codecs and
+invariant-guarding constructors move down with a data type.
+
+The outcome vocabulary that lower crates use (locus, diagnostic, item label,
+counterexample wire) belongs to the base crate. The rest of `outcome` is the
+rank-5 document crate, except `outcome::engine` and `outcome::accounting`,
+which belong to settle.
 
 ### Settled cuts (QSL-4407)
 
@@ -66,12 +78,15 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    `items_upward` from 428 to 411 but raises `upward` from 116 to 127, so the
    path rows in `replay-split.toml` change in the same pull request as the code
    that moves those types down, not before it.
-2. The protocol engine's edge to the replay engine rank is cut: 
-   `protocol_analysis::arena` and the type modules it reads move to the base
-   crate, with `ReplayRefusal` (`execute.rs`) and `CauseCodecError`
-   (`result/cause_codec.rs`), which its error type wraps. The two sources are
-   `realize.rs` and `refinement_kernel/step_view.rs`; `engine-homes.toml`
-   records them as the only temporary edges until then.
+2. The protocol engine's edge to the replay engine rank is cut. Cut 1 places
+   `protocol_analysis`, `ReplayRefusal` and `CauseCodecError` at the
+   certificate rank, below the engine, and they stay there. `ReplayRefusal`'s
+   fields reach above the base crate, so criterion 2 inverts it: a base item
+   that names `ReplayRefusal` or `CauseCodecError` carries a base-owned
+   payload. `protocol_analysis::arena` moves to the base crate only if a base
+   item names it, and its error type then carries that payload. The two
+   sources of the edge are `realize.rs` and `refinement_kernel/step_view.rs`;
+   `engine-homes.toml` records them as the only temporary edges until then.
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
@@ -84,11 +99,21 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
 2. A type moves down only if the types of its fields stay in its own crate or
    below. A type that would carry more than 20 field types along, or whose
    fields reach a higher crate, is inverted instead.
-3. A move changes no behaviour: bodies are identical apart from paths, no
-   visibility widens, and the old path keeps working through `pub use`.
+3. A move changes no behaviour: bodies are identical apart from paths, and
+   the old path keeps working through `pub use`. An item may widen from
+   `pub(crate)` or `pub(super)` to `pub` only when a higher split crate names
+   it. A widened item is `#[doc(hidden)]`, is listed in
+   `replay-split-items.toml` with `widened = "<calling crate>"`, and is never
+   re-exported by `fsl-replay`. No path becomes reachable from `fsl_replay`
+   that was not reachable before. An evidence token that only a checker may
+   construct (`ReproducedTimedChain`) is never widened: the base crate carries
+   a payload instead.
 4. The root surface (`replay-root-surface.txt`) and the
    path-consumer list (`replay-path-consumers.txt`) do not change;
    the facade re-exports every public path.
+5. Each group's move and its extraction into its package land together. An old
+   public module path to a type that moved inside one package counts the
+   type's members twice in the public-surface inventory.
 
 ### Targets
 
@@ -107,8 +132,63 @@ instead of continued, when two consecutive commits each lower `items_upward`
 by fewer than 5, or when a cut needs a file that another open pull request
 changes.
 
+`arch-lint crate-split` also guards the widened items of criterion 3. It fails
+when a package other than `fsl-replay` and `fsl-replay-*` depends on a split
+crate, when `fsl-replay` re-exports a widened item, when a widened item has no
+caller in the crate its row names, and when a widened item is not listed as a
+row of `replay-split-items.toml` with that crate.
+
+### Extraction plan (QSL-4421)
+
+**Sideways references left by the outcome split.** All are the clause runner
+reading settlement.
+
+| Item | Step that removes it |
+| --- | --- |
+| `result::wire::decode_state_value`, `result::wire::encode_state_value` | The state value codec moves to the base crate |
+| `witness::derivation::Derived`, `decisive_stop`, `decisive_package_stop`, `derive_separating_witness`, `derive_package_separating_witness` | `witness::derivation` calls `execute`, so it cannot move below the clause runner. The clause runner is ranked above settle when it is extracted (measured: sideways 0, upward unchanged) |
+
+**An upward reference the count does not show.** The guard counts the path a
+reference names, not the definition. `native_allocation_details`, which is base
+vocabulary, calls `crate::result::expression_location_json`, which
+`result::wire` (settle) defines. That function moves to the base crate. Every
+function that moves with the vocabulary is checked by reading its body.
+
+**Upward references left by the outcome split.**
+`TerminalRecord::move_load_buffering_diagnostics_to_outcome` becomes a free
+function in the outcome crate, and its tests move with it.
+`RecordingHeaderStorage::FIELDS` moves into `outcome::recording_header`. The
+category and diagnostics mapping that `spine::filament_fences` and
+`spine::native_fences` reach through `OutcomeDocument::from_check` becomes one
+spine function, which `from_check` also calls.
+
+**Methods and variants of `proof_result` types that hold higher types.**
+
+| Item | Takes or holds | Verdict |
+| --- | --- | --- |
+| `TerminalRecord::proved_by_smt_proof`, `from_smt_settlement` | `SmtProofSettlement` | Settle, with the cross-check table |
+| `TerminalRecord::{with_cross_check, settle_beside, settled_beside_handed_cross_check}` | the FR-290 table | Settle, as an extension trait that the facade re-exports. The accessors and the data types stay in base |
+| `TerminalRecord::of_protocol_analysis` | `ProtocolAnalysisSettlement` | Free function in the crate that owns the settlement |
+| `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
+| `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Free function in settle |
+| `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down |
+| `TerminalValue::from_call_site_refusal` | `CallSiteRefusal` | Free function or `From` in the spine crate |
+| `InconclusiveCause::from_replay_refusal`, `TerminalValue::from_replay_refusal` | `ReplayRefusal` | `From<&ReplayRefusal>` or free function in the certificate crate |
+| `InconclusiveCause::RetainedRefinementReplayParity` | `RetainedRefinementReplayParity` (move-down: its field types stay at or below base) | Moves down with its field types |
+| `hyper_counterexample` variant `Refused` | `ReplayRefusal` | Base-owned refusal record (code, cause, pointer, message) |
+
+`CompileRefusal` and `CallRefusal` move down as classified, so the
+`OutcomeDiagnostic` constructors that take them stay inherent in base.
+`ReplayResult::to_function_json` and `HyperProductIdentity::of` become free
+functions in the higher crate.
+
 ### Known tool limits
 
+- A widened method or field counts as called when any method call or field
+  access of the same bare name is in the named crate, whatever its receiver,
+  so a stale widening of a common name (`as_str`, `code`) is not reported.
+- A reference is counted at the path it names, not at the definition, so lower
+  code is repointed after each move.
 - Functions and constants are classed by name only. The tool does not read
   their bodies, so a function that looks like `move-down` may carry a call
   into a higher crate; the cut reads the body.

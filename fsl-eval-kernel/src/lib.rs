@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Source-free property evaluation kernels and shared encoding data.
+
+mod encoding;
+mod key;
+
+pub use encoding::{
+    encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,
+    EncCompareBudget, EncodeAdmission, SharedEnc,
+};
+pub use key::{
+    canonical_bytes, canonical_state_key, plain_digest, state_key, EncodingRefusal, IdentityMap,
+    IdentitySet, StateKey, StateKeyMap, StateKeySet,
+};

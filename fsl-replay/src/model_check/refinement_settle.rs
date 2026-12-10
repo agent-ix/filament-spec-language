@@ -372,7 +372,7 @@ fn settle_liveness(
                 )
                 .map_err(|(original, failure)| {
                     crate::certificate::settlement::ModelCheckSettlementError::ReplayRetention {
-                        original,
+                        original: Box::new(original),
                         failure,
                     }
                 })?;
@@ -588,7 +588,7 @@ fn settle_refinement_safety_retaining(
                 )
                 .map_err(|(original, failure)| {
                     crate::certificate::settlement::ModelCheckSettlementError::ReplayRetention {
-                        original,
+                        original: Box::new(original),
                         failure,
                     }
                 })?;

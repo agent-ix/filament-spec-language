@@ -460,7 +460,7 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         !grouped.is_empty(),
         "the emitted recursion group has members"
     );
-    let wire_graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&wire)
+    let wire_graph = crate::wire_id::WireGraph::of_package_value(&wire)
         .expect("the package graph has node identities");
     let keys: Vec<_> = grouped
         .iter()

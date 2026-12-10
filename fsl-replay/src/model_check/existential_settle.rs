@@ -31,7 +31,7 @@ pub enum ExistentialSettlementRefusal {
     #[error("hyper certificate input does not admit: HP-5-instance")]
     InvalidInstance {
         /// The untouched producer result, including its certificate and counts.
-        instance: ExistentialInstanceOutcome,
+        instance: Box<ExistentialInstanceOutcome>,
     },
 }
 
@@ -180,7 +180,9 @@ fn bind_instance(
     ExistentialSettlementRefusal,
 > {
     if parameters.len() != instance.instance.len() {
-        return Err(ExistentialSettlementRefusal::InvalidInstance { instance });
+        return Err(ExistentialSettlementRefusal::InvalidInstance {
+            instance: Box::new(instance),
+        });
     }
     let over = parameters
         .iter()
@@ -200,7 +202,9 @@ fn bind_instance(
     match over {
         Ok(over) => Ok((instance, over)),
         Err(ProductClosureRefusal::Input("HP-5-instance")) => {
-            Err(ExistentialSettlementRefusal::InvalidInstance { instance })
+            Err(ExistentialSettlementRefusal::InvalidInstance {
+                instance: Box::new(instance),
+            })
         }
         Err(refusal) => Err(refusal.into()),
     }

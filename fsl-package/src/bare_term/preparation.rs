@@ -3,11 +3,11 @@
 
 use ix_trace_rs::implements;
 
+use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, CheckedSourceRef,
 };
 use filament_exact::IntegerDecimalBudget;
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 
 struct Admission<'a> {
     caller: Option<&'a mut dyn IntegerDecimalBudget>,

@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_semantics::check::wire_id::{
+use fsl_package::wire_id::{
     certificate_identity, component_key_held, foreign_id_container, key_subject_package, WireGraph,
 };
 use fsl_semantics::check::ComponentPackages;

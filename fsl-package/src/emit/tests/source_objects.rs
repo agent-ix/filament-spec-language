@@ -430,7 +430,7 @@ fn correspondence_test_evidence(emission: &Emission, document: &[u8]) -> Checked
 
 fn read_mutated_correspondence(wire: &Value, document: &[u8], emission: &Emission) -> Read {
     let mut slotted = wire.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut slotted);
+    crate::wire_id::write_operand_rows(&mut slotted);
     let bytes = filament_canonical::to_vec(&slotted, ceiling().canonical()).expect("canonical");
     read_v2(
         &bytes,
@@ -1108,7 +1108,7 @@ fn source_object_node(wire: &Value, name: &str) -> usize {
 /// FSL's I2 read of an edited `wire`, with its lock's features as evidence.
 fn read_edited(wire: &Value) -> Read {
     let mut slotted = wire.clone();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut slotted);
+    crate::wire_id::write_operand_rows(&mut slotted);
     let bytes = filament_canonical::to_vec(&slotted, ceiling().canonical()).expect("canonical");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {

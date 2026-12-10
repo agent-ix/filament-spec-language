@@ -169,6 +169,84 @@ use fsl_eval::probabilistic::MeasurePlan;
 
 #[trace("FR-1051-AC-1")]
 #[test]
+fn checker_code_cannot_name_the_encoding_kernel() {
+    let fixture = Fixture::new();
+    fixture.checker("use fsl_eval_kernel::Enc;\n");
+    fixture.package(
+        "fsl-replay",
+        "fsl-eval = { path = \"../fsl-eval\" }\nfsl-eval-kernel = \"1\"\nfilament-exact = \"1\"\n",
+    );
+    let outcome = fixture.run(&BARE);
+    assert!(!outcome.passed());
+    assert_eq!(
+        outcome.findings,
+        ["checker code names fsl_eval_kernel::Enc outside the trusted base: fsl-replay/src/certificate.rs:1"]
+    );
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn moved_kernel_state_key_is_admitted_without_admitting_other_kernel_items() {
+    const B14: BaseRow = BaseRow {
+        id: "B-14",
+        modules: &["fsl_eval_kernel"],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_eval_kernel::StateKey"],
+    };
+    const BASE_WITH_B14: &[BaseRow] = &[BASE[0], BASE[1], BASE[2], B14];
+    let spec_differences = spec::differences(&read(REQUIREMENT), &data::FSL);
+    assert!(
+        spec_differences
+            .iter()
+            .all(|difference| !difference.contains("B-14")),
+        "{spec_differences:#?}"
+    );
+    let fixture = Fixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"fsl-eval-kernel\", \"fsl-eval\", \"fsl-replay\", \"fsl-analyze\"]\nresolver = \"2\"\n",
+    );
+    fixture.package("fsl-eval-kernel", "");
+    fixture.write(
+        "fsl-eval-kernel/src/lib.rs",
+        "pub struct StateKey; pub struct Enc;\n",
+    );
+    fixture.package(
+        "fsl-eval",
+        "fsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\n",
+    );
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod simulation { pub use fsl_eval_kernel::StateKey; }\n",
+    );
+    fixture.package(
+        "fsl-replay",
+        "fsl-eval = { path = \"../fsl-eval\" }\nfsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\nfilament-exact = \"1\"\n",
+    );
+    fixture.checker(
+        "use fsl_eval::simulation::StateKey;\nuse fsl_eval_kernel::Enc;\npub fn f(_: (StateKey, Enc)) {}\n",
+    );
+    let outcome = fixture.run(&Policy {
+        base: BASE_WITH_B14,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert!(!outcome.findings.is_empty(), "{}", outcome.report());
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .all(|finding| finding.contains("fsl_eval_kernel::Enc")),
+        "{:#?}",
+        outcome.findings
+    );
+}
+
+#[trace("FR-1051-AC-1")]
+#[test]
 fn checker_code_naming_only_the_base_passes() {
     let fixture = Fixture::new();
     fixture.checker(

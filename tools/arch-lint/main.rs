@@ -66,6 +66,7 @@ fn usage() -> Error {
          arch-lint read-errors --fsl <path>\n\
          arch-lint import-graph --fsl <path>\n\
          arch-lint evaluator-imports --fsl <path>\n\
+         arch-lint checker-wire-imports --fsl <path>\n\
          arch-lint checked-input --fsl <path>\n\
          arch-lint canonical-types --fsl <path>\n\
          arch-lint guards --fsl <path> [--ir <path> --rt <path> --cg <path>] [--base <revision>]\n\
@@ -445,6 +446,14 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             }
             arch_lint::evaluator_imports::run(&root)
         }
+        "checker-wire-imports" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            arch_lint::checker_wire_imports::run(&root)
+        }
         "checked-input" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;
@@ -792,6 +801,10 @@ fn run_guards(mut args: Vec<String>, slow: bool) -> Result<(String, bool)> {
             .map(str::to_owned)
             .collect(),
         vec!["evaluator-imports", "--fsl", &fsl]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        vec!["checker-wire-imports", "--fsl", &fsl]
             .into_iter()
             .map(str::to_owned)
             .collect(),

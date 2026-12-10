@@ -27,7 +27,7 @@ fn emitted(package: &fsl_package::CheckedPackage) -> (Vec<u8>, Value) {
     .unwrap_or_else(|refusal| panic!("S4 emits the hyper clause: {refusal:?}"));
     let bytes = emission.package().bytes().to_vec();
     let mut wire = serde_json::from_slice(&bytes).expect("wire JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");
     (bytes, wire)
 }
@@ -126,7 +126,7 @@ fn assert_root_over_refused(wire: &Value, documents: &[Vec<u8>], at: usize, root
     dependencies.push(root);
     dependencies.sort_by_key(|id| order.iter().position(|node| node == id));
     dependencies.dedup();
-    fsl_semantics::check::wire_id::write_operand_rows(&mut raw);
+    fsl_package::wire_id::write_operand_rows(&mut raw);
     let edited = serde_json::to_vec(&raw).expect("bytes");
     let CheckedPackageV2ReadResult::Refused(refusal) = read(&edited, documents) else {
         panic!("a model-root over on this wrapper is refused");

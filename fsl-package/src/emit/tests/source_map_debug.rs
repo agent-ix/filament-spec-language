@@ -11,8 +11,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::PackageSourceMap;
 
 use super::*;
+use crate::wire_id::WireGraph;
 use filament_contract_model::CheckedNodePathSegment;
-use fsl_semantics::check::wire_id::WireGraph;
 
 /// The key of the sum `x + x + ...` of `depth` additions: each key nests the
 /// previous, every nested node one shared `Arc`.

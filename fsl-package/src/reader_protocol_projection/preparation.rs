@@ -5,7 +5,7 @@
 // paid slot index. No raw-ID comparator or allowance is recreated here.
 use ix_trace_rs::implements;
 
-pub(crate) use fsl_semantics::check::wire_id::compare_node_ids_with as compare_node_ids;
+pub(crate) use crate::wire_id::compare_node_ids_with as compare_node_ids;
 
 pub(super) mod body;
 pub(super) mod caller;
@@ -18,8 +18,8 @@ mod type_copy;
 pub(super) mod unit_copy;
 pub use type_copy::admit_exact_type_copy;
 
+use crate::wire_id::WireGraphPreparationError;
 use filament_exact::IntegerDecimalBudget;
-use fsl_semantics::check::wire_id::WireGraphPreparationError;
 
 /// Storage/identity operations of the original root-context location walk.
 /// This selects the existing ordinary contract or borrows its actual caller.

@@ -99,7 +99,7 @@ pub fn emit_verification_plans(
                             name: step.name.name.clone(),
                             claim: VerificationPlanClaim {
                                 node: verification_plan::native::from_structural(
-                                    &fsl_semantics::check::wire_id::structural_id(&node),
+                                    &crate::wire_id::structural_id(&node),
                                 ),
                                 occurrence: CheckedOccurrence {
                                     role: serde_json::from_value(serde_json::Value::String(

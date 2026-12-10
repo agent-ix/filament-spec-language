@@ -128,7 +128,7 @@ fn node_with<'w>(wire: &'w Value, key: &Value) -> &'w Value {
 }
 
 fn key(wire: &Value, value: &Value) -> NodeKey {
-    fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .key_of_value(value)
         .expect("a structural node key")
@@ -283,7 +283,7 @@ fn refusal_after(
     edit: impl FnOnce(&mut Value),
 ) -> filament_contract_model::CheckedPackageRefusal {
     let mut envelope = compiled.wire.clone();
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(&envelope).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&envelope).unwrap();
     let node = envelope["semantic_graph"]["nodes"]
         .as_array_mut()
         .expect("nodes")

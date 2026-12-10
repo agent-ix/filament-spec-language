@@ -11,6 +11,8 @@ pub mod walk;
 pub mod canonical_types;
 /// Checked-input source guard for stage crate boundaries.
 pub mod checked_input;
+/// FR-060-AC-13: the checker names no wire type.
+pub mod checker_wire_imports;
 /// Per-package default-feature library compile guard.
 pub mod default_feature_lib;
 /// Per-crate ratchet for ignored `map_err` sources.
@@ -51,5 +53,7 @@ pub mod test_binary_size;
 pub mod trace_ids;
 /// Shipped Rust source scanner used by workspace architecture guards.
 pub mod typestate_scan;
+/// ADR-039 guards on items widened for a crate split.
+pub mod widened_items;
 /// Workspace paths shared by source guards.
 pub mod workspace;

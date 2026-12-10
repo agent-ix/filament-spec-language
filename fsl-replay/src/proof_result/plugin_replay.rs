@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
-use crate::execute::{process_provider_obligation, BoundEntries, IdentityEncodeError};
+use crate::call_site::value_identity::IdentityEncodeError;
+use crate::execute::{process_provider_obligation, BoundEntries};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef};
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDiagnostic;

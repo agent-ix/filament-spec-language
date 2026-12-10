@@ -13,11 +13,10 @@ use std::{cmp::Ordering, fmt};
 
 use super::funding::Funding;
 use super::replay::{ReplayResources, ReplayStop};
+pub use crate::certificate::resources::CheckerResources as TaskReplayResources;
 pub(in super::super) use crate::certificate::resources::Scope;
-pub use crate::certificate::resources::{
-    CheckerResourceRefusal as TaskReplayResourceRefusal, CheckerResources as TaskReplayResources,
-};
 use crate::outcome::TaskProductTraceReplayRefusal;
+pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal as TaskReplayResourceRefusal;
 
 /// Typed diagnostic values keep arbitrary formatting out of resource admission.
 pub(in super::super) enum Diagnostic<'a> {

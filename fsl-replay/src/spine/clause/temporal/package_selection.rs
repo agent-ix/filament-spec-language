@@ -60,7 +60,7 @@ pub enum PackageSelectionNotRead {
     /// The original run refusal, retaining its call stage and source identity.
     Run(Box<super::RunRefusal>),
     /// Attribution is unavailable beside the original evaluated result.
-    Attribution(Box<super::package_window::PackageAtomAttributionFailure>),
+    Attribution(Box<crate::spine::PackageAtomAttributionFailure>),
 }
 
 impl PackageSelectionNotRead {

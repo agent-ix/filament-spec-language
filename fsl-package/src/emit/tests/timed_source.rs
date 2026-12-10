@@ -180,7 +180,8 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     let admitted = read.into_value().admitted;
     let identities = checked
         .graph()
-        .selected_exact_identities(
+        .selected_rows()
+        .exact_identities(
             &admitted,
             &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
         )

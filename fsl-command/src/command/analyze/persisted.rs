@@ -50,7 +50,7 @@ pub enum AnalyzeReadError {
     },
     /// Original recording read work/storage denial, preserving its native owner.
     #[error("{0}")]
-    NativeJoin(#[from] fsl_package::NativeJoinFailure),
+    NativeJoin(#[source] std::pin::Pin<Box<fsl_package::NativeJoinFailure>>),
     /// The original resource-only native read owner, including precise first denial.
     #[error("{0}")]
     NativePrefix(#[from] fsl_replay::NativeProtocolPrefixRefusal),
@@ -71,10 +71,10 @@ pub enum AnalyzeReadError {
     Outcome(#[from] fsl_replay::OutcomeReadError),
     /// The authoritative record reader retained its original source.
     #[error(transparent)]
-    Record(#[from] ResultEntryRefusal),
+    Record(Box<ResultEntryRefusal>),
     /// The native outcome assembly retained its original typed refusal.
     #[error(transparent)]
-    Item(#[from] fsl_replay::OutcomeItemError),
+    Item(Box<fsl_replay::OutcomeItemError>),
     /// The authoritative assignments reader retained its original source.
     #[error(transparent)]
     Assignments(#[from] fsl_replay::PluginResultRefusal),
@@ -105,6 +105,24 @@ pub enum AnalyzeReadError {
     /// The original native evaluation invariant failure.
     #[error("native value replay failed: {0:?}")]
     Evaluation(filament_semantic_value::catalog::InternalFault),
+}
+
+impl From<ResultEntryRefusal> for AnalyzeReadError {
+    fn from(refusal: ResultEntryRefusal) -> Self {
+        Self::Record(Box::new(refusal))
+    }
+}
+
+impl From<fsl_package::NativeJoinFailure> for AnalyzeReadError {
+    fn from(failure: fsl_package::NativeJoinFailure) -> Self {
+        Self::NativeJoin(Box::pin(failure))
+    }
+}
+
+impl From<fsl_replay::OutcomeItemError> for AnalyzeReadError {
+    fn from(error: fsl_replay::OutcomeItemError) -> Self {
+        Self::Item(Box::new(error))
+    }
 }
 
 /// Typed observations retained for downstream policy; this type makes no storage decision.
@@ -1483,7 +1501,7 @@ impl<'a> AnalyzeReadContext<'a> {
         &self,
         item: &ReadItem,
         expected: &Value,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &fsl_package::wire_id::WireGraph,
         remaining: &mut u64,
     ) -> Result<fsl_analyze::value_check::ValueCounterexample, AnalyzeReadError> {
         let replay = item

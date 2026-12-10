@@ -114,11 +114,8 @@ impl SourceCheckedGraph {
         &self,
         identity: &filament_exact::NodeKey,
     ) -> Option<(&CheckedRefinement, &RefinementFacts)> {
-        self.refinements_with_facts().find(|(_, facts)| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *identity)
-        })
+        self.refinements_with_facts()
+            .find(|(refinement, _)| refinement.identity() == Some(identity))
     }
 
     /// The facts beside `protocol`. The whole record is compared, so a record

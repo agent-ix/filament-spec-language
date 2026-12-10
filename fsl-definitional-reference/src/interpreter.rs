@@ -5,11 +5,11 @@ use filament_checked::model::timed::CheckedTimedModel;
 use std::collections::BTreeMap;
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind, OrderedKind};
-use filament_contract_model::{CheckedFieldScope, CheckedFrameModification};
 use filament_exact::{Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
 
 use filament_checked::CheckedNode;
+use fsl_semantics::check::FrameWrite;
 use fsl_semantics::CheckedGraph;
 
 use crate::{ReferenceRefusal, TinyMdp};
@@ -332,29 +332,29 @@ pub(crate) fn operation_frame_allows_transition(
     let rows = graph
         .operation_effects()
         .ok_or_else(|| unsupported("operation without checked effects"))?;
-    let mut matching = rows
-        .iter()
-        .filter(|row| row.operation.as_ref() == operation);
+    let mut matching = rows.iter().filter(|row| row.operation == operation);
     let row = matching
         .next()
         .ok_or_else(|| unsupported("operation without a checked effect row"))?;
     if matching.next().is_some() {
         return Err(unsupported("operation name with ambiguous checked effects"));
     }
-    let effects = &row.effect;
-    if !effects.creates.is_empty()
-        || !effects.deletes.is_empty()
-        || !effects.deletes_scoped.is_empty()
+    if !row.creates.is_empty()
+        || !row.deletes.is_empty()
+        || row.deletes_receiver
+        || !row.deletes_arguments.is_empty()
     {
         return Err(unsupported("object creation or deletion effect"));
     }
     let mut writes = Vec::new();
-    for modification in &effects.modifies {
-        match modification {
-            CheckedFrameModification::Field { name, scope, .. } => {
-                writes.push((name.as_ref(), scope))
-            }
-            CheckedFrameModification::Relationship { .. } => {
+    for write in &row.writes {
+        match write {
+            FrameWrite::Field {
+                name,
+                receiver_only,
+                ..
+            } => writes.push((name.as_str(), *receiver_only)),
+            FrameWrite::Relationship(_) => {
                 return Err(unsupported("relationship effect"));
             }
         }
@@ -374,12 +374,8 @@ pub(crate) fn operation_frame_allows_transition(
         {
             continue;
         }
-        let granted = writes.iter().any(|(name, scope)| {
-            name == field
-                && match scope {
-                    CheckedFieldScope::EveryObject => true,
-                    CheckedFieldScope::Receiver => receiver == Some(object.as_str()),
-                }
+        let granted = writes.iter().any(|(name, receiver_only)| {
+            name == field && (!receiver_only || receiver == Some(object.as_str()))
         });
         if !granted {
             return Ok(false);

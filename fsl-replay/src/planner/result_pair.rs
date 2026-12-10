@@ -31,13 +31,25 @@ pub enum PlannerResultPairError {
     Canonical(#[from] CanonicalJsonError),
     /// The paired request did not pass FSpec FR-492 admission.
     #[error(transparent)]
-    Request(#[from] RequestRefusal),
+    Request(Box<RequestRefusal>),
     /// The admitted request could not be settled.
     #[error(transparent)]
-    Settlement(#[from] SettleRefusal),
+    Settlement(Box<SettleRefusal>),
     /// The existing planner result could not be serialized.
     #[error(transparent)]
     Result(#[from] super::KeyWireError),
+}
+
+impl From<RequestRefusal> for PlannerResultPairError {
+    fn from(refusal: RequestRefusal) -> Self {
+        Self::Request(Box::new(refusal))
+    }
+}
+
+impl From<SettleRefusal> for PlannerResultPairError {
+    fn from(refusal: SettleRefusal) -> Self {
+        Self::Settlement(Box::new(refusal))
+    }
 }
 
 /// A complete original request and its existing planner result.

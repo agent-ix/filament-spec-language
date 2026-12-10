@@ -22,6 +22,7 @@ paths = [
     "read_limits",
     "source_enum_catalog",
     "term_scan",
+    "wire_id",
 ]
 
 [[crates]]
@@ -81,5 +82,7 @@ paths = [
     "emit",
     "emit_own_evidence",
     "verification_plan_write",
+    "operation_rows",
+    "refinement_body",
     "source_supply",
 ]

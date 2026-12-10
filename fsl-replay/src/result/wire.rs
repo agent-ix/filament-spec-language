@@ -16,7 +16,6 @@ use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 #[cfg(test)]
 use filament_exact::Origin;
 use filament_exact::Value;
-use filament_semantic_value::location::ExpressionLocation as Location;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::{
@@ -1367,11 +1366,6 @@ fn is_spelling(text: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         })
-}
-
-pub(super) fn expression_location_json(location: &Location) -> serde_json::Value {
-    serde_json::to_value(ExpressionLocationWire::of(location))
-        .expect("expression location wire form is serializable")
 }
 
 /// Whether `left` and `right` have the same typed value encoding; a value

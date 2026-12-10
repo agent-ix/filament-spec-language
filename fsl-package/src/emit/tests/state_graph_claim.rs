@@ -147,7 +147,7 @@ pub(super) fn claim_of<'w>(wire: &'w Value, kind: &str) -> &'w Value {
 }
 
 pub(super) fn key(wire: &Value, node: &Value) -> NodeKey {
-    fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    crate::wire_id::WireGraph::of_package_value(wire)
         .unwrap()
         .key_of_value(&node["node_id"])
         .expect("a structural node key")
@@ -229,7 +229,7 @@ fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
     assert_eq!(
         unique_root.from(),
         Some(
-            &fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+            &crate::wire_id::WireGraph::of_package_value(wire)
                 .unwrap()
                 .key_of_value(target(binding(&unique["body"], "from")))
                 .unwrap()
@@ -237,7 +237,7 @@ fn the_three_forms_emit_claim_nodes_the_i2_read_admits() {
     );
     assert_eq!(
         unique_root.target(),
-        &fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+        &crate::wire_id::WireGraph::of_package_value(wire)
             .unwrap()
             .key_of_value(target(binding(&unique["body"], "target")))
             .unwrap()

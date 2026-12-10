@@ -12,37 +12,10 @@
 use filament_exact::{IntegerInterval, NodeKey, Origin};
 use fsl_foundation::bound::ProofBound;
 
+use crate::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::OperandIdentity;
 use fsl_package::{ObligationIdentity, ObligationIdentityError};
 use ix_trace_rs::implements;
-
-/// Why an identity could not be minted. The claim refuses; no identity is
-/// ever produced from an error.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum IdentityEncodeError {
-    /// An occurrence ordinal beyond the identity's `u32` ordinal.
-    #[error("the integer {magnitude} is beyond the identity's ordinal range")]
-    IntegerBeyondEncoder {
-        /// The refused integer.
-        magnitude: i128,
-    },
-    /// Two harness bounds of one operand name the same domain key.
-    #[error("two harness bounds name the domain key {key}")]
-    DuplicateKey {
-        /// The repeated key, in its display form.
-        key: String,
-    },
-    /// A value-parity argument's `position` is not its index in the declared
-    /// parameter list (FR-484): the arguments are never sorted, so the list
-    /// and the positions must already agree.
-    #[error("the value-parity argument at index {index} claims position {position}")]
-    PositionOrder {
-        /// The argument's index in the list.
-        index: usize,
-        /// The position the argument claims.
-        position: usize,
-    },
-}
 
 fn ordinal_of(origin: &Origin) -> Result<u32, IdentityEncodeError> {
     u32::try_from(origin.ordinal()).map_err(|_| IdentityEncodeError::IntegerBeyondEncoder {
@@ -118,51 +91,6 @@ pub fn parity_obligation(
         None,
         ordinal_of(&preimage.occurrence)?,
     ))
-}
-
-/// FR-484: one declared parameter of a function-value parity claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ValueParityArgument {
-    /// The parameter's `value`/`parameter` node id, the id
-    /// `FunctionSite.parameters` pairs with the parameter.
-    pub parameter: NodeKey,
-    /// The parameter's zero-based position in the declared parameter list.
-    pub position: usize,
-    /// The node id of the parameter node's `semantic_type`, its declared
-    /// type.
-    pub semantic_type: NodeKey,
-}
-
-/// FR-484's preimage of a function-value parity claim. The occurrence key
-/// (the function's one `declaration` occurrence) and the `subject_kind` are
-/// fixed by the form and are not fields.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ValueParityPreimage {
-    /// The function's checked `function` node id.
-    pub node: NodeKey,
-    /// One entry per declared parameter, in declared parameter order.
-    pub arguments: Vec<ValueParityArgument>,
-}
-
-/// FR-484: the identity of a function-value parity claim: the function node,
-/// no owning model and ordinal 0 (the function's one `declaration`
-/// occurrence). An argument whose `position` is not its index refuses
-/// [`IdentityEncodeError::PositionOrder`].
-pub fn value_parity_obligation(
-    preimage: &ValueParityPreimage,
-) -> Result<ObligationIdentity, IdentityEncodeError> {
-    if let Some((index, argument)) = preimage
-        .arguments
-        .iter()
-        .enumerate()
-        .find(|(index, argument)| argument.position != *index)
-    {
-        return Err(IdentityEncodeError::PositionOrder {
-            index,
-            position: argument.position,
-        });
-    }
-    Ok(ObligationIdentity::new(preimage.node.clone(), None, 0))
 }
 
 /// FR-290-AC-13: the obligation identity of a process-provider item: the

@@ -181,7 +181,7 @@ pub enum BareFairnessRefusal {
     Native(#[from] NativeRowError),
     /// The admitted structural identity could not be materialized.
     #[error(transparent)]
-    Structural(#[from] fsl_semantics::check::wire_id::WireIdError),
+    Structural(#[from] crate::wire_id::WireIdError),
     /// A prepaid structural-key reservation failed.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
@@ -422,7 +422,7 @@ impl<'p> BarePackage<'p> {
         declaration: &CheckedNodeId,
         budget: &mut NativeJoinBudget,
     ) -> Result<BareClauseConstraints<'a>, BareFairnessRefusal> {
-        use fsl_semantics::check::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
+        use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
         let locus = native_row::start(budget, "temporal_clause_constraints")?;
         let mut work = MeteredFairness { budget, locus };
         work.visit()?;
@@ -1729,7 +1729,7 @@ impl<'p> BarePackage<'p> {
         &'view self,
         clause: &NodeKey,
         name: &str,
-        graph: &fsl_semantics::check::wire_id::WireGraph,
+        graph: &crate::wire_id::WireGraph,
         admission: &SlotAdmission<'_>,
         make_walker: impl FnOnce() -> Result<BareWalker<'view>, BareProtocolPreparationError>,
         mut validate: impl FnMut(&ReaderProtocolProjection, &NodeKey) -> Result<(), SlotFailure>,
@@ -2048,7 +2048,7 @@ pub(crate) fn declaration_index_with(
     node: &CheckedNodeId,
     form: &str,
     budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-) -> Result<Option<usize>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
     declaration_index_using(package, node, form, Some(budget))
 }
 
@@ -2058,8 +2058,8 @@ fn declaration_index_using(
     node: &CheckedNodeId,
     form: &str,
     mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
-) -> Result<Option<usize>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
-    use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
+    use crate::wire_id::WireGraphPreparationError as Error;
     fn work(
         budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
         units: usize,
@@ -2437,19 +2437,21 @@ impl<'p> BarePackage<'p> {
                         work.text(&selected.region.source.authority)?;
                         work.text(&selected.region.source.identity)?;
                     }
-                    Some(filament_contract_model::CheckedTemporalIntervalSource {
-                        operator_region: filament_contract_model::CheckedSourceRegion {
-                            source: selected.region.source.clone(),
-                            start: operator_start,
-                            end: operator_end,
+                    Some(fsl_semantics::model::carried::CarriedIntervalSource::new(
+                        filament_contract_model::CheckedTemporalIntervalSource {
+                            operator_region: filament_contract_model::CheckedSourceRegion {
+                                source: selected.region.source.clone(),
+                                start: operator_start,
+                                end: operator_end,
+                            },
+                            region: filament_contract_model::CheckedSourceRegion {
+                                source: selected.region.source.clone(),
+                                start,
+                                end,
+                            },
+                            source_ordinal,
                         },
-                        region: filament_contract_model::CheckedSourceRegion {
-                            source: selected.region.source.clone(),
-                            start,
-                            end,
-                        },
-                        source_ordinal,
-                    })
+                    ))
                 } else {
                     None
                 };

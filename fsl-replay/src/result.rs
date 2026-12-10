@@ -35,6 +35,7 @@ mod wire;
 use crate::identity::TracePosition;
 pub use cause_codec::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
@@ -262,7 +263,8 @@ pub(crate) fn keep_incomplete_fields_json(
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
-    wire::expression_location_json(location)
+    serde_json::to_value(ExpressionLocationWire::of(location))
+        .expect("expression location wire form is serializable")
 }
 
 /// The verdict a proved or replayed outcome settles to, taken from the

@@ -597,7 +597,7 @@ fn random_parameter_round_trips() {
     };
     let (_, read) = emit_and_read(&package, &document);
     let (admitted, source_map) = admitted_of(read);
-    let declaring = fsl_semantics::check::wire_id::structural_id(
+    let declaring = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(
             checked.operation().declaring_key().unwrap(),
         )
@@ -676,7 +676,7 @@ fn workload_round_trips() {
     let [(operation, _)] = checked.operations() else {
         panic!("one weighted operation");
     };
-    let model = fsl_semantics::check::wire_id::structural_id(
+    let model = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(operation.declaring_key().unwrap())
             .expect("the model type has a node key"),
     );
@@ -1068,7 +1068,7 @@ fn a_workload_over_two_types_with_a_shared_supertype_names_the_lineage_type() {
     assert!(leaf.node.ends_with("/Leaf"), "{leaf:?}");
     let (_, read) = emit_and_read(&package, &document);
     let (admitted, _) = admitted_of(read);
-    let model = fsl_semantics::check::wire_id::structural_id(
+    let model = crate::wire_id::structural_id(
         &fsl_semantics::model::key::object_type_node_key(&leaf).expect("a node key"),
     );
     let reads = admitted.workloads(&model);

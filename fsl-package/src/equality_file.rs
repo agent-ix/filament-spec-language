@@ -1921,7 +1921,7 @@ mod tests {
     /// Joins over the nodes `E` (an equality application), `U` and `V`.
     fn joins() -> (Joins, BTreeMap<&'static str, NodeKey>) {
         let ids = ["E", "U", "V"].map(id);
-        let graph = fsl_semantics::check::wire_id::WireGraph::new(ids.iter()).unwrap();
+        let graph = crate::wire_id::WireGraph::new(ids.iter()).unwrap();
         let mut joins = Joins {
             ids: BTreeMap::new(),
             keys: BTreeMap::new(),

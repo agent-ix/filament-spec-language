@@ -48,13 +48,15 @@ pub use protocol::{
     UnsupportedDiagnostic,
 };
 mod temporal;
+pub(crate) use crate::shared_wire::model_step::ModelStepRead;
+pub(crate) use crate::shared_wire::model_step::ModelTransitionRead;
+pub(crate) use crate::shared_wire::model_step::StepTag;
 pub(crate) use temporal::undefined_cause;
 pub(crate) use temporal::{fairness_wire, replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
-    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StepTag,
-    TemporalRecord, UndefinedLocusRead,
+    ModelBindingRead, ProgressValueRead, TemporalRecord, UndefinedLocusRead,
 };
 
 /// Why a clause-run report could not be written as a canonical document.
@@ -81,7 +83,7 @@ pub enum NativeRunResultError {
     ModelSelectionRequired,
     /// A body-walk failure reached a boundary that only reads occurrence metadata.
     #[error("unexpected body-walk attribution at a metadata boundary: {}", .0.reason)]
-    SourceAttributionInvariant(Box<super::clause::PackageAtomAttributionFailure>),
+    SourceAttributionInvariant(Box<super::PackageAtomAttributionFailure>),
     /// A temporal report's basis is not its verdict's FR-266 Temporal row.
     #[error("temporal basis disagrees with its verdict")]
     TemporalBasis,

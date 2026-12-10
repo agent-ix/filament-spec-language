@@ -212,8 +212,8 @@ pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub(crate) use unit::SelectedModelsParts;
 pub use unit::{
     admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
-    OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause,
-    UnitIntakeRefusal,
+    OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels, TypeInvariantFailure,
+    UnitIntakeCause, UnitIntakeRefusal,
 };
 pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
 

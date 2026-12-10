@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::wire_id::StructuralIds;
 use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole,
@@ -20,7 +21,6 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::RequirementRecord;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;

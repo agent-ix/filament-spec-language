@@ -12,7 +12,7 @@ use filament_exact::{
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticPreparationBudget};
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 use ix_trace_rs::trace;
 
 struct Admission<'a> {

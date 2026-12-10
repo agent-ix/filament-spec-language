@@ -162,3 +162,154 @@ fn reference_evaluates_disjunction_and_implication_in_claim_predicates() {
         "Vacuous"
     ));
 }
+
+/// The checked graph of `unit` over the domain package `document`.
+fn checked(unit: &str, document: &[u8]) -> fsl_semantics::CheckedGraph {
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("reference-model", "frames"),
+        "unit.native",
+        unit.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("the source is within parser limits");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let built = fsl_forms::build_unit(&parsed).expect("the source builds as a unit");
+    let packages = fsl_model_intake::package_input([document]).expect("the model package");
+    let models = fsl_semantics::model::intake::admit_unit(
+        &built.selections().models,
+        &packages,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .expect("the model is admitted");
+    fsl_semantics::check::PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "reference-model".to_owned(),
+        built,
+        models,
+        Vec::new(),
+    )
+    .expect("the unit assembles")
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        filament_semantic_value::checking::CheckingLimits::default(),
+        &fsl_definitional_reference::ReferenceRewardEvaluator,
+    )
+    .expect("the unit checks")
+}
+
+/// A coin with the bits `v` and `w`, whose operation `set` writes `v` and
+/// whose postcondition accepts every post-state.
+fn framed_coin() -> crate::prob_world::Model {
+    let mut model = crate::prob_world::tossed_coin("");
+    let bit = model.fields[0].1.clone();
+    model.fields.push(("w", bit));
+    model.operations[0].name = "set";
+    model.operations[0].parameters = Vec::new();
+    model.operations[0].modifies = vec!["v"];
+    model.operations[0].deletes = false;
+    model.body = "post Any using v on M::Coin::set { true }\n".to_owned();
+    model
+}
+
+/// The post-states the reference accepts for `set` on the coin `c` from the
+/// all-zero state, over the bits `c.v`, `d.v` and `c.w`.
+fn framed_successors(
+    graph: &fsl_semantics::CheckedGraph,
+) -> Result<Vec<String>, fsl_definitional_reference::ReferenceRefusal> {
+    use filament_exact::{NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId};
+    let clause = graph.state_clause("Any").expect("the postcondition");
+    let receiver = Value::Reference(ObjectReference::new(
+        UniverseId::new(
+            NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)
+                .expect("a receiver identity"),
+        ),
+        clause.context().clone(),
+        ObjectId::new("c").expect("a non-empty object id"),
+    ));
+    let bits = || {
+        vec![
+            Value::Integer(Integer::from(0_i64)),
+            Value::Integer(Integer::from(1_i64)),
+        ]
+    };
+    let states = ReferenceFiniteState::enumerate(
+        [("c", "v"), ("d", "v"), ("c", "w")]
+            .map(|(object, field)| (object.to_owned(), field.to_owned(), bits()))
+            .into_iter()
+            .collect(),
+    )?;
+    let transition = fsl_definitional_reference::ReferenceTransitionGraph::from_operation(
+        graph,
+        "set",
+        &[receiver],
+        states,
+    )?;
+    let zero = transition
+        .states()
+        .iter()
+        .position(|state| !format!("{state:?}").contains('1'))
+        .expect("the all-zero state");
+    Ok(transition
+        .successors(zero)
+        .expect("a state of the graph")
+        .iter()
+        .map(|next| format!("{:?}", transition.states()[*next]))
+        .collect())
+}
+
+/// FR-1051-AC-19: the reference reads an operation's checked frame: a write
+/// of every object's field changes it on each object, a receiver write only on
+/// the receiver, and no other field changes; a creation or a deletion refuses.
+#[trace("FR-1051-AC-19")]
+#[test]
+fn reference_reads_the_checked_operation_frame() {
+    let model = framed_coin();
+    for (document, accepted) in [
+        (model.unit_and_document(), 4),
+        (model.unit_and_receiver_scoped_document(), 2),
+    ] {
+        let (unit, document) = document;
+        let graph = checked(&unit, &document);
+        assert_eq!(
+            fsl_definitional_reference::validate_tiny_fragment(&graph),
+            Ok(())
+        );
+        let successors = framed_successors(&graph).expect("a field-writing frame");
+        assert_eq!(successors.len(), accepted, "{successors:#?}");
+        // `c.w` is outside the frame, so no accepted post-state sets it.
+        let set = Value::Integer(Integer::from(1_i64));
+        let entry = format!("(\"c\", \"w\"): {set:?}");
+        assert!(
+            successors.iter().all(|state| !state.contains(&entry)),
+            "{successors:#?}"
+        );
+    }
+
+    for member in ["creates", "deletes"] {
+        let (unit, document) = model.unit_and_document();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&document).expect("the model is JSON");
+        for declared in document["types"].as_array_mut().expect("types") {
+            if let Some(operations) = declared
+                .get_mut("operations")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                for operation in operations {
+                    operation["frame"][member] = serde_json::json!([model.ident("Coin")]);
+                }
+            }
+        }
+        let graph = checked(&unit, &serde_json::to_vec(&document).expect("JSON"));
+        let refused = [
+            fsl_definitional_reference::validate_tiny_fragment(&graph).err(),
+            framed_successors(&graph).err(),
+        ]
+        .map(|refusal| refusal.map(|refusal| refusal.construct));
+        assert_eq!(
+            refused,
+            [(); 2].map(|()| Some("object creation or deletion effect".to_owned())),
+            "{member}"
+        );
+    }
+}

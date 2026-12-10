@@ -540,7 +540,7 @@ fn reference_targets(term: &serde_json::Value, targets: &mut Vec<serde_json::Val
 /// Replaces one edited node's dependencies with the distinct references its
 /// body now holds, in structural-key order.
 fn set_body_dependencies(wire: &mut serde_json::Value, position: usize) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let graph = crate::wire_id::WireGraph::of_package_value(wire)
         .expect("the edited wire has a structural graph");
     let node = &mut wire["semantic_graph"]["nodes"][position];
     let mut targets = Vec::new();
@@ -552,7 +552,7 @@ fn set_body_dependencies(wire: &mut serde_json::Value, position: usize) {
 
 /// Recomputes the direct target dependencies of an FR-451 abstraction body.
 fn set_abstraction_dependencies(wire: &mut serde_json::Value, position: usize) {
-    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(wire)
+    let graph = crate::wire_id::WireGraph::of_package_value(wire)
         .expect("the edited wire has a structural graph");
     let body = &wire["semantic_graph"]["nodes"][position]["body"];
     let mut targets = Vec::new();

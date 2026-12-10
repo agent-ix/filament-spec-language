@@ -22,7 +22,7 @@ use filament_contract_model::source_obligation::{
 use filament_contract_model::SourceIdentity;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Locus, StageFailure, Staged};
 use fsl_foundation::Span;
-use fsl_semantics::check::wire_id::structural_id;
+use fsl_package::wire_id::structural_id;
 
 use crate::spine::{CheckedUnit, FrontEndFailure, ParsedUnitSource, PendingObligation};
 

@@ -948,8 +948,11 @@ fn invocation_ref(identity: &str) -> crate::InvocationDocumentRef {
 fn declaration(fixture: &Fixture, name: &str) -> (OccurrenceKey, NodeKey) {
     let graph = fixture.checked.package().graph();
     let callable = graph.callable(name).expect("declared");
-    let parameter = &crate::execute::callable_parameter_keys(fixture.checked.package(), &callable)
-        .expect("a function node")[0];
+    let parameter = &crate::call_site::value_identity::callable_parameter_keys(
+        fixture.checked.package(),
+        &callable,
+    )
+    .expect("a function node")[0];
     let node = callable.identity().clone();
     (
         OccurrenceKey::new(node, Origin::new(Role::new("declaration"), 0)),

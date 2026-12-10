@@ -21,8 +21,8 @@ use filament_exact::{Cancel, Integer, Value, ValueType};
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{checked_occurrence, CheckedPackage};
-use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;
@@ -31,7 +31,7 @@ use super::call::{
     admit_model_arguments, admit_unit_bounds, bind_arguments, convert_call_failure, select,
 };
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
-use crate::execute::callable_parameter_keys;
+use crate::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::walk::{applies, in_body};
 use crate::scalar::operator::ScalarOperator;
 

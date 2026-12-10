@@ -33,14 +33,14 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
-use crate::execute::{
-    callable_parameter_keys, declaration_occurrence, value_parity_obligation,
-    value_parity_preimage, ValueParityPreimage,
-};
 use crate::spine::{self, CompileRefusal, DependencyInput, DependencyInputRefusal, OperationName};
 use crate::{FrameOperation, SourceRegion};
 use fsl_foundation::QualifiedName;
 use fsl_package::{ModelIdentity, ObligationIdentity};
+use value_identity::{
+    callable_parameter_keys, declaration_occurrence, value_parity_obligation,
+    value_parity_preimage, ValueParityPreimage,
+};
 
 /// The package identity and source bytes used to locate a call site.
 ///
@@ -208,6 +208,8 @@ impl std::fmt::Display for ClauseName {
         f.write_str(self.0.as_str())
     }
 }
+
+pub(crate) mod value_identity;
 
 mod sealed {
     use std::collections::BTreeMap;

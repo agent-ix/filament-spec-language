@@ -186,12 +186,10 @@ pub fn settle_step_simulations(
         certificate_limits,
         replay_initial,
     } = item;
-    let entries = request.package.graph().refinements_with_facts()
-        .find(|(_, facts)| {
-            facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == request.refinement)
-        })
+    let entries = request
+        .package
+        .graph()
+        .refinement_emitting(&request.refinement)
         .map(|(_, facts)| facts.step_simulations())
         .filter(|entries| !entries.is_empty())
         .ok_or(StepSimulationRefusal::NoRecords)?;
