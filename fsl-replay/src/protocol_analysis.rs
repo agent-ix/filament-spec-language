@@ -12,6 +12,8 @@
 //! (`max_states`, `max_transitions`, the evaluation meter) are outside the
 //! key (PA-14).
 
+pub use crate::proof_result::native_prefix_refusal::admit_recording_read_charge;
+use crate::proof_result::native_prefix_refusal::charge_original_budget;
 pub use crate::proof_result::protocol_causes::{
     InconclusiveCause, UnsupportedCause, UnsupportedSlug,
 };
@@ -64,19 +66,6 @@ pub fn admit_native_protocol_charge<M: fsl_eval::simulation::protocol::MemoryMod
     if actual_cancel != *cancel {
         return Err(Refusal::ForeignCancellation);
     }
-    charge_original_budget(original, cancel, kind, amount, locus)
-}
-
-/// Charge producer-owned recording reads without entering certificate-checker
-/// admission code.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub fn admit_recording_read_charge(
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     charge_original_budget(original, cancel, kind, amount, locus)
 }
 
@@ -246,72 +235,6 @@ impl fsl_eval::simulation::model::ModelKeyBudget for ProducerNativeModelBudget<'
             )
             .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
     }
-}
-
-fn charge_original_budget(
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    kind: filament_contract_model::NativeJoinChargeKind,
-    amount: u128,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<(), crate::NativeProtocolPrefixRefusal> {
-    use crate::NativeProtocolPrefixRefusal as Refusal;
-
-    let stop = |budget: &fsl_package::NativeJoinBudget| {
-        if let Some(denied) = budget.first_unpaid() {
-            Some(Refusal::Budget {
-                denied,
-                consumed: budget.consumed(),
-                limits: filament_contract_model::NativeJoinCharge {
-                    work: budget.work_limit(),
-                    storage: budget.storage_limit(),
-                },
-                locus: budget.first_unpaid_locus(),
-            })
-        } else {
-            budget
-                .first_unpaid_read_storage()
-                .map(|attempted| Refusal::ReadStorage {
-                    attempted,
-                    consumed: budget.read_storage_consumed(),
-                    limit: budget.read_storage_limit(),
-                    locus: budget.first_unpaid_locus(),
-                })
-        }
-    };
-    let check_stop = || {
-        let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
-        stop(&budget).map_or(Ok(()), Err)
-    };
-    let poll = || {
-        check_stop()?;
-        cancel.poll();
-        check_stop()?;
-        cancel
-            .tripped()
-            .map_or(Ok(()), |cause| Err(Refusal::Cancelled(cause)))
-    };
-    poll()?;
-    let result = {
-        let mut budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
-        if let Some(refusal) = stop(&budget) {
-            Err(refusal)
-        } else {
-            budget
-                .accounted_charge(kind, amount, locus)
-                .map_err(|denied| Refusal::Budget {
-                    denied,
-                    consumed: budget.consumed(),
-                    limits: filament_contract_model::NativeJoinCharge {
-                        work: budget.work_limit(),
-                        storage: budget.storage_limit(),
-                    },
-                    locus: budget.first_unpaid_locus(),
-                })
-        }
-    };
-    result?;
-    poll()
 }
 
 /// The two bounds that are key members (PA-14). There is no default.
