@@ -4963,4 +4963,4 @@ fn place_step_enc<'s>(
 /// Every vector of slot indices below `maxima`, one index per collection,
 /// in ascending lexicographic order; one empty vector for none.
 mod slot_distribution;
-pub(super) use slot_distribution::{distributions_in_scope, slot_vectors};
+use slot_distribution::{distributions_in_scope, slot_vectors};
