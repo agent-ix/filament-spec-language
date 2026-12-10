@@ -5,6 +5,7 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use ix_trace_rs::implements;
 
+/// Apply a fallible change to an accounting record while preserving its first error.
 pub fn update(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
@@ -17,6 +18,7 @@ pub fn update(
 }
 
 #[implements("FR-621-AC-37")]
+/// Copy a model-check record's depth, limits, warnings, and selected method.
 pub fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T, D>,
@@ -54,6 +56,7 @@ pub fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
 }
 
 #[implements("FR-621-AC-37")]
+/// Record a non-meter limit and mark it as reached when one was reported.
 pub fn reached(
     accounting: &mut ItemAccounting,
     reached: Option<fsl_replay::ReachedLimit>,
@@ -73,6 +76,7 @@ pub fn reached(
 }
 
 #[implements("FR-621-AC-37")]
+/// Record the three certificate-check limits used by the zone checker.
 pub fn zone_checker(
     accounting: &mut ItemAccounting,
     limits: fsl_replay::CertificateCheckLimits,
@@ -88,6 +92,7 @@ pub fn zone_checker(
 }
 
 #[implements("FR-621-AC-37")]
+/// Record a limit reached by an incomplete stop, if the cause names one.
 pub fn incomplete_stop(
     accounting: &mut ItemAccounting,
     cause: &fsl_replay::IncompleteCause,

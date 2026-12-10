@@ -25,6 +25,7 @@ impl DocumentSelection {
         }
     }
 
+    /// Copy the authority and identity from a document reference.
     pub fn of(reference: &DocumentRef) -> Self {
         Self {
             authority: reference.authority.clone(),
@@ -32,6 +33,7 @@ impl DocumentSelection {
         }
     }
 
+    /// Encode the selection as its two-field JSON object.
     pub fn wire(&self) -> Value {
         json!({"authority": self.authority, "identity": self.identity})
     }

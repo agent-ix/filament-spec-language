@@ -214,8 +214,11 @@ pub struct Dbm {
 
 /// The effect of intersecting a closed matrix with one constraint.
 pub enum ConstraintEffect {
+    /// The existing matrix already entails the constraint.
     Implied,
+    /// The constraint makes the zone empty.
     Empty,
+    /// The constraint tightens at least one matrix bound.
     Tightens,
 }
 

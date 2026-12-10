@@ -17,23 +17,31 @@ use fsl_eval::fairness::{Constraint, Strength};
 /// some source, and enabled at every source.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FairMark {
+    /// Whether some edge in the summarized walk takes this transition label.
     pub taken: bool,
+    /// Whether the label is enabled at at least one source in the walk.
     pub enabled_somewhere: bool,
+    /// Whether the label is enabled at every source in the walk.
     pub enabled_everywhere: bool,
 }
 
+/// Per-constraint fairness marks in constraint order.
 pub type FairLabel = Vec<FairMark>;
 pub(crate) type CandidateIdentity = (usize, Vec<u8>);
 pub(crate) type CandidatePair = (CandidateIdentity, CandidateIdentity);
+/// Fairness labels retained for each ordered hidden-candidate pair.
 pub type CandidateRelation = BTreeMap<CandidatePair, Vec<FairLabel>>;
 
 /// The concrete and candidate-path summaries of one retained walk.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct WalkSummary {
+    /// Fairness marks collected from the concrete walk.
     pub concrete: FairLabel,
+    /// Candidate paths induced by the same walk and their fairness marks.
     pub candidates: CandidateRelation,
 }
 
+/// Start a label with no taken edges, no enabled observations, and vacuous all-enabled status.
 pub fn neutral_label(constraints: usize) -> FairLabel {
     vec![
         FairMark {
@@ -45,6 +53,7 @@ pub fn neutral_label(constraints: usize) -> FairLabel {
     ]
 }
 
+/// Combine two walk labels using union for existential marks and intersection for universal marks.
 pub fn compose_fair_labels(left: &[FairMark], right: &[FairMark]) -> FairLabel {
     left.iter()
         .zip(right)
@@ -70,6 +79,7 @@ pub fn at_least_as_fair_for_test(left: &[FairMark], right: &[FairMark]) -> bool 
     at_least_as_fair(left, right)
 }
 
+/// Retain a nondominated fairness label for one candidate pair.
 pub fn insert_relation_label(
     relation: &mut CandidateRelation,
     pair: CandidatePair,
@@ -87,6 +97,7 @@ pub fn insert_relation_label(
     labels.sort();
 }
 
+/// Compose two candidate relations and return the number of compatible label pairs examined.
 pub fn compose_candidate_relations(
     left: &CandidateRelation,
     right: &CandidateRelation,
@@ -130,6 +141,7 @@ pub(crate) fn walk_summary_subsumes(left: &WalkSummary, right: &WalkSummary) -> 
         && relation_subsumes(&left.candidates, &right.candidates)
 }
 
+/// Add a walk summary only when it is not subsumed by an existing summary.
 pub fn insert_walk_summary(summaries: &mut Vec<WalkSummary>, summary: WalkSummary) -> bool {
     if summaries
         .iter()
@@ -142,6 +154,7 @@ pub fn insert_walk_summary(summaries: &mut Vec<WalkSummary>, summary: WalkSummar
     true
 }
 
+/// Decide whether a concrete walk satisfies all weak and strong fairness constraints.
 pub fn concrete_label_is_fair(label: &[FairMark], constraints: &[Constraint]) -> bool {
     label
         .iter()
@@ -156,11 +169,14 @@ pub fn concrete_label_is_fair(label: &[FairMark], constraints: &[Constraint]) ->
 /// `through + 1` of them jointly, or one alone.
 #[derive(Clone, Copy)]
 pub enum FairScope {
+    /// Require all constraint indices through and including the given index.
     Through(usize),
+    /// Require only the selected constraint index.
     Only(usize),
 }
 
 impl FairScope {
+    /// Whether this scope includes `constraint`.
     pub fn covers(self, constraint: usize) -> bool {
         match self {
             Self::Through(last) => constraint <= last,
@@ -190,6 +206,7 @@ pub(crate) fn candidate_label_is_fair(
     })
 }
 
+/// Whether a candidate relation has a fair idempotent loop under every constraint.
 pub fn idempotent_has_fair_candidate(
     relation: &CandidateRelation,
     classes: &[AbstractClass],
@@ -203,6 +220,7 @@ pub fn idempotent_has_fair_candidate(
     )
 }
 
+/// Whether a candidate relation has a fair idempotent loop under the selected scope.
 pub fn idempotent_has_fair_candidate_in(
     relation: &CandidateRelation,
     classes: &[AbstractClass],

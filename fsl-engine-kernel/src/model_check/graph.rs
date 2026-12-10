@@ -568,6 +568,7 @@ pub enum StateRebuildError {
 }
 
 #[implements("FR-259-AC-7")]
+/// Convert a model-state restoration failure to the graph kernel's typed refusal.
 pub fn model_restore_error(
     error: fsl_eval::simulation::model::ModelRestoreError,
 ) -> StateRebuildError {
@@ -581,6 +582,7 @@ pub fn model_restore_error(
 }
 
 impl StateRebuildError {
+    /// Map a reconstruction failure to its model-check refusal at the requested identity limit.
     pub fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
             Self::Initial(refusal) => ModelCheckRefusal::Protocol(refusal),
@@ -641,6 +643,7 @@ pub enum RetainError {
 }
 
 impl RetainError {
+    /// Convert a retained-graph failure to the model-check refusal used by the producer.
     #[implements("FR-126-AC-35")]
     pub fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
@@ -655,14 +658,21 @@ impl RetainError {
     }
 }
 
+/// Limits and identity settings for one retained graph exploration.
 pub struct RetainConfig {
+    /// State, edge, and work limits applied during exploration.
     pub limits: ExplorationLimits,
+    /// Canonical key bounds for retained state identities.
     pub identity: IdentityLimits,
+    /// Optional inclusive depth horizon; states at the horizon remain unexpanded.
     pub max_depth: Option<usize>,
+    /// Optional keyed fingerprint mode for state identities.
     pub fingerprint: Option<FingerprintOptions>,
+    /// Optional in-memory ceiling before the graph's spill indexes are used.
     pub spill_memory_ceiling_bytes: Option<u64>,
 }
 
+/// Callbacks used while expanding, keying, and admitting states in a retained graph.
 pub struct RetainHooks<S, Prefetch, Poll, Key, Admit>
 where
     S: TransitionSystem,
@@ -680,6 +690,7 @@ impl<S, Prefetch, Poll, Key, Admit> RetainHooks<S, Prefetch, Poll, Key, Admit>
 where
     S: TransitionSystem,
 {
+    /// Assemble the transition prefetch, cancellation poll, key encoder, and admission callback.
     pub fn new(prefetch: Prefetch, poll: Poll, key: Key, admit: Admit) -> Self {
         Self {
             prefetch,

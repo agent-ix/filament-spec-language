@@ -95,7 +95,9 @@ pub fn tree_path<S, T, F, R>(
 /// retained states, the model states' enabled identities, the automaton's
 /// acceptance sets and the clause's constraints.
 pub struct FairModel<G = Graph> {
+    /// Fairness graph whose vertex and edge order follows retained discovery order.
     pub graph: G,
+    /// Constraints used to classify the graph's accepted components.
     pub constraints: Vec<Constraint>,
 }
 
@@ -110,6 +112,7 @@ pub struct RetainedFairGraph<'a, S, T, F, R> {
 }
 
 impl<'a, S, T, F, R> RetainedFairGraph<'a, S, T, F, R> {
+    /// Borrow one retained graph with its edge labels, enabled sets, and accepting states.
     pub fn new(
         graph: &'a RetainedGraph<S, T, F, R>,
         labels: Vec<EdgeLabel>,

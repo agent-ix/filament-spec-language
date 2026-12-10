@@ -42,6 +42,7 @@ pub use subject::{
     with_source_abstract_world, RefinementSystems,
 };
 
+/// Resolve a protocol transition to the operation class used by refinement checks.
 pub fn protocol_transition_class(
     system: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,

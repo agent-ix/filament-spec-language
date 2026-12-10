@@ -12,7 +12,10 @@ pub enum PlanFault {
     /// The monitor's automaton refused.
     Automaton(AutomatonError),
     /// FR-204 does not admit this timed bounded measure shape.
-    TimedFormShape { span: Span },
+    TimedFormShape {
+        /// Source location of the unsupported timed measure form.
+        span: Span,
+    },
     /// The shared measure owner rejected the supplied control.
     Measure(fsl_eval::probabilistic::MeasureError),
     /// A broken invariant of the product.

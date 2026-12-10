@@ -6,7 +6,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ReferenceCodecError, ReferenceOutputError, ReferenceScope};
 use ix_trace_rs::implements;
 
-/// Borrow the one shared context while preserving a writer's typed result.
+/// Borrow the shared output context and return the writer's value when admission succeeds.
 pub fn with_system_context<T>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,

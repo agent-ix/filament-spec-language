@@ -13,6 +13,7 @@ use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]
+/// Return source occurrence roles and ordinals for the refinement's simulated steps.
 pub fn step_simulation_occurrences(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
@@ -40,6 +41,7 @@ pub(crate) fn refinement_history(refinement: &dyn RefinementRead) -> &[CheckedHi
 }
 
 #[implements("FR-630-AC-13")]
+/// Return the refinement's selected abstract side for either source or checked-package evidence.
 pub fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.facts().abstract_side(),
@@ -48,6 +50,7 @@ pub fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
 }
 
 #[implements("FR-630-AC-13")]
+/// Iterate the authored internal-step names in source order.
 pub fn abstract_internal_names(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &str> + '_> {
@@ -93,6 +96,7 @@ pub(crate) fn population_mappings(
     }
 }
 
+/// Iterate the checked object-mapping rows of the refinement.
 pub fn object_mappings(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &dyn ObjectMapping> + '_> {
@@ -110,6 +114,7 @@ pub fn object_mappings(
     }
 }
 
+/// Iterate the checked step-mapping rows of the refinement.
 pub fn step_mappings(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_> {
@@ -127,6 +132,7 @@ pub fn step_mappings(
     }
 }
 
+/// Iterate authored operation-fairness constraints on the concrete side.
 pub fn concrete_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
@@ -145,6 +151,7 @@ pub fn concrete_operation_fairness(
     }
 }
 
+/// Iterate authored operation-fairness constraints on the abstract side.
 pub fn abstract_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {

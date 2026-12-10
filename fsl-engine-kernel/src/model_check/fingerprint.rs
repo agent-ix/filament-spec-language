@@ -65,6 +65,7 @@ impl FingerprintSeed {
         result
     }
 
+    /// Return the seed's 32 bytes in their HMAC key order.
     pub const fn bytes(self) -> [u8; 32] {
         self.0
     }

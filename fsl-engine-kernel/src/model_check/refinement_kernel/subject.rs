@@ -27,6 +27,7 @@ use super::history::initial_history;
 use super::map::{map_state, subject_models};
 
 pub(super) use fsl_replay::{AbstractInitial, ProtocolSystemsRefusal, SubjectRefusal};
+/// The admitted model pair and optional abstract protocol system for a refinement run.
 pub type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsData<
     'a,
     super::protocol_system::AbstractProtocolSystem<'a>,
