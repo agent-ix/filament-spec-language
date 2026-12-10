@@ -67,6 +67,8 @@ pub use composition_context::{CompositionModelContext, CompositionModelContextRe
 #[cfg(feature = "std")]
 mod composition_view;
 #[cfg(feature = "std")]
+mod operation_rows;
+#[cfg(feature = "std")]
 mod refinement_body;
 #[cfg(feature = "std")]
 mod refinement_view;

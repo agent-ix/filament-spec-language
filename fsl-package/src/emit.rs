@@ -35,8 +35,8 @@ use filament_contract_model::{
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
-    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody, OperationBody,
-    OperationBodyRow, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
+    CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody,
+    ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
     ScalarTypeForm, StateForm, ValueForm,
 };
 
@@ -74,6 +74,7 @@ use ix_trace_rs::string_edge;
 
 use super::{CheckedPackage, EmittedPackage};
 use crate::checked::EmitLimits;
+use crate::operation_rows::{operation_body_rows, operation_effect_rows};
 use crate::refinement_body::refinement_body;
 use crate::checked_v2::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
@@ -3393,66 +3394,6 @@ fn member_value(
         },
     };
     Ok((typed, point))
-}
-
-/// FR-576: the `operation_bodies` rows of `graph`, sourced from the checked
-/// body function of each operation. A body node or declaring node the package
-/// does not carry makes the whole member unavailable, as for
-/// [`operation_effects_are_carried`]; the rows are never partial.
-fn operation_body_rows(
-    graph: &CheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[CheckedSemanticNodeV2],
-) -> Option<Vec<OperationBodyRow>> {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    graph
-        .operation_bodies()?
-        .iter()
-        .map(|row| {
-            let body = match row.body {
-                None => OperationBody::NoBody,
-                Some(index) => {
-                    let identity = graph.function_identity_at(index)?;
-                    OperationBody::Function {
-                        node: emitted_node_ids.get(&identity)?.clone(),
-                    }
-                }
-            };
-            let named = match &body {
-                OperationBody::Function { node } => carried.contains(node),
-                OperationBody::NoBody => true,
-            };
-            (named && carried.contains(&row.declaring)).then(|| OperationBodyRow {
-                document: row.document.as_str().into(),
-                declaring: row.declaring.clone(),
-                operation: row.operation.as_str().into(),
-                body,
-            })
-        })
-        .collect()
-}
-
-/// Whether every node an `operation_effects` row names is a node of the
-/// package. An omitted node (an unsupported form, or a node naming one) makes
-/// the effect unavailable, and a present member must cover every operation, so
-/// the whole member is then left out rather than refused by the reader
-/// (FR-496).
-fn operation_effects_are_carried(
-    rows: &[filament_contract_model::CheckedOperationEffectRow],
-    nodes: &[CheckedSemanticNodeV2],
-) -> bool {
-    let carried: BTreeSet<&CheckedNodeId> = nodes.iter().map(|node| &node.node_id).collect();
-    rows.iter().all(|row| {
-        let modified = row.effect.modifies.iter().map(|entry| match entry {
-            CheckedFrameModification::Field { declaration, .. }
-            | CheckedFrameModification::Relationship { declaration } => declaration,
-        });
-        std::iter::once(&row.declaring)
-            .chain(modified)
-            .chain(&row.effect.creates)
-            .chain(&row.effect.deletes)
-            .all(|id| carried.contains(id))
-    })
 }
 
 fn frame_term(ids: &StructuralIds, frame: &FrameTerm) -> Result<CheckedTerm, EmitRefusal> {
@@ -9644,7 +9585,7 @@ fn emit_package_nodes(
     let selected_source_collection_rows = source_collection_rows(graph, &emitted_node_ids)?;
     let operation_effects = graph
         .operation_effects()
-        .filter(|rows| operation_effects_are_carried(rows, &nodes));
+        .and_then(|frames| operation_effect_rows(frames, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
     let streaming_views = nodes
@@ -9733,7 +9674,7 @@ fn emit_package_nodes(
                 temporal_clause_names: (!temporal_clause_names.is_empty())
                     .then_some(temporal_clause_names.as_slice()),
                 claim_names: (!claim_names.is_empty()).then_some(claim_names.as_slice()),
-                operation_effects,
+                operation_effects: operation_effects.as_deref(),
                 operation_bodies: operation_body_rows.as_deref(),
                 schedulability_claims: (!schedulability_claim_rows.is_empty())
                     .then_some(schedulability_claim_rows.as_slice()),

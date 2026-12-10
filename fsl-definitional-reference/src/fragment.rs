@@ -16,10 +16,9 @@ use filament_checked::model::terminal::TerminalDeclaration;
 use filament_checked::model::timed::CheckedTimedModel;
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use filament_checked::CheckedNode;
-use filament_contract_model::CheckedFrameModification;
 use filament_exact::{Presence, Value};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_semantics::check::HybridTerm;
+use fsl_semantics::check::{FrameWrite, HybridTerm};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
@@ -452,17 +451,17 @@ fn expression(root: CheckedNode<'_>, position: Position) -> Result<(), Reference
 /// Operations write fields only: no creation, deletion or relationship.
 fn effects(graph: &CheckedGraph) -> Result<(), ReferenceRefusal> {
     for row in graph.operation_effects().into_iter().flatten() {
-        let effect = &row.effect;
-        if !effect.creates.is_empty()
-            || !effect.deletes.is_empty()
-            || !effect.deletes_scoped.is_empty()
+        if !row.creates.is_empty()
+            || !row.deletes.is_empty()
+            || row.deletes_receiver
+            || !row.deletes_arguments.is_empty()
         {
             return Err(refuse("object creation or deletion effect"));
         }
-        if effect
-            .modifies
+        if row
+            .writes
             .iter()
-            .any(|item| matches!(item, CheckedFrameModification::Relationship { .. }))
+            .any(|write| matches!(write, FrameWrite::Relationship(_)))
         {
             return Err(refuse("relationship effect"));
         }

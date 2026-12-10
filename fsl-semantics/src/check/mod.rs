@@ -182,6 +182,9 @@ mod hyper_clause;
 mod node_key;
 mod operation_body;
 mod operation_clause;
+mod operation_facts;
+pub use operation_facts::{CheckedOperationBody, FrameDeclaredIn, FrameWrite, OperationFrameFact};
+use operation_facts::{operation_body_facts, operation_frame_facts};
 mod package_terms;
 mod probabilistic;
 mod profile;
@@ -1227,7 +1230,7 @@ pub struct SourceCheckedGraph {
     /// FR-496: the complete operation frame lift for each selected model
     /// operation. `None` means there are no rows or the producer could not
     /// form a complete carrier; empty effects remain rows when an operation exists.
-    operation_effects: Option<Vec<filament_contract_model::CheckedOperationEffectRow>>,
+    operation_effects: Option<Vec<OperationFrameFact>>,
     /// FR-576: the body of each operation FR-496 keys, on the same key.
     /// `None` when there are no rows or a complete projection could not be
     /// formed.
@@ -3048,247 +3051,6 @@ fn model_population_tables(
     table
 }
 
-/// Build the FSpec FR-322 operation-effect projection from the exact
-/// admitted declaration records. Any missing source identity makes the whole
-/// optional carrier unavailable; partial rows are never retained.
-fn checked_model_operation_effects(
-    models: &[AdmittedModel],
-    source: &fsl_foundation::source::provenance::RawSourceRef,
-) -> Option<Vec<filament_contract_model::CheckedOperationEffectRow>> {
-    use filament_contract_model::{
-        CheckedFieldScope, CheckedFrameModification, CheckedOperationEffect,
-        CheckedOperationEffectOrigin, CheckedOperationEffectProvenance, CheckedOperationEffectRow,
-        CheckedScopedDeletion,
-    };
-
-    if models.is_empty() {
-        return None;
-    }
-    let ids = crate::check::wire_id::StructuralIds::default();
-    let mut rows = Vec::new();
-    let mut seen_documents = BTreeSet::new();
-    for model in models {
-        if !seen_documents.insert(model.selected_document()) {
-            continue;
-        }
-        let document = model.source_identity().unwrap_or_else(|| {
-            if model.source_package().is_some() {
-                source.identity()
-            } else {
-                model.selected_document()
-            }
-        });
-        for (_owner_record, operation) in model.operation_effect_inputs() {
-            let declaring_key = model.model_node_key(&operation.owner)?;
-            let declaring = ids.id(&declaring_key);
-            let operation_name = model.original_member_name(&operation.key)?.to_owned();
-            let source_declaration = model.source_package().is_some();
-            let provenance_member = if source_declaration {
-                let object_name = crate::model::intake::type_identity_segment(
-                    &operation.owner.package,
-                    &operation.owner.node,
-                )?;
-                format!("{object_name}::{operation_name}").into_boxed_str()
-            } else {
-                operation.key.node.as_str().into()
-            };
-            let mut modifies = Vec::new();
-            for member in &operation.effect.modifies {
-                let record = model.declaration_record(member)?;
-                match record {
-                    crate::model::domain_package::DomainPackageRecord::Relationship(_) => {
-                        let declaration = model.model_node_key(member)?;
-                        modifies.push(CheckedFrameModification::Relationship {
-                            declaration: ids.id(&declaration),
-                        });
-                    }
-                    crate::model::domain_package::DomainPackageRecord::FieldMember(field) => {
-                        let name = model.original_member_name(member)?.to_owned();
-                        let declaration = model.model_node_key(&field.owner)?;
-                        modifies.push(CheckedFrameModification::Field {
-                            declaration: ids.id(&declaration),
-                            name: name.into(),
-                            scope: CheckedFieldScope::EveryObject,
-                        });
-                    }
-                    _ => return None,
-                }
-            }
-            for member in &operation.effect.receiver_modifies {
-                let crate::model::domain_package::DomainPackageRecord::FieldMember(field) =
-                    model.declaration_record(member)?
-                else {
-                    return None;
-                };
-                let name = model.original_member_name(member)?.to_owned();
-                let declaration = model.model_node_key(&field.owner)?;
-                modifies.push(CheckedFrameModification::Field {
-                    declaration: ids.id(&declaration),
-                    name: name.into(),
-                    scope: CheckedFieldScope::Receiver,
-                });
-            }
-            modifies.sort_by(|left, right| {
-                effect_modification_key(left).cmp(&effect_modification_key(right))
-            });
-            let mut creates = operation
-                .effect
-                .creates
-                .iter()
-                .map(|declaration| model.model_node_key(declaration).map(|key| ids.id(&key)))
-                .collect::<Option<Vec<_>>>()?;
-            creates.sort();
-            let mut deletes = operation
-                .effect
-                .deletes
-                .iter()
-                .map(|declaration| model.model_node_key(declaration).map(|key| ids.id(&key)))
-                .collect::<Option<Vec<_>>>()?;
-            deletes.sort();
-            let mut deletes_scoped = Vec::new();
-            if operation.effect.deletes_receiver {
-                deletes_scoped.push(CheckedScopedDeletion::Receiver);
-            }
-            let mut parameters = operation.effect.deletes_arguments.clone();
-            parameters.sort();
-            deletes_scoped.extend(
-                parameters
-                    .into_iter()
-                    .map(|name| CheckedScopedDeletion::Parameter { name: name.into() }),
-            );
-            let row = CheckedOperationEffectRow {
-                document: document.into(),
-                declaring,
-                operation: operation_name.into(),
-                effect: CheckedOperationEffect {
-                    modifies,
-                    creates,
-                    deletes,
-                    deletes_scoped,
-                },
-                provenance: CheckedOperationEffectProvenance {
-                    origin: if source_declaration {
-                        CheckedOperationEffectOrigin::SourceDeclarationOperationFrame
-                    } else {
-                        CheckedOperationEffectOrigin::ModelDocumentOperationFrame
-                    },
-                    member: provenance_member,
-                },
-            };
-            rows.push(row);
-        }
-    }
-    // FSpec FR-322 and FR-496: `document` as UTF-8 bytes, then `declaring` by
-    // structural identity, then `operation` as UTF-8 bytes. The declaring
-    // `DeclarationKey` order is not that order: the structural path leads
-    // with the declaration's form.
-    rows.sort_by(|left, right| {
-        left.document
-            .as_bytes()
-            .cmp(right.document.as_bytes())
-            .then_with(|| left.declaring.cmp(&right.declaring))
-            .then_with(|| left.operation.as_bytes().cmp(right.operation.as_bytes()))
-    });
-    (!rows.is_empty()).then_some(rows)
-}
-
-/// One FR-576 `operation_bodies` row before its node is emitted: the
-/// FR-496 key of an operation member and its body.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckedOperationBody {
-    /// The selected document, as in FR-496.
-    pub document: String,
-    /// The structural id of the declaring node, as in FR-496.
-    pub declaring: filament_contract_model::CheckedNodeId,
-    /// The original member name, as in FR-496.
-    pub operation: String,
-    /// The index of the operation's body clause function, or `None` for an
-    /// operation without an authored body.
-    pub body: Option<usize>,
-}
-
-/// FR-576: the body of every operation FR-496 emits a row for, on the same
-/// key and in the same order. A body is the function `check` built for the
-/// operation's `DeclarationKey`. `check` builds that function for every
-/// operation with a body or refuses the compile (FR-576-AC-10 for a body
-/// with no declared result), so an operation with `has_body` and no function
-/// is unreachable here; it makes the whole member unavailable rather than
-/// emit a partial one.
-fn checked_model_operation_bodies(
-    models: &[AdmittedModel],
-    model_clauses: &BTreeMap<usize, ModelClause>,
-    source: &fsl_foundation::source::provenance::RawSourceRef,
-) -> Option<Vec<CheckedOperationBody>> {
-    if models.is_empty() {
-        return None;
-    }
-    let mut body_of: BTreeMap<&filament_checked::key::DeclarationKey, usize> = BTreeMap::new();
-    for (&index, clause) in model_clauses {
-        if clause.kind == fsl_forms::DeclaredClauseKind::Body {
-            body_of.entry(&clause.declaration).or_insert(index);
-        }
-    }
-    let ids = crate::check::wire_id::StructuralIds::default();
-    let mut rows = Vec::new();
-    let mut seen_documents = BTreeSet::new();
-    for model in models {
-        if !seen_documents.insert(model.selected_document()) {
-            continue;
-        }
-        for (_owner, operation) in model.operation_effect_inputs() {
-            let declaring = ids.id(&model.model_node_key(&operation.owner)?);
-            let body = body_of.get(&operation.key).copied();
-            if body.is_none() && operation.has_body {
-                return None;
-            }
-            rows.push(CheckedOperationBody {
-                document: model
-                    .source_identity()
-                    .unwrap_or_else(|| {
-                        if model.source_package().is_some() {
-                            source.identity()
-                        } else {
-                            model.selected_document()
-                        }
-                    })
-                    .into(),
-                declaring,
-                operation: model.original_member_name(&operation.key)?.to_owned(),
-                body,
-            });
-        }
-    }
-    rows.sort_by(|left, right| {
-        left.document
-            .as_bytes()
-            .cmp(right.document.as_bytes())
-            .then_with(|| left.declaring.cmp(&right.declaring))
-            .then_with(|| left.operation.as_bytes().cmp(right.operation.as_bytes()))
-    });
-    (!rows.is_empty()).then_some(rows)
-}
-
-fn effect_modification_key(
-    entry: &filament_contract_model::CheckedFrameModification,
-) -> (&filament_contract_model::CheckedNodeId, &str, u8) {
-    use filament_contract_model::{CheckedFieldScope, CheckedFrameModification};
-    match entry {
-        CheckedFrameModification::Relationship { declaration } => (declaration, "", 0),
-        CheckedFrameModification::Field {
-            declaration,
-            name,
-            scope,
-        } => (
-            declaration,
-            name.as_ref(),
-            match scope {
-                CheckedFieldScope::EveryObject => 0,
-                CheckedFieldScope::Receiver => 1,
-            },
-        ),
-    }
-}
-
 /// FR-380: each `bound` declaration the admitted models hold, ascending by
 /// label (a label names one bound, so the order depends on no declaration
 /// order).
@@ -3672,7 +3434,7 @@ impl SourceCheckedGraph {
     /// absent when no rows exist or a complete projection could not be formed.
     pub fn operation_effects(
         &self,
-    ) -> Option<&[filament_contract_model::CheckedOperationEffectRow]> {
+    ) -> Option<&[OperationFrameFact]> {
         self.operation_effects.as_deref()
     }
 

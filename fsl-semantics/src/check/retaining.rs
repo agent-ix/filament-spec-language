@@ -992,7 +992,7 @@ pub(super) fn stage_signatures_and_models(
         .map(|held| held.checked_definition().clone())
         .collect();
     let models = self_models;
-    let operation_effects = checked_model_operation_effects(&models, &source);
+    let operation_effects = operation_frame_facts(&models, &source);
     let model_inputs = self_model_inputs;
     let model_versions = model_inputs
         .as_ref()
@@ -1109,7 +1109,7 @@ pub(super) fn stage_signatures_and_models(
         )]);
     }
     let model_clauses = self_model_clauses;
-    let operation_bodies = checked_model_operation_bodies(&models, &model_clauses, &source);
+    let operation_bodies = operation_body_facts(&models, &model_clauses, &source);
     // FR-094: the object type `T` of each `Population<T>[N]` parameter,
     // from its resolved type form (the checked type carries only `N`).
     let mut population_targets: Vec<Vec<Option<filament_exact::EffectiveId>>> =

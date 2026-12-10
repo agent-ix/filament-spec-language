@@ -80,5 +80,7 @@ paths = [
     "analysis_emission",
     "emit",
     "emit_own_evidence",
+    "operation_rows",
+    "refinement_body",
     "source_supply",
 ]

@@ -656,7 +656,6 @@ layer = "acceptance-support"
 core = false
 normal = [
     "filament-checked",
-    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-foundation",

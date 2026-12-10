@@ -23,7 +23,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::operation::OperationTable;
-use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
+use filament_contract_model::CheckedExtensionDefinition;
 use filament_contract_model::{
     SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
 };
@@ -222,7 +222,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) object_nodes: Late<BTreeMap<DeclarationKey, NodeKey>>,
     pub(in crate::check) object_types: Late<BTreeMap<DeclarationKey, EffectiveId>>,
     pub(in crate::check) operation_bodies: Late<Option<Vec<CheckedOperationBody>>>,
-    pub(in crate::check) operation_effects: Late<Option<Vec<CheckedOperationEffectRow>>>,
+    pub(in crate::check) operation_effects: Late<Option<Vec<OperationFrameFact>>>,
     pub(in crate::check) owner: Late<SourceOwner>,
     pub(in crate::check) owner_types: Late<BTreeMap<DeclarationKey, EffectiveId>>,
     pub(in crate::check) package_name: Late<String>,
