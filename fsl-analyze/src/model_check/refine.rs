@@ -4033,7 +4033,7 @@ mod tests {
     use fsl_eval::simulation::protocol::StepKind;
     use ix_trace_rs::trace;
 
-    use super::super::fair_summary::at_least_as_fair;
+    use super::super::fair_summary::at_least_as_fair_for_test as at_least_as_fair;
     use super::cas_fixture::{
         cas_refines_counter, failing_compensation, key, World, SPEC, UNLIMITED,
     };
@@ -4174,7 +4174,7 @@ mod tests {
             Taken::ProtocolTraces(traces) => traces,
             Taken::ProtocolPathRefs(paths) => paths
                 .iter()
-                .map(crate::model_check::refinement_kernel::materialize_protocol_path)
+                .map(crate::model_check::refinement_kernel::materialize_protocol_path_for_test)
                 .collect(),
             other => panic!("bump takes protocol traces: {other:?}"),
         };

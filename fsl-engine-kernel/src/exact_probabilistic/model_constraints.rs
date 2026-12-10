@@ -24,6 +24,15 @@ pub(super) fn constraints_of<'m>(
     }
 }
 
+/// Collect a checked clock guard's constraints for cross-crate analyzer tests.
+#[cfg(feature = "test-support")]
+pub fn constraints_of_for_test<'m>(
+    part: &'m CheckedClockGuardPart,
+    found: &mut Vec<&'m filament_checked::model::timed::CheckedClockConstraint>,
+) {
+    constraints_of(part, found);
+}
+
 /// Every atomic clock constraint of a convex part with its site, families
 /// included, in the pre-order of [`constraints_of`].
 fn constraint_sites_of<'m>(

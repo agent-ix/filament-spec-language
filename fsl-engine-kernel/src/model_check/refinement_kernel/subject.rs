@@ -119,7 +119,8 @@ pub fn open_systems_with_initial_limit<'a>(
 /// [`ProtocolSystemsRefusal::Capacity`] for a refused capacity binding, and
 /// [`ProtocolSystemsRefusal::UnboundCapacity`] for a capacity name it leaves
 /// unbound, before the protocol system is built.
-pub(crate) fn open_protocol_systems<'a>(
+#[cfg(feature = "test-support")]
+pub fn open_protocol_systems<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
     abstract_package: &'a dyn RefinementWorld,

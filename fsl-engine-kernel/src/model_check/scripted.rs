@@ -64,7 +64,8 @@ pub(crate) fn apply<T, S>(
 /// `steps`, the guarded expansion of `state`, with the finding the script
 /// names for it: an undefined conjunction is the expansion's `undefined`, a
 /// refused one its `refused` (a stop cannot be scripted past the steps).
-pub(crate) fn apply_guarded(
+#[cfg(feature = "test-support")]
+pub fn apply_guarded(
     state: &ModelSimState,
     mut steps: fsl_eval::simulation::model::GuardedSteps,
 ) -> fsl_eval::simulation::model::GuardedSteps {

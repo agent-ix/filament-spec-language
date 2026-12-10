@@ -19,3 +19,11 @@ pub(crate) fn materialize_protocol_path(
     }
     trace
 }
+
+/// Materialize a retained path for cross-crate analyzer tests.
+#[cfg(feature = "test-support")]
+pub fn materialize_protocol_path_for_test(
+    path: &fsl_replay::ProtocolPathRef,
+) -> fsl_replay::ProtocolTrace {
+    materialize_protocol_path(path)
+}

@@ -64,6 +64,12 @@ pub(crate) fn at_least_as_fair(left: &[FairMark], right: &[FairMark]) -> bool {
     })
 }
 
+/// Compare fairness summaries for cross-crate analyzer tests.
+#[cfg(feature = "test-support")]
+pub fn at_least_as_fair_for_test(left: &[FairMark], right: &[FairMark]) -> bool {
+    at_least_as_fair(left, right)
+}
+
 pub fn insert_relation_label(
     relation: &mut CandidateRelation,
     pair: CandidatePair,

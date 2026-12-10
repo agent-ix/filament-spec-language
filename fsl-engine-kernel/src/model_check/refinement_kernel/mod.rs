@@ -21,8 +21,8 @@ pub use liveness::{
 };
 pub use map::map_state;
 pub use package::read_package_refinement;
-#[cfg(test)]
-pub(crate) use path::materialize_protocol_path;
+#[cfg(feature = "test-support")]
+pub use path::materialize_protocol_path_for_test;
 pub use position::physical_clock_block_count;
 pub use protocol_system::AbstractProtocolSystem;
 pub use read::{
@@ -37,8 +37,8 @@ pub use step::{
 #[cfg(test)]
 pub(crate) use step::{check_protocol_initial, check_protocol_step};
 pub use step_view::step_view_over;
-#[cfg(test)]
-pub(crate) use subject::open_protocol_systems;
+#[cfg(feature = "test-support")]
+pub use subject::open_protocol_systems;
 pub use subject::{
     open_systems, open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
     with_source_abstract_world, RefinementSystems,
