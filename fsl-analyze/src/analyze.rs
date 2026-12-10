@@ -97,7 +97,9 @@ use fsl_replay::{
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, RegistrationRefusal};
 use fsl_route::{NegotiationCause, NegotiationOutcome};
-use fsl_semantics::check::{capability_applies_to_declaration, capability_wire, ALL_CAPABILITIES};
+#[cfg(any(test, feature = "test-support"))]
+use fsl_semantics::check::ALL_CAPABILITIES;
+use fsl_semantics::check::{capability_applies_to_declaration, capability_wire};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
@@ -123,8 +125,6 @@ pub use diagnostics::{
     try_project_native_protocol_record, try_record_native_protocol_record,
     NativeCauseProtocolRecord, NativeProtocolRecord, RecordedProtocolRecord,
 };
-#[cfg(not(feature = "test-support"))]
-pub(crate) use crate::engine_kernel::claim_identity::claim_identity;
 #[cfg(feature = "test-support")]
 pub use exact::{
     acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject,

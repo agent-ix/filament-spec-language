@@ -310,100 +310,99 @@ pub(super) fn run(
             |system, rules, result| render(package, system, rules, result),
         )
     })
-    .map_err(|failure| match failure {
-        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
-            fsl_analyze::plan_adapter::PlanExecutionError::Model(error),
-        ) => match error {
-            fsl_analyze::plan_adapter::PlanModelError::MissingModelAlias => {
-                method_failure("the checked plan grammar has no model alias")
-            }
-            fsl_analyze::plan_adapter::PlanModelError::MissingModel => {
-                method_failure("the checked plan grammar has no admitted model")
-            }
-            fsl_analyze::plan_adapter::PlanModelError::InvalidCheckedPlan(reason) => {
-                method_failure(reason)
-            }
-            fsl_analyze::plan_adapter::PlanModelError::InitialExpansion(error) => {
-                plan_failure(error)
-            }
-            fsl_analyze::plan_adapter::PlanModelError::PopulationOutOfBound {
-                population,
-                count,
-                maximum,
-            } => RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                    catalog: filament_semantic_value::catalog::CatalogCode::new(
-                        "cardinality_out_of_bound",
-                        "above-maximum",
-                    ),
-                    fields: std::collections::BTreeMap::from([
-                        ("population", population),
-                        ("count", count.to_string()),
-                        ("maximum", maximum.to_string()),
-                    ]),
-                    path: Vec::new(),
-                    kernel: None,
-                }),
+    .map_err(|failure| {
+        let failure = match failure {
+            fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(failure) => *failure,
+            fsl_analyze::plan_adapter::PlanRenderFailure::Render(error) => return error,
+        };
+        match failure {
+            fsl_analyze::plan_adapter::PlanExecutionError::Model(error) => match error {
+                fsl_analyze::plan_adapter::PlanModelError::MissingModelAlias => {
+                    method_failure("the checked plan grammar has no model alias")
+                }
+                fsl_analyze::plan_adapter::PlanModelError::MissingModel => {
+                    method_failure("the checked plan grammar has no admitted model")
+                }
+                fsl_analyze::plan_adapter::PlanModelError::InvalidCheckedPlan(reason) => {
+                    method_failure(reason)
+                }
+                fsl_analyze::plan_adapter::PlanModelError::InitialExpansion(error) => {
+                    plan_failure(error)
+                }
+                fsl_analyze::plan_adapter::PlanModelError::PopulationOutOfBound {
+                    population,
+                    count,
+                    maximum,
+                } => RunCause::SynthesisSnapshot {
+                    file: initial.to_owned(),
+                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+                        catalog: filament_semantic_value::catalog::CatalogCode::new(
+                            "cardinality_out_of_bound",
+                            "above-maximum",
+                        ),
+                        fields: std::collections::BTreeMap::from([
+                            ("population", population),
+                            ("count", count.to_string()),
+                            ("maximum", maximum.to_string()),
+                        ]),
+                        path: Vec::new(),
+                        kernel: None,
+                    }),
+                },
+                fsl_analyze::plan_adapter::PlanModelError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+                ) => RunCause::SynthesisSnapshot {
+                    file: initial.to_owned(),
+                    record,
+                },
+                fsl_analyze::plan_adapter::PlanModelError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Fault(_),
+                ) => method_failure("initial snapshot admission violated its invariant"),
             },
-            fsl_analyze::plan_adapter::PlanModelError::Admission(
-                fsl_semantics::model::observation::AdmissionFailure::Refused(record)
-                | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
-            ) => RunCause::SynthesisSnapshot {
-                file: initial.to_owned(),
-                record,
-            },
-            fsl_analyze::plan_adapter::PlanModelError::Admission(
-                fsl_semantics::model::observation::AdmissionFailure::Fault(_),
-            ) => method_failure("initial snapshot admission violated its invariant"),
-        },
-        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
             fsl_analyze::plan_adapter::PlanExecutionError::Policy {
                 position,
                 name: _,
                 code,
                 cause,
                 reason,
+            } => RunCause::SynthesisRequest {
+                last_stage: None,
+                path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
+                code,
+                cause,
+                reason,
             },
-        ) => RunCause::SynthesisRequest {
-            last_stage: None,
-            path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
-            code,
-            cause,
-            reason,
-        },
-        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
-            fsl_analyze::plan_adapter::PlanExecutionError::PolicyPopulation(identity),
-        ) => RunCause::SynthesisSnapshot {
-            file: initial.to_owned(),
-            record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                catalog: filament_semantic_value::catalog::CatalogCode::new(
-                    "incomplete_population",
-                    "missing-required-artifact",
-                ),
-                fields: std::collections::BTreeMap::from([("population", identity)]),
-                path: Vec::new(),
-                kernel: None,
-            }),
-        },
-        fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(
-            fsl_analyze::plan_adapter::PlanExecutionError::Search(error),
-        ) => match error {
-            fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
-                source_failure(error, initial, package, intake)
-            }
-            fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
-                RunCause::SynthesisRequest {
-                    last_stage: None,
-                    path: "/request/synthesis".to_owned(),
-                    code: Code::RuntimeInvariant,
-                    cause: "evaluation-fault",
-                    reason: format!("a checked plan expression faulted: {fault}"),
+            fsl_analyze::plan_adapter::PlanExecutionError::PolicyPopulation(identity) => {
+                RunCause::SynthesisSnapshot {
+                    file: initial.to_owned(),
+                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+                        catalog: filament_semantic_value::catalog::CatalogCode::new(
+                            "incomplete_population",
+                            "missing-required-artifact",
+                        ),
+                        fields: std::collections::BTreeMap::from([("population", identity)]),
+                        path: Vec::new(),
+                        kernel: None,
+                    }),
                 }
             }
-            fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
-        },
-        fsl_analyze::plan_adapter::PlanRenderFailure::Render(error) => error,
+            fsl_analyze::plan_adapter::PlanExecutionError::Search(error) => match error {
+                fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
+                    source_failure(error, initial, package, intake)
+                }
+                fsl_analyze::plan_adapter::PlanAdapterError::EvaluationFault(fault) => {
+                    RunCause::SynthesisRequest {
+                        last_stage: None,
+                        path: "/request/synthesis".to_owned(),
+                        code: Code::RuntimeInvariant,
+                        cause: "evaluation-fault",
+                        reason: format!("a checked plan expression faulted: {fault}"),
+                    }
+                }
+                fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
+            },
+        }
     })?;
 
     let objective = objective(package, package_name, checked)?;

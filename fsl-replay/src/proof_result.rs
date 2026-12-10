@@ -72,12 +72,11 @@ pub(crate) mod warning_retention;
 pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
+mod wire_members;
 pub use cross_check::{CrossCheckRefused, RecordedWarning, RecordedWarningView};
 pub(crate) use cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
-pub use plugin::read_plugin_cause_kind;
-pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
     read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
@@ -85,10 +84,12 @@ pub use plugin_read::{
     read_plugin_inconclusive_cause_over,
 };
 pub use plugin_refusal::{
-    FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal, ValueFault,
+    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
+    ValueFault,
 };
 pub use plugin_replay::{PluginReplayContext, PluginReplayRefusal};
 pub use tool_failure::ToolFailure;
+pub(crate) use wire_members::{child, first_undefined, name_order};
 
 /// The wire spelling of `replay-parity`, one definition for the cause's own
 /// spelling and the plugin reader's refusal of it.
@@ -3419,9 +3420,12 @@ impl TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         original: TerminalValue,
-    ) -> Result<Self, (TerminalValue, TerminalRecordRefusal)> {
+    ) -> Result<Self, Box<(TerminalValue, TerminalRecordRefusal)>> {
         if original.invalid_not_markov() {
-            return Err((original, TerminalRecordRefusal::InvalidNotMarkov));
+            return Err(Box::new((
+                original,
+                TerminalRecordRefusal::InvalidNotMarkov,
+            )));
         }
         let declined_diagnostic = match original.native_value() {
             TerminalValue::Declined {
@@ -3439,7 +3443,10 @@ impl TerminalRecord {
             | TerminalValue::IncompleteShared(_) => None,
             _ => {
                 let category = original.category();
-                return Err((original, TerminalRecordRefusal::NotAPluginRefusal(category)));
+                return Err(Box::new((
+                    original,
+                    TerminalRecordRefusal::NotAPluginRefusal(category),
+                )));
             }
         };
         let mut record = Self::with_backend(request_index, backend, original);
@@ -4097,9 +4104,9 @@ impl TerminalRecord {
     pub fn with_recording_document_diagnostics(
         mut self,
         diagnostics: crate::outcome::RecordingDocumentDiagnostics,
-    ) -> Result<Self, Self> {
+    ) -> Result<Self, Box<Self>> {
         if self.diagnostic != Some(diagnostics.catalog()) {
-            return Err(self);
+            return Err(Box::new(self));
         }
         self.recording_document_diagnostics = Some(diagnostics);
         Ok(self)
@@ -4115,12 +4122,12 @@ impl TerminalRecord {
     pub fn with_recording_diagnostic(
         mut self,
         diagnostic: crate::outcome::RecordingDiagnostic,
-    ) -> Result<Self, Self> {
+    ) -> Result<Self, Box<Self>> {
         if self
             .diagnostic
             .is_some_and(|original| original != diagnostic.catalog())
         {
-            return Err(self);
+            return Err(Box::new(self));
         }
         self.diagnostic = Some(diagnostic.catalog());
         self.recording_diagnostic = Some(diagnostic);

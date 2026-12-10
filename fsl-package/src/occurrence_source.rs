@@ -268,7 +268,7 @@ pub(crate) fn source_from_use_row(
     native_row::text(budget, locus, role)?;
     native_row::text(budget, locus, &row.region.source.authority)?;
     native_row::text(budget, locus, &row.region.source.identity)?;
-    let region = crate::checked_v2::source_region(&row.region)
+    let region = crate::read::source_region(&row.region)
         .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?;
     Ok(OccurrenceSource {
         occurrence: OccurrenceKey::new(node, Origin::new(Role::new(role), row.occurrence.ordinal)),
@@ -502,7 +502,7 @@ fn source_for_key<W: SourceWork>(
         work.text(&region.source.authority)?;
         work.text(&region.source.identity)?;
         regions.push(
-            crate::checked_v2::source_region(region)
+            crate::read::source_region(region)
                 .map_err(|_| OccurrenceSourceRefusal::MissingRegion)?,
         );
     }
@@ -612,7 +612,7 @@ mod tests {
         .unwrap();
         let package = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

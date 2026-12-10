@@ -446,7 +446,6 @@ fn prepare_clause(
 ) -> Result<PreparedPackageRun> {
     use fsl_replay::spine::{
         read_clause_selection, ClauseRunSelection, ClauseSelectionPartsKind, SuppliedObservation,
-        TraceInput,
     };
 
     if request.call.is_some() || request.tl_lowering.is_some() {

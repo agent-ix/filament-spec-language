@@ -2,8 +2,8 @@
 //! FR-651: read several independent selections through the public run command.
 
 use super::{
-    output::NativeResult, prepare_run_bytes, RunLimits, RequestOverrides, Result, RunCause,
-    RunError, RunResult,
+    output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
+    RunLimits, RunResult,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -1350,6 +1350,7 @@ fn set_clause_self(value: &mut Value, self_object: Value) -> Result<()> {
     Ok(())
 }
 
+#[implements("FR-1039-AC-16")]
 fn selected_object(object: &Value) -> Result<fsl_semantics::model::observation::SelectedObject> {
     let population = object
         .get("population")
@@ -1360,7 +1361,7 @@ fn selected_object(object: &Value) -> Result<fsl_semantics::model::observation::
         .and_then(Value::as_str)
         .ok_or_else(|| refused("key", "the expanded object names its key"))?;
     Ok(fsl_semantics::model::observation::SelectedObject {
-        population: population.to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode(population.to_owned()),
         key: key.to_owned(),
     })
 }

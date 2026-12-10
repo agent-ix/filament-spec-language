@@ -2,7 +2,7 @@
 //! The complete TC-1061 W choreography used by TC-1194's activation cases.
 
 use super::*;
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_semantic_value::checking::CheckMode;
 
@@ -196,7 +196,7 @@ pub(in crate::emit::tests) fn tc134_source() -> String {
 
 #[trace("FR-048-AC-6", "FR-048-AC-7", "TC-134")]
 #[test]
-fn tc134_checked_v2_retains_static_refund_provenance() {
+fn tc134_read_retains_static_refund_provenance() {
     let lowered = lower_with(document(), PROFILES_W, &tc134_source());
     assert!(lowered.verified, "{}", lowered.text);
     assert!(

@@ -13,7 +13,7 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridHorizon
 
 use super::*;
 
-use crate::checked_v2::{read_checked_package_v2, read_hybrids, HybridRead, V2ReadRefusal};
+use crate::read::{read_checked_package_v2, read_hybrids, HybridRead, V2ReadRefusal};
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
@@ -1376,7 +1376,7 @@ fn node_of_form(
 /// the shared range readers would change one of these.
 #[test]
 fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
-    use crate::checked_v2::hybrid_value_type_of;
+    use crate::read::hybrid_value_type_of;
     use crate::reader_protocol_projection::route_types_of;
     use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
 
@@ -1426,7 +1426,7 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
 /// `Unsupported` as `Fault(SHAPE)`.
 #[test]
 fn a_forged_range_node_is_the_hybrid_shape_fault() {
-    use crate::checked_v2::hybrid_value_type_of;
+    use crate::read::hybrid_value_type_of;
 
     let source = format!("{}{BRAKING2}", braking(FLOW));
     let (emission, _wire, _checked) = compile_checked(&source);
@@ -1441,7 +1441,7 @@ fn a_forged_range_node_is_the_hybrid_shape_fault() {
     let rational = node_of_form(&package, "rational_range");
     assert!(matches!(
         hybrid_value_type_of(&package, &rational),
-        Err(crate::checked_v2::HybridReadError::Fault(fault))
+        Err(crate::read::HybridReadError::Fault(fault))
             if fault == filament_semantic_value::catalog::InternalFault::new(
                 "I2",
                 "admitted-hybrid-shape"

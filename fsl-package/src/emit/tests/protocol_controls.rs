@@ -13,7 +13,7 @@ use super::protocol_reference::clause_argument;
 use super::protocol_terminal::argument as named_argument;
 use super::reachability::{lower_with, Lowered};
 use super::*;
-use crate::checked_v2::V2ReadRefusal;
+use crate::read::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_contract_model::{
     ProtocolCorrelationGroup, ProtocolCorrelationProvenance, ProtocolCorrelationReadError,
@@ -1002,10 +1002,7 @@ fn assert_correlation_reencodes(lowered: &Lowered, base: &CheckedPackageV2) {
             inspection_source_map: (*retained.source_map).clone(),
         },
         limits,
-        &mut super::super::use_budget::UseEmissionBudget::new(
-            limits,
-            &filament_exact::Cancel::new(),
-        ),
+        &mut crate::UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
     )
     .expect("the monitor's final writer re-encodes the package");
     let timed = super::super::emit_timed_models(base, &[], limits)
@@ -1716,7 +1713,7 @@ fn admitted_config(declarations: &str) -> Value {
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),

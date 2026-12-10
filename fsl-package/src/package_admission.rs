@@ -17,7 +17,8 @@ use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
 use ix_trace_rs::implements;
 
-use crate::checked_v2::{ImportViewRefusal, V2ReadLimits, V2ReadRefusal};
+use crate::read::{ImportViewRefusal, V2ReadRefusal};
+use crate::V2ReadLimits;
 
 /// A package the strict reader refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,7 +118,7 @@ pub fn incomplete_limit(
     incomplete: &filament_contract_model::CheckedPackageIncomplete,
 ) -> fsl_foundation::diagnostic::LimitExceeded {
     fsl_foundation::diagnostic::LimitExceeded::new(
-        crate::checked_v2::limit_setting(incomplete.limit_kind),
+        crate::read::limit_setting(incomplete.limit_kind),
         incomplete.limit,
         u128::from(incomplete.consumed),
     )

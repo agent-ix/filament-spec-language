@@ -145,7 +145,7 @@ fn assert_unknown_claim(failure: StageFailure<PlanRefusal>) {
 fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     let package = checked();
     let plans = emit_verification_plans(&package).expect("checked plan emits");
-    let bytes = fsl_package::verification_plan::write_verification_plan(&plans[0])
+    let bytes = fsl_package::write_verification_plan(&plans[0])
         .expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
     let packages = fsl_model_intake::package_input([include_bytes!(

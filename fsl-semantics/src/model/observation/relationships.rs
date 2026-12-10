@@ -29,7 +29,7 @@ use super::helpers::object_reference;
 use super::tree::{Json, Object};
 use super::{
     fault, incomplete, refuse, AdmissionFailure, AdmissionRecord, LinkDifference, ModelView,
-    ReadMeter, SelectedObject,
+    PopulationKey, ReadMeter, SelectedObject,
 };
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::state::StateField;
@@ -343,7 +343,7 @@ fn read_end(value: Json<'_>) -> Result<RawEnd, AdmissionRecord> {
             .ok_or_else(|| defect("wrong-value-kind", member.name()))
     };
     Ok(SelectedObject {
-        population: text(EndMember::Population)?,
+        population: PopulationKey::decode(text(EndMember::Population)?),
         key: text(EndMember::Key)?,
     })
 }
@@ -858,7 +858,7 @@ pub(super) fn check_entries(
                     return Err(refuse(
                         record("wrong-role-mapping", &raw.relationship, index)
                             .with("end", end_name(side))
-                            .with("population", end.population.clone()),
+                            .with("population", end.population.as_str()),
                     ));
                 }
             }
@@ -923,11 +923,11 @@ pub(super) fn check_entries(
                         let repeated = instances.iter().any(|prior| {
                             let same_group = match side {
                                 EndSide::Source => {
-                                    prior.target.population == instance.target.population
+                                    prior.target.population == instance.target.population.as_str()
                                         && prior.target.key == instance.target.key
                                 }
                                 EndSide::Target => {
-                                    prior.source.population == instance.source.population
+                                    prior.source.population == instance.source.population.as_str()
                                         && prior.source.key == instance.source.key
                                 }
                             };
@@ -961,10 +961,10 @@ pub(super) fn check_entries(
 
 fn checked_end(end: &RawEnd, listed: &Listed) -> CheckedEnd {
     CheckedEnd {
-        population: end.population.clone(),
+        population: end.population.as_str().to_owned(),
         key: end.key.clone(),
         reference: listed
-            .get(&end.population)
+            .get(end.population.as_str())
             .and_then(|objects| objects.get(&end.key))
             .cloned(),
     }

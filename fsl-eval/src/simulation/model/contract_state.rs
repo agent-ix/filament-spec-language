@@ -11,6 +11,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, ObjectReference};
+use fsl_foundation::ident::PopulationName;
 use fsl_semantics::model::state::{ModelState, StateModelMembers, StateObject};
 use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
@@ -37,12 +38,15 @@ pub enum ContractStateError {
 
 /// The local name of a population: the last path segment of its declaration
 /// node (FR-485 "Population name").
-pub fn population_name(population: &DeclarationKey) -> &str {
-    population
-        .node
-        .rsplit('/')
-        .next()
-        .unwrap_or(population.node.as_str())
+pub fn population_name(population: &DeclarationKey) -> PopulationName {
+    PopulationName::decode(
+        population
+            .node
+            .rsplit('/')
+            .next()
+            .unwrap_or(population.node.as_str())
+            .to_owned(),
+    )
 }
 
 fn field(name: &str, value: Json) -> Json {
@@ -274,7 +278,7 @@ impl<'a> ModelSystem<'a> {
                 }
             }
             fields.push(field(
-                population_name(&population.key),
+                population_name(&population.key).as_str(),
                 spelled(&encode::map_enc(entries))?,
             ));
         }
@@ -516,7 +520,7 @@ impl<'a> ModelSystem<'a> {
                     .map(encode::declaration_identity_text)
                     .collect::<Option<Vec<_>>>()?;
                 Some(PopulationShape {
-                    name: population_name(&population.key).to_owned(),
+                    name: population_name(&population.key).as_str().to_owned(),
                     covers,
                     maximum: self
                         .universes

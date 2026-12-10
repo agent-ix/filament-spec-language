@@ -8,6 +8,7 @@ use fsl_replay::spine::{
     run_clause, ClauseRunRefusal, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
     DependencyInput, SpineLimits,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision, DocumentRef,
     ObservationLimits, SelectedAnchor, SelectedObject,
@@ -140,7 +141,7 @@ pub fn run(data: &[u8]) -> Result<fsl_replay::spine::ClauseRunReport, SnapshotRu
                 name: "start".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: "ix://bench/ring/cells".to_owned(),
+                population: PopulationKey::decode("ix://bench/ring/cells".to_owned()),
                 key: "c0".to_owned(),
             }),
         },

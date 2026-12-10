@@ -2,71 +2,9 @@
 //! FR-640, FSpec FR-540: the refusal of a clock selection keyed by clock
 //! name, and the clock kind each temporal profile reads.
 
+use crate::base::{ClockSelectionCause, ClockSelectionRefusal};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::ClockConfiguration;
-
-/// Why a request's clock selections, keyed by clock name, do not fit the
-/// program's clock-bearing declarations (FR-640 "Behavior").
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ClockSelectionCause {
-    /// A declaration needs a configuration and the selection has no member
-    /// for its clock name.
-    MissingClockSelection,
-    /// A member names a clock no declaration taking its configuration from
-    /// the selection writes.
-    UnusedClockSelection,
-    /// A member's `kind` is not the one a declaration's profile reads.
-    ClockKindMismatch,
-    /// A member is named `model-steps` or `model-time`, which bind a model
-    /// subject's steps or time and are never a configurable clock role.
-    ReservedClockName,
-    /// A `timed` member's `unit` names no unit the program unit declares
-    /// (FR-933).
-    UnknownClockUnit,
-    /// A `timed` member's `unit` is a unit of another dimension than `Time`
-    /// (FR-933).
-    ClockUnitDimension,
-}
-
-impl ClockSelectionCause {
-    /// The cause tag the refusal's `details.cause` carries.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::MissingClockSelection => "missing-clock-selection",
-            Self::UnusedClockSelection => "unused-clock-selection",
-            Self::ClockKindMismatch => "clock-kind-mismatch",
-            Self::ReservedClockName => "reserved-clock-name",
-            Self::UnknownClockUnit => "unknown-clock-unit",
-            Self::ClockUnitDimension => "clock-unit-dimension",
-        }
-    }
-}
-
-/// The declaration a [`ClockSelectionRefusal`] is at fault for, when one
-/// declaration is.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClockSelectionDeclaration {
-    /// The declaration's authored name.
-    pub name: String,
-    /// The declaration's temporal profile.
-    pub profile: TemporalProfile,
-}
-
-/// FR-640: a clock selection keyed by clock name that does not fit the
-/// program. The message names the clock and the `clocks` member.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClockSelectionRefusal {
-    /// Why the selection does not fit.
-    pub cause: ClockSelectionCause,
-    /// The clock name at fault.
-    pub clock: String,
-    /// The one declaration at fault, for a missing or mismatched selection.
-    pub declaration: Option<ClockSelectionDeclaration>,
-    /// The kind of the supplied configuration, for a mismatch.
-    pub supplied: Option<&'static str>,
-    /// The configured unit, for an unknown or non-time unit.
-    pub unit: Option<String>,
-}
 
 impl std::fmt::Display for ClockSelectionRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

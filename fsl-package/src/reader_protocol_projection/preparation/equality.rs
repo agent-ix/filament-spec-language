@@ -264,7 +264,7 @@ mod tests {
         // as ordinary application, aggregate and reference terms. The public
         // legacy native API is the existing reference-order policy oracle;
         // this tests the FSL admission adapter, not a second term walker.
-        let (nodes, _) = crate::checked_v2::tests::admitted_fixture_graph(
+        let (nodes, _) = crate::read::tests::admitted_fixture_graph(
             "fixtures/positive-state-transition.json",
             None,
         );
@@ -388,7 +388,7 @@ mod tests {
         .unwrap();
         let admitted = match filament_contract_model::read_checked_package(
             emission.package().bytes(),
-            crate::checked_v2::V2ReadLimits::fixture().for_ir(),
+            crate::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,

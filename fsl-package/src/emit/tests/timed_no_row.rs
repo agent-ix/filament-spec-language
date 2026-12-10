@@ -14,7 +14,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, V2ReadRefusal};
+use crate::read::{read_checked_package_v2, V2ReadRefusal};
 use crate::emit::{EmitRefusal, TemporalClockSelection};
 
 const TIMED: &str = "filament.temporal.timed/v1";

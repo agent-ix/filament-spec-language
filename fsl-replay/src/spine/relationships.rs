@@ -690,7 +690,9 @@ fn read_snapshot_subject(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let reference = objects
-        .population_members(population)
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(
+            population.to_owned(),
+        ))
         .and_then(|members| {
             members
                 .iter()
@@ -1403,9 +1405,12 @@ mod tests {
 
     fn objects() -> ObjectEnvironment {
         ObjectEnvironment::default().with_population_members(BTreeMap::from([
-            ("orders".to_owned(), vec![object_reference(ORDER, "o1")]),
             (
-                "shipments".to_owned(),
+                fsl_semantics::model::key::PopulationKey::decode("orders".to_owned()),
+                vec![object_reference(ORDER, "o1")],
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode("shipments".to_owned()),
                 vec![object_reference(SHIPMENT, "s1")],
             ),
         ]))
@@ -1413,9 +1418,12 @@ mod tests {
 
     fn objects_with_second_shipment() -> ObjectEnvironment {
         ObjectEnvironment::default().with_population_members(BTreeMap::from([
-            ("orders".to_owned(), vec![object_reference(ORDER, "o1")]),
             (
-                "shipments".to_owned(),
+                fsl_semantics::model::key::PopulationKey::decode("orders".to_owned()),
+                vec![object_reference(ORDER, "o1")],
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode("shipments".to_owned()),
                 vec![
                     object_reference(SHIPMENT, "s1"),
                     object_reference(SHIPMENT, "s2"),

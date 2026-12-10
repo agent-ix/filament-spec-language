@@ -921,7 +921,9 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
     .expect("the one-population control admits before the repeated owner is added");
     assert_eq!(
         single
-            .population_members(&ident("calls"))
+            .population_members(&fsl_semantics::model::key::PopulationKey::decode(ident(
+                "calls"
+            )))
             .expect("calls")
             .len(),
         1
@@ -985,10 +987,14 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
     )
     .expect("two explicit populations with distinct native keys admit");
     let calls = environment
-        .population_members(&ident("calls"))
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "calls",
+        )))
         .expect("calls");
     let archive = environment
-        .population_members(&ident("archive"))
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "archive",
+        )))
         .expect("archive");
     assert_eq!(calls.len(), 1);
     assert_eq!(archive.len(), 1);
@@ -998,8 +1004,12 @@ fn same_type_populations_refuse_colliding_owner_keys_before_clock_evaluation() {
     assert_eq!(calls[0].universe(), archive[0].universe());
     assert_ne!(calls[0], archive[0]);
     assert_ne!(
-        environment.population_node(&ident("calls")),
-        environment.population_node(&ident("archive"))
+        environment.population_node(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "calls"
+        ))),
+        environment.population_node(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "archive"
+        )))
     );
 }
 
@@ -1062,20 +1072,28 @@ fn raw_reference_field_origins_keep_the_target_population_beside_the_holder() {
     )
     .expect("legally admitted same-type populations with different owner keys");
     let calls = environment
-        .population_members(&ident("calls"))
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "calls",
+        )))
         .expect("calls");
     let archive = environment
-        .population_members(&ident("archive"))
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "archive",
+        )))
         .expect("archive");
     assert_eq!(calls.len(), 1);
     assert_eq!(archive.len(), 1);
     assert_eq!(calls[0].object_type(), archive[0].object_type());
     assert_eq!(calls[0].universe(), archive[0].universe());
     let holder = environment
-        .population_node(&ident("calls"))
+        .population_node(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "calls",
+        )))
         .expect("declared holder");
     let target = environment
-        .population_node(&ident("archive"))
+        .population_node(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "archive",
+        )))
         .expect("declared target");
     assert_ne!(holder, target);
     let field = world
@@ -1211,14 +1229,20 @@ fn raw_reference_origins_share_deep_prefixes_across_a_wide_sequence() {
     )
     .expect("actual nested reference input admits");
     let holder = environment
-        .population_node(&ident("calls"))
+        .population_node(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "calls",
+        )))
         .expect("holder");
     let target = environment
-        .population_node(&ident("archive"))
+        .population_node(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "archive",
+        )))
         .expect("target");
     assert_ne!(holder, target);
     let owner = &environment
-        .population_members(&ident("calls"))
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(ident(
+            "calls",
+        )))
         .expect("calls")[0];
     let field = world
         .package
@@ -1717,7 +1741,11 @@ protocol Gate using p over (input: M::Call) on origin {
     };
     let binder = graph
         .protocol_node_keys("Gate")
-        .and_then(|keys| keys.binders().iter().find(|binder| binder.name() == "tally"))
+        .and_then(|keys| {
+            keys.binders()
+                .iter()
+                .find(|binder| binder.name() == "tally")
+        })
         .expect("actual checked binder");
     let actual: Vec<_> = required
         .domains

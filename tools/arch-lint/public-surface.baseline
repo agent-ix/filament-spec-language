@@ -41451,7 +41451,7 @@ baseline	fsl-replay	function	probability_certificate::source::check_probability_
 origin	fsl-replay	function	probability_certificate_wire::check_probability_certificate
 baseline	fsl-replay	function	probability_certificate_wire::check_probability_certificate
 origin	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
-baseline	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
+baseline	fsl-replay	function	proof_result::plugin_refusal::read_plugin_cause_kind	replaces	fsl-replay	function	proof_result::plugin::read_plugin_cause_kind
 origin	fsl-replay	function	proof_result::plugin_read::read_assignment_counterexample
 baseline	fsl-replay	function	proof_result::plugin_read::read_assignment_counterexample
 origin	fsl-replay	function	proof_result::plugin_read::read_first_party_solver_basis
@@ -74532,4 +74532,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xa6a46069f4ba84cc
+# active fingerprint: 0xc90df718268a25e7

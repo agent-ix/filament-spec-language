@@ -46,6 +46,7 @@ use crate::model::intake::{admit_selections, read_domain_package, ModelPackageIn
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
 };
+use crate::model::key::PopulationKey;
 use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 use filament_checked::key::DeclarationKey;
@@ -261,7 +262,7 @@ impl AnchorKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedObject {
     /// The population identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object's declared key.
     pub key: String,
 }
@@ -334,7 +335,7 @@ impl ClauseSelection {
         let rename = |name: &str| names.resolve(name);
         let object = |object: &Option<SelectedObject>| {
             object.as_ref().map(|object| SelectedObject {
-                population: rename(&object.population),
+                population: PopulationKey::decode(rename(object.population.as_str())),
                 key: object.key.clone(),
             })
         };
@@ -488,11 +489,18 @@ pub struct Observation {
     pub environment: ObjectEnvironment,
     /// The populations this instant admitted, each with whether it was
     /// declared `complete`.
-    pub populations: BTreeMap<String, bool>,
+    pub populations: BTreeMap<PopulationKey, bool>,
     /// Every integer this instant holds outside its declared range, in
     /// walk order: empty unless this is a post instant admitted under
     /// [`PostStateRange::Witness`].
     pub out_of_range: Vec<OutOfRange>,
+}
+
+pub(super) fn typed_population_map<T>(values: BTreeMap<String, T>) -> BTreeMap<PopulationKey, T> {
+    values
+        .into_iter()
+        .map(|(key, value)| (PopulationKey::decode(key), value))
+        .collect()
 }
 
 /// FR-652's no-clause value-invariant input: a current snapshot and, when
@@ -537,7 +545,7 @@ pub fn admit_protocol_reference_seeds(
     )>,
 ) -> Result<(), AdmissionFailure> {
     let environment = &observation.environment;
-    let mut required: Vec<(String, Vec<PathStep>)> = Vec::new();
+    let mut required: Vec<(PopulationKey, Vec<PathStep>)> = Vec::new();
     for (reference, node, path) in seeds {
         let Some(provenance) = environment.population_provenance(node) else {
             let mut record = admission_record(Code::InvalidModelBinding, "wrong-model-selection")
@@ -557,7 +565,7 @@ pub fn admit_protocol_reference_seeds(
                 return Err(refuse(record));
             }
         }
-        let identity = provenance.declaration().node.clone();
+        let identity = PopulationKey::from_declaration(provenance.declaration());
         if !required.iter().any(|(held, _)| *held == identity) {
             required.push((identity, path.clone()));
         }
@@ -587,7 +595,7 @@ pub fn admit_protocol_reference_seeds(
             None => "missing-required-artifact",
         };
         let mut record = admission_record(Code::IncompletePopulation, cause)
-            .with("population", population.clone());
+            .with("population", population.as_str().to_owned());
         record.path = path.clone();
         return Err(incomplete(record));
     }
@@ -608,16 +616,16 @@ pub fn admit_protocol_reference_seeds(
             .map_err(|record| refuse(record.at(path.clone())))?;
             continue;
         }
-        let population = &provenance.declaration().node;
+        let population = PopulationKey::from_declaration(provenance.declaration());
         let present = environment
-            .population_members(population)
+            .population_members(&population)
             .is_some_and(|members| members.contains(reference));
         if !present {
             let mut record = admission_record(
                 Code::DanglingReference,
                 "absent-target-in-complete-population",
             )
-            .with("population", population.clone())
+            .with("population", population.as_str().to_owned())
             .with("object", reference.object().to_string());
             record.path = path.clone();
             return Err(refuse(record));
@@ -692,7 +700,7 @@ fn admit_protocol_clock_seed(
         .with("object", reference.object().to_string())
     };
     let owner = environment
-        .population_members(&provenance.declaration().node)
+        .population_members(&PopulationKey::from_declaration(provenance.declaration()))
         .and_then(|members| {
             members
                 .iter()
@@ -1287,7 +1295,7 @@ impl SnapshotValue {
     pub(super) fn rename_populations(&mut self, rename: &dyn Fn(&str) -> String) {
         for node in &mut self.nodes {
             if let RawNode::Reference(selected) = node {
-                selected.population = rename(&selected.population);
+                selected.population = PopulationKey::decode(rename(selected.population.as_str()));
             }
         }
     }
@@ -1822,7 +1830,7 @@ fn structure_identity<'t>(
                 RawForm::Absent => done.push(intern(interner, vec![b'a'])),
                 RawForm::Reference(reference) => {
                     let mut bytes = vec![b'r'];
-                    text(&mut bytes, &reference.population);
+                    text(&mut bytes, reference.population.as_str());
                     text(&mut bytes, &reference.key);
                     done.push(intern(interner, bytes));
                 }
@@ -2801,7 +2809,7 @@ pub fn admit_value_invariants_snapshot<'a>(
         Observation {
             identity: read.identity,
             environment: admitted.environment,
-            populations: admitted.completeness,
+            populations: typed_population_map(admitted.completeness),
             out_of_range: admitted.out_of_range,
         },
         read.usage,
@@ -2946,13 +2954,13 @@ pub fn admit_value_invariant_selection<'a>(
     let pre = Observation {
         identity: admitted.documents.pre.identity.clone(),
         environment: admitted.pre.environment,
-        populations: admitted.pre.completeness,
+        populations: typed_population_map(admitted.pre.completeness),
         out_of_range: admitted.pre.out_of_range,
     };
     let post = Observation {
         identity: admitted.documents.post.identity.clone(),
         environment: admitted.post.environment,
-        populations: admitted.post.completeness,
+        populations: typed_population_map(admitted.post.completeness),
         out_of_range: admitted.post.out_of_range,
     };
     Ok((
@@ -3551,7 +3559,7 @@ pub(crate) fn observe_protocol_state(
                 }
             }
         }
-        edges.insert(population.node.clone(), targets);
+        edges.insert(PopulationKey::decode(population.node.clone()), targets);
     }
     // `observe_state` has already admitted these typed extents. Their
     // reference endpoints resolve through the same current-state holders.
@@ -3575,7 +3583,8 @@ pub(crate) fn observe_protocol_state(
     let closures = facts
         .population_identities()
         .map(|seed| {
-            let mut closure = vec![seed.to_owned()];
+            let seed = PopulationKey::decode(seed.to_owned());
+            let mut closure = vec![seed.clone()];
             let mut next = 0;
             while next < closure.len() {
                 let population = &closure[next];
@@ -3587,7 +3596,7 @@ pub(crate) fn observe_protocol_state(
                 }
                 next += 1;
             }
-            (seed.to_owned(), closure)
+            (seed, closure)
         })
         .collect();
     observation.environment = observation
@@ -3692,7 +3701,7 @@ fn admit_invariant(
         types,
         snapshot,
         &read.identity,
-        Some(&self_object.population),
+        Some(self_object.population.as_str()),
         named,
         ancestor_steps,
     )?;
@@ -3717,7 +3726,7 @@ fn admit_invariant(
         current: Some(Observation {
             identity: read.identity,
             environment: environment.environment,
-            populations: environment.completeness,
+            populations: typed_population_map(environment.completeness),
             out_of_range: environment.out_of_range,
         }),
         pre: None,
@@ -4551,7 +4560,7 @@ fn admit_pre_call(
     let observation = Observation {
         identity: input.pre.identity,
         environment: admitted.environment,
-        populations: admitted.completeness,
+        populations: typed_population_map(admitted.completeness),
         out_of_range: admitted.out_of_range,
     };
     let (current, pre) = if context.as_context {
@@ -4652,13 +4661,13 @@ fn admit_operation(
     let pre = Observation {
         identity: admitted.documents.pre.identity,
         environment: admitted.pre.environment,
-        populations: admitted.pre.completeness,
+        populations: typed_population_map(admitted.pre.completeness),
         out_of_range: admitted.pre.out_of_range,
     };
     let post = Observation {
         identity: admitted.documents.post.identity,
         environment: admitted.post.environment,
-        populations: admitted.post.completeness,
+        populations: typed_population_map(admitted.post.completeness),
         out_of_range: admitted.post.out_of_range,
     };
     if as_context {
@@ -4829,7 +4838,7 @@ pub struct FrameWitness {
     /// The post selection.
     pub post: DocumentRef,
     /// The population the change is in.
-    pub population: String,
+    pub population: PopulationKey,
     /// The change, with the frame permission it was checked against.
     pub change: FrameChange,
 }
@@ -4999,13 +5008,13 @@ pub fn admit_frame_invocation<'a, 't>(
         pre: Observation {
             identity: admitted.documents.pre.identity.clone(),
             environment: admitted.pre.environment,
-            populations: admitted.pre.completeness,
+            populations: typed_population_map(admitted.pre.completeness),
             out_of_range: admitted.pre.out_of_range,
         },
         post: Observation {
             identity: admitted.documents.post.identity.clone(),
             environment: admitted.post.environment,
-            populations: admitted.post.completeness,
+            populations: typed_population_map(admitted.post.completeness),
             out_of_range: admitted.post.out_of_range,
         },
         self_reference: admitted.self_reference,

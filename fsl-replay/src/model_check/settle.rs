@@ -676,7 +676,7 @@ pub fn settle_model_check(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
-        .map_err(|(_, error)| error)
+        .map_err(|failure| failure.1)
         .map(SettlementProduct::into_record)
 }
 
@@ -703,7 +703,7 @@ pub fn settle_model_check_with_source(
         &TemporalCounterexample,
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<SettledModelCheck, (ModelCheckOutcome, ModelCheckSettlementError)> {
+) -> Result<SettledModelCheck, Box<(ModelCheckOutcome, ModelCheckSettlementError)>> {
     settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
         .map(|inner| SettledModelCheck { inner })
 }
@@ -718,7 +718,8 @@ fn settle_model_check_product(
         &TemporalCounterexample,
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<SettlementProduct<ModelTransition>, (ModelCheckOutcome, ModelCheckSettlementError)> {
+) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
+{
     settle_with_source(
         outcome,
         limits,
@@ -1019,10 +1020,10 @@ pub fn settle_protocol_check_with_source(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<
     SettledModelCheck<ProtocolTransition>,
-    (
+    Box<(
         ModelCheckOutcome<ProtocolTransition>,
         ModelCheckSettlementError,
-    ),
+    )>,
 > {
     settle_protocol_check_product(
         outcome,
@@ -1087,7 +1088,7 @@ fn settle_protocol_check_using(
         replay,
         legacy_warnings,
     )
-    .map_err(|(_, error)| error)
+    .map_err(|failure| failure.1)
     .map(SettlementProduct::into_record)
 }
 
@@ -1104,10 +1105,10 @@ fn settle_protocol_check_product(
     legacy_warnings: bool,
 ) -> Result<
     SettlementProduct<ProtocolTransition>,
-    (
+    Box<(
         ModelCheckOutcome<ProtocolTransition>,
         ModelCheckSettlementError,
-    ),
+    )>,
 > {
     let stopped = matches!(
         &outcome,
@@ -1333,7 +1334,7 @@ fn settle<T: SubjectTransition>(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
     settle_with_source(outcome, limits, output_owner, check, replay)
-        .map_err(|(_, error)| error)
+        .map_err(|failure| failure.1)
         .map(SettlementProduct::into_record)
 }
 
@@ -1351,7 +1352,7 @@ fn settle_with_source<T: SubjectTransition>(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<
     SettlementProduct<T, crate::RecordedDiagnosticStream>,
-    (ModelCheckOutcome<T>, ModelCheckSettlementError),
+    Box<(ModelCheckOutcome<T>, ModelCheckSettlementError)>,
 > {
     let stats = outcome.stats();
     let has_exploration = !matches!(
@@ -1544,7 +1545,7 @@ fn settle_with_source<T: SubjectTransition>(
     })();
     let row = match row_result {
         Ok(row) => row,
-        Err(error) => return Err((outcome, error)),
+        Err(error) => return Err(Box::new((outcome, error))),
     };
     let checker = match (&outcome, &row.value) {
         (
@@ -1868,7 +1869,7 @@ impl Row {
                 Self::incomplete(cause, limit_reached)
             }
             Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => Self::incomplete(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                IncompleteCause::FamilySemanticIncomplete(cause),
                 None,
             ),
             Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
@@ -2147,7 +2148,7 @@ mod family_incomplete_settlement_tests {
         let code_ptr = cause.code.as_ptr();
         let mut owner = output_owner();
         let row = Row::of_check(
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)),
+            Ok(TemporalCertificateCheck::FamilyIncomplete(Box::new(cause))),
             || panic!("an incomplete certificate is not accepted"),
             &mut owner,
         )

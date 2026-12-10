@@ -224,13 +224,17 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
             input: ClauseSelectionInput::PreCall {
                 snapshot: w,
                 self_object: Some(SelectedObject {
-                    population: config_version_population_identity(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        config_version_population_identity(),
+                    ),
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(
                     filament_exact::Identifier::new("target").unwrap(),
                     fsl_semantics::model::observation::SnapshotValue::reference(SelectedObject {
-                        population: config_version_population_identity(),
+                        population: fsl_semantics::model::key::PopulationKey::decode(
+                            config_version_population_identity(),
+                        ),
                         key: "b".to_owned(),
                     }),
                 )]),

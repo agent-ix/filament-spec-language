@@ -107,8 +107,11 @@ pub fn scan_parsed(file: &syn::File) -> Vec<Function> {
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
+
     use super::scan_source;
 
+    #[trace("NFR-146-AC-2")]
     #[test]
     fn spans_run_from_signature_to_closing_brace_and_tests_are_skipped() {
         let source = "fn a() {\n    let x = 1;\n}\nstruct S;\nimpl S {\n    fn b(&self) {\n        ()\n    }\n}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\n#[test]\nfn d() {}\n";

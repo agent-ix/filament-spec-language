@@ -3334,8 +3334,6 @@ fn run_configured(
                     bytes,
                     limits,
                     overrides,
-                    settle.engines,
-                    settle.cancel,
                     &settle,
                     #[cfg(feature = "test-support")]
                     plan_fault,
@@ -5189,8 +5187,7 @@ fn complete_single(
         request,
         request_operand,
         intake,
-        std::slice::from_ref(source),
-        false,
+        Units::One(source),
         limits,
         integer_division,
         #[cfg(feature = "test-support")]
@@ -5212,8 +5209,7 @@ fn complete_units(
         request,
         request_operand,
         intake,
-        sources,
-        true,
+        Units::List(sources),
         limits,
         integer_division,
         #[cfg(feature = "test-support")]
@@ -5221,21 +5217,30 @@ fn complete_units(
     )
 }
 
+/// The source operand of a compile: one source or an ordered unit list.
+enum Units<'a> {
+    One(&'a FormalSource),
+    List(&'a [FormalSource]),
+}
+
 /// Shared request, dependency, parsing, and emission pipeline for one source
 /// and an ordered source-unit list. Only the spine's single-unit versus
-/// multi-unit entry points vary by `unit_list`.
+/// multi-unit entry points vary by the operand.
 fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
-    sources: &[FormalSource],
-    unit_list: bool,
+    units: Units<'_>,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     #[cfg(feature = "test-support")] mut probe: Option<
         &mut dyn fsl_package::test_support::EmitProbe,
     >,
 ) -> Result<CompileOutcome> {
+    let (sources, unit_list) = match units {
+        Units::One(source) => (std::slice::from_ref(source), false),
+        Units::List(sources) => (sources, true),
+    };
     check_sources(
         request,
         Some(request_operand),

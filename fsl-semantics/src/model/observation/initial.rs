@@ -426,7 +426,7 @@ fn observe_state_using<P: Provision>(
         environment: provision
             .environment(closure, extents, sizes, listed, environment_completeness)?
             .with_population_provenance(facts.population_provenance().map_err(P::Error::from)?),
-        populations: completeness,
+        populations: super::typed_population_map(completeness),
         out_of_range: Vec::new(),
     })
 }

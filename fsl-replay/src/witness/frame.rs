@@ -203,14 +203,18 @@ mod tests {
             invocation: document("invocation"),
             pre: document("pre"),
             post: document("post"),
-            population: "config_history".to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode(
+                "config_history".to_owned(),
+            ),
             change,
         }
     }
 
     fn object(key: &str) -> SelectedObject {
         SelectedObject {
-            population: "config_history".to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode(
+                "config_history".to_owned(),
+            ),
             key: key.to_owned(),
         }
     }

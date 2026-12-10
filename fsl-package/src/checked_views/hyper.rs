@@ -383,7 +383,7 @@ impl BarePackage<'_> {
             .map_err(|_| malformed(claim))?;
         let mut formula = Vec::with_capacity(uses.len());
         let mut atoms = Vec::new();
-        let graph = crate::checked_v2::wire_graph(package).map_err(|_| malformed(claim))?;
+        let graph = crate::read::wire_graph(package).map_err(|_| malformed(claim))?;
         let mut reachable = BTreeSet::new();
         let mut work = vec![reference(over).ok_or_else(|| malformed(claim))?];
         for (index, entry) in uses.iter().enumerate() {

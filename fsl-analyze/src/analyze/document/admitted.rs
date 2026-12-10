@@ -58,10 +58,13 @@ impl CompositionSettlementRefusal {
             _ => None,
         };
         let denied = match &self {
-            Self::Request(RequestRefusal::Native { denied, .. })
-            | Self::AdmittedDeclaration(AdmittedDeclarationRefusal::Composition(
-                PackageCompositionRefusal::Native { denied, .. },
-            )) => *denied,
+            Self::Request(RequestRefusal::Native { denied, .. }) => *denied,
+            Self::AdmittedDeclaration(AdmittedDeclarationRefusal::Composition(refusal)) => {
+                match refusal.as_ref() {
+                    PackageCompositionRefusal::Native { denied, .. } => *denied,
+                    _ => return self,
+                }
+            }
             _ => return self,
         };
         let (setting, bound, consumed) = match denied.kind {
@@ -148,13 +151,13 @@ mod native_limit_tests {
                 },
             );
             let declaration = CompositionSettlementRefusal::AdmittedDeclaration(
-                fsl_replay::planner::AdmittedDeclarationRefusal::Composition(
+                fsl_replay::planner::AdmittedDeclarationRefusal::Composition(Box::new(
                     fsl_replay::planner::PackageCompositionRefusal::Native {
                         denied,
                         locus: original.first_unpaid_locus(),
                         configured_bound: 10,
                     },
-                ),
+                )),
             );
             for refusal in [request, declaration] {
                 let preserved = refusal.with_original_budget(&original);

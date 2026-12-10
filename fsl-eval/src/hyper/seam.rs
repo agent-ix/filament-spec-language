@@ -14,6 +14,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
 use filament_checked::model::temporal::FormulaNodeId;
+use fsl_semantics::model::key::PopulationKey;
 
 use crate::model_subject::{AtomStop, ModelInstance};
 use crate::simulation::model::ClauseOutcome;
@@ -113,7 +114,7 @@ pub enum HyperSlot {
         /// The reference of the parameter's type under the instance's key.
         key: ObjectReference,
         /// The population the key is drawn from.
-        population: String,
+        population: PopulationKey,
     },
 }
 

@@ -556,7 +556,7 @@ mod tests {
             .with_population(binding)
             .expect("the admitted population binds cleanly")
             .with_population_completeness(std::collections::BTreeMap::from([(
-                "model.pop.p1".to_owned(),
+                fsl_semantics::model::key::PopulationKey::decode("model.pop.p1".to_owned()),
                 true,
             )]));
         let reads: std::collections::BTreeMap<

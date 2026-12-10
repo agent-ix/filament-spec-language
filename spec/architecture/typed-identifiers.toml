@@ -1,0 +1,26 @@
+# ADR-045 D-5. Family positions are deliberately name-scoped; lists only shrink.
+[[families]]
+name = "population"
+fields = ["population", "populations", "*_population", "population_*"]
+remaining = [
+  "fsl-analyze/src/analyze/document.rs::enum::UniverseRefusal::variant::Incomplete::population (field) | PR2 deferred analyze public identity surface after PR #5302 (QSL-4440)",
+  "fsl-analyze/src/analyze/document.rs::struct::AmbiguousSourcePopulation::population (field) | PR2 deferred analyze public identity surface after PR #5302 (QSL-4440)",
+  "fsl-analyze/src/analyze/document.rs::struct::ReferenceSelection::population (field) | PR2 deferred analyze public selector identity surface after PR #5302 (QSL-4440)",
+  "fsl-replay/src/model_check/replay/native_wire.rs::impl::NativeProtocolPrefixView::method::recording_reference::population (parameter) | PR2 deferred replay public identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/outcome.rs::struct::DocumentObjectLocus::population (field) | PR2 deferred replay public outcome identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/protocol_analysis/native_prefix.rs::impl::ProducerNativeProtocolPrefixView::method::recording_reference::population (parameter) | PR2 deferred replay public identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/refinement_query.rs::impl::RefinementUniverse::method::for_population::population (parameter) | PR2 deferred replay public selector identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/spine/clause.rs::enum::ClauseArgumentValue::variant::Reference::population (field) | PR2 deferred replay public authored reference surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/spine/clause/temporal.rs::struct::OverObject::population (field) | PR2 deferred replay public selector identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/spine/native_result/wire/locus.rs::struct::DocumentObject::population (field) | PR2 deferred replay public diagnostic wire identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/spine/request.rs::struct::ObjectReferenceWire::population (field) | PR2 deferred replay public wire identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/spine/request.rs::struct::TemporalObjectWire::population (field) | PR2 deferred replay public wire identity surface after PR #5260 (QSL-4421)",
+  "fsl-replay/src/target.rs::struct::ReplayOverBinding::population (field) | PR2 deferred replay public selector identity surface after PR #5260 (QSL-4421)",
+]
+excluded = [
+  "fsl-bench/src/world.rs::struct::Model::population (field) | benchmark fixture source text, not an FSL identity boundary",
+  "fsl-eval/src/temporal/evidence/request.rs::struct::EvidenceRef::population (field) | caller supplied report text echoed byte for byte by the evidence encoder",
+  "fsl-eval/src/value/expression/causes.rs::struct::OnlyNotOneCause::population (field) | diagnostic text preserving authored population spelling",
+  "fsl-qualification/src/matrix.rs::struct::MonitorInput::population (field) | qualification fixture source text, not a public FSL boundary",
+  "fsl-semantics/src/check/refinement.rs::enum::RefinementCause::variant::PopulationBound::population (field) | diagnostic text reproducing the source row spelling",
+]

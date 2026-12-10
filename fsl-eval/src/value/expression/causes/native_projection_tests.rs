@@ -26,7 +26,7 @@ fn original_fixed_field_causes_keep_ordinary_fields_through_controlled_owner() {
             field: "é".to_owned(),
         }),
         Box::new(NamedPopulationIncomplete {
-            population: "P".to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode("P".to_owned()),
             listed: true,
         }),
         Box::new(HistoryUnresolved {

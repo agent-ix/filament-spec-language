@@ -598,7 +598,9 @@ fn selection_name(selection: &ClauseRunSelectionWire) -> SelectionName {
             name: clause.name.clone(),
             observation: clause.observation.clone(),
             self_object: clause.self_object.as_ref().map(|object| ObjectName {
-                population: object.population.clone(),
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    object.population.clone(),
+                ),
                 key: object.key.clone(),
             }),
             anchor: clause.anchor.as_ref().map(|anchor| match anchor {

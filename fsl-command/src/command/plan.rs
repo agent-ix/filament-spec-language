@@ -15,9 +15,8 @@ use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
 use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
-use fsl_package::verification_plan::{
-    emit_verification_plans, write_verification_plan, VerificationPlan, VerificationPlanRefusal,
-};
+use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
+use fsl_package::{emit_verification_plans, write_verification_plan};
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -25,7 +24,7 @@ use serde_json::Value;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    RunLimits, FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunResult,
+    FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunLimits, RunResult,
 };
 
 /// Read the `verification_plan` member of the `native-run/1` request in

@@ -618,7 +618,7 @@ mod tests {
             RunCause::AnalyzeFault
         ));
         assert!(matches!(
-            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::Refused(
+            package_settlement_cause(PackageRunError::Document(AnalyzeDocumentError::from(
                 fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired
             ))),
             RunCause::AnalyzeRefused(_)
