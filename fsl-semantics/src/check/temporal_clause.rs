@@ -1122,7 +1122,7 @@ fn check_clause(
 }
 
 /// The span of each `holds` and aggregate atom of `formula`, by arena index.
-fn atom_spans(formula: &TemporalFormulaForm) -> BTreeMap<usize, Span> {
+pub(crate) fn atom_spans(formula: &TemporalFormulaForm) -> BTreeMap<usize, Span> {
     formula
         .iter()
         .filter_map(|(id, node)| match node {

@@ -768,6 +768,7 @@ pub fn package_hyper_clause(
     } else {
         CopyGroup::default()
     };
+    let atom_spans = super::temporal_clause::package::package_atom_spans(&form.formula);
     let draft = HyperClauseDraft {
         name: form.name,
         profile: form.profile,
@@ -796,6 +797,7 @@ pub fn package_hyper_clause(
             universal: Vec::new(),
             existential: Vec::new(),
             operators,
+            atom_spans,
             fairness_spans,
         },
         atom_data: BTreeMap::new(),
@@ -1833,6 +1835,7 @@ fn check_behaviours<'a>(
             universal: universal.facts,
             existential: existential.facts,
             operators,
+            atom_spans: super::temporal_clause::atom_spans(&form.body),
             fairness_spans,
         },
         atom_data,

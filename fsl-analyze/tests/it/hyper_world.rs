@@ -1129,40 +1129,22 @@ impl World {
 
     /// The source text of the body atom `atom`.
     pub(crate) fn atom_text(&self, atom: FormulaNodeId) -> &str {
-        // The checked hyper clause and its facts keep no atom span, so the
-        // n-th `holds` leaf is read as the n-th `holds(...)` call of the
-        // clause text (leaves keep source order in the arena).
-        let nodes = self.extra.clause.formula().nodes();
         assert!(
-            matches!(nodes.get(atom.index()), Some(FormulaNode::Holds)),
+            matches!(
+                self.extra.clause.formula().nodes().get(atom.index()),
+                Some(FormulaNode::Holds)
+            ),
             "the letter reads only holds atoms"
         );
-        let ordinal = nodes[..atom.index()]
-            .iter()
-            .filter(|node| matches!(node, FormulaNode::Holds))
-            .count();
-        let text = &self.extra.text;
-        let start = text
-            .match_indices("holds(")
-            .map(|(start, _)| start)
-            .nth(ordinal)
-            .expect("the clause text has the holds call");
-        let mut depth = 0usize;
-        let mut end = start;
-        for (offset, character) in text[start..].char_indices() {
-            match character {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = start + offset + 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        &text[start..end]
+        let span = self
+            .package
+            .graph()
+            .hyper_clause_facts()
+            .first()
+            .expect("the clause has facts")
+            .atom_span(atom.index())
+            .expect("a holds atom has a span");
+        &self.extra.text[span.start..span.end]
     }
 }
 

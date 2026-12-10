@@ -16,6 +16,21 @@ pub(crate) fn package_formula(
     package_formula_with_provision(formula, &mut UnmeteredProperty)
 }
 
+/// The span of each `holds` and aggregate atom of a package formula, by
+/// arena index.
+pub(crate) fn package_atom_spans(formula: &[PackageFormulaNode]) -> BTreeMap<usize, Span> {
+    formula
+        .iter()
+        .enumerate()
+        .filter_map(|(position, node)| match node {
+            PackageFormulaNode::Holds { span } | PackageFormulaNode::Aggregate { span, .. } => {
+                Some((position, *span))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[implements("FR-531-AC-76")]
 pub(super) fn package_formula_with_provision<P: PropertyProvision>(
     formula: &[PackageFormulaNode],
@@ -227,17 +242,7 @@ fn package_clause_over(
     let bounded = form.profile.is_bounded();
     check_package_fairness(form.profile, &form.fairness)?;
     let (formula, operators) = package_formula(&form.formula)?;
-    let atom_spans = form
-        .formula
-        .iter()
-        .enumerate()
-        .filter_map(|(position, node)| match node {
-            PackageFormulaNode::Holds { span } | PackageFormulaNode::Aggregate { span, .. } => {
-                Some((position, *span))
-            }
-            _ => None,
-        })
-        .collect();
+    let atom_spans = package_atom_spans(&form.formula);
     let aggregates = form
         .formula
         .into_iter()

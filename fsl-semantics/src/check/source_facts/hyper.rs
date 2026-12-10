@@ -8,8 +8,8 @@
 //! unit's declaration-ordered list: the entry at `i` of the graph's facts
 //! belongs to the record at `i` of `SourceCheckedGraph::hyper_clauses` (or
 //! `step_relations`). An object parameter's populations are keyed by the
-//! parameter's index and a `match` conjunct's facts by its index in its
-//! part.
+//! parameter's index, a `holds` atom's span by its arena index and a `match`
+//! conjunct's facts by its index in its part.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -52,6 +52,7 @@ pub struct HyperClauseFacts {
     pub(crate) universal: Vec<MatchConjunctFacts>,
     pub(crate) existential: Vec<MatchConjunctFacts>,
     pub(crate) operators: Vec<CheckedOperator>,
+    pub(crate) atom_spans: BTreeMap<usize, Span>,
     pub(crate) fairness_spans: Vec<Vec<Span>>,
 }
 
@@ -122,6 +123,12 @@ impl HyperClauseFacts {
     /// Every operator node of the body, connectives included, in arena order.
     pub fn operators(&self) -> &[CheckedOperator] {
         &self.operators
+    }
+
+    /// The span of the `holds` atom at arena index `index`: its own from the
+    /// source form, the claim's declaration region from a package.
+    pub fn atom_span(&self, index: usize) -> Option<Span> {
+        self.atom_spans.get(&index).copied()
     }
 
     /// The span of each quantifier's written fairness constraints, one per

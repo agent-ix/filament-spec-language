@@ -42,45 +42,20 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// The source text of the `holds(..)` atom at arena index `index`. The
-    /// provider hyper clause carries no spans, so the atom's ordinal among
-    /// the formula's holds atoms picks the same occurrence in the source.
+    /// The source text of the `holds(..)` atom at arena index `index`.
     fn holds_text(&self, index: usize) -> &str {
-        let nodes = self.clause.formula().nodes();
         assert!(
-            matches!(nodes.get(index), Some(FormulaNode::Holds)),
+            matches!(
+                self.clause.formula().nodes().get(index),
+                Some(FormulaNode::Holds)
+            ),
             "the letter reads only holds atoms"
         );
-        let ordinal = nodes[..index]
-            .iter()
-            .filter(|node| matches!(node, FormulaNode::Holds))
-            .count();
-        let mut found = 0;
-        let mut from = 0;
-        while let Some(offset) = self.text[from..].find("holds(") {
-            let start = from + offset;
-            let mut depth = 0_usize;
-            let mut end = start;
-            for (at, ch) in self.text[start..].char_indices() {
-                match ch {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = start + at + 1;
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if found == ordinal {
-                return &self.text[start..end];
-            }
-            found += 1;
-            from = end;
-        }
-        panic!("no holds atom number {ordinal} in the source");
+        let span = self
+            .facts
+            .atom_span(index)
+            .expect("a holds atom has a span");
+        &self.text[span.start..span.end]
     }
 }
 
