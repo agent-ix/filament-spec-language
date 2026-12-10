@@ -5,7 +5,6 @@
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
-use ix_trace_rs::implements;
 
 /// [`checked_subject`] of a producer's model `subject`, with its proof bounds.
 pub fn checked_model_subject<'a>(
@@ -28,7 +27,6 @@ impl SettingLimits for Published {
 }
 
 /// One analysis item's allowance under no caller bound, polling `cancel`.
-#[implements("FR-255-AC-49")]
 pub(crate) fn published_item_budget(accounting: ScalarLimits, cancel: &Cancel) -> Budget {
     Budget::from_settings(&Published, accounting, cancel)
 }
