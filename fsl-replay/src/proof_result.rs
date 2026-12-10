@@ -4712,7 +4712,7 @@ mod tests {
         );
         assert!(terminal.value().measured_bytes() > 0);
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 256,
+            work_units: 768, // cumulative over the three encodings below
             output_bytes: 65_536,
         });
         let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
