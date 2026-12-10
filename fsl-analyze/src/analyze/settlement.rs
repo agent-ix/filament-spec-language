@@ -177,7 +177,6 @@ pub(crate) fn contract(
 
 #[cfg(test)]
 mod zone_document_tests {
-    use super::*;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
