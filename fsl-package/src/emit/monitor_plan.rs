@@ -1550,7 +1550,7 @@ pub(super) fn finish(
         selected_source_collection_rows: rows.selected_source_collection_rows,
         selected_exact_declaration_rows: rows.selected_exact_declaration_rows,
         selected_exact_field_rows: rows.selected_exact_field_rows,
-        identity_row_selection: super::identity_rows::IdentityRowSelection::default(),
+        identity_row_selection: super::IdentityRowSelection::default(),
         equality_producer_identity_rows: rows.equality_producer_identity_rows,
         equality_fact_witness_rows: rows.equality_fact_witness_rows,
         retained_nodes,

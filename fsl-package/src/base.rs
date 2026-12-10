@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared package records used by the reader and writer paths.
 
+use crate::EmittedPackage;
 use alloc::{string::String, vec::Vec};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageHostAllocationFailed, CheckedPackageRefusal,
+    CheckedCapability, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedPackageEvidence, CheckedPackageHostAllocationFailed, CheckedPackageRefusal,
+    CheckedRational, CheckedSourceMapEntry,
 };
 use filament_exact::Cancel;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::diagnostic::Locus;
-use fsl_foundation::source::provenance::InvalidProvenance;
+use fsl_foundation::source::provenance::{InvalidProvenance, PackageSourceMap, RawSourceRef};
 use fsl_semantics::check::{AbstractionNodeRefusal, NodeTag};
 use fsl_semantics::library::{LibraryName, LibraryRefusal};
 use ix_trace_rs::implements;
@@ -727,4 +730,339 @@ pub enum OrderFault {
     /// Two members of one aggregate have one order key.
     #[error("two members of a timed aggregate have one order key")]
     EqualKeys,
+}
+
+/// has no `MemberId`; only model records carry one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedSourceRecordRow {
+    /// The record declaration's emitted `composite_type` node.
+    pub structural_node: CheckedNodeId,
+    /// Authority of the selected raw source.
+    pub source_authority: Box<str>,
+    /// Identity of the selected raw source.
+    pub source_identity: Box<str>,
+    /// Original qualified declaration segments in that source.
+    pub qualified_declaration: Vec<Box<str>>,
+    /// The checked declaration's key, which every `ValueType::Composite` of
+    /// the record carries.
+    pub record_key: NodeKey,
+    /// Every member in declaration order, unselected members included.
+    pub members: Vec<SelectedSourceRecordMemberRow>,
+}
+
+/// One member of a [`SelectedSourceRecordRow`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedSourceRecordMemberRow {
+    /// The declared field name, read from the checked declaration.
+    pub original_member_identity: Box<str>,
+    /// The record node's binding name, read from the emitted node.
+    pub admitted_name: Box<str>,
+    /// The declared presence, never inferred from an `Option` type.
+    pub presence: filament_exact::Presence,
+    /// The emitted type node the binding references; `None` for a clock
+    /// entry, which has no node (FR-367 "Member entries").
+    pub type_node: Option<CheckedNodeId>,
+    /// The checked field type after presence handling; `None` exactly for a
+    /// clock entry.
+    pub value_type: Option<filament_exact::ValueType>,
+    /// The FSpec FR-789 rendering of a clock entry's type; `None` for a data
+    /// entry.
+    pub member_type: Option<Box<str>>,
+    /// The collection layers of a clock entry, outermost first.
+    pub collections: Vec<filament_contract_model::SelectedClockCollectionLayer>,
+}
+
+/// anonymous, so the row has a node and no declaration or source owner.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedSourceCollectionRow {
+    /// The collection type's emitted node: the `collection_bounds` domain of a
+    /// bounded collection, otherwise the collection composite node itself.
+    pub structural_node: CheckedNodeId,
+    /// The emitted collection composite node holding the element reference.
+    pub base_node: CheckedNodeId,
+    /// The emitted element type node the base references; a map's value
+    /// type node.
+    pub element_node: CheckedNodeId,
+    /// A map's emitted key type node, which the base references before the
+    /// value; `None` for every other collection.
+    pub key_node: Option<CheckedNodeId>,
+    /// The checker's `ValueType::Collection` or `ValueType::Map`, kind,
+    /// element and bound included.
+    pub value_type: filament_exact::ValueType,
+}
+
+/// the id exists.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TemporalClauseRef {
+    /// The emitted clause node.
+    pub declaration: CheckedNodeId,
+    /// The claim occurrence ordinal of this declaration.
+    pub occurrence: u64,
+    /// The position of the clause in the checked graph's temporal clauses.
+    pub clause: usize,
+}
+
+/// The temporal rows of an emission, exactly as written (FR-337, FR-515).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TemporalRows {
+    pub(crate) clauses: Vec<TemporalClauseRef>,
+    pub(crate) profile_selections: Vec<filament_contract_model::CheckedSelection>,
+    pub(crate) bindings: Vec<filament_contract_model::TemporalBinding>,
+}
+
+/// "Authentication").
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TemporalBindingRows {
+    pub(crate) rows: Vec<(NodeKey, filament_contract_model::TemporalBinding)>,
+    pub(crate) declarations: Vec<(NodeKey, u64, filament_contract_model::CheckedNodeId)>,
+}
+
+/// One model-owned enum (a variant type of a selected domain model)'s checked
+/// variant shape, joined to the final emitted declaration and case nodes
+/// (FR-092 "Model enum shape rows"). It carries the checker's
+/// [`filament_exact::EnumShape`] and each case's [`filament_exact::VariantId`] with
+/// the original model identities, and derives no variant from a node key.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedModelEnumShapeRow {
+    /// The variant type declaration's emitted node.
+    pub structural_node: CheckedNodeId,
+    /// The checked declaration's key, which every enum type of it carries.
+    pub node_key: NodeKey,
+    /// The selected domain model document.
+    pub selected_document: Box<str>,
+    /// The declaration's original IR identity in that document.
+    pub original_identity: Box<str>,
+    /// The checked shape: the ordered flag and the canonical variant sequence.
+    pub shape: filament_exact::EnumShape,
+    /// Every case in the shape's canonical order.
+    pub cases: Vec<SelectedModelEnumShapeCaseRow>,
+}
+
+/// One case of a [`SelectedModelEnumShapeRow`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedModelEnumShapeCaseRow {
+    /// The selected case label.
+    pub case: Box<str>,
+    /// The case's emitted member node.
+    pub structural_node: CheckedNodeId,
+    /// The case's checked member key.
+    pub member_key: NodeKey,
+    /// The case's original IR identity in the selected document.
+    pub member_original_identity: Box<str>,
+    /// The checked variant the shape holds at this case's rank.
+    pub variant: filament_exact::VariantId,
+}
+
+/// The emitted package and the nodes it omits.
+#[derive(Clone)]
+pub struct Emission {
+    /// The v2 bytes and their manifest package name.
+    pub(crate) package: EmittedPackage,
+    /// The FR-001 identity of the source whose checked graph produced these bytes.
+    pub(crate) artifact_identity: RawSourceRef,
+    /// Every node of the checked graph the wire omits, and every
+    /// `claim`/`value_validity` record node omitted with its application,
+    /// ascending by node id.
+    pub(crate) omitted: Vec<OmittedNode>,
+    /// The lock's required features: the evidence IR's reader needs when
+    /// these bytes are read back as a dependency's import view (ADR-015 D-1
+    /// step 6).
+    pub(crate) evidence: CheckedPackageEvidence,
+    /// FR-322's feature-level report retained as typed data for inspection.
+    pub(crate) capability_report: Vec<CheckedCapability>,
+    /// The exact source correspondence emitted with these package bytes.
+    pub(crate) source_map: Arc<PackageSourceMap>,
+    /// FSL's selected model-operation witnesses, keyed by the admitted anchor
+    /// identities written in these bytes.
+    pub(crate) selected_operation_member_rows:
+        Vec<filament_contract_model::SelectedOperationMemberRow>,
+    /// FSL-stage tuple identities keyed by admitted model tuple nodes.
+    pub(crate) selected_tuple_declaration_rows:
+        Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    /// FSL-stage source-unit identities keyed by admitted source unit nodes.
+    pub(crate) selected_source_unit_rows: Vec<filament_contract_model::SelectedSourceUnitRow>,
+    /// FSL-stage identities for selected model-owned enum declarations/cases.
+    pub(crate) selected_model_enum_declaration_rows:
+        Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
+    pub(crate) selected_model_enum_member_rows:
+        Vec<filament_contract_model::SelectedModelEnumMemberRow>,
+    /// FSL-stage identities for emitted source-owned enum declarations and
+    /// their cases (FR-092 "Source enum identity rows").
+    pub(crate) selected_enum_declaration_rows:
+        Vec<filament_contract_model::SelectedEnumDeclarationRow>,
+    pub(crate) selected_enum_member_rows: Vec<filament_contract_model::SelectedEnumMemberRow>,
+    /// FSL-stage identities for emitted source-owned unions: declaration,
+    /// sealed members and ordered payload nodes (FR-092 "Source union
+    /// identity rows").
+    pub(crate) selected_source_union_rows: Vec<filament_contract_model::SelectedSourceUnionRow>,
+    /// FSL-stage declaration witnesses for emitted source-owned records
+    /// (FR-092 "Source record identity rows").
+    pub(crate) selected_source_record_rows: Vec<SelectedSourceRecordRow>,
+    /// FSL-stage source-object witnesses joined to their emitted nodes
+    /// (FR-569).
+    pub(crate) selected_source_object_rows: Vec<filament_contract_model::SelectedSourceObjectRow>,
+    /// Full FR-531 source-record-shaped member witnesses aligned with source
+    /// object rows and their members.
+    pub(crate) source_object_member_facts: Vec<Vec<SourceObjectMemberFacts>>,
+    /// The operations each source-object row's type declares, aligned with
+    /// `selected_source_object_rows`.
+    pub(crate) source_object_operations: Vec<Vec<SourceObjectOperationFacts>>,
+    /// FSL-stage source-operation witnesses joined to emitted anchors
+    /// (FR-390).
+    pub(crate) selected_source_operation_rows:
+        Vec<filament_contract_model::SelectedSourceOperationRow>,
+    /// FSL-stage declaration and ordered position witnesses for emitted
+    /// source-owned tuples (FR-092 "Source tuple identity rows").
+    pub(crate) selected_source_tuple_rows: Vec<filament_contract_model::SelectedSourceTupleRow>,
+    /// FSL-stage checked variant shapes of emitted model-owned enums.
+    pub(crate) selected_model_enum_shape_rows: Vec<SelectedModelEnumShapeRow>,
+    /// FSL-stage witnesses of emitted model-owned unions: case ranks,
+    /// authored positions, sealed members and payload nodes.
+    pub(crate) selected_model_union_rows: Vec<filament_contract_model::SelectedModelUnionRow>,
+    /// FSL-stage collection type facts for emitted collection nodes.
+    pub(crate) selected_source_collection_rows: Vec<SelectedSourceCollectionRow>,
+    /// The checking stage's selected model declaration rows (record, object,
+    /// declared unit), retained from the acquisition these bytes were
+    /// emitted from. A collection type is structural and has no declaration row.
+    pub(crate) selected_exact_declaration_rows:
+        Vec<filament_contract_model::SelectedExactDeclarationRow>,
+    /// The checking stage's selected record-field rows, retained from the same
+    /// acquisition.
+    pub(crate) selected_exact_field_rows: Vec<filament_contract_model::SelectedExactFieldRow>,
+    /// Exact FSL identity witnesses for emitted equality occurrences.
+    // Final-emission producer membership, computed before budgeted materialization.
+    pub(crate) identity_row_selection: IdentityRowSelection,
+    pub(crate) equality_producer_identity_rows: Vec<EqualityProducerEmissionRow>,
+    /// Per-fact equality witnesses joined to final structural node ids.
+    pub(crate) equality_fact_witness_rows: Vec<EqualityFactWitnessRow>,
+    /// The node count and function check modes read from the typed graph
+    /// nodes [`Self::package`] was encoded from. The typed nodes themselves
+    /// are not retained beside the bytes.
+    pub(crate) retained_nodes: RetainedNodes,
+    /// The `temporal_bindings` rows of the checked graph's temporal and
+    /// hyper clauses, keyed by the graph's own clause identity.
+    pub(crate) temporal_binding_rows: TemporalBindingRows,
+    /// The clause references, `profile_selections` and `temporal_bindings`
+    /// rows exactly as written into [`Self::package`] (FR-337).
+    pub(crate) temporal_rows: TemporalRows,
+}
+
+/// final checked id. These rows do not claim that the IR reader admits them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EqualityFactWitnessRow {
+    pub(crate) application: NodeKey,
+    pub(crate) checked_application: CheckedNodeId,
+    pub(crate) occurrence: CheckedOccurrence,
+    pub(crate) source_map_entry: CheckedSourceMapEntry,
+    pub(crate) structural_key: NodeKey,
+    pub(crate) structural_node: CheckedNodeId,
+    pub(crate) owner: Option<CheckedNodeOwner>,
+    pub(crate) value_type: Option<filament_exact::ValueType>,
+    pub(crate) fact: EqualityFactWitness,
+    // Derived eligibility in this final emission, not an admission claim. It
+    // avoids building a temporary identity index in the budgeted row adapter.
+    pub(crate) selected_for_emission: bool,
+}
+
+/// The exact producer fact represented by an equality witness row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EqualityFactWitness {
+    /// A quantity operand's source or conversion target type.
+    OperandType {
+        position: usize,
+        role: EqualityOperandTypeRole,
+    },
+    /// A resolved unit paired to its quantity type and role.
+    Unit {
+        unit_id: filament_exact::UnitId,
+        quantity_type: CheckedNodeId,
+        operand_position: usize,
+        role: EqualityUnitRole,
+    },
+    /// A dimension declaration's role and stable position within its unit.
+    DimensionDeclaration {
+        unit_id: filament_exact::UnitId,
+        operand_position: usize,
+        role: fsl_semantics::check::EqualityDimensionRole,
+        ordinal: usize,
+    },
+    /// An ordered direct dimension term, retaining both structural endpoints.
+    DimensionTerm {
+        unit_id: filament_exact::UnitId,
+        operand_position: usize,
+        ordinal: usize,
+        base: NodeKey,
+        base_node: CheckedNodeId,
+        exponent: Box<str>,
+    },
+    /// An ordered conversion edge, retaining source and target structural IDs.
+    ConversionEdge {
+        unit_id: filament_exact::UnitId,
+        operand_position: usize,
+        ordinal: usize,
+        target: NodeKey,
+        target_node: CheckedNodeId,
+        scale: CheckedRational,
+        offset: CheckedRational,
+    },
+    /// A selected Text/Plan operand type and its comparison role.
+    TextPlanType {
+        position: usize,
+        role: EqualityOperandTypeRole,
+    },
+    /// One selected enum member, joined to its exact source and lowered
+    /// declarations and the member's checked-package node.
+    EnumMember {
+        source_declaration: NodeKey,
+        source_declaration_node: CheckedNodeId,
+        declaration: NodeKey,
+        declaration_node: CheckedNodeId,
+        member: NodeKey,
+        member_node: CheckedNodeId,
+        case: Box<str>,
+        ordinal: usize,
+        ordered: bool,
+    },
+}
+
+/// The operand role attached to a retained type identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EqualityOperandTypeRole {
+    Source,
+    ConversionTarget,
+}
+
+/// Why a resolved UnitId is present in this equality's unit table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EqualityUnitRole {
+    Source,
+    ConversionTarget,
+}
+
+/// and exact occurrence. This is in-memory producer data, not wire data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EqualityProducerEmissionRow {
+    pub(crate) application: NodeKey,
+    pub(crate) checked_node: CheckedNodeId,
+    pub(crate) occurrence: CheckedOccurrence,
+    pub(crate) location: filament_exact::Location,
+    pub(crate) source_map_entry: CheckedSourceMapEntry,
+    pub(crate) producer_identity: fsl_semantics::check::EqualityProducerIdentity,
+    pub(crate) producer_data: fsl_semantics::check::EqualityProducerData,
+}
+
+/// package remembers its emission (QSL-2894).
+#[derive(Clone, Debug)]
+pub(crate) struct RetainedNodes {
+    /// The number of nodes the bytes write.
+    pub(crate) node_count: usize,
+    /// Each `function` node's id exactly as the bytes spell it (operand-slot
+    /// segments) and its recorded `check_mode` spelling, in node order.
+    pub(crate) function_modes: Arc<[(CheckedNodeId, Option<&'static str>)]>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct IdentityRowSelection {
+    pub(crate) declarations: Vec<usize>,
+    pub(crate) fields: Vec<usize>,
 }
