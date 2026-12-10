@@ -23,6 +23,7 @@ use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::PredicateRole;
 
 use crate::bounds::ReplayLimits;
+use crate::certificate::subject::{ModelTraceSubject, TimedReplay};
 use crate::certificate::zone_certificate::{
     check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
     ZoneCertificateRequest, ZoneCertificateVerdict,
@@ -37,7 +38,6 @@ use crate::model_check::replay::identity::{confirms_hyper, confirms_state_graph}
 use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
-use crate::model_check::replay::{ModelTraceSubject, TimedReplay};
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };

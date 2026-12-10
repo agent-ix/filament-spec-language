@@ -37457,15 +37457,15 @@ baseline	fsl-replay	field	model_check::replay::ModelTraceRun::undefined
 origin	fsl-replay	field	model_check::replay::ModelTraceRun::use_failure
 baseline	fsl-replay	field	model_check::replay::ModelTraceRun::use_failure
 origin	fsl-replay	field	model_check::replay::ModelTraceSubject::expansion
-baseline	fsl-replay	field	model_check::replay::ModelTraceSubject::expansion
+baseline	fsl-replay	field	certificate::subject::ModelTraceSubject::expansion	replaces	fsl-replay	field	model_check::replay::ModelTraceSubject::expansion
 origin	fsl-replay	field	model_check::replay::ModelTraceSubject::initial
-baseline	fsl-replay	field	model_check::replay::ModelTraceSubject::initial
+baseline	fsl-replay	field	certificate::subject::ModelTraceSubject::initial	replaces	fsl-replay	field	model_check::replay::ModelTraceSubject::initial
 origin	fsl-replay	field	model_check::replay::ModelTraceSubject::stutter_closure
-baseline	fsl-replay	field	model_check::replay::ModelTraceSubject::stutter_closure
+baseline	fsl-replay	field	certificate::subject::ModelTraceSubject::stutter_closure	replaces	fsl-replay	field	model_check::replay::ModelTraceSubject::stutter_closure
 origin	fsl-replay	field	model_check::replay::ModelTraceSubject::timed
-baseline	fsl-replay	field	model_check::replay::ModelTraceSubject::timed
+baseline	fsl-replay	field	certificate::subject::ModelTraceSubject::timed	replaces	fsl-replay	field	model_check::replay::ModelTraceSubject::timed
 origin	fsl-replay	field	model_check::replay::ModelTraceSubject::universes
-baseline	fsl-replay	field	model_check::replay::ModelTraceSubject::universes
+baseline	fsl-replay	field	certificate::subject::ModelTraceSubject::universes	replaces	fsl-replay	field	model_check::replay::ModelTraceSubject::universes
 origin	fsl-replay	field	model_check::replay::ProtocolTraceRun::outcome
 baseline	fsl-replay	field	model_check::replay::ProtocolTraceRun::outcome
 origin	fsl-replay	field	model_check::replay::ProtocolTraceRun::positions
@@ -37497,13 +37497,13 @@ baseline	fsl-replay	field	model_check::replay::StrongFairnessHint::identity
 origin	fsl-replay	field	model_check::replay::StrongFairnessHint::suggested
 baseline	fsl-replay	field	model_check::replay::StrongFairnessHint::suggested
 origin	fsl-replay	field	model_check::replay::TimedReplay::digital
-baseline	fsl-replay	field	model_check::replay::TimedReplay::digital
+baseline	fsl-replay	field	certificate::subject::TimedReplay::digital	replaces	fsl-replay	field	model_check::replay::TimedReplay::digital
 origin	fsl-replay	field	model_check::replay::TimedReplay::exploration
-baseline	fsl-replay	field	model_check::replay::TimedReplay::exploration
+baseline	fsl-replay	field	certificate::subject::TimedReplay::exploration	replaces	fsl-replay	field	model_check::replay::TimedReplay::exploration
 origin	fsl-replay	field	model_check::replay::TimedReplay::max_clocks
-baseline	fsl-replay	field	model_check::replay::TimedReplay::max_clocks
+baseline	fsl-replay	field	certificate::subject::TimedReplay::max_clocks	replaces	fsl-replay	field	model_check::replay::TimedReplay::max_clocks
 origin	fsl-replay	field	model_check::replay::TimedReplay::model
-baseline	fsl-replay	field	model_check::replay::TimedReplay::model
+baseline	fsl-replay	field	certificate::subject::TimedReplay::model	replaces	fsl-replay	field	model_check::replay::TimedReplay::model
 origin	fsl-replay	field	model_check::replay::native_wire::CheckedItemSource::limits
 baseline	fsl-replay	field	model_check::replay::native_wire::CheckedItemSource::limits
 origin	fsl-replay	field	model_check::replay::native_wire::CheckedItemSource::package

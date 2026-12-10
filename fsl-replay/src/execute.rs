@@ -1841,7 +1841,13 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
                     },
                 ));
             }
-            _ => {}
+            ReplaySource::Witness(_)
+            | ReplaySource::Input(_)
+            | ReplaySource::ObservedTemporal(_)
+            | ReplaySource::Hybrid(_)
+            | ReplaySource::ModelGraph(_)
+            | ReplaySource::ModelTrace
+            | ReplaySource::ProtocolAnalysis(_) => {}
         }
     }
     let function = match request.source() {

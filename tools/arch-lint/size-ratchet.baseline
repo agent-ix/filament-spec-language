@@ -378,7 +378,6 @@ baseline	file	fsl-forms/src/syntax.rs	-	5677
 baseline	file	fsl-inspect/src/render.rs	-	3715
 baseline	file	fsl-jit/src/translate.rs	-	5273
 baseline	file	fsl-model-intake/src/model_unit.rs	-	3459
-baseline	file	fsl-package/src/checked_v2/tests.rs	-	4340
 baseline	file	fsl-package/src/emit.rs	-	15194
 baseline	file	fsl-package/src/emit/tests.rs	-	5917
 baseline	file	fsl-package/src/emit/tests/admission_corpus.rs	-	4663
@@ -431,13 +430,12 @@ baseline	file	fsl-semantics/src/check/mod.rs	-	6339
 baseline	file	fsl-semantics/src/check/probabilistic/claim.rs	-	3902
 baseline	file	fsl-semantics/src/check/refinement.rs	-	6008
 baseline	file	fsl-semantics/src/check/refusal.rs	-	5055
-baseline	file	fsl-semantics/src/check/retaining.rs	-	6404
+baseline	file	fsl-semantics/src/check/retaining.rs	-	5424
 baseline	file	fsl-semantics/src/check/timed_model.rs	-	8154
 baseline	file	fsl-semantics/src/model/intake.rs	-	12087
 baseline	file	fsl-semantics/src/model/normalize.rs	-	5627
 baseline	file	fsl-semantics/src/model/observation.rs	-	5589
 baseline	file	fsl-semantics/src/model/observation/document.rs	-	7490
-baseline	file	fsl-semantics/src/model/state.rs	-	3997
 baseline	file	xtask/src/merge_gate_recipe.rs	-	4344
 baseline	file	xtask/src/test_suites.rs	-	4448
 baseline	function	fsl-analyze/src/analyze.rs	settle#1	838
@@ -469,7 +467,6 @@ baseline	function	fsl-analyze/src/analyze/request.rs	work#1	719
 baseline	function	fsl-analyze/src/analyze/state_graph_item.rs	run_digital#1	352
 baseline	function	fsl-analyze/src/exact_probabilistic/digital/class_race.rs	class_race#1	443
 baseline	function	fsl-analyze/src/exact_probabilistic/reset_long_run.rs	source#1	316
-baseline	function	fsl-analyze/src/exact_probabilistic/unbounded.rs	optimize_mec_fraction#1	434
 baseline	function	fsl-analyze/src/model_check/check.rs	check_reduced#1	322
 baseline	function	fsl-analyze/src/model_check/check.rs	explore#1	318
 baseline	function	fsl-analyze/src/model_check/graph.rs	retain_reduced_with_key_with_accounting#1	363
@@ -621,13 +618,11 @@ baseline	function	fsl-semantics/src/check/refusal/native_operations/tests/oracle
 baseline	function	fsl-semantics/src/check/refusal/native_operations/tests/oracle.rs	from#3	612
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_assemble_graph#1	565
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_claim_records#1	581
-baseline	function	fsl-semantics/src/check/retaining.rs	stage_function_drafts#1	392
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_hybrid_and_requirement_records#1	322
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_lower_clauses_and_attempts#1	801
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_lower_in_order#1	329
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_lower_remaining#1	467
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_refinements_and_protocols#1	824
-baseline	function	fsl-semantics/src/check/retaining.rs	stage_signatures_and_models#1	382
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_state_clauses_and_contracts#1	424
 baseline	function	fsl-semantics/src/check/retaining.rs	stage_temporal_and_claims#1	570
 baseline	function	fsl-semantics/src/check/state_model.rs	check#1	401

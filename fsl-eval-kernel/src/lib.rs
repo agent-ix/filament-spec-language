@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free property evaluation kernels and shared encoding data.
 
+pub mod automaton;
 mod encoding;
 mod key;
 

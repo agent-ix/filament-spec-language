@@ -835,7 +835,7 @@ pub enum RequestRefusal {
         /// The pointer of the entry within the request.
         pointer: String,
         /// The entry reader's refusal.
-        refusal: ResultEntryRefusal,
+        refusal: Box<ResultEntryRefusal>,
     },
 }
 
@@ -1948,7 +1948,7 @@ pub(super) fn read_premise_parts(
     )
     .map_err(|refusal| Refusal::Entry {
         pointer: entry_pointer.clone(),
-        refusal,
+        refusal: Box::new(refusal),
     })?;
     if entry.request_index != item.request_index {
         return Err(Fault::invalid(child(&entry_pointer, "request_index")).into());

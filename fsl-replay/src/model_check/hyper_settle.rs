@@ -347,7 +347,7 @@ pub fn settle_hyper_check(
         replay,
     )
     .map(SettledHyperCheck::into_record)
-    .map_err(|(_, refusal)| refusal)
+    .map_err(|failure| failure.1)
 }
 
 /// Settle through the canonical checker while retaining holding-source custody.
@@ -369,7 +369,7 @@ pub fn settle_hyper_check_with_source(
         &HyperCounterexample,
         &mut OutputAdmission,
     ) -> Result<ModelTraceSettlement, ReplayRefusal>,
-) -> Result<SettledHyperCheck, (HyperOutcome, HyperSettleRefusal)> {
+) -> Result<SettledHyperCheck, Box<(HyperOutcome, HyperSettleRefusal)>> {
     settle_hyper_check_with(
         outcome,
         limits,
@@ -410,7 +410,7 @@ pub fn settle_model_relation_check(
         replay,
     )
     .map(SettledHyperCheck::into_record)
-    .map_err(|(_, refusal)| refusal)
+    .map_err(|failure| failure.1)
 }
 
 /// Settle package universal hyper evidence through the shared certificate and replay gates.
@@ -441,7 +441,7 @@ pub fn settle_package_hyper_check(
         replay,
     )
     .map(SettledHyperCheck::into_record)
-    .map_err(|(_, refusal)| refusal)
+    .map_err(|failure| failure.1)
 }
 
 #[derive(Clone, Copy)]
@@ -480,7 +480,7 @@ fn settle_hyper_check_with(
         &HyperCounterexample,
         &mut OutputAdmission,
     ) -> Result<ModelTraceSettlement, ReplayRefusal>,
-) -> Result<SettledHyperCheck, (HyperOutcome, HyperSettleRefusal)> {
+) -> Result<SettledHyperCheck, Box<(HyperOutcome, HyperSettleRefusal)>> {
     let mut counterexample = None;
     let mut depth = None;
     let mut covers = None;
@@ -677,10 +677,10 @@ fn settle_hyper_check_with(
     let mut row = match row {
         Ok(row) => row,
         Err(refusal) => {
-            return Err((
+            return Err(Box::new((
                 outcome.expect("fallible checks precede source moves"),
                 refusal,
-            ))
+            )))
         }
     };
     // Complete evidence custody only after the checker releases its borrows.
@@ -1124,8 +1124,11 @@ mod replay_refusal_tests {
                 panic!("the originating zero-byte owner must refuse this copy")
             },
         );
-        let Err((source, HyperSettleRefusal::Settlement(error))) = result else {
+        let Err(failure) = result else {
             panic!("hyper settlement must preserve its materialization refusal")
+        };
+        let (source, HyperSettleRefusal::Settlement(error)) = *failure else {
+            panic!("hyper settlement must preserve its settlement error")
         };
         let HyperOutcome::Violated { counterexample, .. } = source else {
             panic!("denial must return the original native outcome")
@@ -1340,7 +1343,7 @@ mod holding_source_tests {
             work_units: 0,
             output_bytes: 0,
         });
-        let (source, refusal) = settle_hyper_check_with_source(
+        let (source, refusal) = *settle_hyper_check_with_source(
             HyperOutcome::HoldsReduced {
                 certificates,
                 scope: HyperReducedScope::Product,

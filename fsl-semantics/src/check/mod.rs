@@ -2535,10 +2535,13 @@ impl PackageDeclarations {
             policy,
         };
         let admitted = retaining::admission::admit(self, &run)?;
-        let mut cx = Cx::new(admitted, run, protocol_check_refusals);
-        retaining::stage_scope(&mut cx)?;
-        retaining::stage_signatures_and_models(&mut cx)?;
-        retaining::stage_function_drafts(&mut cx)?;
+        let (mut environment, spans, function_inputs, remaining) =
+            retaining::environment::build(admitted, &run)?;
+        let (functions, budget) =
+            retaining::functions::check(function_inputs, &remaining, &mut environment, &run)?;
+        let mut cx = Cx::new(remaining, run, protocol_check_refusals);
+        cx.take_environment(environment, spans);
+        cx.take_functions(functions, budget);
         retaining::stage_state_clauses_and_contracts(&mut cx)?;
         retaining::stage_timed_models(&mut cx)?;
         retaining::stage_refinements_and_protocols(&mut cx)?;

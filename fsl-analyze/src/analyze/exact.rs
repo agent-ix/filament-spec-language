@@ -124,6 +124,7 @@ use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::analyze::settlement::settle_product_refusal;
+use crate::engine_kernel::instance_tuples::parameter_instances;
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always_with_budget, decide_bounded_event, decide_expected_reward,
@@ -131,7 +132,6 @@ use crate::exact_probabilistic::{
     manifest as en5, ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal,
     ProductRequest, ProductStop, UnboundedError, UnboundedObjective,
 };
-use crate::engine_kernel::instance_tuples::parameter_instances;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -2582,22 +2582,17 @@ fn run_timed_mean(
             Ok(timed) => timed,
             Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
         };
-    let region = match region_of(decided, &system, &timed, claim, &limits, cancel, accounting) {
-        Ok(region) => region,
-        Err(stop) => return settled(stop_issue(stop), subject),
+    let (region, scale) = match timed_mean_configuration(
+        decided, &system, &timed, claim, &limits, cancel, accounting, subject,
+    ) {
+        Ok(configuration) => configuration,
+        Err(report) => return report,
     };
     let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
-    let scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
-            Ok(scale) => scale,
-            Err(refusal) => {
-                return build_refusal(refusal, subject);
-            }
-        };
     let (built, monitor) = match build_retaining_monitor_routed(
         accounting::timed_product(
             accounting,
@@ -3022,6 +3017,24 @@ fn run_timed_mean(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn timed_mean_configuration(
+    decided: Option<bool>,
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    limits: &fsl_replay::ExactProbLimits,
+    cancel: &Cancel,
+    accounting: &mut accounting::Capture,
+    subject: SubjectLimits<'_>,
+) -> Result<(bool, u64), EngineReport> {
+    let region = region_of(decided, system, timed, claim, limits, cancel, accounting)
+        .map_err(|stop| settled(stop_issue(stop), subject))?;
+    let scale = crate::exact_probabilistic::timed_certificate_scale(system, timed, claim, region)
+        .map_err(|refusal| build_refusal(refusal, subject))?;
+    Ok((region, scale))
+}
+
 /// ADR-038 RL-3: a timed claim the route admission table takes off digital
 /// clocks, whose region process is not built, settles `incomplete` before any
 /// route reads a digital value or calls the form unsupported. `None` for
@@ -3067,13 +3080,7 @@ fn region_not_built(
     let Ok(timed) = TimedSystem::for_subject(&system, &request.claim.subject()) else {
         return Ok(None);
     };
-    let issue = match timed_route(
-        &system,
-        &timed,
-        request.claim,
-        &request.limits,
-        cancel,
-    ) {
+    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
         None => return Ok(None),
         Some(TimedRoute::Product { region: true })
             if (matches!(
@@ -3107,13 +3114,7 @@ fn region_not_built(
             // FR-198: a claim whose only reason to be unbuilt is its fairness set
             // takes its fairness-free twin's route once the premise scan passes.
             fair_gate::admit(&system, &timed, request, cancel, subject)?;
-            match fairness_free_route(
-                &system,
-                &timed,
-                request.claim,
-                &request.limits,
-                cancel,
-            ) {
+            match fairness_free_route(&system, &timed, request.claim, &request.limits, cancel) {
                 None => return Ok(None),
                 Some(TimedRoute::Product { region }) => return Ok(Some(region)),
                 Some(TimedRoute::RegionNotBuilt(cause)) => {
@@ -3197,7 +3198,8 @@ fn run_accounted(
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let parameters = crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
+    let parameters =
+        crate::engine_kernel::on_each_instancing::claim_parameters(&system, request.claim.claim());
     let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
