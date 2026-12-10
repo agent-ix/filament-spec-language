@@ -2,7 +2,7 @@
 //! Probabilistic satisfaction retains its source outcome and evaluator charges from bytes.
 
 use filament_exact::{Meter, Value};
-use fsl_eval::simulation::model::ModelEvaluator;
+use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
@@ -587,15 +587,15 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         )
         .expect("the source probability predicate evaluates");
     let actual = bare
-        .evaluate_probability_predicate(
-            &package_form.occurrence,
-            package_predicate,
-            bare.world().expect("the package world").types(),
-            &objects,
-            Some(over),
-            Vec::new(),
-            &mut package_meter,
-        )
+        .evaluate_probability_predicate(ProbabilityPredicateInput {
+            claim: &package_form.occurrence,
+            predicate: package_predicate,
+            types: bare.world().expect("the package world").types(),
+            objects: &objects,
+            over: Some(over),
+            further: Vec::new(),
+            meter: &mut package_meter,
+        })
         .expect("the package probability predicate evaluates");
     assert!(matches!(
         &expected.outcome,

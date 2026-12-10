@@ -4128,7 +4128,8 @@ fn shortest_partition_path(
         }
     };
     let mut queue = VecDeque::new();
-    let mut visited = HashSet::new();
+
+    let mut visited = crate::simulation::key::StateKeySet::default();
     for item in initial {
         if visited.insert(item.key.clone()) {
             queue.push_back(PartitionPath {
@@ -4841,14 +4842,14 @@ fn temporal_result(
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {
             crate::temporal::evaluate_open_prefix(
-                &node.clause(),
+                node.clause(),
                 len,
                 &mut temporal_letters,
                 &mut meter,
             )?
         } else if terminal {
             crate::temporal::evaluate(
-                &node.clause(),
+                node.clause(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4858,7 +4859,7 @@ fn temporal_result(
             )?
         } else {
             crate::temporal::evaluate(
-                &node.clause(),
+                node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 &mut meter,
@@ -4989,7 +4990,7 @@ pub fn read_clause(
                 == filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         {
             crate::temporal::evaluate(
-                &node.clause(),
+                node.clause(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4999,18 +5000,13 @@ pub fn read_clause(
             )?
         } else if closed {
             crate::temporal::evaluate(
-                &node.clause(),
+                node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 meter,
             )?
         } else {
-            crate::temporal::evaluate_open_prefix(
-                &node.clause(),
-                len,
-                &mut temporal_letters,
-                meter,
-            )?
+            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
         };
         if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
             return Ok(ClauseReading::Incomplete {

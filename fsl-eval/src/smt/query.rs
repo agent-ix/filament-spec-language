@@ -332,8 +332,8 @@ pub fn encode_smt_query(
         }
         if form == PropertyForm::BoundedMltl {
             let shape = match clause.activation() {
-                Activation::Origin => bounded_shape(&evaluator_clause),
-                Activation::Each { .. } => closure_shape(&evaluator_clause)
+                Activation::Origin => bounded_shape(evaluator_clause),
+                Activation::Each { .. } => closure_shape(evaluator_clause)
                     .filter(|(kind, _, _)| matches!(kind, BoundedKind::Eventually)),
             };
             bounded = Some(
@@ -358,7 +358,7 @@ pub fn encode_smt_query(
             ));
         }
         if bounded.is_none() || clause.activation() != Activation::Origin {
-            let invariant = invariant_atom(&evaluator_clause);
+            let invariant = invariant_atom(evaluator_clause);
             if form == PropertyForm::ReachableInvariant
                 && clause.activation() == Activation::Origin
                 && invariant.is_none()
@@ -367,7 +367,7 @@ pub fn encode_smt_query(
             }
             if clause.activation() != Activation::Origin || invariant.is_none() {
                 let table = MonitorTable::of(
-                    &evaluator_clause,
+                    evaluator_clause,
                     limits.max_monitor_atoms,
                     limits.max_monitor_states,
                 );
@@ -547,7 +547,7 @@ pub fn encode_smt_query(
         },
         (Some(clause), None) => {
             let evaluator_clause = clause;
-            match (bounded, invariant_atom(&evaluator_clause)) {
+            match (bounded, invariant_atom(evaluator_clause)) {
                 (Some((shape, upper, atom)), _) => Property::Bounded(shape, upper, atom),
                 (None, Some(atom)) => {
                     Property::Invariant(FormulaNodeId::from_arena_index(atom.index()))

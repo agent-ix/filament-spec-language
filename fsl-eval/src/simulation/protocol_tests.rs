@@ -219,34 +219,3 @@ mod tests {
         .expect_err("the key has no encoding");
     }
 }
-
-// Original protocol owner: all fields are borrowed before their row transfer.
-impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
-    /// Admit the authentic state/optional transition's shallow logical ownership.
-    ///
-    /// This currently supports the actual selected Sc owner only. It does not
-    /// encode memory, substitute a memory model, or inspect shared descendants.
-    /// Physical engine, identity and retained-exploration policies are separate.
-    #[implements("FR-895-AC-54", "FR-895-AC-59")]
-    pub fn admit_prefix_ownership(
-        &self,
-        state: &ProtocolState<M>,
-        transition: Option<&ProtocolTransition>,
-        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        let scope = crate::simulation::model::OwnershipScope::new(budget, cancel);
-        scope.visit()?;
-        let Some(memory) = (self.memory() as &dyn std::any::Any).downcast_ref::<Sc>() else {
-            return Err(crate::simulation::model::ModelKeyError::Unsupported(
-                "native prefix memory ownership",
-            ));
-        };
-        state.admit_prefix_ownership(&scope)?;
-        memory.admit_prefix_ownership(&scope)?;
-        if let Some(transition) = transition {
-            transition.admit_prefix_ownership(&scope)?;
-        }
-        Ok(())
-    }
-}

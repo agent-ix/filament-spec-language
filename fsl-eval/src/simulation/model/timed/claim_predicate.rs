@@ -13,7 +13,7 @@
 //! `t0 + d` has the clocks of the tail's first position advanced by `d`,
 //! since nothing resets a clock there (FSpec FR-416 "Positions").
 
-use filament_checked::model::probabilistic::{CheckedPredicate};
+use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational};
 

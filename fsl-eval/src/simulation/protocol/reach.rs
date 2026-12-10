@@ -15,7 +15,6 @@
 //! expansion here.
 
 use std::any::Any;
-use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,7 +28,7 @@ use super::{
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::frontier::Limit;
-use crate::simulation::key::{EncodingRefusal, StateKey};
+use crate::simulation::key::{EncodingRefusal, StateKey, StateKeyMap};
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
 use ix_trace_rs::implements;
 
@@ -274,10 +273,9 @@ where
     C: Fn(&S) -> Result<R, ReachRefusal> + Sync,
     R: Send + Sync,
 {
-    // State identity is the full canonical key, so equality cannot collapse
-    // distinct states through a key hash collision; an ordered map compares
-    // keys with `memcmp` rather than hashing every byte of every key.
-    let mut known: BTreeMap<StateKey, usize> = BTreeMap::new();
+    // State identity is the full canonical key. The identity map owns the
+    // ordering comparison so lazy key caches never participate in hashing.
+    let mut known: StateKeyMap<usize> = StateKeyMap::default();
     let nodes: RwLock<Vec<Node<S, T, R>>> = RwLock::new(Vec::new());
     let mut frontier = Vec::new();
     let mut workers = 1;
@@ -286,7 +284,7 @@ where
                  parent: Option<(usize, T)>,
                  nodes: &mut Vec<Node<S, T, R>>,
                  frontier: &mut Vec<usize>,
-                 known: &mut BTreeMap<StateKey, usize>,
+                 known: &mut StateKeyMap<usize>,
                  capture: &C| {
         if let Some(&index) = known.get(&key) {
             return Ok(index);

@@ -8226,16 +8226,17 @@ impl OutcomeDocument {
             _ => None,
         };
         if let ReplayRefusal::ObservedTemporalRefusal(
-            fsl_eval::temporal::TemporalRefusal::NativeConstruction(
-                fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                    requested,
-                    location,
-                },
-            ),
+            fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
         ) = refusal
         {
-            return Self::native_allocation(Operation::Replay, *requested, location.as_ref())
-                .with_last_stage(replay_stage(refusal));
+            if let fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            } = outcome.as_ref()
+            {
+                return Self::native_allocation(Operation::Replay, *requested, location.as_ref())
+                    .with_last_stage(replay_stage(refusal));
+            }
         }
         if let ReplayRefusal::WitnessCodec(error) = refusal {
             return Self::new(

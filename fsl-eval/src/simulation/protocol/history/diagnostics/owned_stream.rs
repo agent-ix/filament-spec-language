@@ -68,18 +68,18 @@ impl<Where> OwnedDiagnosticStream<Where> {
     pub(super) fn from_production(production: Production<Where>, usage: DiagnosticUsage) -> Self {
         let (warnings, stop, point, later_preparation) = match production {
             Ok((driver::Completion { warnings, stop }, point)) => {
-                (warnings, stop.map(SetupStop::Driver), point, None)
+                (warnings, stop.map(SetupStop::driver), point, None)
             }
-            Err((preparation, Some(driver::Completion { warnings, stop }), point)) => match stop {
+            Err((preparation, Some(completion), point)) => match completion.stop {
                 Some(original) => (
-                    warnings,
-                    Some(SetupStop::Driver(original)),
+                    completion.warnings,
+                    Some(SetupStop::driver(original)),
                     point,
-                    Some(preparation),
+                    Some(*preparation),
                 ),
-                None => (warnings, Some(preparation), point, None),
+                None => (completion.warnings, Some(*preparation), point, None),
             },
-            Err((preparation, None, point)) => (Vec::new(), Some(preparation), point, None),
+            Err((preparation, None, point)) => (Vec::new(), Some(*preparation), point, None),
         };
         let stream = match stop {
             Some(cause) => DiagnosticWarningStream::Incomplete {
@@ -218,8 +218,8 @@ impl<Where> OwnedDiagnosticStream<Where> {
             return None;
         };
         match cause {
-            SetupStop::Native(original) => native_budget_stop(original),
-            SetupStop::Driver(original) => driver_budget_stop(original),
+            SetupStop::Native(original) => native_budget_stop(original.as_ref()),
+            SetupStop::Driver(original) => driver_budget_stop(original.as_ref()),
             _ => None,
         }
     }
@@ -232,13 +232,15 @@ impl<Where> OwnedDiagnosticStream<Where> {
             return None;
         };
         let native = match cause {
-            SetupStop::Native(original) | SetupStop::Driver(driver::Stop::Native(original)) => {
-                original
-            }
+            SetupStop::Native(original) => original.as_ref(),
+            SetupStop::Driver(driver) => match driver.as_ref() {
+                driver::Stop::Native(original) => original.as_ref(),
+                _ => return None,
+            },
             _ => return None,
         };
         match native {
-            native::Stop::Evaluation(original) => Some(original),
+            native::Stop::Evaluation(original) => Some(original.as_ref()),
             _ => None,
         }
     }
@@ -256,10 +258,10 @@ fn project_setup_cause<Where>(
     grant: &DiagnosticGrant,
 ) -> Result<DiagnosticCause<Where>, (SetupStop, Option<Where>, Option<DiagnosticWireError>)> {
     match original {
-        SetupStop::Native(original) => project_native_cause(original, point, grant)
-            .map_err(|(original, point, error)| (SetupStop::Native(original), point, error)),
-        SetupStop::Driver(original) => project_driver_cause(original, point, grant)
-            .map_err(|(original, point, error)| (SetupStop::Driver(original), point, error)),
+        SetupStop::Native(original) => project_native_cause(*original, point, grant)
+            .map_err(|(original, point, error)| (SetupStop::native(original), point, error)),
+        SetupStop::Driver(original) => project_driver_cause(*original, point, grant)
+            .map_err(|(original, point, error)| (SetupStop::driver(original), point, error)),
         original => Err((original, point, None)),
     }
 }
@@ -327,8 +329,8 @@ fn project_native_cause<Where>(
                 DiagnosticFrameError::Budget(stop),
             ))
         }),
-        native::Stop::Evaluation(original) => project_stopped_evaluation(original, point, grant)
-            .map_err(|(original, point, error)| (native::Stop::Evaluation(original), point, error)),
+        native::Stop::Evaluation(original) => project_stopped_evaluation(*original, point, grant)
+            .map_err(|(original, point, error)| (native::Stop::evaluation(original), point, error)),
         original => Err((original, point, None)),
     }
 }
@@ -372,12 +374,14 @@ fn project_driver_cause<Where>(
                 ProjectionStop::Owned(stop),
             ))
         }),
-        driver::Stop::Native(original) => project_native_cause(original, point, grant)
-            .map_err(|(original, point, error)| (driver::Stop::Native(original), point, error)),
+        driver::Stop::Native(original) => project_native_cause(*original, point, grant)
+            .map_err(|(original, point, error)| (driver::Stop::native(original), point, error)),
         driver::Stop::Witness(super::super::witness::WitnessStop::Comparison(original)) => {
-            project_native_cause(original, point, grant).map_err(|(original, point, error)| {
+            project_native_cause(*original, point, grant).map_err(|(original, point, error)| {
                 (
-                    driver::Stop::Witness(super::super::witness::WitnessStop::Comparison(original)),
+                    driver::Stop::Witness(super::super::witness::WitnessStop::Comparison(
+                        Box::new(original),
+                    )),
                     point,
                     error,
                 )
@@ -389,6 +393,14 @@ fn project_driver_cause<Where>(
 
 /// The shared codec returns the SAME leaf and point on every refusal. Keep
 /// its original detecting Location/locus beside them until validation succeeds.
+type StoppedEvaluationProjection<Where> = Result<
+    DiagnosticCause<Where>,
+    (
+        DiagnosticEvaluation<ReferenceOrigins>,
+        Option<Where>,
+        Option<DiagnosticWireError>,
+    ),
+>;
 #[allow(
     clippy::result_large_err,
     reason = "Restore the original native evaluation by move after refusal"
@@ -398,14 +410,7 @@ fn project_stopped_evaluation<Where>(
     original: DiagnosticEvaluation<ReferenceOrigins>,
     point: Option<Where>,
     grant: &DiagnosticGrant,
-) -> Result<
-    DiagnosticCause<Where>,
-    (
-        DiagnosticEvaluation<ReferenceOrigins>,
-        Option<Where>,
-        Option<DiagnosticWireError>,
-    ),
-> {
+) -> StoppedEvaluationProjection<Where> {
     match original {
         DiagnosticEvaluation::Stopped {
             cause,
@@ -444,10 +449,14 @@ fn native_budget_stop(original: &native::Stop) -> Option<&BudgetStop> {
         | native::Stop::Package(super::super::package::Stop::Frame(
             DiagnosticFrameError::Budget(stop),
         )) => Some(stop),
-        native::Stop::Evaluation(DiagnosticEvaluation::Stopped {
-            cause: fsl_foundation::budget::DiagnosticStop::Budget(stop),
-            ..
-        }) => Some(stop),
+        native::Stop::Evaluation(evaluation)
+            if let DiagnosticEvaluation::Stopped {
+                cause: fsl_foundation::budget::DiagnosticStop::Budget(stop),
+                ..
+            } = evaluation.as_ref() =>
+        {
+            Some(stop)
+        }
         _ => None,
     }
 }
@@ -466,9 +475,9 @@ fn driver_budget_stop(original: &driver::Stop) -> Option<&BudgetStop> {
         | driver::Stop::Witness(super::super::witness::WitnessStop::Admission(
             ProjectionStop::Owned(stop),
         )) => Some(stop),
-        driver::Stop::Native(stop)
-        | driver::Stop::Witness(super::super::witness::WitnessStop::Comparison(stop)) => {
-            native_budget_stop(stop)
+        driver::Stop::Native(stop) => native_budget_stop(stop.as_ref()),
+        driver::Stop::Witness(super::super::witness::WitnessStop::Comparison(stop)) => {
+            native_budget_stop(stop.as_ref())
         }
         _ => None,
     }
@@ -537,14 +546,21 @@ impl LoadBufferingDiagnostics<'_> {
                 warnings, cause, ..
             } => {
                 let cause = match cause {
-                    SetupStop::Native(native::Stop::Evaluation(original)) => {
-                        SetupStop::Native(native::Stop::Evaluation(project(original)))
-                    }
-                    SetupStop::Driver(driver::Stop::Native(native::Stop::Evaluation(original))) => {
-                        SetupStop::Driver(driver::Stop::Native(native::Stop::Evaluation(project(
-                            original,
-                        ))))
-                    }
+                    SetupStop::Native(original) => match *original {
+                        native::Stop::Evaluation(original) => {
+                            SetupStop::native(native::Stop::evaluation(project(*original)))
+                        }
+                        original => SetupStop::native(original),
+                    },
+                    SetupStop::Driver(boxed) => match *boxed {
+                        driver::Stop::Native(original) => match *original {
+                            native::Stop::Evaluation(original) => SetupStop::driver(
+                                driver::Stop::native(native::Stop::evaluation(project(*original))),
+                            ),
+                            original => SetupStop::driver(driver::Stop::native(original)),
+                        },
+                        other => SetupStop::driver(other),
+                    },
                     original => original,
                 };
                 DiagnosticWarningStream::Incomplete {
@@ -600,7 +616,7 @@ impl LoadBufferingDiagnostics<'_> {
                 ))),
             }
         } else if let Some(cause) = model.take_diagnostic_stop() {
-            Err(super::source_factory::before(native::Stop::Evaluation(
+            Err(super::source_factory::before(native::Stop::evaluation(
                 DiagnosticEvaluation::Stopped {
                     cause,
                     location: None,

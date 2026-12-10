@@ -5,7 +5,9 @@ use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{AdmittedCharge, Cancel, Integer, Meter, ScalarLimits, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{EntrySelection, ExecutionBackend, PrepareLimits, PreparedEntries};
+use fsl_eval::execution::{
+    EntrySelection, ExecutionBackend, PrepareLimits, PreparedCall, PreparedEntries,
+};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_foundation::QualifiedName;
@@ -173,15 +175,20 @@ pub fn jitted_call(
     arguments: &[Value],
 ) -> Result<Evaluation, CallFailure> {
     let cancel = Cancel::new();
-    prepared.call(
-        &name(function),
+    let entry = name(function);
+    let environment = ObjectEnvironment::default();
+    let limits = fsl_eval::execution::CallLimits {
+        session: Default::default(),
+    };
+    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
+    prepared.call(PreparedCall {
+        entry: &entry,
         arguments,
-        &ObjectEnvironment::default(),
-        &fsl_eval::execution::CallLimits {
-            session: Default::default(),
-        },
-        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
-        &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run"),
-        &cancel,
-    )
+        environment: &environment,
+        limits: &limits,
+        meter: &mut meter,
+        run: &mut run,
+        cancel: &cancel,
+    })
 }

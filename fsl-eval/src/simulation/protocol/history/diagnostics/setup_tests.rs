@@ -413,9 +413,8 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
             } else {
                 assert!(matches!(
                     result,
-                    Err(super::SetupStop::Native(Stop::Projection(
-                        ProjectionStop::Owned(BudgetStop::Limit(_))
-                    )))
+                    Err(super::SetupStop::Native(native))
+                        if matches!(native.as_ref(), Stop::Projection(ProjectionStop::Owned(BudgetStop::Limit(_))))
                 ));
                 assert_eq!(owner.usage().retained_bytes, prefix + child_bytes);
             }
@@ -473,7 +472,7 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
             for attempt in 0..charge_attempts {
                 let charged = baseline_owner
                     .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)));
-                assert_eq!(charged.is_ok(), u64::from(attempt) < work);
+                assert_eq!(charged.is_ok(), attempt < work);
             }
         });
         assert_eq!(

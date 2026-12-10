@@ -209,9 +209,7 @@ fn predicate(
             value.limit,
         ),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
-                cause,
-            ))),
+            value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             diagnostic: None,
             region: None,
             backend_transition: None,
@@ -233,7 +231,7 @@ mod tests {
     #[trace("FR-090-AC-27", "FR-203-AC-2")]
     #[test]
     fn shared_predicate_settlement_retains_the_original_semantic_cause() {
-        let source = Arc::new(ClauseOutcome::FamilyIncomplete(
+        let source = Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
             fsl_foundation::semantic_incomplete::SemanticIncomplete {
                 code: "unavailable_observation".to_owned(),
                 cause: "missing-required-valuation".to_owned(),
@@ -242,7 +240,7 @@ mod tests {
                 value_path: None,
                 source: None,
             },
-        ));
+        )));
         let ClauseOutcome::FamilyIncomplete(original) = source.as_ref() else {
             unreachable!("the fixture retains the actual incomplete variant")
         };
@@ -260,7 +258,7 @@ mod tests {
         else {
             panic!("the original shared family incomplete remains typed")
         };
-        assert!(std::ptr::eq(retained.cause(), original));
+        assert!(std::ptr::eq(retained.cause(), original.as_ref()));
         assert_eq!(retained.cause().occurrence_index, Some(3));
         assert_eq!(retained.cause().code, "unavailable_observation");
         assert_eq!(retained.cause().cause, "missing-required-valuation");

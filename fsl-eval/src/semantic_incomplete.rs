@@ -22,7 +22,7 @@ pub fn snapshot(cause: Box<dyn IncompleteCoded>) -> SemanticIncomplete {
 
 #[cfg(test)]
 mod tests {
-    use super::{snapshot, IncompleteCoded, SemanticIncomplete};
+    use super::{snapshot, IncompleteCoded};
     use filament_semantic_value::catalog::CatalogCode;
     use ix_trace_rs::trace;
 

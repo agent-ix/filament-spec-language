@@ -682,7 +682,7 @@ impl Exploration<'_, '_, '_> {
                 }
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                     return Ok(Err(Halt {
-                        cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                        cause: IncompleteCause::FamilySemanticIncomplete(cause),
                         limit: None,
                     }));
                 }

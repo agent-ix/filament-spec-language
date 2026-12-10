@@ -537,7 +537,7 @@ pub(super) fn evaluate_selection_over_package(
 
 #[implements("FR-366-AC-4", "FSpec-FR-331-AC-87")]
 fn over_package<'o>(
-    package: &BarePackage<'_>,
+    _package: &BarePackage<'_>,
     world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     meter: &mut Meter,

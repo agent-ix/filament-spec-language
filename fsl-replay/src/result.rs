@@ -1879,7 +1879,7 @@ mod tests {
         for shared in [false, true] {
             let fields = Some(projected_test_fields());
             let replay = || {
-                let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
                     fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
@@ -1888,7 +1888,7 @@ mod tests {
                     occurrence_index: Some(2),
                     value_path: None,
                     source: None,
-                });
+                }));
                 let outcome = if shared {
                     outcome
                         .try_share_family(&mut OutputAdmission::new(
@@ -1916,14 +1916,14 @@ mod tests {
             let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
                 ObservedTemporalKind::Formula,
                 TemporalPosition::new(0),
-                TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
                     fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                     occurrence_index: Some(2),
                     value_path: None,
                     source: None,
-                }),
+                })),
                 None,
                 charges(),
             ));

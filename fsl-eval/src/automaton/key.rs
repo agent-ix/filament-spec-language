@@ -325,7 +325,7 @@ impl StateContext {
         binding: Vec<ContextBinding>,
     ) -> Self {
         let clause = node.clause();
-        Self::clause_with_property_form(&clause, occurrence, binding, node.clause().property_form())
+        Self::clause_with_property_form(clause, occurrence, binding, node.clause().property_form())
     }
 
     fn clause_with_property_form(
@@ -964,7 +964,7 @@ pub fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
 /// retaining the FSL-owned property-form classification when present.
 pub fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
     let clause = node.clause();
-    safety_shape_with_property_form(&clause, node.clause().property_form()).is_some()
+    safety_shape_with_property_form(clause, node.clause().property_form()).is_some()
 }
 
 /// The kind of subject a clause ranges over: FR-338 fixes its past-window
@@ -1130,7 +1130,7 @@ impl SafetyStates {
     ) -> Result<Self, TranslationRefusal> {
         let clause = node.clause();
         Self::clause_with_property_form(
-            &clause,
+            clause,
             context,
             subject,
             node.clause().property_form(),

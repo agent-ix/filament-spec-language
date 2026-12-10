@@ -34,9 +34,9 @@ pub use filament_exact::{LimitKind, Meter, ScalarLimits, Undefined};
 
 pub use super::facts::{ClauseFacts, ClauseFormula};
 pub use activation::{
-    activate, ActivationResult, ActivationDisposition, ActivationFault, ActivationInput, ActivationStop,
-    ClauseShape, Completeness, Contradiction, ExecutionDisposition, FaultKind, FaultSubject,
-    Instance, InstanceState, SurplusCapture, UnknownKind,
+    activate, ActivationDisposition, ActivationFault, ActivationInput, ActivationResult,
+    ActivationStop, ClauseShape, Completeness, Contradiction, ExecutionDisposition, FaultKind,
+    FaultSubject, Instance, InstanceState, SurplusCapture, UnknownKind,
 };
 pub use binding::{
     authenticate_clock, AuthenticatedBinding, BindingMismatch, ClauseSelection,

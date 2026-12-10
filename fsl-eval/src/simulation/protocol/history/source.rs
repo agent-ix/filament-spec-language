@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native checked-body production from the exact correlated readable frame.
 
-use filament_checked::model::protocol::{CheckedProtocolNodeKeys};
+use filament_checked::model::protocol::CheckedProtocolNodeKeys;
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
@@ -22,10 +22,21 @@ use crate::simulation::model::{ModelEvaluator, ModelKeyError};
 use crate::simulation::protocol::ProtocolRefusal;
 use crate::simulation::EncodingRefusal;
 
-#[derive(Debug)]
 pub(super) enum SourceStop {
     Projection(ProjectionStop),
     Invariant(ProtocolRefusal),
+}
+impl core::fmt::Debug for SourceStop {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Projection(original) => {
+                formatter.debug_tuple("Projection").field(original).finish()
+            }
+            Self::Invariant(original) => {
+                formatter.debug_tuple("Invariant").field(original).finish()
+            }
+        }
+    }
 }
 impl From<ProjectionStop> for SourceStop {
     fn from(stop: ProjectionStop) -> Self {
@@ -140,13 +151,16 @@ impl Source<'_> {
                     // This is the already existing native unavailable-source
                     // channel. Its marker is not emitted: the exact Binding is
                     // resolved below only if this binder is actually read.
-                    producers.retain_node(&binder.node())?;
+                    producers.retain_node(binder.node())?;
                     owner.retain(256 + 8 + 8).map_err(ProjectionStop::Owned)?;
                     work(
                         owner,
                         unavailable.len().checked_add(1).ok_or_else(overflow)?,
                     )?;
-                    unavailable.insert(binder.level(), (binder.node().clone(), unavailable_marker()));
+                    unavailable.insert(
+                        binder.level(),
+                        (binder.node().clone(), unavailable_marker()),
+                    );
                 }
             }
         }

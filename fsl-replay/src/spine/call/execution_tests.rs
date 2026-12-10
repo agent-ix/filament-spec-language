@@ -19,7 +19,8 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend,
-    Interpreter, PrepareFailure, PrepareLimits, PrepareMeter, PreparedEntries, SuppliedBackends,
+    Interpreter, PrepareFailure, PrepareLimits, PrepareMeter, PreparedCall, PreparedEntries,
+    SuppliedBackends,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
@@ -76,16 +77,8 @@ impl PreparedEntries for RunFieldPrepared {
         &[]
     }
 
-    fn call(
-        &self,
-        _entry: &QualifiedName,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &CallLimits,
-        meter: &mut Meter,
-        _run: &mut SuppliedRun,
-        _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let meter = request.meter;
         meter
             .charge(
                 Charge::new(ChargePoint::TextResultRetain)
@@ -284,16 +277,16 @@ impl PreparedEntries for StubPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(
-        &self,
-        entry: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        limits: &CallLimits,
-        meter: &mut filament_exact::Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
+            entry,
+            arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        } = request;
         if let Some((_, unsupported)) = self
             .unsupported
             .iter()
@@ -302,8 +295,15 @@ impl PreparedEntries for StubPrepared<'_> {
             return Err(CallFailure::Unsupported(unsupported.clone()));
         }
         self.interpreted.set(self.interpreted.get() + 1);
-        self.inner
-            .call(entry, arguments, environment, limits, meter, run, cancel)
+        self.inner.call(PreparedCall {
+            entry,
+            arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        })
     }
 
     fn evaluate(
@@ -795,17 +795,19 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
         let mut run = SuppliedRun::new(supplied, cancel.clone())
             .expect("existing supplied limits initialize");
         let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS));
-        prepared.call(
-            entry.name().expect("selected call entries are named"),
+        let environment = ObjectEnvironment::default();
+        let limits = CallLimits {
+            session: Default::default(),
+        };
+        prepared.call(PreparedCall {
+            entry: entry.name().expect("selected call entries are named"),
             arguments,
-            &ObjectEnvironment::default(),
-            &CallLimits {
-                session: Default::default(),
-            },
-            &mut meter,
-            &mut run,
-            &cancel,
-        )
+            environment: &environment,
+            limits: &limits,
+            meter: &mut meter,
+            run: &mut run,
+            cancel: &cancel,
+        })
     };
     let lt = call(&entries[0], &[integer(5), integer(3)]);
     assert_eq!(
@@ -848,17 +850,20 @@ fn a_cancelled_handle_stops_prepare_and_call() {
             &Cancel::new(),
         )
         .expect("prepares");
-    let called = prepared.call(
-        entries[0].name().expect("selected call entries are named"),
-        &[],
-        &ObjectEnvironment::default(),
-        &CallLimits {
-            session: Default::default(),
-        },
-        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)).with_cancel(cancel.clone()),
-        &mut run,
-        &cancel,
-    );
+    let environment = ObjectEnvironment::default();
+    let limits = CallLimits {
+        session: Default::default(),
+    };
+    let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS)).with_cancel(cancel.clone());
+    let called = prepared.call(PreparedCall {
+        entry: entries[0].name().expect("selected call entries are named"),
+        arguments: &[],
+        environment: &environment,
+        limits: &limits,
+        meter: &mut meter,
+        run: &mut run,
+        cancel: &cancel,
+    });
     assert_eq!(
         called.expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)

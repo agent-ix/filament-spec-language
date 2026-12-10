@@ -274,6 +274,7 @@ impl ModelSimState {
 
     /// The population state, to write. The key memoized for the state before
     /// the write, and shared with its clones, is not this state's.
+    #[cfg(test)]
     #[implements("FR-226-AC-9")]
     pub(super) fn state_mut(&mut self) -> &mut ModelState {
         self.origin_indices = None;

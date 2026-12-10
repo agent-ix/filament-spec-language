@@ -3,7 +3,7 @@
 //! system, in FR-101's canonical order.
 
 use std::any::Any;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use filament_canonical::Encode;
@@ -16,7 +16,7 @@ use ix_trace_rs::implements;
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
-use crate::simulation::key::{EncodingRefusal, StateKey};
+use crate::simulation::key::{EncodingRefusal, StateKey, StateKeySet};
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
@@ -546,7 +546,10 @@ pub(crate) fn explore<S: TransitionSystem>(
         });
     }
 
-    let mut visited: HashSet<StateKey> = initial.iter().map(|item| item.key.clone()).collect();
+    let mut visited = StateKeySet::default();
+    for item in &initial {
+        visited.insert(item.key.clone());
+    }
     let mut queue: VecDeque<Queued<S::State>> = initial
         .into_iter()
         .map(|item| Queued {

@@ -13,20 +13,34 @@ use fsl_foundation::budget::{
 };
 use ix_trace_rs::trace;
 
-fn query(
-    types: &TypeEnvironment,
-    sub: &EffectiveId,
-    sup: &EffectiveId,
+struct QueryInput<'a> {
+    types: &'a TypeEnvironment,
+    sub: &'a EffectiveId,
+    sup: &'a EffectiveId,
     independent: bool,
     retained: u64,
     work: u64,
     cancelled: bool,
     late_cancel: bool,
+}
+
+fn query(
+    input: QueryInput<'_>,
 ) -> (
     Result<bool, ModelKeyExpansionError>,
     DiagnosticUsage,
     Option<BudgetStop>,
 ) {
+    let QueryInput {
+        types,
+        sub,
+        sup,
+        independent,
+        retained,
+        work,
+        cancelled,
+        late_cancel,
+    } = input;
     let cancel = Cancel::new();
     let _polls = cancel.count_charges();
     let owner = DiagnosticBudget::new(
@@ -108,56 +122,56 @@ fn borrowed_conformance_matches_native_events_without_owned_query_copies() {
             for target in [&declared, &unknown] {
                 let expected = model.types.conforms(declared.clone(), target.clone());
                 assert_eq!(expected, target == &declared);
-                let native = query(
-                    model.types,
-                    &declared,
-                    target,
-                    true,
-                    1_000_000,
-                    1_000_000,
-                    false,
-                    false,
-                );
+                let native = query(QueryInput {
+                    types: model.types,
+                    sub: &declared,
+                    sup: target,
+                    independent: true,
+                    retained: 1_000_000,
+                    work: 1_000_000,
+                    cancelled: false,
+                    late_cancel: false,
+                });
                 assert_eq!(*native.0.as_ref().expect("original native query"), expected);
                 assert!(native.2.is_none());
                 let n = native.1;
                 assert!(n.work_units > 0);
                 for extra in [0, 1] {
-                    let actual = query(
-                        model.types,
-                        &declared,
-                        target,
-                        false,
-                        n.retained_bytes + extra,
-                        n.work_units + extra,
-                        false,
-                        false,
-                    );
+                    let actual = query(QueryInput {
+                        types: model.types,
+                        sub: &declared,
+                        sup: target,
+                        independent: false,
+                        retained: n.retained_bytes + extra,
+                        work: n.work_units + extra,
+                        cancelled: false,
+                        late_cancel: false,
+                    });
                     assert_eq!(*actual.0.as_ref().expect("Values borrowed query"), expected);
                     assert_eq!(actual.1, n, "no query-input copy fee is replayed");
                     assert!(actual.2.is_none());
                 }
                 for work in [0, n.work_units - 1] {
-                    let native = query(
-                        model.types,
-                        &declared,
-                        target,
-                        true,
-                        1_000_000,
+                    let native = query(QueryInput {
+                        types: model.types,
+                        sub: &declared,
+                        sup: target,
+                        independent: true,
+                        retained: 1_000_000,
                         work,
-                        false,
-                        false,
-                    );
-                    let actual = query(
-                        model.types,
-                        &declared,
-                        target,
-                        false,
-                        1_000_000,
+                        cancelled: false,
+                        late_cancel: false,
+                    });
+                    let actual = query(QueryInput {
+                        types: model.types,
+                        sub: &declared,
+                        sup: target,
+                        independent: false,
+                        retained: 1_000_000,
                         work,
-                        false,
-                        true,
-                    );
+                        cancelled: false,
+                        late_cancel: true,
+                    });
                     assert!(native.0.is_err() && actual.0.is_err());
                     assert_eq!(actual.1, native.1);
                     assert_eq!(
@@ -166,26 +180,26 @@ fn borrowed_conformance_matches_native_events_without_owned_query_copies() {
                     );
                     assert!(actual.2.is_some());
                 }
-                let native = query(
-                    model.types,
-                    &declared,
-                    target,
-                    true,
-                    1_000_000,
-                    1_000_000,
-                    true,
-                    false,
-                );
-                let actual = query(
-                    model.types,
-                    &declared,
-                    target,
-                    false,
-                    1_000_000,
-                    1_000_000,
-                    true,
-                    false,
-                );
+                let native = query(QueryInput {
+                    types: model.types,
+                    sub: &declared,
+                    sup: target,
+                    independent: true,
+                    retained: 1_000_000,
+                    work: 1_000_000,
+                    cancelled: true,
+                    late_cancel: false,
+                });
+                let actual = query(QueryInput {
+                    types: model.types,
+                    sub: &declared,
+                    sup: target,
+                    independent: false,
+                    retained: 1_000_000,
+                    work: 1_000_000,
+                    cancelled: true,
+                    late_cancel: false,
+                });
                 assert!(native.0.is_err() && actual.0.is_err());
                 assert_eq!(actual.1, native.1);
                 assert_eq!(actual.2, native.2);

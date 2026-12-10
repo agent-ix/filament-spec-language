@@ -20,6 +20,15 @@ use crate::simulation::protocol::ProtocolRefusal;
 pub(super) type QueueKey = crate::simulation::protocol::QueueKey<Vec<u8>>;
 use crate::simulation::EncodingRefusal;
 
+type SendPlan = Result<
+    Option<(
+        crate::simulation::protocol::identity::SendOutcome,
+        Option<usize>,
+        Option<usize>,
+    )>,
+    ProjectionStop,
+>;
+
 /// Minted by the actual native send/delivery producer. Message and delivery
 /// fields are copied from that production, never inferred from a current
 /// sender binding, an equal payload, or a reusable thread/instance ordinal.
@@ -550,14 +559,7 @@ impl Queues {
         bytes: &[u8],
         channel: &crate::simulation::protocol::program::Channel<'_>,
         owner: &DiagnosticBudget,
-    ) -> Result<
-        Option<(
-            crate::simulation::protocol::identity::SendOutcome,
-            Option<usize>,
-            Option<usize>,
-        )>,
-        ProjectionStop,
-    > {
+    ) -> SendPlan {
         let entries = self.entries(key, start, owner)?;
         let Some((outcome, displaced)) =
             crate::simulation::protocol::channel::send_admission(channel, entries.len())
@@ -770,9 +772,8 @@ impl Queues {
         start: ProducerIndex,
         owner: &DiagnosticBudget,
     ) -> Result<usize, QueueStop> {
-        Ok(self
-            .position(key, start, owner)?
-            .ok_or_else(invalid_position)?)
+        self.position(key, start, owner)?
+            .ok_or_else(invalid_position)
     }
     fn ensure(
         &mut self,

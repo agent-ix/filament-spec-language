@@ -84,6 +84,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     /// Child payloads use the existing native node/value owner; a failed
     /// traversal removes every new origin/index pin without refunding work.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn retain_indices(
         &mut self,
         indices: &ReferenceOriginIndices,
@@ -94,6 +95,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn retain_indices_with_retainer(
         &mut self,
         indices: &ReferenceOriginIndices,
@@ -171,6 +173,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     /// before setup copies its outgoing handles. This is not admission of
     /// its semantic closure/objects or any opaque native S5 environment data.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn retain_environment(
         &mut self,
         environment: &ObjectEnvironment,
@@ -180,6 +183,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn retain_environment_with_retainer(
         &mut self,
         environment: &ObjectEnvironment,
@@ -452,6 +456,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
 
     /// Copy original origins only after their same-owner retention.
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[cfg(test)]
     pub(super) fn copy(
         &mut self,
         origins: &ReferenceOrigins,
