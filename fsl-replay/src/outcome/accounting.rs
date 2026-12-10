@@ -600,7 +600,7 @@ impl<W> AccountingRecord<W> {
         }
         self.fingerprint = Some(FingerprintAccounting {
             bits: AccountingCount::new(u64::from(bits))?,
-            seed: super::hex_bytes(seed),
+            seed: super::locus::hex_bytes(seed),
             key_inputs: fsl_foundation::scalar_wire::U64String(key_inputs),
         });
         Ok(())

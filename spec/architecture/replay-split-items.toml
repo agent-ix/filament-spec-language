@@ -370,6 +370,12 @@ held_by = ["#4555"]
 note = "engine -> settle"
 
 [[item]]
+item = "outcome::OutcomeDocument"
+class = "invert"
+held_by = []
+note = "spine -> outcome"
+
+[[item]]
 item = "outcome::accounting::AccountingCount"
 class = "move-down"
 held_by = ["#4555", "#5054"]

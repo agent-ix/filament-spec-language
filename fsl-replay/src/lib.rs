@@ -555,12 +555,12 @@ pub use model_check::replay::{
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix, BehaviourValuationEnd,
-    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
-    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
-    StrongFairnessHint, TimedReplay,
+    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
+    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
+    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
+    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
+    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -655,8 +655,10 @@ pub use instance_records::{
     InstanceVerdict, UnfinishedFold,
 };
 pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
-pub use outcome::undefined_reason;
-pub use outcome::StateGraphInstance;
+pub use outcome::diagnostic::OutcomeDiagnostic;
+pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
+pub use outcome::locus::OutcomeLocus;
+pub use outcome::wire_values::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, graph_evidence_wire_for_parameters,
@@ -673,11 +675,10 @@ pub use outcome::{
     ConformanceInstanceRecoveryOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
     ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
     ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
-    ItemCause, ItemLabel, ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic,
-    OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError,
-    OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason,
-    ProbabilisticValueSchema, RecordingResultCause, TemporalCounterexampleReadRefusal,
-    TraceAlphabet, UnspelledMember, WitnessDeclarations, OUTCOME_FORMAT,
+    ItemCause, ModelCounterexampleWire, OmittedWitness, OutcomeDiagnosticRead, OutcomeDocument,
+    OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeReadError, OutcomeStage,
+    OutcomeWriteError, ParityReason, ProbabilisticValueSchema, RecordingResultCause,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,

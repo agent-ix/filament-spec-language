@@ -2352,38 +2352,6 @@ impl<D> TerminalRecord<D> {
         )
     }
 
-    /// Move this diagnostic field into an already prepared outcome item.
-    /// Return this terminal record with the field absent, the target owning the
-    /// original field, and the target's previous field. All verdict and evidence
-    /// fields stay in their original holders. This move allocates nothing and
-    /// does not establish that the two supplied records describe the same run.
-    /// The caller prepares the outcome item through the ordinary terminal route
-    /// before diagnostic production can stop.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    #[must_use]
-    pub fn move_load_buffering_diagnostics_to_outcome<E>(
-        self,
-        item: crate::OutcomeItem<E>,
-    ) -> (TerminalRecord, crate::OutcomeItem<D>, Option<E>) {
-        let mut diagnostic = None;
-        let terminal = match self.try_map_load_buffering_diagnostics(|original| {
-            diagnostic = original;
-            Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
-        }) {
-            Ok(terminal) => terminal,
-            Err((_, never)) => match never {},
-        };
-        let mut previous = None;
-        let item = match item.try_map_load_buffering_diagnostics(|original| {
-            previous = original;
-            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
-        }) {
-            Ok(item) => item,
-            Err((_, never)) => match never {},
-        };
-        (terminal, item, previous)
-    }
-
     /// Convert the independently owned diagnostic field while moving all verdict
     /// and evidence fields unchanged. On refusal, return this original holder
     /// and the converter's original failure; no pair, point or cause is copied.
