@@ -104,16 +104,20 @@ keep a third copy.
 Switching FSL's readers to Contract IR's walk test changes reader output: a
 `map_value` node becomes a walk node (`body_walk_node` is true for it in
 `reader_protocol_projection`), as FR-322-AC-659 requires. The pull request
-that switches the readers adds a test tagged `FSpec-FR-322-AC-659` that reads
-a package with a `map_value` in a function body and asserts the walk, and
-names the change as following FR-322-AC-659. The emitter's output does not
-change, because it writes no `map_value`.
+that switches the readers tests the reader's walk adapter with the admitted
+`map_value` kind and tags the assertion `FSpec-FR-322-AC-659`; it names the
+change as following that criterion. The emitter's output does not change,
+because it writes no `map_value`.
 
-The package read is not yet delivered. No FSpec vector package carries a
-`map_value` (at the pinned revision only the `checked-package-v2` schema names
-the form) and the emitter writes none, so there is no admitted package to read.
-Until FSpec publishes one, the reader-side test supplies the `map_value` node
-kind to the reader's walk test and asserts it is walked.
+No admitted FSpec vector package carries a `map_value` (at the pinned revision
+only the `checked-package-v2` schema names the form), and FSL's emitter writes
+none. Therefore this change cannot yet exercise a complete package read with
+that node. The reader-side test supplies `CheckedNodeKind::Value(MapValue)` to
+the same `reader_body_walk_node` adapter used while reconstructing admitted
+body locations and asserts that Contract IR classifies it as walked. This
+checks the reader's rule boundary, but leaves full package projection of a
+`map_value` pending an admitted FSpec fixture; do not claim that full route is
+covered until such a fixture is available.
 
 ### Order of pull requests
 
