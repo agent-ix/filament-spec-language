@@ -4,5 +4,6 @@
 mod encoding;
 
 pub use encoding::{
-    Canonicalizer, DeclarationRecord, Enc, EncCompareBudget, EncodeAdmission, SharedEnc,
+    encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,
+    EncCompareBudget, EncodeAdmission, SharedEnc,
 };

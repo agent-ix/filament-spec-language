@@ -283,6 +283,15 @@ impl Encode for BorrowedIdentity<'_> {
     }
 }
 
+/// Encode a supplied structural node identity through the canonical writer.
+#[implements("FR-120-AC-42")]
+pub fn encode_node_identity<S: Sink + ?Sized>(
+    key: &NodeKey,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    BorrowedIdentity::Node(key).encode_into(writer)
+}
+
 struct AdmittedNode<'w, 's, S: Sink + ?Sized>(&'w mut Writer<'s, S>);
 
 impl<S: Sink + ?Sized> fsl_foundation::node_wire::NodeIdentitySink for AdmittedNode<'_, '_, S> {
@@ -428,7 +437,8 @@ impl Drop for Enc {
 }
 
 /// Move the children of `value` onto `pending`, leaving it shallow.
-fn take_children(value: &mut Enc, pending: &mut Vec<Enc>) {
+/// Move an encoding tree's directly owned children to `pending` iteratively.
+pub fn take_children(value: &mut Enc, pending: &mut Vec<Enc>) {
     match value {
         Enc::Array(items) => pending.extend(std::mem::take(items)),
         Enc::Object(members) => {

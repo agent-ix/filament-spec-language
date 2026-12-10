@@ -36,7 +36,7 @@ pub(in crate::simulation) mod bounded;
 pub(crate) use bounded::write_value_into;
 use fsl_eval_kernel::EncCompareBudget;
 pub(crate) use fsl_eval_kernel::{
-    sort_admitted, Canonicalizer, DeclarationRecord, Enc, EncodeAdmission, SharedEnc,
+    sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc, EncodeAdmission, SharedEnc,
 };
 
 mod projection;
@@ -913,7 +913,7 @@ fn equality_pairs_room<T>(
     Ok(())
 }
 
-struct WalkEncCompare<'w, 's, 'a>(&'w super::walk::Walk<'s, 'a>);
+pub(crate) struct WalkEncCompare<'w, 's, 'a>(pub(crate) &'w super::walk::Walk<'s, 'a>);
 
 impl EncCompareBudget for WalkEncCompare<'_, '_, '_> {
     type Error = crate::simulation::ExpansionStop;
@@ -2494,12 +2494,22 @@ fn owned_parts(value: &Enc) -> OwnedEnc<'_> {
 
 /// Inspect directly owned encoding material with an admitted explicit stack.
 /// The identity writer and clone retain their original tariffs.
-#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-58")]
-pub(crate) fn admit_enc_prefix_ownership(
-    value: &Enc,
-    scope: &super::OwnershipScope<'_>,
-) -> Result<(), super::ModelKeyError> {
-    admit_owned_payload(OwnershipTask::Enc(value), scope)
+pub(crate) trait EncOwnership {
+    /// Admit the owned encoding payload through the model's work budget.
+    fn admit_prefix_ownership(
+        &self,
+        scope: &super::OwnershipScope<'_>,
+    ) -> Result<(), super::ModelKeyError>;
+}
+
+impl EncOwnership for Enc {
+    #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-58")]
+    fn admit_prefix_ownership(
+        &self,
+        scope: &super::OwnershipScope<'_>,
+    ) -> Result<(), super::ModelKeyError> {
+        admit_owned_payload(OwnershipTask::Enc(self), scope)
+    }
 }
 
 enum OwnershipTask<'a> {
@@ -2735,11 +2745,9 @@ mod json_ownership_tests {
         );
         let wrapped = Enc::Json(value.clone());
         let mut original = Budget::funded();
-        admit_enc_prefix_ownership(
-            &wrapped,
-            &super::super::OwnershipScope::new(&mut original, &cancel),
-        )
-        .expect("existing Enc owner route");
+        wrapped
+            .admit_prefix_ownership(&super::super::OwnershipScope::new(&mut original, &cancel))
+            .expect("existing Enc owner route");
         assert_eq!(
             original.owned, 56,
             "one identical original ownership decomposition"
