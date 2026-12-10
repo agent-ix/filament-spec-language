@@ -2,10 +2,11 @@
 //! EN-5's product-build refusal settlement (FR-203).
 
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_eval::simulation::model::RegionCause;
+use fsl_eval::simulation::model::{ClauseOutcome, RegionCause};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use crate::exact_probabilistic::ExactProbBuildIssue;
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
@@ -252,7 +253,7 @@ fn predicate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{Integer, IntegerInterval, ScalarLimits};
+    use filament_exact::{CancelCause, Integer, IntegerInterval, ScalarLimits};
     use fsl_eval::simulation::model::ExpansionLimits;
     use ix_trace_rs::trace;
 
