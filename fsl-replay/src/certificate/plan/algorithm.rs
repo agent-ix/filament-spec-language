@@ -207,19 +207,118 @@ pub(crate) fn check<R: PlanRules>(
             }
             continue;
         }
-        let native = rules.native_operations();
-        let mut derived = Vec::new();
-        if let Some(operations) = &native {
-            use fsl_eval::simulation::model::{
-                ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
-            };
-            let mut denied = None;
-            let mut refused = false;
-            let visited = system.visit_plan_candidates(
-                &entry.state,
-                operations,
-                Some(cancel),
-                &mut |event| match event {
+        if !check_deterministic_successors(
+            system,
+            rules,
+            certificate,
+            entry,
+            index,
+            entries,
+            &states,
+            &steps,
+            &mut meter,
+            limits,
+            cancel,
+        )? {
+            return reject(CertificateRule::Closure, index);
+        }
+    }
+    // The goal-dependent rules re-evaluate the goal at every entry whose
+    // step count is in the domain.
+    for (index, entry) in entries.iter().enumerate() {
+        let (states, steps) = prefix(entries, index);
+        let mut goal = lengths.contains(entry.key.depth)
+            && goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)?;
+        let value = if goal {
+            objective_value(
+                rules,
+                certificate.objective,
+                &states,
+                &steps,
+                &entry.scenarios,
+            )?
+        } else {
+            None
+        };
+        goal = value.is_some();
+        match certificate.kind {
+            CertificateKind::Potential => {
+                // Rule `goal`: pi(n) <= 0 at every node whose length is in
+                // `D` and at which the goal holds.
+                let at_most_zero = entry.value.as_ref().is_some_and(|pi| *pi <= zero());
+                if goal && !at_most_zero {
+                    return reject(CertificateRule::Goal, index);
+                }
+            }
+            CertificateKind::Closure => {
+                // The checker re-evaluates the objective itself; a plan
+                // whose objective is undefined is not a goal (FSpec FR-802).
+                match plan_value {
+                    None if goal => return reject(CertificateRule::GoalFree, index),
+                    Some(plan) if goal => {
+                        let improves = value.is_some_and(|value| match rules.direction() {
+                            Direction::Minimize => value < *plan,
+                            Direction::Maximize => value > *plan,
+                        });
+                        if improves {
+                            return reject(CertificateRule::Improvement, index);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if certificate.kind == CertificateKind::Potential {
+        let offset = rules
+            .objective_offset(&PlanView {
+                states: std::slice::from_ref(&start),
+                steps: &[],
+                scenarios: &[],
+                probability: None,
+            })
+            .map_err(stop_cause)?;
+        let initial = match first.value.as_ref().zip(offset) {
+            Some((value, offset)) => rules
+                .add_objective_values(value, &offset)
+                .map_err(stop_cause)?,
+            None => None,
+        };
+        if initial.as_ref() != plan_value {
+            return reject(CertificateRule::Initial, 0);
+        }
+    }
+    Ok(CertificateOutcome::Accepted)
+}
+
+/// Re-derive one non-probabilistic entry's complete admissible successor set.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
+fn check_deterministic_successors<R: PlanRules>(
+    system: &ModelSystem<'_>,
+    rules: &mut R,
+    certificate: &Certificate,
+    entry: &Entry,
+    index: usize,
+    entries: &[Entry],
+    states: &[ModelSimState],
+    steps: &[PlanStep],
+    meter: &mut CheckMeter<'_>,
+    limits: PlanSearchLimits,
+    cancel: &Cancel,
+) -> Result<bool, PlanStopCause> {
+    let native = rules.native_operations();
+    let mut derived = Vec::new();
+    if let Some(operations) = &native {
+        use fsl_eval::simulation::model::{
+            ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        };
+        let mut denied = None;
+        let mut refused = false;
+        let visited =
+            system.visit_plan_candidates(&entry.state, operations, Some(cancel), &mut |event| {
+                match event {
                     Event::Begin(_) | Event::Disabled(_) => Control::Continue,
                     Event::Completed {
                         transition,
@@ -310,233 +409,167 @@ pub(crate) fn check<R: PlanRules>(
                             Control::Stop
                         }
                     },
-                },
-            );
-            if let Some(stop) = denied {
-                return Err(stop);
-            }
-            if let Err(stop) = visited {
-                if let Some(cause) = cancel.cause() {
-                    return Err(PlanStopCause::Cancelled(cause));
                 }
-                match expansion_stop(stop, system) {
-                    Stop::Cause(cause) => return Err(cause),
-                    Stop::Error(_) | Stop::Negative(_) => {
-                        return reject(CertificateRule::Closure, index);
-                    }
+            });
+        if let Some(stop) = denied {
+            return Err(stop);
+        }
+        if let Err(stop) = visited {
+            if let Some(cause) = cancel.cause() {
+                return Err(PlanStopCause::Cancelled(cause));
+            }
+            match expansion_stop(stop, system) {
+                Stop::Cause(cause) => return Err(cause),
+                Stop::Error(_) | Stop::Negative(_) => {
+                    return Ok(false);
                 }
             }
-            if refused {
-                return reject(CertificateRule::Closure, index);
-            }
-        } else {
-            let expansion = match system.successors(&entry.state) {
-                Ok(expansion) => expansion,
-                Err(_) => return reject(CertificateRule::Closure, index),
-            };
-            // A contract conjunction with no value is no disabled step
-            // (ADR-018 UE-6): a derivation resting on it is not a proof.
-            if let Some(contract) = expansion
-                .findings
-                .iter()
-                .find_map(fsl_eval::simulation::model::ModelFinding::undefined_contract)
+        }
+        if refused {
+            return Ok(false);
+        }
+    } else {
+        let expansion = match system.successors(&entry.state) {
+            Ok(expansion) => expansion,
+            Err(_) => return Ok(false),
+        };
+        // A contract conjunction with no value is no disabled step
+        // (ADR-018 UE-6): a derivation resting on it is not a proof.
+        if let Some(contract) = expansion
+            .findings
+            .iter()
+            .find_map(fsl_eval::simulation::model::ModelFinding::undefined_contract)
+        {
+            return Err(PlanStopCause::ContractUndefined {
+                clause: contract.clause,
+                state: entry.key.state.clone(),
+            });
+        }
+        derived = expansion
+            .successors
+            .into_iter()
+            .map(|(step, state)| {
+                let step = PlanStep::from(step);
+                Ok(((rules.step_key(&step)?, None), step, state))
+            })
+            .collect::<Result<_, RuleStop>>()
+            .map_err(stop_cause)?;
+        derived.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+    let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
+        let Some(total) = step_total(rules, &states, &steps)? else {
+            return Ok(false);
+        };
+        Some(total)
+    } else {
+        None
+    };
+    let mut records = 0_usize;
+    for (_, step, state) in derived {
+        if native.is_none() {
+            meter.charge()?;
+        }
+        match invariants_hold(system, &state)? {
+            Some(true) => {}
+            Some(false) => continue,
+            None => return Ok(false),
+        }
+        let mut next_monitors = rules.policy_states().map_err(stop_cause)?;
+        let mut rejected = false;
+        for (policy, monitor) in entry.monitors.iter().enumerate() {
+            match rules
+                .policy_advance(policy, monitor, &state)
+                .map_err(stop_cause)?
             {
-                return Err(PlanStopCause::ContractUndefined {
-                    clause: contract.clause,
-                    state: entry.key.state.clone(),
-                });
-            }
-            derived = expansion
-                .successors
-                .into_iter()
-                .map(|(step, state)| {
-                    let step = PlanStep::from(step);
-                    Ok(((rules.step_key(&step)?, None), step, state))
-                })
-                .collect::<Result<_, RuleStop>>()
-                .map_err(stop_cause)?;
-            derived.sort_by(|left, right| left.0.cmp(&right.0));
-        }
-        let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
-            let Some(total) = step_total(rules, &states, &steps)? else {
-                return reject(CertificateRule::Closure, index);
-            };
-            Some(total)
-        } else {
-            None
-        };
-        let mut records = 0_usize;
-        for (_, step, state) in derived {
-            if native.is_none() {
-                meter.charge()?;
-            }
-            match invariants_hold(system, &state)? {
-                Some(true) => {}
-                Some(false) => continue,
-                None => return reject(CertificateRule::Closure, index),
-            }
-            let mut next_monitors = rules.policy_states().map_err(stop_cause)?;
-            let mut rejected = false;
-            for (policy, monitor) in entry.monitors.iter().enumerate() {
-                match rules
-                    .policy_advance(policy, monitor, &state)
-                    .map_err(stop_cause)?
-                {
-                    MonitorStep::Continue(next) => next_monitors.push(next),
-                    MonitorStep::Reject => {
-                        rejected = true;
-                        break;
-                    }
-                }
-            }
-            if rejected {
-                continue;
-            }
-            let (cost, accumulated) = if let Some(total) = &prefix_total {
-                let mut extended_states = states.clone();
-                extended_states.push(state.clone());
-                let mut extended_steps = steps.clone();
-                extended_steps.push(step.clone());
-                let view = PlanView {
-                    states: &extended_states,
-                    steps: &extended_steps,
-                    scenarios: &[],
-                    probability: None,
-                };
-                let Some(cost) = rules
-                    .step_cost_typed(&view, extended_steps.len() - 1)
-                    .map_err(stop_cause)?
-                else {
-                    continue;
-                };
-                let Some(next) = rules
-                    .extend_step_sum(&view, total, &cost)
-                    .map_err(stop_cause)?
-                else {
-                    continue;
-                };
-                (cost.value, Some(next.value))
-            } else {
-                (zero(), None)
-            };
-            records += 1;
-            let Some((_, target)) = entry
-                .successors
-                .iter()
-                .find(|(recorded, _)| *recorded == step)
-            else {
-                return reject(CertificateRule::Closure, index);
-            };
-            let Some(successor) = entries.get(*target) else {
-                return reject(CertificateRule::Closure, index);
-            };
-            let Ok((state_key, _)) = system.state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ) else {
-                return reject(CertificateRule::Closure, index);
-            };
-            // With no cost dominance the node keeps its accumulated value,
-            // which the re-derived step must reproduce.
-            let accumulated = entry.key.accumulated.as_ref().and(accumulated);
-            let names_node = successor.key.state == state_key
-                && rules
-                    .compare_policy_states(&successor.key.monitors, &next_monitors)
-                    .map_err(stop_cause)?
-                    == std::cmp::Ordering::Equal
-                && successor.key.depth == entry.key.depth + 1
-                && successor.key.accumulated == accumulated
-                && (certificate.merges
-                    || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
-            if !names_node {
-                return reject(CertificateRule::Closure, index);
-            }
-            if certificate.kind == CertificateKind::Potential {
-                // Rule `descent`: pi(n) <= cost(a) + pi(n').
-                let holds = match (&entry.value, &successor.value) {
-                    (_, None) => true,
-                    (None, Some(_)) => false,
-                    (Some(pi), Some(rest)) => rules
-                        .add_objective_values(&cost, rest)
-                        .map_err(stop_cause)?
-                        .is_some_and(|through| *pi <= through),
-                };
-                if !holds {
-                    return reject(CertificateRule::Descent, index);
+                MonitorStep::Continue(next) => next_monitors.push(next),
+                MonitorStep::Reject => {
+                    rejected = true;
+                    break;
                 }
             }
         }
-        // Every record names a re-derived, admissible step.
-        if records != entry.successors.len() {
-            return reject(CertificateRule::Closure, index);
+        if rejected {
+            continue;
         }
-    }
-    // The goal-dependent rules re-evaluate the goal at every entry whose
-    // step count is in the domain.
-    for (index, entry) in entries.iter().enumerate() {
-        let (states, steps) = prefix(entries, index);
-        let mut goal = lengths.contains(entry.key.depth)
-            && goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)?;
-        let value = if goal {
-            objective_value(
-                rules,
-                certificate.objective,
-                &states,
-                &steps,
-                &entry.scenarios,
-            )?
-        } else {
-            None
-        };
-        goal = value.is_some();
-        match certificate.kind {
-            CertificateKind::Potential => {
-                // Rule `goal`: pi(n) <= 0 at every node whose length is in
-                // `D` and at which the goal holds.
-                let at_most_zero = entry.value.as_ref().is_some_and(|pi| *pi <= zero());
-                if goal && !at_most_zero {
-                    return reject(CertificateRule::Goal, index);
-                }
-            }
-            CertificateKind::Closure => {
-                // The checker re-evaluates the objective itself; a plan
-                // whose objective is undefined is not a goal (FSpec FR-802).
-                match plan_value {
-                    None if goal => return reject(CertificateRule::GoalFree, index),
-                    Some(plan) if goal => {
-                        let improves = value.is_some_and(|value| match rules.direction() {
-                            Direction::Minimize => value < *plan,
-                            Direction::Maximize => value > *plan,
-                        });
-                        if improves {
-                            return reject(CertificateRule::Improvement, index);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    if certificate.kind == CertificateKind::Potential {
-        let offset = rules
-            .objective_offset(&PlanView {
-                states: std::slice::from_ref(&start),
-                steps: &[],
+        let (cost, accumulated) = if let Some(total) = &prefix_total {
+            let mut extended_states = states.clone();
+            extended_states.push(state.clone());
+            let mut extended_steps = steps.clone();
+            extended_steps.push(step.clone());
+            let view = PlanView {
+                states: &extended_states,
+                steps: &extended_steps,
                 scenarios: &[],
                 probability: None,
-            })
-            .map_err(stop_cause)?;
-        let initial = match first.value.as_ref().zip(offset) {
-            Some((value, offset)) => rules
-                .add_objective_values(value, &offset)
-                .map_err(stop_cause)?,
-            None => None,
+            };
+            let Some(cost) = rules
+                .step_cost_typed(&view, extended_steps.len() - 1)
+                .map_err(stop_cause)?
+            else {
+                continue;
+            };
+            let Some(next) = rules
+                .extend_step_sum(&view, total, &cost)
+                .map_err(stop_cause)?
+            else {
+                continue;
+            };
+            (cost.value, Some(next.value))
+        } else {
+            (zero(), None)
         };
-        if initial.as_ref() != plan_value {
-            return reject(CertificateRule::Initial, 0);
+        records += 1;
+        let Some((_, target)) = entry
+            .successors
+            .iter()
+            .find(|(recorded, _)| *recorded == step)
+        else {
+            return Ok(false);
+        };
+        let Some(successor) = entries.get(*target) else {
+            return Ok(false);
+        };
+        let Ok((state_key, _)) = system.state_key(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        ) else {
+            return Ok(false);
+        };
+        // With no cost dominance the node keeps its accumulated value,
+        // which the re-derived step must reproduce.
+        let accumulated = entry.key.accumulated.as_ref().and(accumulated);
+        let names_node = successor.key.state == state_key
+            && rules
+                .compare_policy_states(&successor.key.monitors, &next_monitors)
+                .map_err(stop_cause)?
+                == std::cmp::Ordering::Equal
+            && successor.key.depth == entry.key.depth + 1
+            && successor.key.accumulated == accumulated
+            && (certificate.merges
+                || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
+        if !names_node {
+            return Ok(false);
+        }
+        if certificate.kind == CertificateKind::Potential {
+            // Rule `descent`: pi(n) <= cost(a) + pi(n').
+            let holds = match (&entry.value, &successor.value) {
+                (_, None) => true,
+                (None, Some(_)) => false,
+                (Some(pi), Some(rest)) => rules
+                    .add_objective_values(&cost, rest)
+                    .map_err(stop_cause)?
+                    .is_some_and(|through| *pi <= through),
+            };
+            if !holds {
+                return Ok(false);
+            }
         }
     }
-    Ok(CertificateOutcome::Accepted)
+    // Every record names a re-derived, admissible step.
+    if records != entry.successors.len() {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// The arguments needed to independently check one probabilistic entry.
@@ -595,7 +628,9 @@ fn check_probabilistic_successors<R: PlanRules>(
             ));
         }
         Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
-            return Err(PlanStopCause::RetainedFamilySemanticIncomplete(source.into_source()));
+            return Err(PlanStopCause::RetainedFamilySemanticIncomplete(
+                source.into_source(),
+            ));
         }
         Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
             return Err(PlanStopCause::from_family_incomplete(cause));
@@ -654,7 +689,9 @@ fn check_probabilistic_successors<R: PlanRules>(
                 ));
             }
             Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
-                return Err(PlanStopCause::RetainedFamilySemanticIncomplete(source.into_source()));
+                return Err(PlanStopCause::RetainedFamilySemanticIncomplete(
+                    source.into_source(),
+                ));
             }
             Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
                 return Err(PlanStopCause::from_family_incomplete(cause));
