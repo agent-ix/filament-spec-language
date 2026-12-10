@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The facade's compile entry: FSL source to the checked-package bytes FSL
-//! emits (FR-060 T12-A). A consumer that reaches FSL only through this crate
-//! compiles through [`compile_package`] and never names [`crate::spine`].
+//! What the facade's compile entry reads: FSL source to the checked-package
+//! bytes FSL emits (FR-060 T12-A). A consumer that reaches FSL only through
+//! this crate compiles through [`crate::compile_package`] and never names
+//! [`crate::spine`].
 
 use crate::bounds::ReplayLimits;
-use crate::execute::{
-    request_limits, run_spine_with_temporal_selections_and_execution_points, Recompiled,
-    ReplayRefusal, SpineUnit,
-};
 use crate::request::StageLimits;
-use crate::spine::{self, DependencyInput, EmittedUnit};
+use crate::spine::{self, DependencyInput};
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 /// The one source unit a compile reads: its source identity, the package
@@ -60,8 +56,7 @@ pub struct CompileRequest<'a> {
     /// separately owned imported libraries, and never changes `mod`'s
     /// Euclidean semantics. A demanded law that is absent is the checker's
     /// typed missing-selection refusal.
-    pub integer_division:
-        Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
+    pub integer_division: Option<&'a filament_checked::integer_division::AdmittedIntegerDivision>,
     /// The stage limits.
     pub limits: StageLimits,
     /// The replay limits.
@@ -88,65 +83,4 @@ impl<'a> CompileRequest<'a> {
             replay_limits,
         }
     }
-}
-
-/// Compile the request's unit through the spine's parse, select, check and
-/// emit stages that [`crate::replay`](fn@crate::replay) recompiles through,
-/// and return the emitted package.
-///
-/// # Errors
-///
-/// The replay recompile's: [`ReplayRefusal::Recompile`] with the stage's
-/// catalog code for a source that does not compile,
-/// [`ReplayRefusal::DependencyInput`] for a library that shares the unit's
-/// owner, and [`ReplayRefusal::LimitAboveReader`] for an S1 limit above the
-/// reader limit.
-pub fn compile_package(request: CompileRequest<'_>) -> Result<EmittedUnit, ReplayRefusal> {
-    Ok(recompile_request(request)?.emitted)
-}
-
-/// The one compile [`compile_package`] and [`crate::compile_admitted`] both
-/// run: the spine over the unit's bytes, keeping the checked unit.
-pub(crate) fn recompile_request(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
-    let CompileRequest {
-        unit:
-            CompileUnit {
-                source,
-                package_name,
-                path,
-                bytes,
-            },
-        packages,
-        dependencies,
-        execution_points,
-        temporal_selections,
-        integer_division,
-        limits,
-        replay_limits,
-    } = request;
-    let limits = request_limits(
-        &limits,
-        crate::limits::AccountingLimits::default().0,
-        replay_limits,
-    )?;
-    dependencies
-        .check_unit_owner(&source)
-        .map_err(ReplayRefusal::DependencyInput)?;
-    let package = LibraryName::new(package_name).map_err(ReplayRefusal::InvalidPackageName)?;
-    let no_points = spine::StateClauseExecutionPoints::new();
-    run_spine_with_temporal_selections_and_execution_points(
-        SpineUnit {
-            identity: &source,
-            package: &package,
-            path,
-            bytes,
-        },
-        packages,
-        dependencies,
-        execution_points.unwrap_or(&no_points),
-        temporal_selections,
-        integer_division.copied(),
-        None,
-        limits.spine,
-    )
 }

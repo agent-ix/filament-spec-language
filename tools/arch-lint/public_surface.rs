@@ -16,7 +16,7 @@ const BASELINE: &str = include_str!("public-surface.baseline");
 // The origin inventory was re-frozen once, under QSL-4462. It is not re-frozen
 // again: from that inventory the baseline only shrinks.
 const ORIGIN_FINGERPRINT: u64 = 0x91aa513ae3d4eec5;
-const ACTIVE_FINGERPRINT: u64 = 0xc1760ca27bd839e5;
+const ACTIVE_FINGERPRINT: u64 = 0xcc151daad1a10077;
 
 /// Generated baseline contents and the fingerprints the caller must pin.
 #[derive(Clone, Debug, Eq, PartialEq)]

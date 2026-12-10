@@ -11,9 +11,10 @@ use crate::spine::clause::progress::{
 };
 use crate::spine::clause::temporal::{
     admit_progress, document_identity, indexed_sample, sample_fingerprint_with, sample_index,
-    TimestampedOrderKey, SAMPLE_AUTHORITY,
+    TimestampedOrderKey,
 };
 use crate::spine::ClauseDisposition;
+use crate::spine::SAMPLE_AUTHORITY;
 use fsl_semantics::model::observation::DocumentRef;
 
 /// Position metadata retained solely for real progress assertions after

@@ -1005,7 +1005,11 @@ fn spine_checks_post_test_repeat_guard_reading_the_body_binder() {
         .graph()
         .protocol("Flow")
         .expect("the declared protocol checks");
-    let repeat = protocol.slots().repeats().first().expect("the checked repeat");
+    let repeat = protocol
+        .slots()
+        .repeats()
+        .first()
+        .expect("the checked repeat");
     assert_eq!(protocol.slots().repeats().len(), 1);
     assert!(repeat.post_test());
     assert_eq!(repeat.maximum(), Some(1));
@@ -2328,7 +2332,7 @@ fn syntax_refusal_does_not_suppress_clean_protocol_emission() {
         protocol_source("X", false),
         protocol_source("Z", true)
     ));
-    let failure = crate::compile::compile_package(crate::CompileRequest::new(
+    let failure = crate::compile_package(crate::CompileRequest::new(
         crate::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -2656,7 +2660,7 @@ fn state_clause_refusal_keeps_protocol_result_cleared() {
         without_payload.code().category().exit_code()
     );
 
-    let compile_failure = crate::compile::compile_package(crate::CompileRequest::new(
+    let compile_failure = crate::compile_package(crate::CompileRequest::new(
         crate::compile::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -4518,7 +4522,9 @@ fn an_internal_invariant_failure_is_a_fault() {
 #[test]
 fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_package() {
     use filament_checked::key::DeclarationKey;
-    use fsl_semantics::check::{CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal};
+    use fsl_semantics::check::{
+        CheckCause, CorrespondenceConflict, KeyFault, SemanticCheckRefusal,
+    };
     let node = filament_exact::NodeKey::new(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
@@ -4796,7 +4802,9 @@ fn type_invariant_check_refusal(cause: fsl_semantics::check::CheckCause) -> Comp
 #[trace("TC-1050", "FR-366-AC-3")]
 #[test]
 fn a_limit_or_fault_inside_a_type_invariant_is_read_through_its_wrapper() {
-    use fsl_semantics::check::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, StageLimitCause};
+    use fsl_semantics::check::{
+        CheckCause, CheckingLimitKind, CheckingStage, KeyFault, StageLimitCause,
+    };
     let limit =
         type_invariant_check_refusal(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
             stage: CheckingStage::Typing,
