@@ -36061,25 +36061,15 @@ baseline	fsl-replay	field	certificate::closed_form::check::ClosedFormResult::ori
 origin	fsl-replay	field	certificate::closed_form::check::ClosedFormResult::outcome
 baseline	fsl-replay	field	certificate::closed_form::check::ClosedFormResult::outcome
 origin	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::failing
-baseline	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::failing
 origin	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::high
-baseline	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::high
 origin	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::low
-baseline	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::low
 origin	fsl-replay	field	certificate::closed_form::outcome::DemandWitness::demand
-baseline	fsl-replay	field	certificate::closed_form::outcome::DemandWitness::demand
 origin	fsl-replay	field	certificate::closed_form::outcome::DemandWitness::t
-baseline	fsl-replay	field	certificate::closed_form::outcome::DemandWitness::t
 origin	fsl-replay	field	certificate::closed_form::outcome::HighModeMiss::iterates
-baseline	fsl-replay	field	certificate::closed_form::outcome::HighModeMiss::iterates
 origin	fsl-replay	field	certificate::closed_form::outcome::HighModeMiss::task
-baseline	fsl-replay	field	certificate::closed_form::outcome::HighModeMiss::task
 origin	fsl-replay	field	certificate::closed_form::outcome::JobIterates::0
-baseline	fsl-replay	field	certificate::closed_form::outcome::JobIterates::0
 origin	fsl-replay	field	certificate::closed_form::outcome::TaskFixpoint::jobs
-baseline	fsl-replay	field	certificate::closed_form::outcome::TaskFixpoint::jobs
 origin	fsl-replay	field	certificate::closed_form::outcome::TaskFixpoint::task
-baseline	fsl-replay	field	certificate::closed_form::outcome::TaskFixpoint::task
 origin	fsl-replay	field	certificate::closed_form::task_set::ClosedFormTask::arrival
 baseline	fsl-replay	field	certificate::closed_form::task_set::ClosedFormTask::arrival
 origin	fsl-replay	field	certificate::closed_form::task_set::ClosedFormTask::blocking
@@ -36107,11 +36097,8 @@ baseline	fsl-replay	field	certificate::closure::CertificateRejection::at
 origin	fsl-replay	field	certificate::closure::CertificateRejection::rule
 baseline	fsl-replay	field	certificate::closure::CertificateRejection::rule
 origin	fsl-replay	field	certificate::closure::ClosureCertificate::states
-baseline	fsl-replay	field	certificate::closure::ClosureCertificate::states
 origin	fsl-replay	field	certificate::closure::ProductStateRef::automaton_state
-baseline	fsl-replay	field	certificate::closure::ProductStateRef::automaton_state
 origin	fsl-replay	field	certificate::closure::ProductStateRef::model_state
-baseline	fsl-replay	field	certificate::closure::ProductStateRef::model_state
 origin	fsl-replay	field	certificate::closure::ProtocolCertificateRequest::temporal_clock_selections
 baseline	fsl-replay	field	certificate::closure::ProtocolCertificateRequest::temporal_clock_selections
 origin	fsl-replay	field	certificate::plan::checker::PlanCertificateBinding::emit
@@ -36211,13 +36198,9 @@ baseline	fsl-replay	field	certificate::resources::CheckerResources::cancel
 origin	fsl-replay	field	certificate::resources::CheckerResources::identity
 baseline	fsl-replay	field	certificate::resources::CheckerResources::identity
 origin	fsl-replay	field	certificate::scc::Component::states
-baseline	fsl-replay	field	certificate::scc::Component::states
 origin	fsl-replay	field	certificate::scc::Component::witness
-baseline	fsl-replay	field	certificate::scc::Component::witness
 origin	fsl-replay	field	certificate::scc::ComponentCertificate::closure
-baseline	fsl-replay	field	certificate::scc::ComponentCertificate::closure
 origin	fsl-replay	field	certificate::scc::ComponentCertificate::components
-baseline	fsl-replay	field	certificate::scc::ComponentCertificate::components
 origin	fsl-replay	field	certificate::simulation::CertifiedEdge::post
 baseline	fsl-replay	field	certificate::simulation::CertifiedEdge::post
 origin	fsl-replay	field	certificate::simulation::CertifiedEdge::taken
@@ -36275,11 +36258,8 @@ baseline	fsl-replay	field	certificate::smt::SmtProofOutcome::basis
 origin	fsl-replay	field	certificate::smt::SmtProofOutcome::certificate
 baseline	fsl-replay	field	certificate::smt::SmtProofOutcome::certificate
 origin	fsl-replay	field	certificate::state_graph::StateGraphCertificate::closure
-baseline	fsl-replay	field	certificate::state_graph::StateGraphCertificate::closure
 origin	fsl-replay	field	certificate::state_graph::StateGraphCertificate::counts
-baseline	fsl-replay	field	certificate::state_graph::StateGraphCertificate::counts
 origin	fsl-replay	field	certificate::state_graph::StateGraphCertificate::ranks
-baseline	fsl-replay	field	certificate::state_graph::StateGraphCertificate::ranks
 origin	fsl-replay	field	certificate::state_graph::StateGraphCertificateRequest::claim
 baseline	fsl-replay	field	certificate::state_graph::StateGraphCertificateRequest::claim
 origin	fsl-replay	field	certificate::state_graph::StateGraphCertificateRequest::over
@@ -38705,6 +38685,16 @@ origin	fsl-replay	field	proof_result::WeakAccessFailure::site
 baseline	fsl-replay	field	proof_result::WeakAccessFailure::site
 origin	fsl-replay	field	proof_result::WeakAccessFailure::transition
 baseline	fsl-replay	field	proof_result::WeakAccessFailure::transition
+baseline	fsl-replay	field	proof_result::closed_form_outcome::AmcEvidence::failing	replaces	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::failing
+baseline	fsl-replay	field	proof_result::closed_form_outcome::AmcEvidence::high	replaces	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::high
+baseline	fsl-replay	field	proof_result::closed_form_outcome::AmcEvidence::low	replaces	fsl-replay	field	certificate::closed_form::outcome::AmcEvidence::low
+baseline	fsl-replay	field	proof_result::closed_form_outcome::DemandWitness::demand	replaces	fsl-replay	field	certificate::closed_form::outcome::DemandWitness::demand
+baseline	fsl-replay	field	proof_result::closed_form_outcome::DemandWitness::t	replaces	fsl-replay	field	certificate::closed_form::outcome::DemandWitness::t
+baseline	fsl-replay	field	proof_result::closed_form_outcome::HighModeMiss::iterates	replaces	fsl-replay	field	certificate::closed_form::outcome::HighModeMiss::iterates
+baseline	fsl-replay	field	proof_result::closed_form_outcome::HighModeMiss::task	replaces	fsl-replay	field	certificate::closed_form::outcome::HighModeMiss::task
+baseline	fsl-replay	field	proof_result::closed_form_outcome::JobIterates::0	replaces	fsl-replay	field	certificate::closed_form::outcome::JobIterates::0
+baseline	fsl-replay	field	proof_result::closed_form_outcome::TaskFixpoint::jobs	replaces	fsl-replay	field	certificate::closed_form::outcome::TaskFixpoint::jobs
+baseline	fsl-replay	field	proof_result::closed_form_outcome::TaskFixpoint::task	replaces	fsl-replay	field	certificate::closed_form::outcome::TaskFixpoint::task
 origin	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
 origin	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
 origin	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::record
@@ -38719,6 +38709,13 @@ origin	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused:
 baseline	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::original
 origin	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::refusal
 baseline	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::refusal
+baseline	fsl-replay	field	proof_result::proof_certificate::ClosureCertificate::states	replaces	fsl-replay	field	certificate::closure::ClosureCertificate::states
+baseline	fsl-replay	field	proof_result::proof_certificate::Component::states	replaces	fsl-replay	field	certificate::scc::Component::states
+baseline	fsl-replay	field	proof_result::proof_certificate::Component::witness	replaces	fsl-replay	field	certificate::scc::Component::witness
+baseline	fsl-replay	field	proof_result::proof_certificate::ComponentCertificate::closure	replaces	fsl-replay	field	certificate::scc::ComponentCertificate::closure
+baseline	fsl-replay	field	proof_result::proof_certificate::ComponentCertificate::components	replaces	fsl-replay	field	certificate::scc::ComponentCertificate::components
+baseline	fsl-replay	field	proof_result::proof_certificate::ProductStateRef::automaton_state	replaces	fsl-replay	field	certificate::closure::ProductStateRef::automaton_state
+baseline	fsl-replay	field	proof_result::proof_certificate::ProductStateRef::model_state	replaces	fsl-replay	field	certificate::closure::ProductStateRef::model_state
 baseline	fsl-replay	field	proof_result::protocol_causes::UnsupportedCause::detail	replaces	fsl-replay	field	protocol_analysis::UnsupportedCause::detail
 baseline	fsl-replay	field	proof_result::protocol_causes::UnsupportedCause::node	replaces	fsl-replay	field	protocol_analysis::UnsupportedCause::node
 baseline	fsl-replay	field	proof_result::protocol_causes::UnsupportedCause::slug	replaces	fsl-replay	field	protocol_analysis::UnsupportedCause::slug
@@ -38728,6 +38725,9 @@ baseline	fsl-replay	field	proof_result::refinement_values::ObservationField::fie
 baseline	fsl-replay	field	proof_result::refinement_values::ObservationField::value	replaces	fsl-replay	field	refinement::failure::ObservationField::value
 baseline	fsl-replay	field	proof_result::refinement_values::ObservationLabel::binder	replaces	fsl-replay	field	refinement::failure::ObservationLabel::binder
 baseline	fsl-replay	field	proof_result::refinement_values::ObservationLabel::step	replaces	fsl-replay	field	refinement::failure::ObservationLabel::step
+baseline	fsl-replay	field	proof_result::state_graph_certificate::StateGraphCertificate::closure	replaces	fsl-replay	field	certificate::state_graph::StateGraphCertificate::closure
+baseline	fsl-replay	field	proof_result::state_graph_certificate::StateGraphCertificate::counts	replaces	fsl-replay	field	certificate::state_graph::StateGraphCertificate::counts
+baseline	fsl-replay	field	proof_result::state_graph_certificate::StateGraphCertificate::ranks	replaces	fsl-replay	field	certificate::state_graph::StateGraphCertificate::ranks
 origin	fsl-replay	field	protocol_analysis::AnalyzerIdentity::identity
 baseline	fsl-replay	field	protocol_analysis::AnalyzerIdentity::identity
 origin	fsl-replay	field	protocol_analysis::AnalyzerIdentity::version
@@ -41988,9 +41988,7 @@ baseline	fsl-replay	method	call_site::OperationSite::obligation_identity
 origin	fsl-replay	method	certificate::CertificateRule::listed_at
 baseline	fsl-replay	method	certificate::CertificateRule::listed_at
 origin	fsl-replay	method	certificate::closed_form::outcome::ClosedFormOutcome::stopped_cause
-baseline	fsl-replay	method	certificate::closed_form::outcome::ClosedFormOutcome::stopped_cause
 origin	fsl-replay	method	certificate::closed_form::outcome::JobIterates::last
-baseline	fsl-replay	method	certificate::closed_form::outcome::JobIterates::last
 origin	fsl-replay	method	certificate::closed_form::task_set::ScheduleSubject::analysed
 baseline	fsl-replay	method	certificate::closed_form::task_set::ScheduleSubject::analysed
 origin	fsl-replay	method	certificate::closed_form::task_set::ScheduleSubject::analysis
@@ -42014,7 +42012,6 @@ baseline	fsl-replay	method	certificate::closed_form::task_set::TaskSet::tasks
 origin	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
 baseline	fsl-replay	method	certificate::product::ProductClosureCertificate::relation_bytes
 origin	fsl-replay	method	certificate::scc::ComponentCertificate::canonical_bytes
-baseline	fsl-replay	method	certificate::scc::ComponentCertificate::canonical_bytes
 origin	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::admission_failure
 baseline	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::admission_failure
 origin	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::native_allocation_requested
@@ -43839,6 +43836,8 @@ baseline	fsl-replay	method	proof_result::ValueCheckUnsupported::as_str
 baseline	fsl-replay	method	proof_result::claim_forms::ClaimForm::as_str	replaces	fsl-replay	method	value_check::ClaimForm::as_str
 baseline	fsl-replay	method	proof_result::claim_forms::ContractCheckUnsupported::as_str	replaces	fsl-replay	method	contract_check::ContractCheckUnsupported::as_str
 baseline	fsl-replay	method	proof_result::claim_forms::ContractForm::as_str	replaces	fsl-replay	method	contract_check::ContractForm::as_str
+baseline	fsl-replay	method	proof_result::closed_form_outcome::ClosedFormOutcome::stopped_cause	replaces	fsl-replay	method	certificate::closed_form::outcome::ClosedFormOutcome::stopped_cause
+baseline	fsl-replay	method	proof_result::closed_form_outcome::JobIterates::last	replaces	fsl-replay	method	certificate::closed_form::outcome::JobIterates::last
 origin	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 baseline	fsl-replay	method	proof_result::cross_check::InconclusiveCause::read_cross_check_disagreement
 origin	fsl-replay	method	proof_result::cross_check::RecordedWarningView::equal_using
@@ -43884,6 +43883,7 @@ origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::diagn
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::diagnostic
 origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::record
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayRefusal::record
+baseline	fsl-replay	method	proof_result::proof_certificate::ComponentCertificate::canonical_bytes	replaces	fsl-replay	method	certificate::scc::ComponentCertificate::canonical_bytes
 baseline	fsl-replay	method	proof_result::protocol_causes::InconclusiveCause::as_str	replaces	fsl-replay	method	protocol_analysis::InconclusiveCause::as_str
 baseline	fsl-replay	method	proof_result::protocol_causes::UnsupportedSlug::as_str	replaces	fsl-replay	method	protocol_analysis::UnsupportedSlug::as_str
 baseline	fsl-replay	method	proof_result::protocol_causes::UnsupportedSlug::code	replaces	fsl-replay	method	protocol_analysis::UnsupportedSlug::code
@@ -74532,4 +74532,4 @@ baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
 baseline	fsl-string-edge	variant	error::Error::RulesRead
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x8cd2c8bce120e461
+# active fingerprint: 0xc90df718268a25e7

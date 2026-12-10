@@ -205,7 +205,7 @@ mod refusal;
 mod region;
 #[macro_use]
 mod retaining;
-use retaining::{Cx, Late, ProtocolRefusals, StateClauseRefusals};
+use retaining::{CheckRun, Cx, ProtocolRefusals, StateClauseRefusals};
 mod reward_validation;
 pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -2519,7 +2519,7 @@ impl PackageDeclarations {
     #[implements("FR-397-AC-10")]
     #[implements("FR-212-AC-3")]
     fn check_retaining_protocols(
-        mut self,
+        self,
         mode: CheckMode,
         limits: CheckingLimits,
         cancel: &Cancel,
@@ -2527,52 +2527,15 @@ impl PackageDeclarations {
         policy: ProtocolRefusals,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-        for plan in &self.verification_plans {
-            if let Some(cause) = verification_plan_refusal(&self, plan) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(cause),
-                }]);
-            }
-            if let Some(edges) = verification_plan_cycle(plan) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::DefinitionCycle { edges }),
-                }]);
-            }
-        }
-        for synthesis in &self.synthesis_forms {
-            let Some(domain_type) = self.synthesis_domain_type(&synthesis.domain.name) else {
-                continue;
-            };
-            if let Some(component) = synthesis::first_unbounded_component(&self.types, &domain_type)
-            {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::SynthesisUnboundedDomain {
-                        component,
-                        span: synthesis.domain.span,
-                    }),
-                }]);
-            }
-        }
-        self.admit_timed_declarations(&limits)?;
-        let (contract_meter_limits, contract_meter, timed_drafts, regions) =
-            self.timed_prelude(&limits, cancel)?;
-        let mut cx = Cx::new(
-            self,
+        let run = CheckRun {
             mode,
             limits,
-            cancel.clone(),
+            cancel: cancel.clone(),
             reward_evaluator,
             policy,
-            protocol_check_refusals,
-        );
-        cx.contract_meter_limits = Late::new(contract_meter_limits);
-        cx.contract_meter = Late::new(contract_meter);
-        cx.timed_drafts = Late::new(timed_drafts);
-        cx.regions = Late::new(regions);
-        retaining::stage_names_and_task_sets(&mut cx)?;
+        };
+        let admitted = retaining::admission::admit(self, &run)?;
+        let mut cx = Cx::new(admitted, run, protocol_check_refusals);
         retaining::stage_scope(&mut cx)?;
         retaining::stage_signatures_and_models(&mut cx)?;
         retaining::stage_function_drafts(&mut cx)?;

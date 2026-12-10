@@ -53,6 +53,7 @@ fn usage() -> Error {
          arch-lint recursion-scan --fsl <path>\n\
          arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
          arch-lint size-ratchet --fsl <path>\n\
+         arch-lint size-ratchet --root <path> --baseline <file> --origin-fingerprint <n> --active-fingerprint <n>\n\
          arch-lint test-binary-size --fsl <path> [--list | --files]\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint duplicate-limits --fsl <path>\n\
@@ -476,6 +477,7 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
                 .map_err(|error| Error::new(error.code(), error.to_string()))
         }
         "direction" => run_direction(args),
+        "size-ratchet" if args.iter().any(|arg| arg == "--root") => run_root_size_ratchet(args),
         "api-surface" => run_api_surface(args),
         "default-feature-lib" => {
             let mut args = args;
@@ -628,6 +630,33 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         }
         _ => Err(usage()),
     }
+}
+
+/// A pinned fingerprint, in decimal or in the `0x` hexadecimal form.
+fn require_fingerprint(args: &mut Vec<String>, name: &str) -> Result<u64> {
+    let value = take_flag(args, name)?.ok_or_else(usage)?;
+    match value.strip_prefix("0x") {
+        Some(digits) => u64::from_str_radix(digits, 16),
+        None => value.parse(),
+    }
+    .map_err(|source| Error::new(Code::Usage, format!("{name} {value:?}: {source}")))
+}
+
+/// The size ratchet over another repository, with the baseline and the pinned
+/// fingerprints that repository owns.
+#[implements("NFR-146-AC-1")]
+fn run_root_size_ratchet(mut args: Vec<String>) -> Result<(String, bool)> {
+    let root = require(&mut args, "--root")?;
+    let path = require(&mut args, "--baseline")?;
+    let origin = require_fingerprint(&mut args, "--origin-fingerprint")?;
+    let active = require_fingerprint(&mut args, "--active-fingerprint")?;
+    if !args.is_empty() {
+        return Err(usage());
+    }
+    let baseline = std::fs::read_to_string(&path).map_err(|source| Error::io(&path, source))?;
+    arch_lint::size_ratchet::run_with_baseline(&root, &baseline, origin, active)
+        .map(|report| (report, true))
+        .map_err(|message| Error::new(Code::SizeRatchet, message))
 }
 
 #[implements("FR-060-AC-11")]
