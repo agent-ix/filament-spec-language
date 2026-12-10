@@ -27,9 +27,9 @@ mod read_node;
 
 pub use observation::admit_location_match_with_work;
 pub(crate) use observation::{
-    location_equal_with_work, observation_of_read_with_work, observed_reads,
-    observed_reads_with_budget,
+    location_equal_with_work, observation_of_read_with_work, observed_reads_with_budget,
 };
+pub use observation::observed_reads;
 
 pub use read_node::{
     derive_constraint_reads_over, derive_guard_reads_over, derive_node_reads_over,

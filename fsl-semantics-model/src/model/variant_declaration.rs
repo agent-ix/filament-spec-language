@@ -50,7 +50,7 @@ fn declared_member_key(
 /// neither is derived from the other and neither depends on the alias a unit
 /// gives the model.
 #[derive(Clone, Eq, PartialEq)]
-pub struct VariantTypeDeclaration {
+pub(crate) struct VariantTypeDeclaration {
     key: EffectiveId,
     name: String,
     declaration: DeclarationKey,
@@ -125,12 +125,12 @@ impl VariantTypeDeclaration {
     }
 
     /// The variant type's effective identity.
-    pub fn key(&self) -> EffectiveId {
+    pub(crate) fn key(&self) -> EffectiveId {
         self.key.clone()
     }
 
     /// The qualified name `M::<artifact id>`.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
@@ -142,24 +142,24 @@ impl VariantTypeDeclaration {
     /// The variant type's checked node key (FSpec FR-322 "Model-owned
     /// members" step 2), a function of the selected document's identity and
     /// the type node alone.
-    pub fn node(&self) -> NodeKey {
+    pub(crate) fn node(&self) -> NodeKey {
         self.node.clone()
     }
 
     /// Borrow the same validated checked node key as [`Self::node`].
-    pub fn node_ref(&self) -> &NodeKey {
+    pub(crate) fn node_ref(&self) -> &NodeKey {
         &self.node
     }
 
     /// The cases, ascending by the UTF-8 bytes of their names.
-    pub fn cases(&self) -> &[VariantCaseDeclaration] {
+    pub(crate) fn cases(&self) -> &[VariantCaseDeclaration] {
         &self.cases
     }
 
     /// The kernel enum shape of the type: its cases' checked keys in
     /// ascending UTF-8 byte order of the case names, which is FSpec FR-144's
     /// key order for an unordered enumeration.
-    pub fn shape(&self) -> EnumShape {
+    pub(crate) fn shape(&self) -> EnumShape {
         EnumShape::new(
             false,
             self.cases.iter().map(VariantCaseDeclaration::variant),
@@ -175,7 +175,7 @@ impl VariantTypeDeclaration {
 /// One case of a [`VariantTypeDeclaration`]: an effective member of the
 /// variant type, keyed by its own effective identity and by its checked key.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VariantCaseDeclaration {
+pub(crate) struct VariantCaseDeclaration {
     key: EffectiveId,
     name: String,
     variant: VariantId,
@@ -183,23 +183,23 @@ pub struct VariantCaseDeclaration {
 
 impl VariantCaseDeclaration {
     /// The case's effective identity.
-    pub fn key(&self) -> EffectiveId {
+    pub(crate) fn key(&self) -> EffectiveId {
         self.key.clone()
     }
 
     /// The case name, compared as exact UTF-8 bytes.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// The case's checked key: the FR-141 member identity over the variant
     /// type's checked node and the case name.
-    pub fn variant(&self) -> VariantId {
+    pub(crate) fn variant(&self) -> VariantId {
         self.variant.clone()
     }
 
     /// Borrow the same validated checked member key as [`Self::variant`].
-    pub fn variant_ref(&self) -> &VariantId {
+    pub(crate) fn variant_ref(&self) -> &VariantId {
         &self.variant
     }
 }
