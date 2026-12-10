@@ -21,6 +21,7 @@ use crate::translate::{divide, NativeCharge, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{construct_record, construct_tuple, CompositeFault};
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -487,7 +488,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let environment =
                 environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
             let members = environment
-                .population_members(&population.node)
+                .population_members(&PopulationKey::from_declaration(population))
                 .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
             let elements = members.iter().cloned().map(Value::Reference).collect();
             let ValueType::Collection(result_type) = value_type else {
@@ -505,7 +506,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         } => {
             let environment =
                 environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
-            if !environment.population_complete(&population.node) {
+            if !environment.population_complete(&PopulationKey::from_declaration(population)) {
                 return Err(Halt::Fault("jit-named-population-is-complete"));
             }
             let ValueType::Collection(result_type) = value_type else {
@@ -523,7 +524,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 ));
             }
             let listed = environment
-                .population_members(&population.node)
+                .population_members(&PopulationKey::from_declaration(population))
                 .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
             let mut selected = Vec::new();
             for reference in listed {

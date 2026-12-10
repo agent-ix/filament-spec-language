@@ -227,7 +227,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         Vec::new(),
         &ProviderOptions::default(),
         &fsl_replay::Cancel::new(),
-        &inspect,
+        inspect,
     )
     .expect("actual original native admission");
     let path = package_path;
@@ -239,7 +239,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         Vec::new(),
         &ProviderOptions::default(),
         &fsl_replay::Cancel::new(),
-        &inspect,
+        inspect,
     )
     .expect("genuine admitted package owns the same composition and original context");
     assert_eq!(
@@ -309,7 +309,7 @@ fn admitted_request(
     bytes: &[u8],
 ) -> Result<
     fsl_replay::planner::SettlementRequest,
-    fsl_analyze::analyze::document::CompositionSettlementRefusal,
+    Box<fsl_analyze::analyze::document::CompositionSettlementRefusal>,
 > {
     let limits = fsl_replay::planner::ReadLimits::default();
     let budget = fsl_replay::planner::Budget::default();
@@ -321,6 +321,7 @@ fn admitted_request(
             .admitted
             .read_admitted_composition_for_authoring(0, package, graphs, bytes, &limits, budget),
     }
+    .map_err(Box::new)
 }
 
 #[test]
@@ -452,7 +453,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                     let stopped = || {
                         if let Some(request) = request {
                             let error = request.settle_bound(fsl_replay::planner::Budget::default(), fsl_replay::CertificationPolicy::RequireCertified).expect_err("retained original stop refuses settlement");
-                            assert!(matches!(error, fsl_replay::planner::SettleRefusal::Contextual(fsl_replay::planner::RequestRefusal::Cancelled(actual)) if actual == cause));
+                            assert!(matches!(error, fsl_replay::planner::SettleRefusal::Contextual(contextual) if matches!(*contextual, fsl_replay::planner::RequestRefusal::Cancelled(actual) if actual == cause)));
                         } else {
                             let error = execution.settle_composition(0, bytes, &fsl_replay::planner::ReadLimits::default(), fsl_replay::planner::Budget::default()).unwrap_err();
                             assert_eq!(error.cause.code().as_str(), "cancelled");

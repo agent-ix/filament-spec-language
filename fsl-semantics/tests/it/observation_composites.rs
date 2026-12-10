@@ -11,6 +11,7 @@ use filament_exact::{CollectionKind, CollectionType, Integer, IntegerInterval, V
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::*;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -27,7 +28,7 @@ fn sequence(element: ValueType) -> ValueType {
 
 fn reference(key: &str) -> SnapshotValue {
     SnapshotValue::reference(SelectedObject {
-        population: POPULATION.to_owned(),
+        population: PopulationKey::decode(POPULATION.to_owned()),
         key: key.to_owned(),
     })
 }
@@ -171,7 +172,7 @@ impl Case {
             }),
         );
         let self_object = SelectedObject {
-            population: POPULATION.to_owned(),
+            population: PopulationKey::decode(POPULATION.to_owned()),
             key: "self".to_owned(),
         };
         let snapshots = BTreeMap::from([(pre.clone(), pre_bytes), (post.clone(), post_bytes)]);

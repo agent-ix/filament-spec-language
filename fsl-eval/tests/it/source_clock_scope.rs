@@ -175,7 +175,9 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
         .expect("the admitted state observes");
     let owner = observation
         .environment
-        .population_members("ix://source/fixture/orders")
+        .population_members(&fsl_semantics::model::key::PopulationKey::decode(
+            "ix://source/fixture/orders".to_owned(),
+        ))
         .expect("orders")
         .iter()
         .find(|owner| owner.object().as_str() == "o1")

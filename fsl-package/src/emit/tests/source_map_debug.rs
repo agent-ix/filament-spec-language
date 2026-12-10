@@ -216,7 +216,7 @@ fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
                         after.0 > before.0,
                         "the retained emission contributes to package Debug"
                     );
-                    let read = crate::checked_v2::read_checked_package_v2(
+                    let read = crate::read::read_checked_package_v2(
                         emission.package.bytes(),
                         library(),
                         V2ReadLimits::fixture(),

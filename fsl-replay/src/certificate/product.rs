@@ -595,7 +595,7 @@ fn checked_hyper(
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
         Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-            Ok(ProductClosureCheck::FamilyIncomplete(cause))
+            Ok(ProductClosureCheck::FamilyIncomplete(*cause))
         }
         Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
             Ok(ProductClosureCheck::FamilyIncomplete(*cause))

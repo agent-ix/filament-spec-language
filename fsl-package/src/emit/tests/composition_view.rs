@@ -22,14 +22,14 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
-    let read = crate::checked_v2::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
         &models,
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
-        crate::checked_v2::SourceWitnessSupplier::new(&emission),
+        crate::read::SourceWitnessSupplier::new(&emission),
     )
     .expect("strict source read-back with the genuine dependencies");
     let mut evidence = emission.evidence.clone();
@@ -49,10 +49,10 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
         .expect("source map")
         .reverse();
     let bytes = serde_json::to_vec(&wire).expect("byte artifact");
-    let Read::Verified { admitted, .. } = crate::checked_v2::read_v2(
+    let Read::Verified { admitted, .. } = crate::read::read_v2(
         &bytes,
         library(),
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         &evidence,
     ) else {
         panic!("the independently admitted byte artifact");
@@ -161,7 +161,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                     );
                     assert!(target.owner().term(target.node()).is_some());
                 }
-                use crate::checked_v2::EvaluationWitnessSupplier;
+                use crate::read::EvaluationWitnessSupplier;
                 let mut witnesses = Vec::new();
                 for target in &targets {
                     let source = match target.owner().name() {
@@ -367,7 +367,7 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
 #[trace("NFR-141-AC-25")]
 #[test]
 fn declared_composites_builds_one_wire_graph_and_preserves_declared_records() {
-    use crate::checked_v2::{reset_wire_graph_build_count, wire_graph_build_count};
+    use crate::read::{reset_wire_graph_build_count, wire_graph_build_count};
 
     for count in [250, 500, 1_000] {
         let declarations = (0..count)
@@ -426,14 +426,14 @@ fn composition_view_projection_preserves_the_cumulative_native_budget() {
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models =
         fsl_model_intake::package_input([document.as_slice()]).expect("the actual model input");
-    let read = crate::checked_v2::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
         &models,
-        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::V2ReadLimits::fixture(),
         crate::EmitLimits::fixture(),
-        crate::checked_v2::SourceWitnessSupplier::new(&emission),
+        crate::read::SourceWitnessSupplier::new(&emission),
     )
     .expect("the actual dependency packages and source read-back are admitted");
     let claim = read.claim_name("Sys").expect("composition name");
@@ -673,7 +673,7 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
     let emission = emit_checked(&package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
-    let read = crate::checked_v2::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &package,
         &emission,
         library(),
@@ -740,7 +740,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let emission = emit_checked(&dependency.package).expect("the actual source emits");
     let document = serde_json::to_vec(&fixture::document()).expect("model document");
     let models = fsl_model_intake::package_input([document.as_slice()]).expect("model input");
-    let read = crate::checked_v2::read_evaluation_emission(
+    let read = crate::read_evaluation_emission(
         &dependency.package,
         &emission,
         dependency.identity.clone(),

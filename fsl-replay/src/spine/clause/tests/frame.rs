@@ -202,7 +202,10 @@ fn a_change_outside_the_frame_is_a_violation_with_its_witness() {
         (&witness.invocation, &witness.pre, &witness.post),
         (&invocation, &pre, &post)
     );
-    assert_eq!(witness.population, config_version_population_identity());
+    assert_eq!(
+        witness.population.as_str(),
+        config_version_population_identity()
+    );
     let FrameChange::FieldWrite {
         object,
         field,
@@ -295,7 +298,7 @@ fn native_result_two_round_trips_complete_frame_witness() {
         let wire = &value["disposition"]["refusal"]["frame_witness"];
         assert_eq!(wire["code"], "frame_violation");
         assert_eq!(wire["cause"], "unauthorized-change");
-        assert_eq!(wire["population"], expected.population);
+        assert_eq!(wire["population"], expected.population.as_str());
         assert_eq!(wire["invocation"]["identity"], expected.invocation.identity);
         assert_eq!(wire["pre"]["identity"], expected.pre.identity);
         assert_eq!(wire["post"]["identity"], expected.post.identity);
@@ -452,7 +455,7 @@ fn link_witness(difference: fsl_semantics::model::observation::LinkDifference) -
         identity: name.to_owned(),
     });
     let end = |key: &str| SelectedObject {
-        population: "Q".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode("Q".to_owned()),
         key: key.to_owned(),
     };
     FrameWitness {
@@ -461,7 +464,7 @@ fn link_witness(difference: fsl_semantics::model::observation::LinkDifference) -
         invocation,
         pre,
         post,
-        population: "Q".to_owned(),
+        population: fsl_semantics::model::key::PopulationKey::decode("Q".to_owned()),
         change: FrameChange::Link {
             relationship: DeclarationKey {
                 package: "orders".to_owned(),

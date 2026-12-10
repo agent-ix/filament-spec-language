@@ -401,7 +401,7 @@ pub trait AnalysisView: sealed::Sealed {
             return None;
         };
         let body_node = graph.iter().find(|node| node.node_id == *target)?;
-        let wire = crate::checked_v2::wire_graph(package).ok()?;
+        let wire = crate::read::wire_graph(package).ok()?;
         let key = wire.key(target).ok()?;
         let semantic_type = if body_node.semantic_type == body_node.node_id {
             None

@@ -3123,7 +3123,7 @@ fn settle_plugin_terminal(
         ));
     }
     let record = TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(
-        |(_original, _refusal)| {
+        |_| {
             Refusal::Failed(
                 InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
                     .catalog_code(),

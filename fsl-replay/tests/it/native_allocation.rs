@@ -6,6 +6,7 @@ use filament_exact::{FieldValue, IntegerCopyError, Reservation, Value};
 use fsl_foundation::native_allocation::NoQuotaReservation;
 use fsl_replay::{Operation, OutcomeDocument};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{admit_current_snapshot, ObservationLimits};
 use ix_trace_rs::trace;
 
@@ -70,7 +71,10 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     )
     .expect("the original heap Integer snapshot admits");
     let reference = environment
-        .population_members(&native_clock::node(native_clock::CLOCKS, "calls"))
+        .population_members(&PopulationKey::decode(native_clock::node(
+            native_clock::CLOCKS,
+            "calls",
+        )))
         .and_then(|members| members.first())
         .expect("the original snapshot's declared Call object");
     let FieldValue::Present(Value::Integer(integer)) = environment

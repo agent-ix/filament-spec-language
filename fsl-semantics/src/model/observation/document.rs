@@ -21,6 +21,7 @@ use super::{
     OutOfRange, PathStep, PostStateRange, RawForm, RawNative, RawNativeKind, RawValue, ReadMeter,
     SelectedObject, SnapshotValue,
 };
+use crate::model::key::PopulationKey;
 use crate::model::object_environment::{
     ObjectEnvironment, ReferenceOriginBuilder, ReferenceOriginLocus, ReferenceOriginPrefix,
     ReferenceOrigins,
@@ -280,7 +281,7 @@ impl ReadDocument {
         let names = super::DeclarationNames::new(views);
         let rename = |name: &str| names.resolve(name);
         let rename_object = |object: &mut SelectedObject| {
-            object.population = rename(&object.population);
+            object.population = PopulationKey::decode(rename(object.population.as_str()));
         };
         let rename_fields = |fields: &mut Vec<(String, SnapshotValue)>| {
             for (_, value) in fields {
@@ -681,7 +682,10 @@ fn read_object_ref(
         .and_then(|value| value.as_str())
         .ok_or_else(|| missing_member(field))?
         .to_owned();
-    Ok(SelectedObject { population, key })
+    Ok(SelectedObject {
+        population: PopulationKey::decode(population),
+        key,
+    })
 }
 
 /// The reference a document names itself by, from its root `identity`.
@@ -1280,9 +1284,8 @@ pub(super) struct References<'a> {
     record_keys: Option<BTreeMap<String, filament_exact::NodeKey>>,
     /// Each selected variant type by its IR node identity, built on first
     /// use from the same declarations the type environment holds.
-    variant_keys: Option<
-        BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>,
-    >,
+    variant_keys:
+        Option<BTreeMap<String, crate::model::variant_declaration::VariantTypeDeclaration>>,
 }
 
 impl<'a> References<'a> {
@@ -1369,7 +1372,7 @@ impl<'a> References<'a> {
     ) {
         if let Some((subtree, collection)) = boundary {
             self.origins.unavailable(subtree, collection);
-        } else if let Some(population) = self.population_nodes.get(&reference.population) {
+        } else if let Some(population) = self.population_nodes.get(reference.population.as_str()) {
             self.origins.reference(prefix, population.clone());
         }
     }
@@ -1388,12 +1391,9 @@ impl<'a> References<'a> {
             .get_or_insert_with(|| {
                 let mut found = BTreeMap::new();
                 for view in views {
-                    let Ok(declared) =
-                        crate::model::variant_declaration::variant_type_declarations(
-                            &view.view,
-                            "",
-                        )
-                    else {
+                    let Ok(declared) = crate::model::variant_declaration::variant_type_declarations(
+                        &view.view, "",
+                    ) else {
                         continue;
                     };
                     for (key, declaration) in declared {
@@ -1511,7 +1511,7 @@ impl<'a> References<'a> {
         let target = object_reference(self.views, declared, &reference.key)
             .map_err(|_| admission_record(Code::InvalidRuntimeInput, "wrong-value-kind"))?;
         self.unresolved
-            .push((reference.population.clone(), target.clone()));
+            .push((reference.population.as_str().to_owned(), target.clone()));
         Ok(target)
     }
 
@@ -1544,8 +1544,8 @@ impl<'a> References<'a> {
         let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
         let identity = super::decode_clock_identity(&reference.key, limits)?;
         let (Some(node), Some(declaration)) = (
-            self.population_nodes.get(&reference.population),
-            self.population_keys.get(&reference.population),
+            self.population_nodes.get(reference.population.as_str()),
+            self.population_keys.get(reference.population.as_str()),
         ) else {
             return Err(admission_record(Code::InvalidRuntimeInput, "invalid-value"));
         };
@@ -1583,7 +1583,7 @@ impl<'a> References<'a> {
             {
                 let members = self
                     .population_members
-                    .get(&reference.population)
+                    .get(reference.population.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
                 members
@@ -1619,7 +1619,7 @@ impl<'a> References<'a> {
         )
         .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
         self.clock_references
-            .push((reference.population.clone(), admitted.clone()));
+            .push((reference.population.as_str().to_owned(), admitted.clone()));
         Ok(admitted)
     }
 }
@@ -3404,7 +3404,8 @@ fn form_collection_value(
             Ok(filament_exact::from_admitted(collection.clone(), elements))
         }
         CollectionKind::Set | CollectionKind::Bag => {
-            let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
+            let mut meter =
+                filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
             filament_exact::form_grouped(collection, elements, &mut meter)
                 .completed()
                 .ok_or_else(|| refuse("invalid-value"))
@@ -3508,7 +3509,10 @@ fn collect_references(raw: &SnapshotValue, into: &mut Vec<(String, String)>) {
     while let Some(form) = pending.pop() {
         match form {
             RawForm::Reference(reference) => {
-                into.push((reference.population.clone(), reference.key.clone()));
+                into.push((
+                    reference.population.as_str().to_owned(),
+                    reference.key.clone(),
+                ));
             }
             RawForm::Present(inner) => pending.push(inner.form()),
             // Pushed last-first, so the first item walks first.
@@ -3554,7 +3558,10 @@ fn collect_object_references(
         match (form, &value_type) {
             (RawForm::Reference(reference), ValueType::Reference(target)) => {
                 if !crate::model::clock_reference::is_clock_type(target) {
-                    into.push((reference.population.clone(), reference.key.clone()));
+                    into.push((
+                        reference.population.as_str().to_owned(),
+                        reference.key.clone(),
+                    ));
                 }
             }
             (RawForm::Present(inner), ValueType::Option(payload)) => {
@@ -3657,23 +3664,25 @@ fn population_reference_closures(
     snapshot: &SnapshotDocument,
     facts: &super::relationships::ModelFacts,
     extents: &[super::relationships::CheckedExtent],
-) -> BTreeMap<String, Vec<String>> {
+) -> BTreeMap<PopulationKey, Vec<PopulationKey>> {
     let mut closures = BTreeMap::new();
     for seed in facts.population_identities() {
-        let mut closure = vec![seed.to_owned()];
+        let seed_key = PopulationKey::decode(seed.to_owned());
+        let mut closure = vec![seed_key.clone()];
         let mut next = 0;
         while next < closure.len() {
             let population = closure[next].clone();
             if let Some(entry) = snapshot
                 .populations
                 .iter()
-                .find(|entry| entry.population == population)
+                .find(|entry| entry.population == population.as_str())
             {
                 for object in &entry.objects {
                     for (_, raw) in &object.fields {
                         let mut references = Vec::new();
                         collect_references(raw, &mut references);
                         for (target, _) in references {
+                            let target = PopulationKey::decode(target);
                             if !closure.contains(&target) {
                                 closure.push(target);
                             }
@@ -3681,14 +3690,16 @@ fn population_reference_closures(
                     }
                 }
             }
-            for target in super::relationships::related_population_ids(extents, &population) {
+            for target in super::relationships::related_population_ids(extents, population.as_str())
+            {
+                let target = PopulationKey::decode(target);
                 if !closure.contains(&target) {
                     closure.push(target);
                 }
             }
             next += 1;
         }
-        closures.insert(seed.to_owned(), closure);
+        closures.insert(seed_key, closure);
     }
     closures
 }
@@ -3713,7 +3724,7 @@ pub(super) struct PopulationValues<'t> {
     /// The package facts the extent store is built from.
     facts: super::relationships::ModelFacts,
     /// The check-7 closure rooted at every declared population.
-    population_reference_closures: BTreeMap<String, Vec<String>>,
+    population_reference_closures: BTreeMap<PopulationKey, Vec<PopulationKey>>,
     /// Each reference that named no object of this snapshot, with the wire
     /// population it named ([`References`]).
     unresolved: Vec<(String, ObjectReference)>,
@@ -5236,7 +5247,7 @@ pub(super) fn finish_populations(
         .iter()
         .map(|(population, keys)| {
             (
-                population.clone(),
+                PopulationKey::decode(population.clone()),
                 u64::try_from(keys.len()).unwrap_or(u64::MAX),
             )
         })
@@ -5250,14 +5261,14 @@ pub(super) fn finish_populations(
     // a population can read it (FR-391 "Evaluation"). Every listed
     // population has an entry, so a complete population with no objects is
     // an empty domain.
-    let mut members: BTreeMap<String, Vec<ObjectReference>> = values
+    let mut members: BTreeMap<PopulationKey, Vec<ObjectReference>> = values
         .completeness
         .keys()
-        .map(|population| (population.clone(), Vec::new()))
+        .map(|population| (PopulationKey::decode(population.clone()), Vec::new()))
         .collect();
     for (holder, reference) in values.holders.iter().zip(&references) {
         members
-            .entry(holder.clone())
+            .entry(PopulationKey::decode(holder.clone()))
             .or_default()
             .push(reference.clone());
     }
@@ -5305,7 +5316,13 @@ pub(super) fn finish_populations(
     .with_extents(extents)
     .with_population_sizes(population_sizes)
     .with_population_members(members)
-    .with_population_completeness(values.completeness.clone())
+    .with_population_completeness(
+        values
+            .completeness
+            .iter()
+            .map(|(key, value)| (PopulationKey::decode(key.clone()), *value))
+            .collect(),
+    )
     .with_population_provenance(population_provenance)
     .with_field_reference_origins(values.field_origins)
     .with_context_reference_origins(values.context_origins)

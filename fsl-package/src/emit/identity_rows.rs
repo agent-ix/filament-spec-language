@@ -13,12 +13,6 @@ use crate::{IdentityFileRefusal, NativeRowError, ReadIdentityRows};
 
 use super::{CheckedSemanticNodeV2, Emission};
 
-#[derive(Clone, Debug, Default)]
-pub(super) struct IdentityRowSelection {
-    pub(super) declarations: Vec<usize>,
-    pub(super) fields: Vec<usize>,
-}
-
 impl Emission {
     /// Derive producer membership again after every final carry/rekey. These
     /// flags avoid allocating structural comparisons in the budgeted adapter;

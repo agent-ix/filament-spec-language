@@ -10,6 +10,7 @@ use fsl_replay::spine::{
     Classification, ClauseRunStage, ReachedLimit, RefinementClass, RefusalCause,
 };
 use fsl_replay::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use serde::Serialize;
 
 use super::compare::CaseResult;
@@ -76,7 +77,7 @@ pub struct CaseName {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct ObjectName {
     /// The population identity.
-    pub population: String,
+    pub population: PopulationKey,
     /// The object's declared key.
     pub key: String,
 }

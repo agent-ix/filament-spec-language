@@ -260,7 +260,7 @@ impl BarePackage<'_> {
             if regions.next().is_some() {
                 return Err(bad());
             }
-            let region = crate::checked_v2::source_region(region).map_err(|_| bad())?;
+            let region = crate::read::source_region(region).map_err(|_| bad())?;
             let Some(filament_contract_model::CheckedNodeOwner::Source {
                 authority,
                 identity,

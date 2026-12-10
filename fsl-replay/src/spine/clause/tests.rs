@@ -343,7 +343,7 @@ fn no_cycle_selection(label: DocumentRef, self_key: &str) -> ClauseSelection {
                 name: "init".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: population_identity(),
+                population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
                 key: self_key.to_owned(),
             }),
         },
@@ -400,7 +400,10 @@ fn no_cycle_observations(
                 identity: "snap".to_owned(),
             },
             environment,
-            populations: BTreeMap::from([(population_identity(), true)]),
+            populations: BTreeMap::from([(
+                fsl_semantics::model::key::PopulationKey::decode(population_identity()),
+                true,
+            )]),
             out_of_range: Vec::new(),
         }),
         pre: None,
@@ -1955,7 +1958,9 @@ fn config_version_current_selection(
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: config_version_population_identity(),
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    config_version_population_identity(),
+                ),
                 key: self_key.to_owned(),
             }),
         },

@@ -16,12 +16,11 @@ use filament_semantic_value::declaration::EqualityOperator;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 
-use super::parity_identity::{
-    parity_obligation, Domain, IdentityEncodeError, ParityArgument, ParityPreimage,
-};
+use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
 use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
 use crate::bounds::ReplayLimits;
+use crate::call_site::value_identity::IdentityEncodeError;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{
     compare, OperatorClaim, OperatorIdentity, OperatorParityReport, OperatorParityResult,

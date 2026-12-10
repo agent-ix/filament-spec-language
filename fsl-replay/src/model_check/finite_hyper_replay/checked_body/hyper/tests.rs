@@ -164,7 +164,9 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             if slot.trace() == 0 {
                 HyperSlot::Absent {
                     key: reference.clone(),
-                    population: "config_history".to_owned(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        "config_history".to_owned(),
+                    ),
                 }
             } else {
                 HyperSlot::Bound(Value::Reference(reference.clone()))
@@ -291,7 +293,7 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
         vec![
             HyperSlot::Absent {
                 key: named,
-                population: "first".to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode("first".to_owned()),
             },
             HyperSlot::Absent {
                 key: ObjectReference::new(
@@ -299,7 +301,7 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
                     other.object_type().clone(),
                     ObjectId::new("x").expect("nonempty key"),
                 ),
-                population: "second".to_owned(),
+                population: fsl_semantics::model::key::PopulationKey::decode("second".to_owned()),
             },
         ],
         &[],

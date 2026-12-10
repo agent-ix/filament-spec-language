@@ -484,7 +484,7 @@ mod tests {
     fn native_replay_settles_seeded_violation_and_rejects_mutated_or_unavailable_initial() {
         let case = Case::violating();
         let member = bound(&case);
-        let mut assembled = assembled(&case, &member);
+        let assembled = assembled(&case, &member);
         let versions = json!({"tlc": "test-runtime"});
 
         let valid = trace_with_initial_counter_value(&assembled, 0);

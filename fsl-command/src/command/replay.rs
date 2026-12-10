@@ -158,7 +158,7 @@ pub(super) fn run_bytes(
         &mut output_owner,
     ));
     match result {
-        Ok(mut result) => {
+        Ok(result) => {
             let row = result
                 .to_function_json(Some(&mut output_owner))
                 .map_err(|error| RunCause::ReplayOutput {

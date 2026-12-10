@@ -179,7 +179,9 @@ fn operation(name: &str) -> FrameOperation {
 fn child_change(field: &str) -> ClaimedChange {
     ClaimedChange::FieldWrite {
         object: SelectedObject {
-            population: config_version_population_identity(),
+            population: fsl_semantics::model::key::PopulationKey::decode(
+                config_version_population_identity(),
+            ),
             key: "child".to_owned(),
         },
         field: field.to_owned(),

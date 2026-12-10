@@ -162,7 +162,7 @@ pub(crate) fn model_relation_form(
         .cloned()
         .ok_or_else(malformed)?;
     let reads = model_reads(package, &body).ok_or_else(malformed)?;
-    let key = crate::checked_v2::wire_graph(package)
+    let key = crate::read::wire_graph(package)
         .map_err(|_| malformed())?
         .key(&node.node_id)
         .map_err(|_| malformed())?;

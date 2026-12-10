@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{clause_roots, resolve_clause_root, ClauseRoot, V2ReadRefusal};
+use crate::read::{clause_roots, resolve_clause_root, ClauseRoot, V2ReadRefusal};
 
 pub(super) const INFINITE: &str = "filament.temporal.infinite-trace/v1";
 pub(super) const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -757,7 +757,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         complete.keys(),
         "no node is removed, reindexed or assigned an earlier requirement ordinal"
     );
-    let admitted = crate::checked_v2::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_v2(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1319,7 +1319,7 @@ fn read_bytes(bytes: &[u8], wire: &Value) -> Read {
 pub(super) fn admit(
     compiled: &Compiled,
 ) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    let read = crate::checked_v2::read_checked_package_v2(
+    let read = crate::read::read_checked_package_v2(
         compiled.emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1910,14 +1910,14 @@ fn a_foreign_clause_root_is_unresolved_at_its_triple() {
     for triple in foreign {
         assert_eq!(
             resolve_clause_root(&admitted, &triple),
-            Err(crate::checked_v2::ClauseRootUnresolved {
+            Err(crate::read::ClauseRootUnresolved {
                 root: triple.clone()
             }),
             "{triple}"
         );
     }
     assert_eq!(
-        crate::checked_v2::ClauseRootUnresolved::TAG,
+        crate::read::ClauseRootUnresolved::TAG,
         "clause-root-unresolved"
     );
 }

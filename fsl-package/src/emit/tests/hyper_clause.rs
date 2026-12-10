@@ -13,7 +13,7 @@ use fsl_semantics::check::{
 
 use super::admission_corpus::config_version_unit;
 use super::*;
-use crate::checked_v2::{
+use crate::read::{
     clause_roots, hyper_roots, resolve_clause_root, resolve_hyper_root, HyperRootUnresolved,
 };
 
@@ -175,7 +175,7 @@ fn a_finite_trace_set_hyperproperty_emits_its_finite_domain() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -276,7 +276,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
     );
     let emission = emit_finite(&source, [document()]);
     let wire = wire(&emission);
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -326,7 +326,7 @@ fn evidence(wire: &Value) -> CheckedPackageEvidence {
 /// FSL's full I2 read of `compiled`: strict wire validation, the structural
 /// stage and every later stage of IR's reader.
 fn admit(compiled: &Compiled) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         compiled.emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1320,7 +1320,7 @@ fn a_package_hyper_form_refuses_unknown_traces_and_the_reader_refuses_duplicate_
                 .insert_domain_package_document(package_identity(document), document.clone())
                 .expect("model evidence");
         }
-        let read = crate::checked_v2::read_checked_package_v2(
+        let read = crate::read::read_checked_package_v2(
             &jcs(&changed),
             library(),
             V2ReadLimits::fixture(),
@@ -1383,7 +1383,7 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
         .find(|node| node["body"]["operation"]["identity"] == "filament.op.function.call")
         .expect("the receiver's pure function call");
     call["body"]["arguments"][2]["target"] = slot_b.clone();
-    let graph = crate::checked_v2::wire_graph(&original).expect("structural keys");
+    let graph = crate::read::wire_graph(&original).expect("structural keys");
     let dependencies = call["dependencies"]
         .as_array_mut()
         .expect("call dependencies");
@@ -1396,7 +1396,7 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("model evidence");
     }
-    let admitted = crate::checked_v2::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_v2(
         &jcs(&changed),
         library(),
         V2ReadLimits::fixture(),
@@ -1586,7 +1586,7 @@ fn package_hyper_spans_use_only_the_claim_declaration_region() {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("model evidence");
     }
-    let changed = crate::checked_v2::read_checked_package_v2(
+    let changed = crate::read::read_checked_package_v2(
         &jcs(&changed),
         library(),
         V2ReadLimits::fixture(),
@@ -1664,7 +1664,7 @@ fn hyper_clock_rows_are_trace_keyed_and_reader_rejects_an_unknown_trace() {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("a fresh evidence key");
     }
-    let refusal = crate::checked_v2::read_checked_package_v2(
+    let refusal = crate::read::read_checked_package_v2(
         &invalid_bytes,
         library(),
         V2ReadLimits::fixture(),
@@ -1673,7 +1673,7 @@ fn hyper_clock_rows_are_trace_keyed_and_reader_rejects_an_unknown_trace() {
     let Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) = refusal else {
         panic!("the I2 reader refuses the unknown trace");
     };
-    let crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. } = &refusal else {
+    let crate::read::V2ReadRefusal::Envelope { refusal, .. } = &refusal else {
         panic!("IR's reader refuses the unknown trace: {refusal:?}");
     };
     assert_eq!(
@@ -1718,7 +1718,7 @@ fn admitted(built: &Built) -> std::sync::Arc<filament_contract_model::CheckedPac
             .insert_domain_package_document(package_identity(&document.clone()), document.clone())
             .expect("a fresh evidence key");
     }
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         built.emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -2554,7 +2554,7 @@ fn a_finite_hyper_clause_resolves_its_timestamp_unit_in_its_source_unit() {
             json!({"kind": "timestamped_event", "timestamp_unit": "ms"})
         );
     }
-    crate::checked_v2::read_checked_package_v2(
+    crate::read::read_checked_package_v2(
         emission.package.bytes(),
         library(),
         V2ReadLimits::fixture(),

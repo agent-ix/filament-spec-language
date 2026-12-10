@@ -4,6 +4,7 @@
 //! source recompiled through the spine.
 
 use super::*;
+use filament_exact::{Origin, Role};
 
 fn unit() -> String {
     format!(

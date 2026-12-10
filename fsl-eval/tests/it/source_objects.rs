@@ -459,7 +459,9 @@ impl Unit {
             ClauseSelectionInput::PreCall {
                 snapshot: snapshot.clone(),
                 self_object: Some(SelectedObject {
-                    population: self.name("orders"),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        self.name("orders"),
+                    ),
                     key: key.to_owned(),
                 }),
                 parameters: BTreeMap::new(),
@@ -540,7 +542,9 @@ impl Unit {
                     name: "validate".to_owned(),
                 },
                 self_object: Some(SelectedObject {
-                    population: self.name("orders"),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        self.name("orders"),
+                    ),
                     key: key.to_owned(),
                 }),
             },
@@ -1052,7 +1056,7 @@ fn a_source_clause_reads_only_the_source_objects_in_a_mixed_snapshot() {
             name: "validate".to_owned(),
         },
         self_object: Some(SelectedObject {
-            population: ident("orders"),
+            population: fsl_semantics::model::key::PopulationKey::decode(ident("orders")),
             key: "m1".to_owned(),
         }),
     };
@@ -1091,7 +1095,7 @@ fn a_source_member_of_a_model_type_is_admitted_by_that_types_bound() {
             name: "validate".to_owned(),
         },
         self_object: Some(SelectedObject {
-            population: "zs".to_owned(),
+            population: fsl_semantics::model::key::PopulationKey::decode("zs".to_owned()),
             key: "z1".to_owned(),
         }),
     };

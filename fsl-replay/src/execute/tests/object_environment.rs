@@ -1187,7 +1187,7 @@ fn a_written_environment_document_matches_fr106_and_round_trips_through_admissio
             labels(),
             &model,
             &[EnvironmentPopulation {
-                population: identity("G"),
+                population: fsl_semantics::model::key::PopulationKey::decode(identity("G")),
                 complete: true,
                 objects: vec![node],
             }],
@@ -1334,7 +1334,7 @@ fn the_built_reference_witness_resolves_the_written_object() {
             identity: PACKAGE.to_owned(),
         },
         &[EnvironmentPopulation {
-            population: identity("G"),
+            population: fsl_semantics::model::key::PopulationKey::decode(identity("G")),
             complete: true,
             objects: vec![object],
         }],

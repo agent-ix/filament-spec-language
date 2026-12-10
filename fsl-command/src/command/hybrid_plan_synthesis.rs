@@ -164,10 +164,8 @@ fn settle_generated_claim(
         &compiled.packages,
         std::iter::once(&generated_source).chain(libraries),
         &[],
-        None,
         &routed,
         settle,
-        fsl_replay::Operation::Analyze,
     )?;
     Ok(Some(settled))
 }
@@ -373,7 +371,7 @@ fn provider_validates_final_mode_candidate(
         schedule,
         goal,
         claim,
-        &settle.engines,
+        settle.engines,
         settle.cancel,
         remaining_deadline_ms(deadline_ms, started.elapsed()),
     )
@@ -570,7 +568,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         grid,
         &request.limits,
         remaining_deadline_ms(request.deadline_ms, started.elapsed()),
-        &settle.cancel,
+        settle.cancel,
         |candidate, claim, schedule| {
             if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
                 match provider_validates_final_mode_candidate(

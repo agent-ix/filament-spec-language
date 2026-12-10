@@ -1478,7 +1478,10 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
     let orders = Orders::with_declarations(Shape::BASE, "bound OrdersBound on M::orders [2]\n");
     let population = key("orders").node;
     let observed = |count: u64| {
-        chain(&orders).with_population_sizes(BTreeMap::from([(population.clone(), count)]))
+        chain(&orders).with_population_sizes(BTreeMap::from([(
+            fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+            count,
+        )]))
     };
 
     let (at_the_bound, meter) = orders.reaches(
@@ -1538,7 +1541,10 @@ fn an_observation_above_the_authored_bound_refuses_above_maximum() {
     let (decided, _) = unbounded.reaches(
         &unbounded.order("o1"),
         &unbounded.order("o3"),
-        &chain(&unbounded).with_population_sizes(BTreeMap::from([(population, 3)])),
+        &chain(&unbounded).with_population_sizes(BTreeMap::from([(
+            fsl_semantics::model::key::PopulationKey::decode(population),
+            3,
+        )])),
         UNLIMITED,
     );
     assert!(boolean(decided));
@@ -1560,8 +1566,10 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
     let population = key("orders").node;
     for clause in ["PreContext", "PreShort"] {
         for (count, refused) in [(2_u64, false), (3, true)] {
-            let environment =
-                chain(&orders).with_population_sizes(BTreeMap::from([(population.clone(), count)]));
+            let environment = chain(&orders).with_population_sizes(BTreeMap::from([(
+                fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+                count,
+            )]));
             let (evaluation, meter) = orders.run(
                 clause,
                 &orders.order("o1"),
@@ -1703,7 +1711,10 @@ fn a_walked_field_edge_population_refuses_above_its_bound() {
             )]);
         orders
             .observe_with(held, vec![links(orders, next(), &[])], vec![orders.q()])
-            .with_population_sizes(BTreeMap::from([(population.clone(), count)]))
+            .with_population_sizes(BTreeMap::from([(
+                fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+                count,
+            )]))
     };
     let run = |orders: &Orders, count: u64| {
         orders.run_current(

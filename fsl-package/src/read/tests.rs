@@ -14,9 +14,8 @@ use filament_contract_model::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{
-    fixture_artifact_identity, read_checked_package_v2, read_v2, Read, V2ReadLimits, V2ReadRefusal,
-};
+use super::{fixture_artifact_identity, read_checked_package_v2, read_v2, Read, V2ReadRefusal};
+use crate::V2ReadLimits;
 use std::collections::BTreeMap;
 
 use crate::wire_id::WireGraph;

@@ -117,7 +117,9 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
                         name: "start".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: "ix://example/config-version/config_history".to_owned(),
+                        population: fsl_semantics::model::key::PopulationKey::decode(
+                            "ix://example/config-version/config_history".to_owned(),
+                        ),
                         key: "c1".to_owned(),
                     }),
                 },

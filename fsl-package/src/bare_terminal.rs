@@ -8,7 +8,7 @@ use filament_exact::{EffectiveId, NodeKey};
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{declaration_index, fault, walk_failure};
-use crate::checked_v2::wire_graph;
+use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection, UnsupportedView};
 
 /// A `terminal when` condition read for evaluation: its projection and the

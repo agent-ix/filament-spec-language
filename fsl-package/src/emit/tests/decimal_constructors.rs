@@ -6,7 +6,7 @@ use ix_trace_rs::trace;
 
 use super::converted_equality::emitted;
 use super::*;
-use crate::checked_v2::read_checked_package_v2;
+use crate::read::read_checked_package_v2;
 use fsl_foundation::diagnostic::Staged;
 
 /// The bodies of the emitted package's semantic nodes.

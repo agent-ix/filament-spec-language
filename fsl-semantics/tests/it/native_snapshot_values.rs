@@ -652,7 +652,7 @@ impl Replay {
             ClauseSelectionInput::PreCall {
                 snapshot: reference,
                 self_object: Some(SelectedObject {
-                    population: id("items"),
+                    population: fsl_semantics::model::key::PopulationKey::decode(id("items")),
                     key: OBJECT.to_owned(),
                 }),
                 parameters,

@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use crate::NativeJoinLimitError;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::NodeKey;
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
@@ -13,6 +14,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, AdmissionUsage, DocumentRef, ModelSelections,
     Observation, ObservationLimits,
@@ -21,8 +23,15 @@ use fsl_semantics::model::observation::{
 use crate::protocol_selection::{self, ProtocolSlotDescriptor, Selected, SlotSelectionFailure};
 use crate::CheckedPackage;
 
+impl CheckedPackage {
+    /// The in-process evaluation view tied to this linked package.
+    pub fn evaluation_view(&self) -> AdmittedEvaluationView<'_> {
+        AdmittedEvaluationView::in_process(self)
+    }
+}
+
 #[cfg(feature = "std")]
-use crate::checked_v2::AdmittedPackageRead;
+use crate::read::AdmittedPackageRead;
 #[cfg(feature = "std")]
 use crate::reader_protocol_projection::{ReaderProtocolSlots, ReaderSlot};
 
@@ -412,29 +421,6 @@ impl SelectedProtocolTerm<'_, '_> {
     }
 }
 
-/// A native denial with the stage's original ceiling and attempted charge.
-#[cfg(feature = "std")]
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{limit}: {native}")]
-pub struct NativeJoinLimitError {
-    /// The native refusal, including its structural locus and admitted work.
-    #[source]
-    pub native: crate::NativeJoinFailure,
-    /// The stage limit with its configured bound and attempted total.
-    pub limit: fsl_foundation::diagnostic::LimitExceeded,
-}
-
-#[cfg(feature = "std")]
-impl filament_semantic_value::catalog::CatalogCoded for NativeJoinLimitError {
-    fn catalog_code(&self) -> CatalogCode {
-        self.limit.catalog_code()
-    }
-
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        self.limit.catalog_fields()
-    }
-}
-
 /// Why an admitted package could not expose its evaluation view.
 #[derive(Debug)]
 pub enum ViewFailure {
@@ -563,7 +549,7 @@ impl<'view> AdmittedProtocolObservation<'view> {
 
     /// The admitted completeness manifest keyed by population declaration
     /// identity.
-    pub fn populations(&self) -> &BTreeMap<String, bool> {
+    pub fn populations(&self) -> &BTreeMap<PopulationKey, bool> {
         &self.observation.populations
     }
 

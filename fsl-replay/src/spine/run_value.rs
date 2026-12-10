@@ -1087,7 +1087,9 @@ impl<'a> Forms<'a> {
             identity_form::closed_object(payload, &["population", "key"], path)?;
             let population = string_member(payload, "population", path)?;
             let key = string_member(payload, "key", path)?;
-            if world.objects.population_members(population).is_none() {
+            let population_key =
+                fsl_semantics::model::key::PopulationKey::decode(population.to_owned());
+            if world.objects.population_members(&population_key).is_none() {
                 return Err(defect(
                     Code::InvalidRuntimeInput,
                     "wrong-role-mapping",
@@ -1152,7 +1154,9 @@ impl<'a> Forms<'a> {
         }
         world
             .objects
-            .population_binding(population)
+            .population_binding(&fsl_semantics::model::key::PopulationKey::decode(
+                population.to_owned(),
+            ))
             .map(|binding| Value::Population(binding.population_id()))
             .ok_or_else(|| defect(Code::InvalidRuntimeInput, "wrong-role-mapping", path))
     }

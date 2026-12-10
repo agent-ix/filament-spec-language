@@ -45,7 +45,7 @@ fn assert_cycle_refused(emission: &Emission, wire: &Value, cycle: &[Value]) {
         V2ReadLimits::fixture(),
         &read_evidence(emission),
     );
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope {
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope {
         refusal,
         locus: Some(locus),
     }) = outcome

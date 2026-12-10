@@ -13,6 +13,7 @@ use fsl_replay::{
     ClauseObservation, ClauseRefusal, DependencyInput, ObservationLimits, ScalarLimits,
     SelectedAnchor, SelectedObject, SourceIdentity, SpineLimits,
 };
+use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -71,7 +72,7 @@ fn rows_with_parent(child_version: i64) -> Vec<(&'static str, i64, Option<&'stat
 
 fn object(key: &str) -> Option<SelectedObject> {
     Some(SelectedObject {
-        population: population(),
+        population: PopulationKey::decode(population()),
         key: key.to_owned(),
     })
 }

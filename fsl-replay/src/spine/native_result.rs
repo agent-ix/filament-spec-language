@@ -83,7 +83,7 @@ pub enum NativeRunResultError {
     ModelSelectionRequired,
     /// A body-walk failure reached a boundary that only reads occurrence metadata.
     #[error("unexpected body-walk attribution at a metadata boundary: {}", .0.reason)]
-    SourceAttributionInvariant(Box<super::clause::PackageAtomAttributionFailure>),
+    SourceAttributionInvariant(Box<super::PackageAtomAttributionFailure>),
     /// A temporal report's basis is not its verdict's FR-266 Temporal row.
     #[error("temporal basis disagrees with its verdict")]
     TemporalBasis,

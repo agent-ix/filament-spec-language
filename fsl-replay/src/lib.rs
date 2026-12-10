@@ -132,6 +132,7 @@ pub mod canonical_atom;
 mod certificate;
 mod clause_evaluation;
 mod compile;
+mod compile_entry;
 mod composite;
 pub mod contract_check;
 mod exact_probabilistic;
@@ -287,12 +288,11 @@ pub use crate::reference_codec::{
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
 pub use admitted::{
-    compile_admitted, AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
+    AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
     AdmittedDimensionEquivalence, AdmittedEnum, AdmittedEnumCase, AdmittedLookupRefusal,
     AdmittedRefusal, AdmittedResource, AdmittedUnionMember, AdmittedUnit,
 };
 pub use application::{
-    acquire_checked_closure, acquire_checked_closure_with_integer_division,
     ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
     CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
     CheckedClosureCompilation, CheckedClosureHandle, ClosureOwnerRefusal, NestedCallOccurrence,
@@ -314,7 +314,7 @@ pub use call_requirements::{
 pub use call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
-    ImportedFunctionSite, OperationSite, PopulationName, PopulationSite, ValueParitySite,
+    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
@@ -379,6 +379,7 @@ pub use certificate::zone_certificate::{
     ZoneCertificateRequest, ZoneCertificateVerdict, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
+pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package::wire_id::{structural_key, WireGraph, WireIdError};
 pub use limits::CertificateCheckLimits;
@@ -406,7 +407,14 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use compile::{compile_package, CompileRequest, CompileUnit};
+pub use call_site::value_identity::{
+    value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
+};
+pub use compile::{CompileRequest, CompileUnit};
+pub use compile_entry::{
+    acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
+    compile_package,
+};
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, CompositeParityReport,
     CompositeParityResult, EqualityOutcome, FalsifiedParity, IncompleteStage, NativeCause,
@@ -419,12 +427,10 @@ pub use exact_probabilistic::ExactProbBuildRecord;
 pub use execute::ParseCounts;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
-    replay_value_parity, settle_verified_shadow, value_parity_obligation, BoundEntries,
-    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
-    IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
+    replay_value_parity, settle_verified_shadow, BoundEntries, DependencySelectionsCause, Domain,
+    FrameIdentityMismatch, FrameReplayResult, MalformedOperationReason, PackageReadRefusal,
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute,
-    ScalarIdentityMismatch, ValueParityArgument, ValueParityPreimage, ValueParityReport,
-    ValueParityResult,
+    ScalarIdentityMismatch, ValueParityReport, ValueParityResult,
 };
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
@@ -453,6 +459,7 @@ pub use hybrid_replay::{
     TraceRefusal, TraceState, Tri as HybridTri, UndefinedCause, UndefinedInstant, UndefinedPackage,
 };
 pub use identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, TracePosition};
+pub use limits::spine_limits::LimitAboveReader;
 pub use limits::{
     AccountingLimits, CallerLimits, EngineLimits, RenderLimits, SmtRunLimits, WorkerCounts,
 };
@@ -555,12 +562,12 @@ pub use model_check::replay::{
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix, BehaviourValuationEnd,
-    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
-    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
-    StrongFairnessHint, TimedReplay,
+    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
+    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
+    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
+    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
+    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,

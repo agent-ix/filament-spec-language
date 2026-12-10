@@ -5,18 +5,22 @@ version = 1
 source = "fsl-package/src"
 
 [ratchet]
-upward = 12
+upward = 0
 sideways = 0
-scc_modules = 28
+scc_modules = 21
 
 [[crates]]
 name = "fsl-package-base"
 rank = 0
 paths = [
+    "base",
     "checked",
     "native_row",
     "number",
+    "native_join_failure",
     "obligation_identity",
+    "read_limits",
+    "source_enum_catalog",
     "term_scan",
     "wire_id",
 ]
@@ -39,7 +43,7 @@ paths = [
     "bare_type_invariant",
     "bare_units",
     "bare_world",
-    "checked_v2",
+    "read",
     "checked_views",
     "clock_authority",
     "composition_context",
@@ -52,13 +56,10 @@ paths = [
     "introduced_binders",
     "model_input_form",
     "model_relation_form",
-    "native_join_failure",
     "occurrence_source",
     "package_admission",
     "probabilistic_read",
     "protocol_activation",
-    "protocol_artifact_v1",
-    "protocol_artifact_v2",
     "protocol_occurrence",
     "protocol_occurrence_key",
     "protocol_selection",
@@ -67,7 +68,6 @@ paths = [
     "reference_catalog",
     "refinement_view",
     "semantic_reference",
-    "source_enum_catalog",
     "source_model_read",
     "source_operation",
     "verification_plan",
@@ -81,6 +81,7 @@ paths = [
     "analysis_emission",
     "emit",
     "emit_own_evidence",
+    "verification_plan_write",
     "operation_rows",
     "refinement_body",
     "source_supply",

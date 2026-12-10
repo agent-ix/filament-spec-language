@@ -200,7 +200,7 @@ mod refusal;
 mod region;
 #[macro_use]
 mod retaining;
-use retaining::{Cx, Late};
+use retaining::{CheckRun, Cx, ProtocolRefusals, StateClauseRefusals};
 mod reward_validation;
 pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -2105,6 +2105,7 @@ impl PackageDeclarations {
     /// refusal list like a reached work budget; a caller that holds the
     /// handle reads [`Cancel::tripped`] to tell the two apart.
     #[implements("FR-276-AC-2")]
+    #[implements("FR-136-AC-8")]
     pub fn check_with_cancel(
         self,
         mode: CheckMode,
@@ -2118,8 +2119,7 @@ impl PackageDeclarations {
             limits,
             cancel,
             reward_evaluator,
-            false,
-            false,
+            ProtocolRefusals::StopAfterRefinements,
             &mut protocol_refusals,
         );
         let flatten = |results: Vec<ProtocolCheckRefusal>| -> Vec<SemanticCheckRefusal> {
@@ -2164,8 +2164,7 @@ impl PackageDeclarations {
             limits,
             cancel,
             reward_evaluator,
-            true,
-            false,
+            ProtocolRefusals::KeepIndependent(StateClauseRefusals::Refuse),
             &mut Vec::new(),
         )
     }
@@ -2174,6 +2173,7 @@ impl PackageDeclarations {
     /// protocol declarations can still be checked and reported by the
     /// compiler. Public strict and protocol-results entry points keep their
     /// established stop behavior.
+    #[implements("FR-503-AC-6")]
     pub fn check_with_protocol_continuation_and_cancel(
         self,
         mode: CheckMode,
@@ -2186,8 +2186,7 @@ impl PackageDeclarations {
             limits,
             cancel,
             reward_evaluator,
-            true,
-            true,
+            ProtocolRefusals::KeepIndependent(StateClauseRefusals::KeepOnUnit),
             &mut Vec::new(),
         )
     }
@@ -2195,15 +2194,8 @@ impl PackageDeclarations {
     /// The check proper. `protocol_check_refusals` receives every refusal a
     /// protocol declaration's own checks produced, including when a later
     /// unit-level refusal prevents a graph from being returned.
-    /// `independent_protocols` lets the stages after the refinements run past
-    /// a refused protocol so the other protocols keep their results (FR-383);
-    /// without it the check ends there and reports the refusals found so far,
-    /// since the later stages would only add consequences of the refusal (an
-    /// unkeyed reference to the protocol, a work budget it already spent).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
-    )]
+    /// `policy` says where the check ends once a protocol or a state clause
+    /// refuses.
     #[implements(
         "FR-503-AC-5",
         "FR-503-AC-6",
@@ -2217,62 +2209,23 @@ impl PackageDeclarations {
     #[implements("FR-397-AC-10")]
     #[implements("FR-212-AC-3")]
     fn check_retaining_protocols(
-        mut self,
+        self,
         mode: CheckMode,
         limits: CheckingLimits,
         cancel: &Cancel,
         reward_evaluator: &dyn RewardEvaluator,
-        independent_protocols: bool,
-        continue_state_clause_refusals: bool,
+        policy: ProtocolRefusals,
         protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-        for plan in &self.verification_plans {
-            if let Some(cause) = verification_plan_refusal(&self, plan) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(cause),
-                }]);
-            }
-            if let Some(edges) = verification_plan_cycle(plan) {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::DefinitionCycle { edges }),
-                }]);
-            }
-        }
-        for synthesis in &self.synthesis_forms {
-            let Some(domain_type) = self.synthesis_domain_type(&synthesis.domain.name) else {
-                continue;
-            };
-            if let Some(component) = synthesis::first_unbounded_component(&self.types, &domain_type)
-            {
-                return Err(vec![SemanticCheckRefusal {
-                    location: root(Origin::Expression),
-                    cause: Box::new(CheckCause::SynthesisUnboundedDomain {
-                        component,
-                        span: synthesis.domain.span,
-                    }),
-                }]);
-            }
-        }
-        self.admit_timed_declarations(&limits)?;
-        let (contract_meter_limits, contract_meter, timed_drafts, regions) =
-            self.timed_prelude(&limits, cancel)?;
-        let mut cx = Cx::new(
-            self,
+        let run = CheckRun {
             mode,
             limits,
-            cancel.clone(),
+            cancel: cancel.clone(),
             reward_evaluator,
-            independent_protocols,
-            continue_state_clause_refusals,
-            protocol_check_refusals,
-        );
-        cx.contract_meter_limits = Late::new(contract_meter_limits);
-        cx.contract_meter = Late::new(contract_meter);
-        cx.timed_drafts = Late::new(timed_drafts);
-        cx.regions = Late::new(regions);
-        retaining::stage_names_and_task_sets(&mut cx)?;
+            policy,
+        };
+        let admitted = retaining::admission::admit(self, &run)?;
+        let mut cx = Cx::new(admitted, run, protocol_check_refusals);
         retaining::stage_scope(&mut cx)?;
         retaining::stage_signatures_and_models(&mut cx)?;
         retaining::stage_function_drafts(&mut cx)?;

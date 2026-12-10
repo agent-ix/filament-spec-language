@@ -889,8 +889,8 @@ fn two_population_document() -> Vec<u8> {
     envelope.to_string().into_bytes()
 }
 
-fn population(model: &str, population: &str) -> crate::PopulationName {
-    crate::PopulationName {
+fn population(model: &str, population: &str) -> crate::PopulationRef {
+    crate::PopulationRef {
         model: identifier(model),
         population: identifier(population),
     }

@@ -511,7 +511,7 @@ pub fn incomplete_of(value: &Json) -> Option<filament_exact::Incomplete> {
 /// FR-330-AC-18: the identity of the record sample at `index`, its index.
 fn index_reference(index: u64) -> DocumentRef {
     DocumentRef {
-        authority: super::temporal::SAMPLE_AUTHORITY.to_owned(),
+        authority: crate::spine::SAMPLE_AUTHORITY.to_owned(),
         identity: index.to_string(),
     }
 }
@@ -998,7 +998,7 @@ impl<'a> ClauseState<'a> {
         reference: DocumentRef,
         absent: &[u64],
     ) -> Result<DocumentRef, ClauseRefusal> {
-        if !self.indexed() || reference.authority != super::temporal::SAMPLE_AUTHORITY {
+        if !self.indexed() || reference.authority != crate::spine::SAMPLE_AUTHORITY {
             return Ok(reference);
         }
         // FR-993: a progress-carrying trace's ledger entry carries the
@@ -2050,7 +2050,7 @@ impl<'a> ClauseState<'a> {
                 let Some(position) = tail.get_mut(*index) else {
                     continue;
                 };
-                if position.reference.authority == super::temporal::SAMPLE_AUTHORITY {
+                if position.reference.authority == crate::spine::SAMPLE_AUTHORITY {
                     let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
                     // FR-993: a `Timestamped` trace carries progress, so its
                     // ledger entry carries the fingerprint.
@@ -2294,7 +2294,7 @@ impl<'a> ClauseState<'a> {
             .zip(self.tape.entries())
             .skip(from)
             .filter(|(position, entry)| {
-                position.reference.authority == super::temporal::SAMPLE_AUTHORITY
+                position.reference.authority == crate::spine::SAMPLE_AUTHORITY
                     && matches!(entry, TapeEntry::Read(_))
             })
             .count();

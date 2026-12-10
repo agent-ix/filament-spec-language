@@ -511,7 +511,9 @@ mod tests {
                             name: "validate".to_owned(),
                         },
                         self_object: Some(SelectedObject {
-                            population: population.to_owned(),
+                            population: fsl_semantics::model::key::PopulationKey::decode(
+                                population.to_owned(),
+                            ),
                             key: "root".to_owned(),
                         }),
                     },

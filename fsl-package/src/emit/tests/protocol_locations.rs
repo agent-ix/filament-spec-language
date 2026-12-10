@@ -153,7 +153,8 @@ fn position_of(location: &Location) -> Position {
 /// Every term position of every slot `package` emits, once per visit of the
 /// slot's pre-order walk (children in operand order), counted by position.
 fn walk_term_visits(package: &CheckedPackage) -> BTreeMap<Position, usize> {
-    use crate::emit::protocol_locations::{is_term_kind, slot_bodies};
+    use crate::emit::protocol_locations::is_term_kind;
+    use crate::protocol_selection::slot_bodies;
     let mut roots = Vec::new();
     let mut visits = BTreeMap::new();
     for protocol in package.checked().protocols() {
@@ -596,7 +597,8 @@ fn e_c_let_and_if_rows_cover_every_term_and_no_non_term() {
 #[trace("TC-1063", "FR-383-AC-32")]
 #[test]
 fn a_term_with_no_recorded_application_is_refused_not_dropped() {
-    use crate::emit::protocol_locations::{slot_bodies, slot_rows};
+    use crate::emit::protocol_locations::slot_rows;
+    use crate::protocol_selection::slot_bodies;
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
     let graph = package.checker_record();
     let retry = site(&refunds("retry 0"), &[]);

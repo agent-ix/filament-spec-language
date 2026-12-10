@@ -1720,9 +1720,9 @@ fn read_presence_package(document: &[u8], bytes: &[u8], wire: &Value) -> Result<
     evidence
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
-    match crate::checked_v2::read_v2(bytes, library(), V2ReadLimits::fixture(), &evidence) {
+    match crate::read::read_v2(bytes, library(), V2ReadLimits::fixture(), &evidence) {
         Read::Verified { .. } => Ok(()),
-        Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, locus }) => {
+        Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, locus }) => {
             let code = serde_json::to_value(refusal.code).expect("a code");
             let cause = serde_json::to_value(refusal.cause).expect("a cause");
             Err(format!("{code} {cause} {refusal:?} {locus:?}"))

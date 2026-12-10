@@ -16,6 +16,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::ExtentState;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::normalize::ModelRefusalCause;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, declared_type_universe_for, AdmissionFailure, AdmissionRecord,
@@ -364,7 +365,7 @@ fn a_states_observation_matches_the_environment_fr106_admits_from_the_same_docum
     assert_eq!(observation.identity, identity);
     assert_eq!(
         observation.populations,
-        BTreeMap::from([(POPULATION.to_owned(), true)])
+        BTreeMap::from([(PopulationKey::decode(POPULATION.to_owned()), true)])
     );
     assert!(observation.out_of_range.is_empty());
 
@@ -738,7 +739,7 @@ fn a_states_observation_navigates_the_relationships_its_snapshot_listed() {
     );
     assert_eq!(
         candidate.population_completeness(),
-        &BTreeMap::from([(POPULATION.to_owned(), true)])
+        &BTreeMap::from([(PopulationKey::decode(POPULATION.to_owned()), true)])
     );
     let empty_state = ModelState {
         populations: BTreeMap::new(),

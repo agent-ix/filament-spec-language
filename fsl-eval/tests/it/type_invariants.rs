@@ -802,7 +802,7 @@ fn invoked(
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population: population.clone(),
+                population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
                 key: "o1".to_owned(),
             }),
         },
@@ -860,7 +860,9 @@ fn raw_clause_selections_retain_the_explicit_receiver_population() {
                     name: "validate".to_owned(),
                 },
                 self_object: Some(SelectedObject {
-                    population: population.clone(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        population.clone(),
+                    ),
                     key: "o1".to_owned(),
                 }),
             },
@@ -882,7 +884,9 @@ fn raw_clause_selections_retain_the_explicit_receiver_population() {
             .expect("admitted receiver observation");
         let expected = observation
             .environment
-            .population_node(&population)
+            .population_node(&fsl_semantics::model::key::PopulationKey::decode(
+                population.clone(),
+            ))
             .expect("the explicitly named declared population");
         assert_eq!(
             admitted.self_population.as_ref(),
@@ -1550,7 +1554,7 @@ fn a_process_invariant_has_one_result_for_each_run() {
                 name: "validate".to_owned(),
             },
             self_object: Some(SelectedObject {
-                population,
+                population: fsl_semantics::model::key::PopulationKey::decode(population),
                 key: "r1".to_owned(),
             }),
         },

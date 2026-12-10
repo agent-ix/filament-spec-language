@@ -12,7 +12,7 @@ use ix_trace_rs::trace;
 
 use super::{CheckedLifetime, CheckedTerminalMember};
 use crate::check::refusal::{ProtocolAnchorCause, ProtocolReferenceCause, SlotKind};
-use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
 use filament_checked::model::protocol::ProtocolNodeId;
 
 mod fixture {
@@ -541,11 +541,11 @@ fn a_replicated_roles_population_resolves_in_the_package_of_its_type() {
             matches!(
                 &*cause,
                 ProtocolAnchorCause::MissingRolePopulation { role, population, .. }
-                    if missing && role == "r" && population == name
+                    if missing && role == "r" && population.as_str() == name
             ) || matches!(
                 &*cause,
                 ProtocolAnchorCause::RolePopulationType { role, population, .. }
-                    if !missing && role == "r" && population == name
+                    if !missing && role == "r" && population.as_str() == name
             )
         );
     }

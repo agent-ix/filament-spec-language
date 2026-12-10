@@ -40,7 +40,7 @@ first:
 | 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result, request-independent limits and identity types, wire shapes, canonical atoms |
 | 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments |
 | 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay`, `probability_certificate*` |
-| 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses |
+| 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner; settlement of results. Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
@@ -51,7 +51,9 @@ hands its run to the checker, which shares nothing with the producer's
 internals (CE-7, CF-3 and CF-6 of the independent-checker design). Behaviour
 submodules of a result type (`proof_result::plugin*`, `witness::derivation`,
 `result::wire`, `outcome::accounting`) belong to settle and are mapped by path
-in `replay-split.toml`. A behaviour submodule goes up whole only for types it
+in `replay-split.toml`. The plugin member reader `proof_result::plugin_read`
+belongs to the certificate rank instead (QSL-4425): the hybrid provider reads
+its entries with it, and it reads a hybrid trace into checker types. A behaviour submodule goes up whole only for types it
 defines. An inherent method on a lower-crate type either moves down with its
 type, when it needs only lower items, or becomes a free function or an
 extension trait in the higher crate. Decision tables (settlement, soundness,

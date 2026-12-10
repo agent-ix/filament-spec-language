@@ -177,7 +177,7 @@ impl BarePackage<'_> {
     /// An internal fault if admitted owner or declaration metadata no longer
     /// agrees with the package's checked structural node correspondence.
     pub fn clock_declarations(&self) -> Result<ClockDeclarations, BareSelectionFailure> {
-        let graph = crate::checked_v2::wire_graph(self.package())
+        let graph = crate::read::wire_graph(self.package())
             .map_err(|_| fault("admitted-clock-graph-has-structural-keys"))?;
         let mut nodes = BTreeMap::new();
         for node in &self.package().resolved_graph().nodes {

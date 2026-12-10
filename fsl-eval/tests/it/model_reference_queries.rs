@@ -719,7 +719,7 @@ fn objects(scenario: &Scenario) -> ObjectEnvironment {
     .with_population(scenario.binding.clone())
     .unwrap()
     .with_population_completeness(std::collections::BTreeMap::from([(
-        p1_population_key().node,
+        fsl_semantics::model::key::PopulationKey::decode(p1_population_key().node),
         true,
     )]))
 }
@@ -742,7 +742,7 @@ fn population_environment(scenario: &Scenario) -> ObjectEnvironment {
         .with_population(scenario.binding.clone())
         .unwrap()
         .with_population_completeness(std::collections::BTreeMap::from([(
-            p1_population_key().node,
+            fsl_semantics::model::key::PopulationKey::decode(p1_population_key().node),
             true,
         )]))
 }
@@ -3607,8 +3607,14 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
         .with_population(b2_binding)
         .unwrap()
         .with_population_completeness(std::collections::BTreeMap::from([
-            (p1_population_key().node, true),
-            (p2_population_key().node, true),
+            (
+                fsl_semantics::model::key::PopulationKey::decode(p1_population_key().node),
+                true,
+            ),
+            (
+                fsl_semantics::model::key::PopulationKey::decode(p2_population_key().node),
+                true,
+            ),
         ]));
     let package = package(&scenario);
     let parameters = [("p", ValueType::Population(Some(3)))];
@@ -3775,7 +3781,7 @@ fn tc_295_population_type_pairing_checks_the_resolved_maximum() {
         .with_population(binding)
         .unwrap()
         .with_population_completeness(std::collections::BTreeMap::from([(
-            p1_population_key().node,
+            fsl_semantics::model::key::PopulationKey::decode(p1_population_key().node),
             true,
         )]));
     let package = package(&scenario);
@@ -4209,7 +4215,7 @@ fn tc_441_all_instances_over_an_unbounded_population_is_unbounded() {
         .with_population(binding.clone())
         .unwrap()
         .with_population_completeness(std::collections::BTreeMap::from([(
-            p1_population_key().node,
+            fsl_semantics::model::key::PopulationKey::decode(p1_population_key().node),
             true,
         )]));
     let (outcome, _) = run(

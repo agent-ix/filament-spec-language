@@ -12,6 +12,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::identity::{PathEntry, PlaceIdentity};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     AdmissionFailure, DocumentRef, ModelSelections, ObservationLimits,
 };
@@ -186,18 +187,20 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
             assert!(authority.is_for_bare_package(bare));
             assert_eq!(authority.model_selection(), &selection());
             assert_eq!(authority.identity(), &identity());
-            assert!(authority.environment().population_complete(POPULATION));
+            assert!(authority
+                .environment()
+                .population_complete(&PopulationKey::decode(POPULATION.to_owned())));
             assert_eq!(
                 authority
                     .environment()
-                    .population_members(POPULATION)
+                    .population_members(&PopulationKey::decode(POPULATION.to_owned()))
                     .expect("members")
                     .len(),
                 1
             );
             let owner = &authority
                 .environment()
-                .population_members(POPULATION)
+                .population_members(&PopulationKey::decode(POPULATION.to_owned()))
                 .expect("members")[0];
             let attribute = world
                 .types()
@@ -452,10 +455,12 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
                 .authority()
                 .expect("original dense state reuses its clock authority");
             assert!(authority.is_for_bare_package(bare));
-            assert!(authority.environment().population_complete(POPULATION));
+            assert!(authority
+                .environment()
+                .population_complete(&PopulationKey::decode(POPULATION.to_owned())));
             let owner = &authority
                 .environment()
-                .population_members(POPULATION)
+                .population_members(&PopulationKey::decode(POPULATION.to_owned()))
                 .expect("members")[0];
             let attribute = world
                 .types()

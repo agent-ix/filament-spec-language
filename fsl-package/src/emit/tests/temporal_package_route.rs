@@ -18,7 +18,7 @@ use crate::checked_views::{instance_bound_atoms, temporal_subject};
 
 /// FSL's I2 read of `bytes`, and IR's admitted package.
 fn admit_bytes(bytes: &[u8], wire: &Value) -> Arc<CheckedPackageV2> {
-    let read = crate::checked_v2::read_checked_package_v2(
+    let read = crate::read::read_checked_package_v2(
         bytes,
         library(),
         V2ReadLimits::fixture(),

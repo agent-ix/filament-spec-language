@@ -85,7 +85,7 @@ fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<S
 /// Whether `identity`, a covered entry's ledger identity, names a record
 /// sample: its authority is FR-641's `record-sample`.
 fn names_a_sample(identity: &str) -> bool {
-    let authority = super::temporal::SAMPLE_AUTHORITY;
+    let authority = crate::spine::SAMPLE_AUTHORITY;
     identity
         .strip_prefix(&format!("{}:", authority.len()))
         .is_some_and(|rest| rest.starts_with(authority))

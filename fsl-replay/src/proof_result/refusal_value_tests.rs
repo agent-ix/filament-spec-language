@@ -132,7 +132,7 @@ fn plugin_refusal_value_rejects_nonrefusals_with_original_storage() {
         let category = value.category();
         let original = shared_fixture(value, &mut output);
         let identity = original.native_value() as *const TerminalValue;
-        let (returned, refusal) = TerminalRecord::from_plugin_refusal_value(
+        let (returned, refusal) = *TerminalRecord::from_plugin_refusal_value(
             RequestIndex::new(0),
             BackendId::new("provider"),
             original,
@@ -226,7 +226,7 @@ fn plugin_refusal_value_returns_malformed_native_cause_instead_of_rewriting_it()
         .try_split_for_retention(&mut output)
         .unwrap();
     let used = output.output_bytes();
-    let (returned, refusal) = TerminalRecord::from_plugin_refusal_value(
+    let (returned, refusal) = *TerminalRecord::from_plugin_refusal_value(
         RequestIndex::new(0),
         BackendId::new("provider"),
         original,

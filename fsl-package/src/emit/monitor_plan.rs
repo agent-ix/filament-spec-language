@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-use super::use_budget::UseEmissionBudget;
+use crate::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{
     CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, ScalarTypeForm,
@@ -354,10 +354,10 @@ pub fn emit_monitor_plan_over(
     identity: fsl_semantics::library::LibraryName,
     evidence: &filament_contract_model::CheckedPackageEvidence,
     plan: &MonitorPlanWire<'_>,
-    limits: crate::checked_v2::V2ReadLimits,
+    limits: crate::V2ReadLimits,
     emit: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    let read = crate::checked_v2::read_checked_package_v2_at(
+    let read = crate::read::read_checked_package_v2_at(
         retained.package().bytes(),
         identity,
         retained.artifact_identity().clone(),
@@ -1550,7 +1550,7 @@ pub(super) fn finish(
         selected_source_collection_rows: rows.selected_source_collection_rows,
         selected_exact_declaration_rows: rows.selected_exact_declaration_rows,
         selected_exact_field_rows: rows.selected_exact_field_rows,
-        identity_row_selection: super::identity_rows::IdentityRowSelection::default(),
+        identity_row_selection: super::IdentityRowSelection::default(),
         equality_producer_identity_rows: rows.equality_producer_identity_rows,
         equality_fact_witness_rows: rows.equality_fact_witness_rows,
         retained_nodes,
@@ -1611,7 +1611,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -1752,7 +1752,7 @@ mod tests {
         let limits = crate::checked::EmitLimits::new(1 << 20);
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
-        let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let base = match read_checked_package(
             retained.package().bytes(),
             read_limits,
@@ -2041,7 +2041,7 @@ mod tests {
             .remove("requirement_items")
             .expect("the final package carries requirement_items");
         let stripped = serde_json::to_vec(&stripped).unwrap();
-        let read_limits = crate::checked_v2::V2ReadLimits::fixture().for_ir();
+        let read_limits = crate::V2ReadLimits::fixture().for_ir();
         let refusal = match read_checked_package(&stripped, read_limits, &rekeyed.evidence) {
             CheckedPackageDispatchResult::Refused(refusal) => refusal,
             other => panic!("record nodes without rows must be refused: {other:?}"),

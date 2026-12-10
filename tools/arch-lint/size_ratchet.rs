@@ -341,7 +341,7 @@ mod tests {
         run_with_baseline(root, text, origin_fingerprint, active_fingerprint)
     }
 
-    #[trace("QSL-4424")]
+    #[trace("QSL-4424", "NFR-146-AC-4")]
     #[test]
     fn a_baseline_snapshot_is_pinned_and_reusable_by_other_workspaces() {
         let (directory, source) = workspace();
@@ -387,16 +387,19 @@ mod tests {
         assert!(error.contains("active baseline changed"), "{error}");
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-2")]
     #[test]
     fn a_300_line_function_is_accepted() {
         let (directory, source) = workspace();
         fs::write(source.join("lib.rs"), function_source(300)).expect("source");
+        // A test file's functions are not measured, whatever their size.
+        fs::write(source.join("tests.rs"), function_source(301)).expect("source");
+        fs::write(source.join("measured_tests.rs"), function_source(301)).expect("source");
         let (text, origin, active) = baseline(&[], &[]);
         assert!(check(directory.path(), &text, origin, active).is_ok());
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-2")]
     #[test]
     fn a_new_301_line_function_is_rejected() {
         let (directory, source) = workspace();
@@ -406,7 +409,7 @@ mod tests {
         assert!(error.to_string().contains("new size violation"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-2")]
     #[test]
     fn workspace_member_globs_are_expanded() {
         let (directory, _) = workspace();
@@ -428,7 +431,7 @@ mod tests {
         assert!(error.to_string().contains("crates/other/src/lib.rs"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-3")]
     #[test]
     fn a_3000_line_file_is_accepted() {
         let (directory, source) = workspace();
@@ -437,7 +440,7 @@ mod tests {
         assert!(check(directory.path(), &text, origin, active).is_ok());
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-3")]
     #[test]
     fn a_new_3001_line_file_is_rejected() {
         let (directory, source) = workspace();
@@ -445,9 +448,18 @@ mod tests {
         let (text, origin, active) = baseline(&[], &[]);
         let error = check(directory.path(), &text, origin, active).expect_err("new violation");
         assert!(error.to_string().contains("new size violation"));
+
+        // The file limit holds for a test file too.
+        fs::write(
+            source.join("large_tests.rs"),
+            file_source(MAX_FILE_LINES + 1),
+        )
+        .expect("source");
+        let error = check(directory.path(), &text, origin, active).expect_err("test file");
+        assert!(error.contains("file sample/src/large_tests.rs -: 3001 lines exceeds 3000"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-4")]
     #[test]
     fn a_function_cannot_grow_past_its_baseline() {
         let (directory, source) = workspace();
@@ -466,7 +478,7 @@ mod tests {
             .contains("baseline grew from 301 to 302 lines"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-4")]
     #[test]
     fn a_file_cannot_grow_past_its_baseline() {
         let (directory, source) = workspace();
@@ -485,7 +497,7 @@ mod tests {
             .contains("baseline grew from 3001 to 3002 lines"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-4")]
     #[test]
     fn a_new_function_cannot_be_added_to_the_baseline() {
         let (directory, source) = workspace();
@@ -528,7 +540,7 @@ mod tests {
             .contains("not in the frozen origin inventory"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-4")]
     #[test]
     fn a_new_file_cannot_be_added_to_the_baseline() {
         let (directory, source) = workspace();
@@ -562,7 +574,7 @@ mod tests {
             .contains("not in the frozen origin inventory"));
     }
 
-    #[trace("QSL-4399")]
+    #[trace("QSL-4399", "NFR-146-AC-4")]
     #[test]
     fn shrinking_below_the_limit_requires_removing_the_baseline_row() {
         let (directory, source) = workspace();
@@ -588,7 +600,36 @@ mod tests {
         .is_ok());
     }
 
-    #[trace("QSL-4399")]
+    #[trace("NFR-146-AC-4")]
+    #[test]
+    fn a_row_for_a_missing_item_and_a_dropped_row_both_fail() {
+        let (directory, source) = workspace();
+        fs::write(source.join("lib.rs"), "fn small() {}\n").expect("source");
+        let origin = "origin\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
+        let current = "baseline\tfunction\tsample/src/lib.rs\tmeasured#1\t301";
+        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &[current]);
+        let error = check(
+            directory.path(),
+            &text,
+            origin_fingerprint,
+            active_fingerprint,
+        )
+        .expect_err("row for a missing item");
+        assert!(error.contains("remove the baseline row for a missing item"));
+
+        fs::write(source.join("lib.rs"), function_source(301)).expect("source");
+        let (text, origin_fingerprint, active_fingerprint) = baseline(&[origin], &[]);
+        let error = check(
+            directory.path(),
+            &text,
+            origin_fingerprint,
+            active_fingerprint,
+        )
+        .expect_err("dropped row of an item still over the limit");
+        assert!(error.contains("restore its baseline row or reduce it"));
+    }
+
+    #[trace("QSL-4399", "NFR-146-AC-4")]
     #[test]
     fn changing_the_frozen_origin_inventory_fails() {
         let (directory, source) = workspace();

@@ -22,7 +22,8 @@ use fsl_eval::value::evaluate_closed_with_frame;
 use super::operator_parity::ScalarIdentityMismatch;
 use super::refusal::fault;
 use super::scalar_site::{equality_operator, in_body};
-use super::{callable_parameter_keys, lookup, Recompiled, ReplayRefusal};
+use super::{lookup, Recompiled, ReplayRefusal};
+use crate::call_site::value_identity::callable_parameter_keys;
 use fsl_foundation::QualifiedName;
 
 /// One operand of the claimed equality.

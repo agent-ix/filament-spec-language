@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 
 use super::graph::Graph;
 use super::ViewRefusal;
-use crate::checked_v2::{resolve_clause_root_base as resolve_clause_root, wire_graph};
+use crate::read::{resolve_clause_root_base as resolve_clause_root, wire_graph};
 use crate::native_row::{self, NativeRowError};
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
 

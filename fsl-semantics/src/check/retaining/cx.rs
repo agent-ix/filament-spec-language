@@ -5,6 +5,8 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
+use super::admission::Admitted;
+use super::{CheckRun, ProtocolRefusals};
 use crate::check::abstraction::ModelNames;
 use crate::check::check::{StagedTypes, UntypedMember};
 use crate::check::model_spelling::ModelSpellings;
@@ -86,8 +88,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) limits: Late<CheckingLimits>,
     pub(in crate::check) cancel: Late<Cancel>,
     pub(in crate::check) reward_evaluator: Late<&'a dyn RewardEvaluator>,
-    pub(in crate::check) independent_protocols: Late<bool>,
-    pub(in crate::check) continue_state_clause_refusals: Late<bool>,
+    pub(in crate::check) policy: Late<ProtocolRefusals>,
     pub(in crate::check) protocol_check_refusals: Late<&'a mut Vec<ProtocolCheckRefusal>>,
     pub(in crate::check) checked_task_sets: Late<super::super::task_set::TaskSetsDraft>,
     pub(in crate::check) contract_meter: Late<Meter>,
@@ -116,7 +117,6 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) self_emit_unwritten_refinements: Late<bool>,
     pub(in crate::check) self_emit_unwritten_timed_members: Late<bool>,
     pub(in crate::check) self_enums: Late<Vec<EnumBinding>>,
-    pub(in crate::check) self_execution_point_keys: Late<BTreeSet<String>>,
     pub(in crate::check) self_extension_forms: Late<Vec<ExtensionForm>>,
     pub(in crate::check) self_function_modes: Late<BTreeMap<String, CheckMode>>,
     pub(in crate::check) self_function_selections: Late<BTreeMap<usize, AuthoredProfileSelection>>,
@@ -370,20 +370,27 @@ pub(in crate::check) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the one constructor of the carried state, called once with the check's own parameters"
-    )]
     pub(in crate::check) fn new(
-        parts: PackageDeclarations,
-        mode: CheckMode,
-        limits: CheckingLimits,
-        cancel: Cancel,
-        reward_evaluator: &'a dyn RewardEvaluator,
-        independent_protocols: bool,
-        continue_state_clause_refusals: bool,
+        admitted: Admitted,
+        run: CheckRun<'a>,
         protocol_check_refusals: &'a mut Vec<ProtocolCheckRefusal>,
     ) -> Self {
+        let meter_limits = run.meter_limits();
+        let CheckRun {
+            mode,
+            limits,
+            cancel,
+            reward_evaluator,
+            policy,
+        } = run;
+        let Admitted {
+            declarations,
+            meter,
+            timed_drafts,
+            regions,
+            checked_task_sets,
+            task_sets_admitted,
+        } = admitted;
         let PackageDeclarations {
             abstractions: self_abstractions,
             alias_names: self_alias_names,
@@ -403,7 +410,6 @@ impl<'a> Cx<'a> {
             emit_unwritten_refinements: self_emit_unwritten_refinements,
             emit_unwritten_timed_members: self_emit_unwritten_timed_members,
             enums: self_enums,
-            execution_point_keys: self_execution_point_keys,
             extension_forms: self_extension_forms,
             function_modes: self_function_modes,
             function_selections: self_function_selections,
@@ -465,14 +471,13 @@ impl<'a> Cx<'a> {
             variant_types: self_variant_types,
             verification_plans: self_verification_plans,
             ..
-        } = parts;
+        } = declarations;
         Self {
             mode: Late::new(mode),
             limits: Late::new(limits),
             cancel: Late::new(cancel),
             reward_evaluator: Late::new(reward_evaluator),
-            independent_protocols: Late::new(independent_protocols),
-            continue_state_clause_refusals: Late::new(continue_state_clause_refusals),
+            policy: Late::new(policy),
             protocol_check_refusals: Late::new(protocol_check_refusals),
             self_abstractions: Late::new(self_abstractions),
             self_alias_names: Late::new(self_alias_names),
@@ -492,7 +497,6 @@ impl<'a> Cx<'a> {
             self_emit_unwritten_refinements: Late::new(self_emit_unwritten_refinements),
             self_emit_unwritten_timed_members: Late::new(self_emit_unwritten_timed_members),
             self_enums: Late::new(self_enums),
-            self_execution_point_keys: Late::new(self_execution_point_keys),
             self_extension_forms: Late::new(self_extension_forms),
             self_function_modes: Late::new(self_function_modes),
             self_function_selections: Late::new(self_function_selections),
@@ -553,6 +557,16 @@ impl<'a> Cx<'a> {
             self_untyped_members: Late::new(self_untyped_members),
             self_variant_types: Late::new(self_variant_types),
             self_verification_plans: Late::new(self_verification_plans),
+            contract_meter: Late::new(meter),
+            contract_meter_limits: Late::new(meter_limits),
+            timed_drafts: Late::new(timed_drafts),
+            regions: Late::new(regions),
+            checked_task_sets: Late::new(checked_task_sets),
+            task_sets_admitted: Late::new(task_sets_admitted),
+            // Admission ends the check on any refusal, so both lists start
+            // empty.
+            refusals: Late::new(Vec::new()),
+            unit_refusals: Late::new(Vec::new()),
             ..Self::default()
         }
     }

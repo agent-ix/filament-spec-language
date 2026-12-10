@@ -14,6 +14,7 @@ use filament_semantic_value::protocol::AccessOrdering;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::ident::PopulationName;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::NonEmptyVec;
 use fsl_foundation::Setting;
@@ -631,7 +632,7 @@ pub enum ProtocolAnchorCause {
         /// The role's declared name.
         role: String,
         /// The population name as written.
-        population: String,
+        population: PopulationName,
         /// The population name's span.
         span: Span,
     },
@@ -642,7 +643,7 @@ pub enum ProtocolAnchorCause {
         /// The role's declared name.
         role: String,
         /// The population name as written.
-        population: String,
+        population: PopulationName,
         /// The population name's span.
         span: Span,
     },

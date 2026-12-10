@@ -401,7 +401,7 @@ fn a_compensation_without_a_selected_temporal_profile_is_refused_by_i2() {
         .insert_domain_package_document(package_identity(&document), document.as_slice())
         .unwrap();
     let outcome = read_v2(&jcs(&wire), library(), V2ReadLimits::fixture(), &evidence);
-    let Read::Refused(crate::checked_v2::V2ReadRefusal::Envelope { refusal, .. }) = outcome else {
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = outcome else {
         panic!("missing temporal selection must refuse: {outcome:?}");
     };
     assert_eq!(

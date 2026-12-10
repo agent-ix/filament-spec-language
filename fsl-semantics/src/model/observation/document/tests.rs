@@ -87,7 +87,7 @@ fn ordinary_references_clock_preserves_real_allocation_and_retry() {
     )
     .expect("the original native codec produces the admitted identity");
     let input = SnapshotValue::reference(SelectedObject {
-        population,
+        population: PopulationKey::decode(population.clone()),
         key: original.object().as_str().to_owned(),
     });
     let expected = admit_leaf(
@@ -346,7 +346,7 @@ fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
 
 fn reference(population: &str, key: &str) -> SnapshotValue {
     SnapshotValue::reference(SelectedObject {
-        population: population.to_owned(),
+        population: PopulationKey::decode(population.to_owned()),
         key: key.to_owned(),
     })
 }

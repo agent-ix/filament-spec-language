@@ -33,6 +33,7 @@ use fsl_semantics::check::{BodyTerm, LeafTerm, NodeTag};
 use ix_trace_rs::implements;
 
 use super::{checked_occurrence, occurrence_has_role, EmitRefusal};
+use crate::protocol_selection::slot_bodies;
 
 /// The largest integer a JSON number carries exactly.
 pub(super) const MAX_SAFE: u64 = 9_007_199_254_740_991;
@@ -295,56 +296,6 @@ pub(super) fn ordered<L, R>(
             build(row.application, row.occurrence, term_ordinal, row.location)
         })
         .collect()
-}
-
-/// Every slot expression of `protocol` (FR-383's site-name registry). A
-/// `repeat`'s loop proof is not a slot (FR-390) and is not listed.
-pub(crate) fn slot_bodies(protocol: &CheckedProtocol) -> Vec<&CheckedBody> {
-    let mut bodies = Vec::new();
-    if let CheckedActivation::OnEach {
-        guard: Some(guard), ..
-    } = protocol.obligations().activation()
-    {
-        bodies.push(guard);
-    }
-    bodies.extend(
-        protocol
-            .obligations()
-            .captures()
-            .iter()
-            .map(|capture| capture.initializer()),
-    );
-    for compensation in protocol.obligations().compensations() {
-        bodies.push(compensation.guard());
-        bodies.push(compensation.retry().relation());
-        bodies.push(compensation.recover().predicate());
-    }
-    bodies.extend(protocol.slots().bodies().iter().map(|body| body.body()));
-    for choice in protocol.slots().choices() {
-        bodies.extend(choice.visible());
-        bodies.extend(choice.cases().iter().map(|case| case.guard()));
-    }
-    for repeat in protocol.slots().repeats() {
-        bodies.extend(repeat.visible());
-        bodies.push(repeat.guard());
-    }
-    for related in protocol.slots().related() {
-        bodies.extend(related.ends());
-    }
-    if let CheckedTerminalMember::When { predicate, .. } = protocol.terminal() {
-        bodies.push(predicate);
-    }
-    for role in protocol.slots().replicated_roles() {
-        if let CheckedLifetime::Until { predicate, .. } = role.lifetime() {
-            bodies.push(predicate);
-        }
-    }
-    for channel in protocol.channels() {
-        if let CheckedOrdering::Fifo(fifo) = channel.ordering() {
-            bodies.push(fifo.key());
-        }
-    }
-    bodies
 }
 
 /// The positions below `root` in pre-order, children in operand order, a node
@@ -760,7 +711,7 @@ protocol Places using p over (call: Reference<C::ConfigVersion>) on each (opened
         .expect("the actual emitted protocol and all its locations admit");
         let wire: serde_json::Value = serde_json::from_slice(read.emission().package.bytes())
             .expect("the actual emitted wire");
-        let structural = crate::checked_v2::wire_graph(read.admitted())
+        let structural = crate::read::wire_graph(read.admitted())
             .expect("the admitted structural correspondence");
         let rows = wire["checked_term_data"]["protocol_locations"]
             .as_array()
