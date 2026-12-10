@@ -60,7 +60,7 @@ use fsl_semantics::check::{
 use fsl_semantics::family::ClassifyFailure;
 use num_bigint::BigInt;
 
-pub use fsl_replay::outcome::engine::zone::{
+pub use fsl_replay::outcome::zone::{
     ZoneCheckLimit, ZoneCheckOutcome, ZoneCheckRefusal, ZoneReduction, ZoneStats, ZoneStop,
     ZoneUndecided,
 };

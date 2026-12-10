@@ -2,7 +2,8 @@
 //! FR-483's mapping from value-validity outcomes to terminal records.
 
 use crate::outcome::engine::ValueOutcome;
-use crate::value_check::{ClaimForm, ReproducedViolation, Stop};
+use crate::outcome::Stop;
+use crate::value_check::{ClaimForm, ReproducedViolation};
 use crate::{
     DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
     TerminalRecord,

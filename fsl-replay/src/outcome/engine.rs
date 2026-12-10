@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Base-owned outcome frames read by replay-side settlement maps.
 
-pub use crate::outcome::zone;
-
 /// The settlement frame for value-validity outcomes.
 ///
 /// Producer-specific refusal, stop and form data are parameters so this

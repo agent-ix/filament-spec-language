@@ -80,7 +80,7 @@ use super::search::{
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStats, ZoneStop, ZoneUndecided,
 };
 
-pub use fsl_replay::outcome::engine::zone::{
+pub use fsl_replay::outcome::zone::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome,
 };

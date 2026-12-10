@@ -22,7 +22,7 @@ use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
 
-use crate::outcome::engine::zone::{
+use crate::outcome::zone::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome, ZoneCheckLimit, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
