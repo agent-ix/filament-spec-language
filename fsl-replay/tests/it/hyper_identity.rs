@@ -178,7 +178,8 @@ fn a_missing_or_foreign_subject_names_its_alias() {
     };
     let aliases: Vec<&str> = world
         .clause()
-        .identity().aliases()
+        .identity()
+        .aliases()
         .iter()
         .map(|alias| alias.as_str())
         .collect();

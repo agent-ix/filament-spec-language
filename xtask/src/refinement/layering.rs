@@ -1025,7 +1025,8 @@ fn witness_result(
     // FR-453-AC-8): the temporal witness also holds its guard and reset as
     // `pre` and `post` state clauses.
     let invariants: Vec<&CheckedStateClause> = graph
-        .checked().state_clauses()
+        .checked()
+        .state_clauses()
         .iter()
         .filter(|clause| clause.is_invariant())
         .collect();

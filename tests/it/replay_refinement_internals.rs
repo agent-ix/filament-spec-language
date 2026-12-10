@@ -148,13 +148,18 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     )
     .expect("the actual root and dependency lists check in their own owners")
     .into_value();
-    let emitted = spine::package(&checked[0], spine::PackageEmissionLimits::default(), &cancel)
-        .unwrap()
-        .into_value();
+    let emitted = spine::package(
+        &checked[0],
+        spine::PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
     let mut offered: Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
     let graph = checked[0].package().checker_record();
     let (_, refinement) = graph
-        .checked().refinements()
+        .checked()
+        .refinements()
         .iter()
         .zip(graph.refinement_facts())
         .find(|(refinement, _)| refinement.name() == "CasTwice")

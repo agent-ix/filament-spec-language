@@ -588,7 +588,12 @@ impl<'a> MonitorSession<'a> {
     ) -> Failure {
         let graph = self.package.checker_record();
         let locus = Self::node_in(self.package, &self.request.clauses[0].name)
-            .and_then(|node| graph.checked().occurrences().resolve(&node.identity().clone(), node.claim()))
+            .and_then(|node| {
+                graph
+                    .checked()
+                    .occurrences()
+                    .resolve(&node.identity().clone(), node.claim())
+            })
             .and_then(|location| graph.region(location));
         StageFailure::Refused(MonitorRefusal::Trace(Box::new(
             fsl_replay::spine::TraceRefusal {

@@ -165,7 +165,10 @@ fn stack_safe_analysis_request_deep() {
                 LIBRARY,
                 top.as_ref().map(|(name, package)| (name.as_str(), package)),
             );
-            provision.insert(package.checker_record().source(), LIBRARY.as_bytes().to_vec());
+            provision.insert(
+                package.checker_record().source(),
+                LIBRARY.as_bytes().to_vec(),
+            );
             top = Some((name, Arc::new(package)));
         }
         let (name, last) = top.expect("the chain has links");

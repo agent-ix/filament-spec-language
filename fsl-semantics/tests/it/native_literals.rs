@@ -1062,7 +1062,11 @@ fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
     ))
     .expect("a Duration checks over the unit's seconds");
     let declared = |name: &str| {
-        let callable = graph.checked().functions().callable(name).expect("a callable");
+        let callable = graph
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("a callable");
         callable.parameters()[0].1.clone()
     };
     assert_eq!(
@@ -1215,7 +1219,12 @@ fn a_selected_packages_seconds_does_not_change_source_duration() {
         )
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let parameter = |name: &str| {
-        graph.checked().functions().callable(name).expect("a callable").parameters()[0]
+        graph
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("a callable")
+            .parameters()[0]
             .1
             .clone()
     };

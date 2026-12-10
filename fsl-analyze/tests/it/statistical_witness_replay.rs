@@ -5,6 +5,7 @@
 //! reader, and converts to the ADR-018 counterexample it is.
 
 use crate::statistical_witness_support::{replay, sampler};
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, Integer, Value};
 use filament_semantic_value::catalog::{CatalogCode, UndefinedReason};
 use fsl_analyze::statistical::{
@@ -20,7 +21,6 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::{CounterexampleKind, UndefinedLocus};
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};

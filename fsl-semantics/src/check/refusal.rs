@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Located checking refusals and their closed codes and causes.
 
-use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::protocol::AccessClass;
+use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::node::EndSide;
 use filament_exact::IllTypedCause;
 use filament_exact::{EffectiveId, NodeKey};

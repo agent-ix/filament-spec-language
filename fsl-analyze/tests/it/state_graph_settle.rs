@@ -29,13 +29,13 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     combine_instance_records, settle_state_graph, AppliedReduction, CertificateLocus,
-    CertificateRule, Certification, ClauseIdentity, ClauseRootRefusal, DisagreementCause,
-    Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness,
-    ClauseHyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits,
-    ModelPath, OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd,
-    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
-    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
-    Truth, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    CertificateRule, Certification, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal,
+    DisagreementCause, Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement,
+    GraphWitness, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath,
+    OpenCause, ProofBasis, ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis,
+    StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, Truth, WitnessPath,
+    WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -1042,13 +1042,19 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
                 ));
                 assert_eq!(
                     replay.evaluated_predicates,
-                    [(filament_checked::model::state_graph::PredicateRole::Target, true)]
+                    [(
+                        filament_checked::model::state_graph::PredicateRole::Target,
+                        true
+                    )]
                 );
                 replayed_paths.push(witness.path.clone());
             }
             Ok(GraphReplayResult {
                 settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: vec![(filament_checked::model::state_graph::PredicateRole::Target, true)],
+                evaluated_predicates: vec![(
+                    filament_checked::model::state_graph::PredicateRole::Target,
+                    true,
+                )],
                 closure_nodes: None,
                 first_target: None,
                 unique_path: false,

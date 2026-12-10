@@ -150,7 +150,10 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
         refusal.authority,
         world.package.checker_record().source().authority()
     );
-    assert_eq!(refusal.identity, world.package.checker_record().source().identity());
+    assert_eq!(
+        refusal.identity,
+        world.package.checker_record().source().identity()
+    );
     assert_eq!(refusal.catalog_code().code(), "missing_import");
     let document = AnalyzeRefusal::Provision(refusal.clone()).document();
     let schema: serde_json::Value =
@@ -196,7 +199,8 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
 #[test]
 fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries() {
     let world = counter();
-    let provision = SourceProvision::single(world.package.checker_record().source(), &world.extra.unit);
+    let provision =
+        SourceProvision::single(world.package.checker_record().source(), &world.extra.unit);
     let request = AnalyzeRequest {
         binding: world.binding(&["c"]),
         provision,
@@ -381,7 +385,10 @@ fn changed_source_bytes_never_promote_an_unreproduced_candidate_to_refuted() {
     );
     let request = AnalyzeRequest {
         binding: world.binding(&["c"]),
-        provision: SourceProvision::single(world.package.checker_record().source(), changed.as_bytes()),
+        provision: SourceProvision::single(
+            world.package.checker_record().source(),
+            changed.as_bytes(),
+        ),
         items: vec![temporal(&world)],
         certification: Default::default(),
         invocation: None,
@@ -477,10 +484,13 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         .node(function)
         .and_then(|node| node.function_body())
         .expect("the checked Boolean body");
-    let mut claims = package.checker_record().occurrences().filter(|(node, origin, _)| {
-        *node == body
-            && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
-    });
+    let mut claims = package
+        .checker_record()
+        .occurrences()
+        .filter(|(node, origin, _)| {
+            *node == body
+                && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
+        });
     let (claim_node, claim_origin, _) = claims
         .next()
         .expect("the producer recorded the Boolean body's claim");
@@ -536,7 +546,10 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
             fsl_route::request::ItemKind::Formula,
             &claim
         ),
-        package.checker_record().semantic_graph().node(claim.node().clone())
+        package
+            .checker_record()
+            .semantic_graph()
+            .node(claim.node().clone())
     );
     let provision = SourceProvision::single(package.checker_record().source(), &source);
     let request = AnalyzeRequest {
@@ -926,7 +939,10 @@ fn a_call_item_fault_is_settled_by_disposition() {
             selections: &[],
             package: &world.package,
             binding: world.binding(&["c"]),
-            provision: SourceProvision::single(world.package.checker_record().source(), &world.extra.unit),
+            provision: SourceProvision::single(
+                world.package.checker_record().source(),
+                &world.extra.unit,
+            ),
             items: resolved,
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),

@@ -262,7 +262,10 @@ impl Input {
                     .map(|r| (r.cause.code(), r.cause.cause()))
                     .collect::<Vec<_>>();
                 if !refusals.is_empty() {
-                    self.assert_pairs(&refusals, &checked.package().checker_record().protocol_refusals());
+                    self.assert_pairs(
+                        &refusals,
+                        &checked.package().checker_record().protocol_refusals(),
+                    );
                     return;
                 }
                 assert_eq!(

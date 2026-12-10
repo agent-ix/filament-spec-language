@@ -399,11 +399,15 @@ fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, own
         .expect("the frame is a node of the compiled graph");
     assert_eq!(frame.semantic_form(), "frame");
     let checked = graph
-        .checked().operation_frame_by_identity(&frame.key())
+        .checked()
+        .operation_frame_by_identity(&frame.key())
         .expect("the compiled graph holds an operation frame for the node");
     assert_eq!(
         graph
-            .declaring_object(&identifier("Config"), checked.operation().declaring().clone())
+            .declaring_object(
+                &identifier("Config"),
+                checked.operation().declaring().clone()
+            )
             .map(filament_exact::Identifier::as_str),
         Some(owner)
     );

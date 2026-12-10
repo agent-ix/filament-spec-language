@@ -302,7 +302,8 @@ fn an_untimed_refinement_record_routes_to_explicit_state_alone() {
     let world = Cas::new(&cas_refines_counter());
     let occurrence = world
         .refinement()
-        .facts().requirement_occurrence()
+        .facts()
+        .requirement_occurrence()
         .expect("the refinement has a record");
     let records = world.package().checker_record().requirements();
     assert!(!records
@@ -365,7 +366,8 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
     };
     let clause = |name: &str| {
         let node = graph
-            .checked().temporal_clauses()
+            .checked()
+            .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == name)
             .unwrap_or_else(|| panic!("the clause {name}"));
@@ -373,12 +375,14 @@ fn a_mixed_package_routes_each_record_by_its_own_subject() {
     };
     let refined = |name: &str| {
         let refinement = graph
-            .checked().refinements()
+            .checked()
+            .refinements()
             .iter()
             .find(|refinement| refinement.name() == name)
             .unwrap_or_else(|| panic!("the refinement {name}"));
         let index = graph
-            .checked().refinements()
+            .checked()
+            .refinements()
             .iter()
             .position(|candidate| candidate.name() == refinement.name())
             .expect("the refinement is in the graph");

@@ -636,7 +636,8 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     let node = &world.package.checked().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let other_unit = b"language \"ix:native\" edition \"1-draft\";\n";
-    let other_provision = SourceProvision::single(world.package.checker_record().source(), other_unit);
+    let other_provision =
+        SourceProvision::single(world.package.checker_record().source(), other_unit);
     let wrong = ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),

@@ -483,7 +483,10 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     assert!(zones.undefined[0].reading.location.is_some(), "{zones:?}");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "ReplyPossible")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "ReplyPossible")
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
@@ -516,7 +519,10 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     for name in ["BackToIdle", "UndefinedUnique"] {
         let claim = world
             .package
-            .checked().state_graph_claims().iter().find(|claim| claim.name() == name)
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| claim.name() == name)
             .unwrap_or_else(|| panic!("the source package has the {name} claim"));
         let parameter = claim.over().expect("the claim is over a call");
         let over = system
@@ -541,7 +547,10 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     }
     let never = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Never")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Never")
         .expect("the fixture has an earlier trap claim");
     let never_parameter = never.over().expect("the claim is over a call");
     let never_over = system
@@ -565,7 +574,10 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
     );
     let undefined_target = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "UndefinedTarget")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "UndefinedTarget")
         .expect("the fixture has a claim predicate undefined at the same node");
     let target_parameter = undefined_target.over().expect("the claim is over a call");
     let target_over = system
@@ -704,7 +716,10 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
     );
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "ReplyPossible")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "ReplyPossible")
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
@@ -788,7 +803,10 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
     .expect("zone exploration reaches the undefined constraint state");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "ReplyPossible")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "ReplyPossible")
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
@@ -1688,7 +1706,10 @@ fn decide_listing(
         .collect();
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Done")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Done")
         .expect("Done");
     let instance = fsl_eval::model_subject::ModelInstance {
         population: world.request().universes[0].population.clone(),
@@ -1871,7 +1892,10 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
     assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Done")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Done")
         .expect("Done");
     let instance = fsl_eval::model_subject::ModelInstance {
         population: world.request().universes[0].population.clone(),
@@ -1934,7 +1958,10 @@ fn a_budget_the_graph_fills_stops_the_decision() {
     let timed = TimedSystem::new(&system, "M").expect("timed subject");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Done")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Done")
         .expect("Done");
     let instance = fsl_eval::model_subject::ModelInstance {
         population: world.request().universes[0].population.clone(),
@@ -2009,7 +2036,10 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
         .expect("closed graph");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Done")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Done")
         .expect("Done");
     let instance = fsl_eval::model_subject::ModelInstance {
         population: world.request().universes[0].population.clone(),
@@ -2086,7 +2116,10 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
     .expect("the zone graph is explored");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Done")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Done")
         .expect("the source package has the claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
@@ -2201,7 +2234,10 @@ fn pair_order_decision(
     .expect("the zone graph is explored");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Done")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Done")
         .expect("the source package has the claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
@@ -2476,7 +2512,10 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 .as_str()
                 .expect("each selection names its claim");
             let claim = package
-                .checked().state_graph_claims().iter().find(|claim| claim.name() == name)
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|claim| claim.name() == name)
                 .expect("the checked package contains the selected claim");
             let occurrence = claim.occurrence().expect("the claim has an occurrence");
             json!({
@@ -2497,7 +2536,10 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 .as_str()
                 .expect("each selection names its claim");
             let claim = package
-                .checked().state_graph_claims().iter().find(|claim| claim.name() == name)
+                .checked()
+                .state_graph_claims()
+                .iter()
+                .find(|claim| claim.name() == name)
                 .expect("the checked package contains the selected claim");
             let key = claim.occurrence().expect("the claim has an occurrence");
             let mut form = TemporalItem::default();
@@ -2859,7 +2901,10 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
         .expect("zone exploration reaches the undefined state");
         let claim = world
             .package
-            .checked().state_graph_claims().iter().find(|claim| claim.name() == claim_name)
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| claim.name() == claim_name)
             .expect("the source package has the requested state-graph claim");
         let parameter = claim.over().expect("the claim is over a call");
         let instance = system

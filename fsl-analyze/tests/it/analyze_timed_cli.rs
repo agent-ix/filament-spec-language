@@ -1219,7 +1219,10 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
             subject: &timed,
             clause: node.clause(),
             facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
-            model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
+            model_facts: crate::fixture_ids::timed_facts(
+                world.package.checker_record(),
+                timed.model(),
+            ),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,

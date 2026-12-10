@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::check::node_key::NodeTag;
 use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
-use crate::check::{SourceCheckedGraph, PackageDeclarations};
+use crate::check::{PackageDeclarations, SourceCheckedGraph};
 use filament_semantic_value::checking::CheckingLimits;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -724,7 +724,10 @@ fn tc_160_rr_16_keeps_conversion_context_per_occurrence() {
     assert_eq!(own_bound.record("x + 1", 0, ADD).conversion_context(), None);
 }
 
-fn expression_map(checked: &Checked, omit: Option<&OccurrenceKey>) -> DeclarationOccurrences<Location> {
+fn expression_map(
+    checked: &Checked,
+    omit: Option<&OccurrenceKey>,
+) -> DeclarationOccurrences<Location> {
     let mut map = DeclarationOccurrences::default();
     for (node, origin, location) in checked.graph.occurrences() {
         if origin.role() != &Role::new("expression") {
@@ -779,7 +782,9 @@ fn tc_160_narrowed_claim_with_zero_direct_narrows_faults() {
     let narrow = checked.occurrence("x + 1", 0, Some(NARROW));
     let location = checked
         .graph
-        .checked().occurrences().resolve(&add.node().clone(), add.origin())
+        .checked()
+        .occurrences()
+        .resolve(&add.node().clone(), add.origin())
         .expect("the add occurrence has a location")
         .clone();
     let expressions = expression_map(&checked, Some(&narrow));
@@ -806,13 +811,17 @@ fn tc_160_narrowed_claim_with_two_direct_narrows_faults() {
     let narrow = checked.occurrence("x + 1", 0, Some(NARROW));
     let add_location = checked
         .graph
-        .checked().occurrences().resolve(&add.node().clone(), add.origin())
+        .checked()
+        .occurrences()
+        .resolve(&add.node().clone(), add.origin())
         .expect("the add occurrence has a location")
         .clone();
     let narrow_node = narrow.node().clone();
     let narrow_location = checked
         .graph
-        .checked().occurrences().resolve(&narrow_node.clone(), narrow.origin())
+        .checked()
+        .occurrences()
+        .resolve(&narrow_node.clone(), narrow.origin())
         .expect("the narrow occurrence has a location")
         .clone();
     let mut expressions = expression_map(&checked, None);
@@ -844,7 +853,9 @@ fn tc_160_direct_context_excludes_outer_narrow() {
     let add_node = add.node().clone();
     let location = checked
         .graph
-        .checked().occurrences().resolve(&add_node, add.origin())
+        .checked()
+        .occurrences()
+        .resolve(&add_node, add.origin())
         .expect("the checked add occurrence has a location")
         .clone();
 
@@ -931,7 +942,9 @@ fn tc_160_an_unpaired_site_or_application_faults_instead_of_dropping() {
     let add = key.node().clone();
     let site = checked
         .graph
-        .checked().occurrences().resolve(&add.clone(), key.origin())
+        .checked()
+        .occurrences()
+        .resolve(&add.clone(), key.origin())
         .expect("the application's occurrence")
         .clone();
     let binders = BTreeMap::new();
@@ -1002,7 +1015,7 @@ fn family_check(
     use crate::check::family::fixtures::{check_context, declarations_for, empty_scope, limits};
     use crate::check::family::SCALAR_LIMITS_UNLIMITED;
     use crate::check::{Signature, Signatures, ValueFunctionFamily};
-    use crate::family::{DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack};
 
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(

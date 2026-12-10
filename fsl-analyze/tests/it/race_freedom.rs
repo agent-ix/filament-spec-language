@@ -55,7 +55,6 @@ use crate::litmus::{attempt, contracts, protocol, protocol_with, NO_BOTH_ZERO};
 use crate::weak_memory::{litmus_run, MP};
 use crate::weak_memory_support::{load_ordered, select, steps, Case};
 
-
 /// The checked protocol `name` of `graph` with the facts the checker keeps
 /// beside it.
 fn protocol_of<'g>(
@@ -66,7 +65,8 @@ fn protocol_of<'g>(
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == name)

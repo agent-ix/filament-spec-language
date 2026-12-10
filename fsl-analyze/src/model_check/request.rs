@@ -13,6 +13,7 @@
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use std::collections::BTreeSet;
 
+use filament_checked::model::refinement::CheckedRefinement;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::RequestIndex;
@@ -20,7 +21,6 @@ use fsl_replay::{node_occurrence, SubjectIdentity};
 use fsl_route::deadlock::{ModelRefinementItem, ModelTemporalItem};
 use fsl_route::model_request::ModelRequest;
 use fsl_route::request::AbstractSubject;
-use filament_checked::model::refinement::CheckedRefinement;
 use fsl_semantics::model::observation::DocumentRef;
 
 /// Why [`SubjectContext::author_clause`] wrote no item.
@@ -150,8 +150,9 @@ impl<'s, 'a> SubjectContext<'s, 'a> {
             .source_package()
             .ok_or_else(missing)?
             .checker_record();
-        let facts =
-            package.refinement_facts_of(refinement).ok_or_else(missing)?;
+        let facts = package
+            .refinement_facts_of(refinement)
+            .ok_or_else(missing)?;
         let record = facts
             .requirement_occurrence()
             .and_then(|occurrence| package.requirements().get(occurrence))

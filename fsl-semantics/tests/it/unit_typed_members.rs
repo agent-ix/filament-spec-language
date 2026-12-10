@@ -214,7 +214,11 @@ fn quantity_types_check_in_every_position_over_the_one_unit_node() {
     };
     // The operation's parameter and result are the one type `f`'s
     // parameter is, `Quantity` of the `ms` unit node (above).
-    let f = graph.checked().functions().callable("f").expect("f is callable");
+    let f = graph
+        .checked()
+        .functions()
+        .callable("f")
+        .expect("f is callable");
     assert_eq!(
         parameter,
         &f.parameters()[0].1,

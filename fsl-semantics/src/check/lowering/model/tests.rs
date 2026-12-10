@@ -21,7 +21,7 @@ use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
-use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, Scope};
+use crate::check::{CheckCause, PackageDeclarations, Scope, SourceCheckedGraph};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
@@ -670,9 +670,18 @@ fn reference_types_key_over_their_model_nodes_and_record_the_correspondence() {
         expected.sort();
         expected
     });
-    assert_eq!(checked.checked().resolve_declaration(&m1), Some(&key("Order")));
-    assert_eq!(checked.checked().resolve_declaration(&m3), Some(&key("Invoice")));
-    assert_eq!(checked.checked().resolve_declaration(&m5), Some(&key("Sub")));
+    assert_eq!(
+        checked.checked().resolve_declaration(&m1),
+        Some(&key("Order"))
+    );
+    assert_eq!(
+        checked.checked().resolve_declaration(&m3),
+        Some(&key("Invoice"))
+    );
+    assert_eq!(
+        checked.checked().resolve_declaration(&m5),
+        Some(&key("Sub"))
+    );
     assert_eq!(checked.checked().resolve_declaration(&r_type), None);
 
     // FR-094-CON-2: every owned node without a source declaration is

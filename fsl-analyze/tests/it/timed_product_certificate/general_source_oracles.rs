@@ -650,7 +650,9 @@ fn timed_profile_persistent_offset_replays_both_directional_refutations() {
     ] {
         let original = request(&world, name);
         assert_eq!(
-            fsl_semantics::check::temporal_profile_from_identity(original.claim.profile().identity()),
+            fsl_semantics::check::temporal_profile_from_identity(
+                original.claim.profile().identity()
+            ),
             Some(filament_checked::model::temporal::TemporalProfile::Timed)
         );
         let (proof, initial_key) = general_refutation_with_initial_key(&world, name);
@@ -838,8 +840,8 @@ fn observation_core_prototype() -> World {
 #[trace("FR-924-AC-10", "FSpec-FR-725-AC-16")]
 #[test]
 fn observation_core_source_preserves_held_letters_through_finite_timer_return_cycles() {
-    use fsl_eval::simulation::model::PredicateReading;
     use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::simulation::model::PredicateReading;
 
     let world = observation_core_prototype();
     let system = world.system();
@@ -984,8 +986,8 @@ fn clock_predicate_idle() -> World {
 #[trace("FSpec-FR-725-AC-16")]
 #[test]
 fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operation() {
-    use fsl_eval::simulation::model::PredicateReading;
     use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::simulation::model::PredicateReading;
 
     let world = clock_predicate_idle();
     let system = world.system();
@@ -1243,7 +1245,10 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
     ));
     assert_eq!(claim.fairness().len(), 1);
     assert_eq!(claim.fairness()[0].kind(), FairnessKind::Strong);
-    assert_eq!(claim.fairness()[0].granularity(), FairnessGranularity::Whole);
+    assert_eq!(
+        claim.fairness()[0].granularity(),
+        FairnessGranularity::Whole
+    );
     assert_eq!(claim.fairness()[0].operation().name(), "B");
     assert!(timed
         .invariants(origin.discrete())
@@ -2371,8 +2376,8 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
 #[trace("FR-196-AC-30", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
 #[test]
 fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
-    use fsl_eval::simulation::model::PredicateReading;
     use filament_checked::model::probabilistic::ProbForm;
+    use fsl_eval::simulation::model::PredicateReading;
 
     let world =
         forced_loser_source_with_predicate(false, "c.x >= rational(1, 2) ms", "<= rational(1, 4)");

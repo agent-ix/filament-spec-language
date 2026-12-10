@@ -273,10 +273,7 @@ fn reset_conditioned_scc_model(
 fn model_system<'a>(
     world: &'a World,
     claim_name: &str,
-) -> (
-    ModelSystem<'a>,
-    fsl_replay::ClaimRef<'a>,
-) {
+) -> (ModelSystem<'a>, fsl_replay::ClaimRef<'a>) {
     let request = world.request(claim_name, ModelCheckLimits::default());
     let claim = world.claim(claim_name);
     let system = ModelSystem::new(request.subject.simulation).expect("the checked model admits");

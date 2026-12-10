@@ -264,7 +264,11 @@ fn select_value_claim(
     node: &mut fsl_package::verification_plan::VerificationPlanNode,
 ) {
     let graph = world.package.checker_record();
-    let callable = graph.checked().functions().callable("Subject").expect("value function");
+    let callable = graph
+        .checked()
+        .functions()
+        .callable("Subject")
+        .expect("value function");
     let body = graph
         .semantic_graph()
         .node(callable.identity().clone())

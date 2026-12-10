@@ -220,13 +220,18 @@ fn the_configversion_state_clauses_check() {
     let graph = check(&document, &body).expect("the three clauses check");
 
     let parent_order = graph
-        .checked().state_clause("ParentOrder")
+        .checked()
+        .state_clause("ParentOrder")
         .expect("ParentOrder checked");
     assert_eq!(parent_order.kind(), StateClauseKind::Invariant);
-    let no_cycle = graph.checked().state_clause("NoCycle").expect("NoCycle checked");
+    let no_cycle = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle checked");
     assert_eq!(no_cycle.kind(), StateClauseKind::Invariant);
     let version_unchanged = graph
-        .checked().state_clause("VersionUnchanged")
+        .checked()
+        .state_clause("VersionUnchanged")
         .expect("VersionUnchanged checked");
     assert_eq!(version_unchanged.kind(), StateClauseKind::Postcondition);
 
@@ -334,7 +339,10 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
 
     // The dereferenced field is the target's `versionNumber`, typed with the
     // package-declared bound, and `self.parent` is the optional reference.
-    let parent = graph.checked().state_clause("Parent").expect("Parent checked");
+    let parent = graph
+        .checked()
+        .state_clause("Parent")
+        .expect("Parent checked");
     assert!(parent.operation().is_none());
     let attributes: Vec<&ValueType> = descendants(parent.body().root())
         .into_iter()
@@ -359,13 +367,20 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         ("Before", StateClauseKind::Precondition),
         ("After", StateClauseKind::Postcondition),
     ] {
-        let clause = graph.checked().state_clause(name).expect("operation clause checked");
+        let clause = graph
+            .checked()
+            .state_clause(name)
+            .expect("operation clause checked");
         assert_eq!(clause.kind(), kind);
         let operation = clause.operation().expect("the clause names its operation");
         assert_eq!(operation.declaration().name(), "attemptUpdate");
         assert_eq!(operation.declaring().clone(), clause.context().clone());
     }
-    assert!(graph.checked().state_clause("After").unwrap().binds_result());
+    assert!(graph
+        .checked()
+        .state_clause("After")
+        .unwrap()
+        .binds_result());
 
     // Refusals: no partial graph.
     for (body, expected) in [
@@ -465,7 +480,8 @@ fn subtype_reachability_accepts_an_inherited_supertype_edge() {
         reaches(self, target, parent) }\n";
     let graph = check(&document, body).expect("Sub conforms to the inherited parent edge owner");
     let clause = graph
-        .checked().state_clause("SubCycle")
+        .checked()
+        .state_clause("SubCycle")
         .expect("checked state clause");
     let NodeKind::Reaches {
         source,
@@ -567,7 +583,8 @@ fn postcondition_comparison_is_boolean_and_integer_root_is_refused() {
     let graph = check(&document, comparison).expect("the Boolean comparison checks");
     assert_eq!(
         graph
-            .checked().state_clause("Equal")
+            .checked()
+            .state_clause("Equal")
             .expect("Equal checked")
             .body()
             .root()
@@ -727,7 +744,8 @@ fn clauses_of_an_operation_with_a_reference_typed_parameter() {
         deref(target).versionNumber = 1 }\n";
     let graph = check(&document, a).expect("(a) checks");
     assert!(graph
-        .checked().state_clause("A")
+        .checked()
+        .state_clause("A")
         .expect("A checked")
         .reads()
         .all(|(_, observation)| observation == Observation::Post));
@@ -737,7 +755,8 @@ fn clauses_of_an_operation_with_a_reference_typed_parameter() {
         deref(target).versionNumber = 1 }\n";
     let graph = check(&document, b).expect("(b) checks");
     assert!(graph
-        .checked().state_clause("B")
+        .checked()
+        .state_clause("B")
         .expect("B checked")
         .reads()
         .all(|(_, observation)| observation == Observation::Pre));
@@ -748,7 +767,8 @@ fn clauses_of_an_operation_with_a_reference_typed_parameter() {
         pre(deref(target).versionNumber) = 1 }\n";
     let graph = check(&document, c).expect("(c) checks");
     assert!(graph
-        .checked().state_clause("C")
+        .checked()
+        .state_clause("C")
         .expect("C checked")
         .reads()
         .all(|(_, observation)| observation == Observation::Pre));
@@ -1166,8 +1186,14 @@ fn two_clauses_of_equal_kind_anchor_and_body_share_identity() {
     let body = format!("{PARENT_ORDER}{NO_CYCLE}{VERSION_UNCHANGED}{parent_order_2}");
     let graph = check(&document, &body).expect("the unit checks");
 
-    let parent_order = graph.checked().state_clause("ParentOrder").expect("checked");
-    let parent_order_2 = graph.checked().state_clause("ParentOrder2").expect("checked");
+    let parent_order = graph
+        .checked()
+        .state_clause("ParentOrder")
+        .expect("checked");
+    let parent_order_2 = graph
+        .checked()
+        .state_clause("ParentOrder2")
+        .expect("checked");
     assert_eq!(parent_order.identity(), parent_order_2.identity());
     assert_eq!(graph.requirements().len(), 5);
 
@@ -1715,7 +1741,8 @@ fn run_frame_clause_labeled(
         )
         .unwrap_or_else(|refusals| panic!("check refused: {refusals:?}"));
     let clause = graph
-        .checked().state_clause(input.clause_name)
+        .checked()
+        .state_clause(input.clause_name)
         .expect("clause is declared");
 
     let pre = frame_label(labels.0);
@@ -3094,7 +3121,8 @@ fn run_tc465_with_clauses_under(
         )
         .unwrap_or_else(|refusals| panic!("check refused: {refusals:?}"));
     let clause = graph
-        .checked().state_clause(input.clause_name)
+        .checked()
+        .state_clause(input.clause_name)
         .expect("clause is declared");
     let provisions = fsl_semantics::model::observation::Provisions {
         snapshots: &input.snapshots,
@@ -6300,7 +6328,10 @@ fn process_operation_clauses_keep_owner_type_and_temporal_reads() {
         ),
         ("I", StateClauseKind::Invariant, vec![Observation::Current]),
     ] {
-        let clause = graph.checked().state_clause(name).expect("checked state clause");
+        let clause = graph
+            .checked()
+            .state_clause(name)
+            .expect("checked state clause");
         assert_eq!(clause.kind(), expected_kind);
         assert_eq!(
             clause.parameters()[0],

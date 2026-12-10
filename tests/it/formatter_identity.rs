@@ -841,7 +841,10 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::CheckedGraph, source: &str
             .semantic_graph()
             .node(key.clone())
             .expect("the original subtype occurrence names a checked node");
-        assert_eq!(graph.checked().occurrences().resolve(&key.clone(), &origin), Some(location));
+        assert_eq!(
+            graph.checked().occurrences().resolve(&key.clone(), &origin),
+            Some(location)
+        );
         let region = graph.occurrence_region(key.clone(), &origin);
         eprintln!(
             "state fixture 13: occurrence={key:?}/{origin:?} location={location:?} region={region:?}"

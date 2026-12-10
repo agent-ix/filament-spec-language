@@ -10,12 +10,12 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_replay::{ExpansionGap, TermLocus};
-use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
-use filament_checked::CheckedNode;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 
 use super::interval;
 use super::resources::{Resources, Stop};
@@ -485,12 +485,16 @@ impl<'a> Source<'a> {
         if let Origin::Body(function, _) = cursor.origin {
             let state = self
                 .graph
-                .checked().functions().function_state(function.get())
+                .checked()
+                .functions()
+                .function_state(function.get())
                 .ok_or(ExpansionGap::UnreachableFunction(function))?;
             if slot
                 >= state.slots().max(
                     self.graph
-                        .checked().functions().callable(state.name())
+                        .checked()
+                        .functions()
+                        .callable(state.name())
                         .map_or(0, |signature| signature.parameters().len()),
                 )
             {
@@ -558,11 +562,15 @@ impl<'a> Source<'a> {
     ) -> Result<Entered<'a>, Stop> {
         let state = self
             .graph
-            .checked().functions().function_state(function.get())
+            .checked()
+            .functions()
+            .function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let signature = self
             .graph
-            .checked().functions().callable(state.name())
+            .checked()
+            .functions()
+            .callable(state.name())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         if signature.parameters().len() != arguments.len() {
             return Err(ExpansionGap::UnreachableFunction(function).into());
@@ -620,7 +628,9 @@ impl<'a> Source<'a> {
     ) -> Result<Cursor<'a>, Stop> {
         let state = self
             .graph
-            .checked().functions().function_state(function.get())
+            .checked()
+            .functions()
+            .function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let mut environment = None;
         for (slot, argument) in arguments.iter().enumerate() {

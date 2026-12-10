@@ -1394,7 +1394,10 @@ fn compiler_vectors_admit_the_actual_model_documents() {
     fixture.file("model", "inputs/model.json", model);
     let admitted = fixture.execute(&[]);
     assert_eq!(admitted.outcome.code, 0, "{}", admitted.outcome.stdout);
-    assert_eq!(admitted.outputs["V1-TOOL-004-operation"], expected.package().bytes());
+    assert_eq!(
+        admitted.outputs["V1-TOOL-004-operation"],
+        expected.package().bytes()
+    );
     fixture.value["vectors"][0]["input"]["files"]
         .as_array_mut()
         .unwrap()
@@ -1627,7 +1630,11 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         .expect("the Kernel-checked function packages")
         .into_value();
     let graph = checked.package().checker_record();
-    let function = graph.checked().functions().callable("negative").expect("the declared function");
+    let function = graph
+        .checked()
+        .functions()
+        .callable("negative")
+        .expect("the declared function");
     let parameter = graph
         .semantic_graph()
         .node(function.identity().clone())

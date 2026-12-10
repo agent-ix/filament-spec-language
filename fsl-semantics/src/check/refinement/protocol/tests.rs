@@ -18,10 +18,9 @@ use ix_trace_rs::trace;
 use fsl_foundation::Span;
 
 use crate::check::{
-    observation, AbstractSide, CheckCause, SourceCheckedGraph, LabelStep, PackageDeclarations,
-    RefinementCatalogNode, RefinementCause, RefinementFairnessOrigin, RefinementRefusal,
-    RefinementThreadTarget, RowClass, RowObservation, SemanticCheckRefusal, StepLabel,
-    UnsupportedFeature,
+    observation, AbstractSide, CheckCause, LabelStep, PackageDeclarations, RefinementCatalogNode,
+    RefinementCause, RefinementFairnessOrigin, RefinementRefusal, RefinementThreadTarget, RowClass,
+    RowObservation, SemanticCheckRefusal, SourceCheckedGraph, StepLabel, UnsupportedFeature,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{

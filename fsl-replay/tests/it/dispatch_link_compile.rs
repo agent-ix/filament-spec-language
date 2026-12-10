@@ -519,13 +519,16 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
     // table links.
     let named = |index: usize| {
         graph
-            .checked().functions().function_state(index)
+            .checked()
+            .functions()
+            .function_state(index)
             .expect("a function")
             .name()
             .to_owned()
     };
     let mut tables: Vec<(String, String, usize)> = graph
-        .checked().dispatch_tables()
+        .checked()
+        .dispatch_tables()
         .iter()
         .map(|table| {
             let linked = |subtype| named(table.linked_for(&subtype).expect("linked").body());
@@ -564,7 +567,12 @@ fn unit_compile_carries_one_linked_table_per_called_operation() {
     let mut found = Vec::new();
     for clause in ["c1", "c2", "c3"] {
         calls(
-            graph.checked().state_clause(clause).expect("clause").body().root(),
+            graph
+                .checked()
+                .state_clause(clause)
+                .expect("clause")
+                .body()
+                .root(),
             graph.scope().dispatch_operations(),
             &mut found,
         );
@@ -1077,7 +1085,12 @@ fn a_call_on_an_abstract_conforming_type_names_the_roots_table() {
     let graph = checked.package().checker_record();
     let mut found = Vec::new();
     calls(
-        graph.checked().state_clause("cm").expect("cm").body().root(),
+        graph
+            .checked()
+            .state_clause("cm")
+            .expect("cm")
+            .body()
+            .root(),
         graph.scope().dispatch_operations(),
         &mut found,
     );
@@ -1147,7 +1160,13 @@ fn a_function_synthesized_for_dispatch_is_located_at_the_declarations_it_came_fr
     let graph = checked.package().checker_record();
     let region_text = |name: &str| -> (String, String) {
         let index = (0..)
-            .map_while(|index| graph.checked().functions().function_state(index).map(|state| (index, state.name())))
+            .map_while(|index| {
+                graph
+                    .checked()
+                    .functions()
+                    .function_state(index)
+                    .map(|state| (index, state.name()))
+            })
             .find_map(|(index, found)| (found == name).then_some(index))
             .unwrap_or_else(|| panic!("a function named {name}"));
         let location = Location::root(Origin::Body {

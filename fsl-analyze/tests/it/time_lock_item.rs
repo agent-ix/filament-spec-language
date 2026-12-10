@@ -120,7 +120,9 @@ fn one_time_lock_freedom_item_per_timed_subject() {
     // A subject reading another selection than the package's timed `M` is
     // not timed.
     let reading = |selection: &str| {
-        fsl_route::deadlock::SubjectReading::read(timed.checker_record(), |identity| identity == selection)
+        fsl_route::deadlock::SubjectReading::read(timed.checker_record(), |identity| {
+            identity == selection
+        })
     };
     assert!(reading(PACKAGE).timed());
     assert!(!reading("test/other").timed());

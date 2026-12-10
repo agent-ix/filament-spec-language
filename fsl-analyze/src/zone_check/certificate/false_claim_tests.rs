@@ -115,7 +115,10 @@ fn settle(claim_name: &str) -> Settled {
         .expect("the fixture admits the timed model");
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == claim_name)
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == claim_name)
         .expect("the named authored state-graph claim");
     let occurrence = claim
         .occurrence()

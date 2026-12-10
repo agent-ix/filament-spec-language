@@ -143,7 +143,10 @@ fn digital_safety() {
             subject: &timed,
             clause: node.clause(),
             facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
-            model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
+            model_facts: crate::fixture_ids::timed_facts(
+                world.package.checker_record(),
+                timed.model(),
+            ),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,
@@ -229,7 +232,10 @@ fn digital_refutation_replays() {
             subject: &timed,
             clause: node.clause(),
             facts: crate::fixture_ids::temporal_facts(world.package.checker_record(), node),
-            model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
+            model_facts: crate::fixture_ids::timed_facts(
+                world.package.checker_record(),
+                timed.model(),
+            ),
             letters: &letters,
             limits: DigitalLimits {
                 max_states: u64::MAX,

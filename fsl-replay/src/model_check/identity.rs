@@ -191,11 +191,11 @@ impl ClauseIdentity {
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: clause.name().to_owned(),
             })?;
-        let facts =
-            package.checker_record().temporal_clause_facts_of(node).ok_or_else(|| {
-                ClauseRootRefusal::Undeclared {
-                    name: clause.name().to_owned(),
-                }
+        let facts = package
+            .checker_record()
+            .temporal_clause_facts_of(node)
+            .ok_or_else(|| ClauseRootRefusal::Undeclared {
+                name: clause.name().to_owned(),
             })?;
         let triple = node_occurrence(node);
         // FR-1000's pending reference-literal node lowers to a typed literal

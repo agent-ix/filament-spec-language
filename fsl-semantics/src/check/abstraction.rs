@@ -897,7 +897,8 @@ impl SourceCheckedGraph {
         match binding {
             AuthoredBinding::Object { key, value } => {
                 let context = self
-                    .checked.object_types()
+                    .checked
+                    .object_types()
                     .get(key)
                     .ok_or_else(|| unresolved(key, MalformedEntry::NotAnObjectType))?;
                 if !self.is_object_type_node(key) {
@@ -930,7 +931,8 @@ impl SourceCheckedGraph {
             }
             AuthoredBinding::Frame { key, value } => {
                 let context = self
-                    .checked.object_types()
+                    .checked
+                    .object_types()
                     .get(&key.declaring)
                     .ok_or_else(|| unresolved(&key.declaring, MalformedEntry::NotAnObjectType))?;
                 if !self.is_object_type_node(&key.declaring) {
@@ -1024,7 +1026,8 @@ impl SourceCheckedGraph {
     /// clause or attempt of the unit names it.
     fn frame_nodes(&self, key: &OperationKey) -> Option<FrameNodes> {
         let context = self.checked.object_types().get(&key.declaring)?.clone();
-        self.checked.operation_frames()
+        self.checked
+            .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &context
@@ -1051,7 +1054,8 @@ impl SourceCheckedGraph {
         let references = self.requirements.get(item)?.references();
         let fault = |invariant| InternalFault::new("check.item-elements", invariant);
         let object = |id| {
-            self.checked.object_types()
+            self.checked
+                .object_types()
                 .iter()
                 .find_map(|(key, identity)| (*identity == id).then(|| key.clone()))
                 .ok_or_else(|| fault("referenced-object-is-admitted"))
@@ -1063,7 +1067,8 @@ impl SourceCheckedGraph {
             }
             for domain in &references.populations {
                 let key = self
-                    .checked.population_keys()
+                    .checked
+                    .population_keys()
                     .iter()
                     .find_map(|(key, population)| (population == domain).then(|| key.clone()))
                     .ok_or_else(|| fault("referenced-population-is-admitted"))?;
@@ -1097,7 +1102,8 @@ impl SourceCheckedGraph {
                 .objects
                 .iter()
                 .map(|identity| {
-                    self.checked.object_types()
+                    self.checked
+                        .object_types()
                         .iter()
                         .find_map(|(declaration, known)| (known == identity).then_some(declaration))
                         .and_then(|declaration| self.checked.object_nodes().get(declaration))
@@ -1129,7 +1135,8 @@ impl SourceCheckedGraph {
                 .objects
                 .iter()
                 .map(|identity| {
-                    self.checked.object_types()
+                    self.checked
+                        .object_types()
                         .iter()
                         .chain(self.checked.owner_types().iter())
                         .find_map(|(declaration, known)| (known == identity).then_some(declaration))
@@ -1144,7 +1151,8 @@ impl SourceCheckedGraph {
                 .operation
                 .as_ref()
                 .map(|(declaring, name)| {
-                    self.checked.operation_frames()
+                    self.checked
+                        .operation_frames()
                         .iter()
                         .find(|frame| {
                             frame.operation().declaring() == declaring
@@ -1160,7 +1168,8 @@ impl SourceCheckedGraph {
                 .iter()
                 .map(|population| {
                     let member_type = self
-                        .checked.object_types()
+                        .checked
+                        .object_types()
                         .iter()
                         .find_map(|(declaration, known)| {
                             (known == &population.object())
@@ -1511,7 +1520,8 @@ impl SourceCheckedGraph {
             key: declaration.clone(),
         };
         let key = self
-            .checked.object_nodes()
+            .checked
+            .object_nodes()
             .get(declaration)
             .ok_or_else(refused)?
             .clone();

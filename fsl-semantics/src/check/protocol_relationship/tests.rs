@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 use crate::check::refusal::{
     ProtocolAnchorCause, ProtocolConstruct, ProtocolReferenceCause, RelatedEnd,
 };
-use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
 use crate::model::domain_package::{
     ComponentRecord, DomainPackageRecord, EndpointRecord, FieldMemberRecord, Multiplicity,
     NativeValueType, ObjectTypeRecord, PortDirection, RecordValueTypeRecord, RelationshipDirection,
@@ -234,7 +234,8 @@ fn a_channel_binds_to_a_connection_between_port_roles() {
     let graph =
         check_connection_protocol(&text).unwrap_or_else(|refusals| panic!("{text}: {refusals:?}"));
     let channel = graph
-        .checked().protocol("Pipeline")
+        .checked()
+        .protocol("Pipeline")
         .unwrap()
         .channels()
         .first()
@@ -438,7 +439,12 @@ fn reference(graph: &SourceCheckedGraph, name: &str) -> ValueType {
 #[test]
 fn a_relationship_binds_its_model_relationship() {
     let graph = checks(&pipeline("relationship Pipe = M::pipe;", ""));
-    let [pipe] = graph.checked().protocol("Pipeline").expect("checked").relationships() else {
+    let [pipe] = graph
+        .checked()
+        .protocol("Pipeline")
+        .expect("checked")
+        .relationships()
+    else {
         panic!("one relationship");
     };
     assert_eq!(pipe.name(), "Pipe");

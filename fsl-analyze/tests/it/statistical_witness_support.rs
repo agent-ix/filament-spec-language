@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared sampled-witness replay helper for integration targets.
 
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Cancel;
 use fsl_analyze::statistical::witness_reader;
 use fsl_eval::simulation::model::ModelSystem;
@@ -8,7 +9,6 @@ use fsl_replay::statistical::{
     replay_sampled_witness, SampledWitness, SampledWitnessRefusal, SampledWitnessReplay,
     StatisticalProvenance, WitnessReplay,
 };
-use filament_checked::model::probabilistic::ProbScheduler;
 
 use crate::prob_world::World;
 

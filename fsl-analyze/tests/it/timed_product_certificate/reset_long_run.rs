@@ -1092,9 +1092,10 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
         &cancel,
     )
     .expect("the reference has an honest restricted-R document");
-    restricted.certificate.identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), name),
-    )
+    restricted.certificate.identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        name,
+    ))
     .expect("the original claim identity");
     for projection in [
         fsl_replay::ResetLongRunProjection::Reset,

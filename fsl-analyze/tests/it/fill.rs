@@ -356,7 +356,8 @@ pub(crate) fn tcb_01_event_position_selection(
 ) -> Vec<TemporalClockSelection> {
     let graph = package.checker_record();
     let mut selections: Vec<_> = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .filter_map(|(temporal, facts)| {

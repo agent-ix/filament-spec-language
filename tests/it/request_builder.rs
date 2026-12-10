@@ -563,7 +563,11 @@ fn requires_bound_division_items_route_to_no_target_in_both_runs() {
                 .expect("the SMT registration");
 
             for (registry, run) in [(&with_smt, "with cvc5"), (&bounded_alone, "bounded alone")] {
-                let items = items_from_requirements(package.checker_record().requirements(), registry, None);
+                let items = items_from_requirements(
+                    package.checker_record().requirements(),
+                    registry,
+                    None,
+                );
                 let division: Vec<_> = items
                     .iter()
                     .filter(|item| item.unbounded() == integer_domains)

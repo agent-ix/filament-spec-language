@@ -105,10 +105,17 @@ impl std::error::Error for TimedIdleError {}
 pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdleError> {
     let graph = world.package.checker_record();
     let claim = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
-        .zip(world.package.checker_record().probabilistic_facts().claims())
+        .zip(
+            world
+                .package
+                .checker_record()
+                .probabilistic_facts()
+                .claims(),
+        )
         .find(|(claim, _)| claim.name() == "Probe")
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .ok_or(TimedIdleError::ClaimNotChecked)?;

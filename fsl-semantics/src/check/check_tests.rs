@@ -570,11 +570,15 @@ mod tests {
         let first = Origin::new(Role::new("expression"), 0);
         let second = Origin::new(Role::new("expression"), 1);
         let first_location = graph
-            .checked().occurrences().resolve(&call_identity.clone(), &first)
+            .checked()
+            .occurrences()
+            .resolve(&call_identity.clone(), &first)
             .expect("the first call site was recorded")
             .clone();
         let second_location = graph
-            .checked().occurrences().resolve(&call_identity.clone(), &second)
+            .checked()
+            .occurrences()
+            .resolve(&call_identity.clone(), &second)
             .expect("the second call site was recorded")
             .clone();
 
@@ -586,7 +590,13 @@ mod tests {
             "two distinct source occurrences must not collapse to one location"
         );
         let third = Origin::new(Role::new("expression"), 2);
-        assert_eq!(graph.checked().occurrences().resolve(&call_identity.clone(), &third), None);
+        assert_eq!(
+            graph
+                .checked()
+                .occurrences()
+                .resolve(&call_identity.clone(), &third),
+            None
+        );
 
         // Step 5 (adverse, R-05): renaming both callers changes their
         // *diagnostic* location text (each `Location` names its own
@@ -607,15 +617,26 @@ mod tests {
         )
         .expect("renaming the callers changes no checking outcome");
         assert!(
-            renamed.checked().occurrences().resolve(&call_identity.clone(), &first).is_some(),
+            renamed
+                .checked()
+                .occurrences()
+                .resolve(&call_identity.clone(), &first)
+                .is_some(),
             "the same call identity and first occurrence key still resolve after renaming"
         );
         assert!(
-            renamed.checked().occurrences().resolve(&call_identity.clone(), &second).is_some(),
+            renamed
+                .checked()
+                .occurrences()
+                .resolve(&call_identity.clone(), &second)
+                .is_some(),
             "the same call identity and second occurrence key still resolve after renaming"
         );
         assert_ne!(
-            renamed.checked().occurrences().resolve(&call_identity, &first),
+            renamed
+                .checked()
+                .occurrences()
+                .resolve(&call_identity, &first),
             Some(&first_location),
             "the diagnostic location's own embedded function name is expected to change"
         );

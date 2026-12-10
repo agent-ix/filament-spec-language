@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Operation-contract selection for producer derivation.
 
-use filament_checked::model::operation::OperationKey;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationKey;
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -25,7 +25,8 @@ fn operation_key(
     let graph = package.checker_record();
     Ok(OperationKey {
         declaring: graph
-            .checked().object_type_key(&declaring)
+            .checked()
+            .object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
         operation: Identifier::new(name)
@@ -114,7 +115,8 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Claim, Some(node))
             if graph
-                .checked().step_relations()
+                .checked()
+                .step_relations()
                 .iter()
                 .any(|relation| relation.identity() == Some(&node)) =>
         {
@@ -122,7 +124,8 @@ pub fn select_contract(
         }
         (CheckedOccurrenceRole::Claim, Some(node)) => {
             let clause = graph
-                .checked().state_clauses()
+                .checked()
+                .state_clauses()
                 .iter()
                 .find(|clause| clause.identity() == node && clause.claim() == claim.origin())
                 .ok_or(ContractSelection::NoForm)?;
@@ -184,15 +187,17 @@ pub fn select_contract(
             Ok(selected(ContractForm::Frame, Target::Frame, bound))
         }
         (CheckedOccurrenceRole::Generated, _) => {
-            let entry = graph.refinements_with_facts()
-                .enumerate()
-                .find_map(|(index, (_, facts))| {
-                    facts
-                        .step_simulations()
-                        .iter()
-                        .find(|entry| entry.occurrence() == claim)
-                        .map(|entry| (index, entry))
-                });
+            let entry =
+                graph
+                    .refinements_with_facts()
+                    .enumerate()
+                    .find_map(|(index, (_, facts))| {
+                        facts
+                            .step_simulations()
+                            .iter()
+                            .find(|entry| entry.occurrence() == claim)
+                            .map(|entry| (index, entry))
+                    });
             let Some((refinement, entry)) = entry else {
                 not_step_simulable(package, claim)?;
                 return Ok(selected(
@@ -207,7 +212,9 @@ pub fn select_contract(
                     // A row is named by its declaration position.
                     let source = usize::try_from(row.index())
                         .ok()
-                        .filter(|source| *source < graph.checked().refinements()[refinement].steps().len())
+                        .filter(|source| {
+                            *source < graph.checked().refinements()[refinement].steps().len()
+                        })
                         .ok_or(ContractSelection::MissingNode)?;
                     Some(source)
                 }
@@ -235,7 +242,8 @@ fn step_relation(
 ) -> Result<ContractClaim, ContractSelection> {
     let graph = package.checker_record();
     let relation = graph
-        .checked().step_relations()
+        .checked()
+        .step_relations()
         .iter()
         .find(|relation| relation.identity() == Some(&node))
         .ok_or(ContractSelection::NoForm)?;
@@ -282,11 +290,14 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = package.checker_record().refinements_with_facts().any(|(refinement, facts)| {
-        !facts.proof_eligible()
-            && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-            && refinement.identity() == Some(claim.node())
-    });
+    let names = package
+        .checker_record()
+        .refinements_with_facts()
+        .any(|(refinement, facts)| {
+            !facts.proof_eligible()
+                && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
+                && refinement.identity() == Some(claim.node())
+        });
     if names {
         Ok(())
     } else {

@@ -110,7 +110,8 @@ pub(super) fn hyper_item<'a>(
                     }
                     let slot_of = |name: &str| {
                         clause
-                            .identity().aliases()
+                            .identity()
+                            .aliases()
                             .iter()
                             .position(|alias| alias.as_str() == name)
                     };
@@ -179,7 +180,8 @@ pub(super) fn hyper_item<'a>(
                             clause,
                             evaluator_clause: &evaluator_clause,
                             subjects: clause
-                                .identity().aliases()
+                                .identity()
+                                .aliases()
                                 .iter()
                                 .map(|_| ModelSubject {
                                     simulation: simulation.clone(),
@@ -440,7 +442,11 @@ fn single(
             for (index, (parameter, instance)) in
                 clause.parameters().iter().zip(evidence.over()).enumerate()
             {
-                let Some(declared) = clause.parameters().get(index).map(|parameter| parameter.object()) else {
+                let Some(declared) = clause
+                    .parameters()
+                    .get(index)
+                    .map(|parameter| parameter.object())
+                else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let reference = match system.written_reference(declared.clone(), instance) {
@@ -453,11 +459,8 @@ fn single(
                 .iter()
                 .map(|(parameter, reference)| (*parameter, reference))
                 .collect();
-            let locus = fsl_replay::graph_undefined_occurrence(
-                package,
-                evidence,
-                clause.occurrence(),
-            );
+            let locus =
+                fsl_replay::graph_undefined_occurrence(package, evidence, clause.occurrence());
             wire = match fsl_replay::graph_evidence_wire_for_parameters(
                 evidence,
                 StateGraphPropertyForm::Possible,
@@ -549,7 +552,10 @@ fn item_binding(
 ) -> Option<Option<fsl_replay::StateGraphInstance>> {
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
-        clause.parameters().get(0).map(|parameter| parameter.object()),
+        clause
+            .parameters()
+            .get(0)
+            .map(|parameter| parameter.object()),
         instance.first(),
     ) else {
         return Some(None);

@@ -251,7 +251,8 @@ fn reference_provider_names_the_recursive_call_in_the_original_drag_body() {
     let body_call = world
         .package
         .checked()
-        .functions().function_state(drag.get())
+        .functions()
+        .function_state(drag.get())
         .expect("half, slow, drag occur in that source order")
         .body()
         .id()

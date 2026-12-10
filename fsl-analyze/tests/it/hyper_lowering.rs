@@ -3,8 +3,8 @@
 //! clause are checked nodes, evaluated through the one clause evaluator over
 //! ADR-023 section 8's vault (`crate::hyper_world`).
 
-use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::hyper::StepRead as EvaluatorStepRead;
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{LimitKind, Meter, Refusal, Undefined};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -17,8 +17,8 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_semantics::model::operation::operation_text;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::operation::operation_text;
 use ix_trace_rs::trace;
 
 use crate::counter::{UNLIMITED, ZERO};
@@ -240,11 +240,7 @@ fn universal(
     labels: &[StepLabel<'_>],
     meter: &mut Meter,
 ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-    CheckedStepMatch::new(&world.package, &world.extra.clause).universal(
-        &instance(),
-        labels,
-        meter,
-    )
+    CheckedStepMatch::new(&world.package, &world.extra.clause).universal(&instance(), labels, meter)
 }
 
 /// FR-487-AC-4: the `match` conjuncts read the labels of a joint step in

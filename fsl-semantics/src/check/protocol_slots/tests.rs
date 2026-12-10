@@ -162,7 +162,8 @@ impl std::ops::Deref for AnchorRefusal {
 
 fn terminal(graph: &SourceCheckedGraph) -> &CheckedTerminalMember {
     &graph
-        .checked().protocol("Fill")
+        .checked()
+        .protocol("Fill")
         .expect("the checked protocol")
         .terminal()
 }
@@ -230,7 +231,10 @@ fn visible_entries_are_expressions_for_choices_and_repeats() {
 
     for construct in ["choice", "repeat"] {
         let graph = checks(&decision(construct, "got.ready, true and lim >= 0"));
-        let checked = graph.checked().protocol("Decisions").expect("checked protocol");
+        let checked = graph
+            .checked()
+            .protocol("Decisions")
+            .expect("checked protocol");
         let visible = match construct {
             "choice" => &checked.slots().choices()[0].visible(),
             "repeat" => &checked.slots().repeats()[0].visible(),
@@ -401,7 +405,8 @@ fn a_replicated_role_records_its_population_maximum_and_lifetime() {
     let graph = checks(&workers("workflow"));
     assert_eq!(
         graph
-            .checked().protocol("Workers")
+            .checked()
+            .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -453,7 +458,8 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     );
     let graph = checks(&read_after);
     let readers = &graph
-        .checked().protocol("Fill")
+        .checked()
+        .protocol("Fill")
         .expect("checked")
         .slots()
         .scopes()
@@ -479,7 +485,8 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     let graph = checks(&text);
     assert_eq!(
         graph
-            .checked().protocol("Workers")
+            .checked()
+            .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -494,7 +501,8 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     let graph = checks(&text);
     assert_eq!(
         graph
-            .checked().protocol("Workers")
+            .checked()
+            .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -513,7 +521,8 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
 fn a_replicated_roles_population_resolves_in_the_package_of_its_type() {
     let graph = checks(&workers("workflow"));
     let [role] = graph
-        .checked().protocol("Workers")
+        .checked()
+        .protocol("Workers")
         .expect("checked")
         .slots()
         .replicated_roles()
@@ -612,7 +621,8 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
     let graph = checks(&scoped);
     assert_eq!(
         graph
-            .checked().protocol("Workers")
+            .checked()
+            .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -776,7 +786,8 @@ fn a_commit_by_a_scope_role_counts_in_its_region() {
     let graph = checks(&text);
     assert_eq!(
         graph
-            .checked().protocol("Workers")
+            .checked()
+            .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()[0]
@@ -875,7 +886,8 @@ fn the_reference_protocols_check_with_their_edges() {
     let graph = checks(&pay);
     assert_eq!(
         graph
-            .checked().protocol("Pay")
+            .checked()
+            .protocol("Pay")
             .expect("checked")
             .obligations()
             .compensations()
@@ -886,7 +898,8 @@ fn the_reference_protocols_check_with_their_edges() {
     let chatter = format!("{HEADER}{CHATTER}");
     let graph = checks(&chatter);
     assert!(graph
-        .checked().protocol("Chatter")
+        .checked()
+        .protocol("Chatter")
         .expect("checked")
         .edges()
         .contains(&filament_checked::construct::causal_edge(
@@ -898,7 +911,8 @@ fn the_reference_protocols_check_with_their_edges() {
     let graph = checks(&workers("until(r.total > 0)"));
     assert_eq!(
         graph
-            .checked().protocol("Workers")
+            .checked()
+            .protocol("Workers")
             .expect("checked")
             .slots()
             .replicated_roles()

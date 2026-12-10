@@ -627,8 +627,8 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 #[test]
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 
     for (activation, captures, formula, undefined) in [
         ("on origin", "capture n: Int[0, 3] = c.value; ", "always holds(true)", false),

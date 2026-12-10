@@ -9,8 +9,8 @@ use ix_trace_rs::implements;
 
 use crate::execute::{self, ReplayRefusal};
 use crate::{
-    ClosedFormCheck, ClosedFormOutcome, ReplayRequest, ClosedFormScheduleClaim, ScheduleSubject, ClosedFormTask,
-    TaskSet, TaskSetRefusal,
+    ClosedFormCheck, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ReplayRequest,
+    ScheduleSubject, TaskSet, TaskSetRefusal,
 };
 
 /// The claim occurrence selected by FR-454: `[node, "claim", ordinal]`.
@@ -121,7 +121,9 @@ pub fn check_closed_form(
     Ok(crate::recompute(&subject, &result.outcome, cancel))
 }
 
-fn convert_task(task: &filament_checked::model::task::Task) -> Result<ClosedFormTask, CertificateRefusal> {
+fn convert_task(
+    task: &filament_checked::model::task::Task,
+) -> Result<ClosedFormTask, CertificateRefusal> {
     let name = Identifier::new(task.name())
         .map_err(|_| CertificateRefusal::InvalidIdentifier(task.name().to_owned()))?;
     Ok(ClosedFormTask {

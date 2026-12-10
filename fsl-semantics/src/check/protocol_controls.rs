@@ -868,8 +868,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::super::{
-        ChannelEnd, CheckCause, SourceCheckedGraph, JoinFault, PackageDeclarations,
-        ProtocolAnchorCause, SemanticCheckRefusal,
+        ChannelEnd, CheckCause, JoinFault, PackageDeclarations, ProtocolAnchorCause,
+        SemanticCheckRefusal, SourceCheckedGraph,
     };
     use super::CheckedChannel;
 
@@ -1087,7 +1087,8 @@ mod tests {
 
     fn recorded(graph: &SourceCheckedGraph) -> &[CheckedChannel] {
         &graph
-            .checked().protocol("Pipeline")
+            .checked()
+            .protocol("Pipeline")
             .expect("the checked protocol")
             .channels()
     }
@@ -1105,7 +1106,8 @@ mod tests {
             .replacen(RECORD, "", 1);
         let graph = checks(&format!("{}\n{billing}", pipeline(&pay(), RUN)));
         let held: Vec<(&str, &str)> = graph
-            .checked().protocols()
+            .checked()
+            .protocols()
             .iter()
             .flat_map(|protocol| {
                 protocol
@@ -1568,7 +1570,10 @@ mod tests {
             ("scheduling adversarial;", CheckedScheduling::Adversarial),
         ] {
             let graph = checks(&pipeline(members, RUN));
-            let checked = graph.checked().protocol("Pipeline").expect("the checked protocol");
+            let checked = graph
+                .checked()
+                .protocol("Pipeline")
+                .expect("the checked protocol");
             assert_eq!(checked.scheduling(), expected, "{members}");
         }
     }
@@ -1588,7 +1593,10 @@ mod tests {
             )
         );
         let graph = checks(&declarations);
-        let checked = graph.checked().protocol("Pipeline").expect("checked protocol");
+        let checked = graph
+            .checked()
+            .protocol("Pipeline")
+            .expect("checked protocol");
         let [parallel] = &checked.parallels()[..] else {
             panic!("one checked parallel: {:?}", checked.parallels());
         };
@@ -1672,7 +1680,8 @@ mod tests {
         let flow = attempt_flow("Flow", "");
         let graph = checks(&flow);
         assert!(graph
-            .checked().protocol("Flow")
+            .checked()
+            .protocol("Flow")
             .expect("the checked protocol")
             .channels()
             .is_empty());
@@ -1686,7 +1695,8 @@ mod tests {
         assert_ne!(with_channel, flow);
         let graph = checks(&with_channel);
         let [recorded] = &graph
-            .checked().protocol("Flow")
+            .checked()
+            .protocol("Flow")
             .expect("the checked protocol")
             .channels()[..]
         else {

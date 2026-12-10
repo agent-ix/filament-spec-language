@@ -18,6 +18,7 @@ use std::num::NonZeroUsize;
 use super::accounting;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -43,7 +44,6 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
-use filament_checked::model::state_graph::PredicateRole;
 use ix_trace_rs::implements;
 
 use super::instance_records::{decisive, undecided};

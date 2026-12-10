@@ -1041,12 +1041,16 @@ fn a_prefix_through_a_compensation_replays() {
         .source
         .expect("a source-route subject")
         .checker_record();
-    let pay = graph.checked().protocol("Pay").expect("the checked protocol");
+    let pay = graph
+        .checked()
+        .protocol("Pay")
+        .expect("the checked protocol");
     let [_refund] = pay.obligations().compensations() else {
         panic!("one Refund template");
     };
     let pay_facts = graph
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == "Pay")

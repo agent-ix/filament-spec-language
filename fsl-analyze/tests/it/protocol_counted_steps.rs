@@ -8,10 +8,10 @@
 //! atom through the state and each step's `counts` flag, and EN-1 checks the
 //! same claim forms on the product with the claim's counted monitor.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::fill::CellStarts as _;
 use crate::protocol_counted_support::tp3;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -1386,7 +1386,9 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
         .controls()
         .controls()
         .iter()
-        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| {
+            control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+        })
         .expect("the Paid effect node checks")
         .node();
     let mut state = system
@@ -1546,7 +1548,9 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
         .controls()
         .controls()
         .iter()
-        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| {
+            control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+        })
         .expect("the Paid effect node checks")
         .node();
 
@@ -2814,7 +2818,9 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
         .controls()
         .controls()
         .iter()
-        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| {
+            control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+        })
         .expect("the Paid effect node checks")
         .node();
     let check = |reads: CycleReads| {
@@ -2932,15 +2938,21 @@ fn a_clause_reports_the_effect_node_its_capture_reads() {
         .controls()
         .controls()
         .iter()
-        .find(|control| control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .find(|control| {
+            control.kind() == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+        })
         .expect("the Paid effect node checks")
         .node();
-    let reads = fsl_eval::simulation::protocol::clause_step_reads(&reading.checked.checked().temporal_clauses()[0]);
+    let reads = fsl_eval::simulation::protocol::clause_step_reads(
+        &reading.checked.checked().temporal_clauses()[0],
+    );
     assert_eq!(reads.effect, std::collections::BTreeSet::from([paid]));
     assert!(reads.message.is_empty() && reads.delivery.is_empty());
     let silent = with(claim("always holds(k.v = 0)").replace("using tb over", "using t0 over"));
     assert_eq!(
-        fsl_eval::simulation::protocol::clause_step_reads(&silent.checked.checked().temporal_clauses()[0]),
+        fsl_eval::simulation::protocol::clause_step_reads(
+            &silent.checked.checked().temporal_clauses()[0]
+        ),
         fsl_eval::simulation::protocol::ClauseStepReads::default()
     );
 }
@@ -3103,7 +3115,9 @@ fn each_expression_root_of_a_clause_reports_the_step_reads_it_holds() {
             })
             .expect("the Paid effect node checks")
             .node();
-        let reads = fsl_eval::simulation::protocol::clause_step_reads(&case.checked.checked().temporal_clauses()[0]);
+        let reads = fsl_eval::simulation::protocol::clause_step_reads(
+            &case.checked.checked().temporal_clauses()[0],
+        );
         assert_eq!(
             reads,
             fsl_eval::simulation::protocol::ClauseStepReads {

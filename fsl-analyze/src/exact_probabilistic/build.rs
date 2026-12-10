@@ -10,6 +10,7 @@ use fsl_eval::simulation::model::{
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::task::Workload;
 use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType, WorkScope,
@@ -26,12 +27,10 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::ModelCheckLimit;
-use filament_checked::model::probabilistic::CheckedPredicate;
 use ix_trace_rs::implements;
 
 use super::digital::source_collections::{state_admission, SourceMap, SourceSet, StateAdmission};
 use super::plan::{Plan, Reads};
-use crate::engine_kernel::formula_monitor::PlanFault;
 use super::store::ProductStateStore;
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
@@ -39,6 +38,7 @@ use super::{
     ProductStop, UndefinedPath, UndefinedRead,
 };
 use super::{FormulaState, MonitorState};
+use crate::engine_kernel::formula_monitor::PlanFault;
 use crate::model_check::graph::{ProductStateId, RetainedGraph};
 
 /// Build the product of `request`'s claim over its subject. A product whose
@@ -294,8 +294,14 @@ fn build_configured(
         }
         filament_checked::model::probabilistic::ProbScheduler::Every => (ProductKind::Mdp, None),
     };
-    let (plan, reads) = Plan::of(claim, limits.max_automaton_states, automaton_meter)
-        .map_err(|fault| plan_refusal(fault, claim.claim().occurrence(), fsl_semantics::check::timed_form_member_path(claim.claim())))?;
+    let (plan, reads) =
+        Plan::of(claim, limits.max_automaton_states, automaton_meter).map_err(|fault| {
+            plan_refusal(
+                fault,
+                claim.claim().occurrence(),
+                fsl_semantics::check::timed_form_member_path(claim.claim()),
+            )
+        })?;
     let bindings = match &claim.over() {
         None => vec![(None, None)],
         Some(over) => {
@@ -331,7 +337,10 @@ fn build_configured(
             ) {
             CandidateTargetMode::FirstRewardTarget
         } else if key_policy.is_some()
-            && matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
+            && matches!(
+                claim.scheduler(),
+                filament_checked::model::probabilistic::ProbScheduler::Every
+            )
             && matches!(
                 claim.form(),
                 filament_checked::model::probabilistic::ProbForm::Reach {

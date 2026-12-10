@@ -488,7 +488,12 @@ impl World {
     fn temporal_clock_selections(&self) -> Vec<fsl_package::TemporalClockSelection> {
         let mut selections = crate::fill::tcb_01_event_position_selection(&self.package);
         let graph = self.package.checker_record();
-        for (hyper, facts) in graph.checked().hyper_clauses().iter().zip(graph.hyper_clause_facts()) {
+        for (hyper, facts) in graph
+            .checked()
+            .hyper_clauses()
+            .iter()
+            .zip(graph.hyper_clause_facts())
+        {
             // FR-640: a hyper clause is configured per quantified trace.
             for quantifier in hyper.quantifiers() {
                 let mut selection = fsl_package::TemporalClockSelection::new(

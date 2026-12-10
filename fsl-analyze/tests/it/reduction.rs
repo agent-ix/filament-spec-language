@@ -142,11 +142,19 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
     );
     let graph = world.package.checker_record();
     assert_eq!(
-        graph.checked().state_clause("Low").expect("Low is checked").kind(),
+        graph
+            .checked()
+            .state_clause("Low")
+            .expect("Low is checked")
+            .kind(),
         filament_semantic_value::temporal::StateClauseKind::Constraint
     );
     assert_eq!(
-        graph.checked().state_clause("Wide").expect("Wide is checked").kind(),
+        graph
+            .checked()
+            .state_clause("Wide")
+            .expect("Wide is checked")
+            .kind(),
         filament_semantic_value::temporal::StateClauseKind::Invariant
     );
     let outcome = world
@@ -166,8 +174,14 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         }
     ));
 
-    let low = graph.checked().state_clause("Low").expect("Low remains checked");
-    let wide = graph.checked().state_clause("Wide").expect("Wide remains checked");
+    let low = graph
+        .checked()
+        .state_clause("Low")
+        .expect("Low remains checked");
+    let wide = graph
+        .checked()
+        .state_clause("Wide")
+        .expect("Wide remains checked");
     let low_key = fsl_foundation::node_wire::node_key_to_json(&low.identity())
         .expect("the checked Low identity has a wire node key");
     assert_eq!(low_key["package"], "package");

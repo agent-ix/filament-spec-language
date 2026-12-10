@@ -27,7 +27,7 @@ use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -678,7 +678,8 @@ impl SourceCheckedGraph {
         if origin.role().as_str() != "declaration" {
             return None;
         }
-        let Origin::Body { index, .. } = self.checked.occurrences().resolve(node, origin)?.origin else {
+        let Origin::Body { index, .. } = self.checked.occurrences().resolve(node, origin)?.origin
+        else {
             return None;
         };
         if self.function_identity_at(index).as_ref() != Some(node) {

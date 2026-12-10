@@ -168,9 +168,11 @@ impl Fixture {
 
     fn initial_keys(&self) -> Vec<StateKey> {
         let subjects = self.subjects();
-        let system =
-            ModelSystem::for_alias(subjects[0].simulation.clone(), &self.relation().aliases()[0])
-                .expect("model admits");
+        let system = ModelSystem::for_alias(
+            subjects[0].simulation.clone(),
+            &self.relation().aliases()[0],
+        )
+        .expect("model admits");
         let mut keys: Vec<_> = system
             .try_initial()
             .expect("the fixture native initial domain constructs")
@@ -1054,10 +1056,7 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { 1 mod x.i >= y.i }",
     ] {
         let fixture = Fixture::new(Vault::Secure, text);
-        let relation = ModelRelationDescriptor::of_source(
-            &fixture.package,
-            fixture.relation(),
-        )
+        let relation = ModelRelationDescriptor::of_source(&fixture.package, fixture.relation())
             .expect("the package owns the checked relation");
         assert_eq!(relation.aliases(), fixture.relation().aliases());
         let executions: Vec<_> = fixture

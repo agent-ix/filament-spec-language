@@ -92,7 +92,9 @@ pub(super) fn digital_clause_item<'a>(
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
-                let Some(model_facts) = package.checker_record().timed_model_facts_of(timed.model()) else {
+                let Some(model_facts) =
+                    package.checker_record().timed_model_facts_of(timed.model())
+                else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let Ok(letters) = system.clause_letters(node) else {

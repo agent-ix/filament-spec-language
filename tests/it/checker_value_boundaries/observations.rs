@@ -257,7 +257,8 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
         checked("post Stamped using v on M::Parcel::stamp { result = result }");
     let graph = checked.package().checker_record();
     let clause = graph
-        .checked().state_clause("Stamped")
+        .checked()
+        .state_clause("Stamped")
         .expect("actual checked postcondition");
     let operation = clause.operation().unwrap();
     let facts = ClauseFacts {

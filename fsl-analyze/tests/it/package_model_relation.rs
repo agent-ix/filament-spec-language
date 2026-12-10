@@ -129,11 +129,7 @@ pub(super) fn assert_tuple_evaluator_parity(
     let source = compiled.checked();
     let relation = &source.checked().step_relations()[0];
     let descriptor =
-        ModelRelationDescriptor::of_source(
-        source,
-        relation,
-    )
-    .expect("source descriptor");
+        ModelRelationDescriptor::of_source(source, relation).expect("source descriptor");
     let form = bare
         .model_relation_form(&bare.claim_name(relation.name()).expect("claim"))
         .expect("package relation form");
@@ -1248,7 +1244,9 @@ fn hp1_package_ambiguous_model_read_fails_only_its_item() {
 #[test]
 fn relation_emission_retains_exact_execution_clause_joins() {
     use filament_semantic_value::temporal::StateClauseKind;
-    use fsl_semantics::check::{AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm};
+    use fsl_semantics::check::{
+        AggregateTerm, BindingValue, BodyTerm, GroupMember, LeafTerm, MemberTerm,
+    };
     use fsl_semantics::value::Member;
 
     fn binding<'a>(aggregate: &'a AggregateTerm, name: &str) -> &'a BindingValue {

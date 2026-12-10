@@ -751,7 +751,10 @@ pub(super) fn check(
     let ProbForm::LongRunFraction { bound, .. } = &original.form() else {
         return Err(Error::ObjectiveMismatch);
     };
-    let minimum = matches!(bound, filament_checked::model::probabilistic::Bound::AtLeast(_));
+    let minimum = matches!(
+        bound,
+        filament_checked::model::probabilistic::Bound::AtLeast(_)
+    );
     let post = crate::probability_certificate::document::general_long_run::read_with_metadata(
         post,
         budget.limits,

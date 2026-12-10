@@ -245,8 +245,8 @@ fn run_clause_file(path: &Path, request: &Value) -> Output {
 fn parent_order_decision_path(
     request: &ClauseRunRequest,
 ) -> [filament_semantic_value::provenance::OccurrenceKey; 2] {
-    use fsl_replay::spine::{check, parse, select, ParseRequest};
     use filament_checked::model::semantic_graph::Operator;
+    use fsl_replay::spine::{check, parse, select, ParseRequest};
     use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 
     let fsl_replay::spine::ClauseRunSource::Program {

@@ -289,7 +289,10 @@ impl Jit {
         for (name, index, entry) in translated {
             let (Some(function), Some(callable)) = (
                 graph.checked().functions().function_state(index),
-                graph.checked().functions().callable(&name.render_double_colon()),
+                graph
+                    .checked()
+                    .functions()
+                    .callable(&name.render_double_colon()),
             ) else {
                 return Err(fault("jit-callable-vanished"));
             };
@@ -456,7 +459,8 @@ impl PreparedEntries for PreparedJit<'_> {
         };
         let graph = self.package.checker_record();
         let checked_clause = graph
-            .checked().state_clause(&clause.render_double_colon())
+            .checked()
+            .state_clause(&clause.render_double_colon())
             .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
@@ -650,7 +654,9 @@ impl<'p> PreparedJit<'p> {
         }
         let graph = self.package.checker_record();
         let callable = graph
-            .checked().functions().callable(&function.render_double_colon())
+            .checked()
+            .functions()
+            .callable(&function.render_double_colon())
             .ok_or_else(|| InputRefusal::UnknownFunction(function.render_double_colon()))?;
         // A function the caller did not select at `prepare` has no generated
         // code, and this backend never runs what it did not translate

@@ -3,6 +3,7 @@
 //! record or a clock alias, read and reset by its path.
 
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
@@ -10,7 +11,6 @@ use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
     BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeRef, NodeTag,
 };
-use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -2597,7 +2597,9 @@ fn present_is_a_data_predicate_beyond_a_guard_conjunct() {
         .map(|alternative| alternative.presences().to_vec())
         .collect();
     assert_eq!(alternatives, [vec![(v, false)], vec![]]);
-    let [filament_checked::model::timed::CheckedUrgency::When { alternatives, .. }] = model.urgency() else {
+    let [filament_checked::model::timed::CheckedUrgency::When { alternatives, .. }] =
+        model.urgency()
+    else {
         panic!("one urgent when");
     };
     let urgent: Vec<_> = alternatives
@@ -2777,7 +2779,13 @@ fn a_sequence_of_option_clocks_is_a_place_with_a_bit() {
         .unwrap_or_else(|| panic!("q's place: {:?}", model.clocks()));
     assert!(q.presence_bit());
     let rows: Vec<(&str, &str, &str, &str, &str, &str)> = graph.timed_model_facts()[0]
-        .clock(model.clocks().iter().position(|clock| clock.name() == "q.[slot]").expect("q's place"))
+        .clock(
+            model
+                .clocks()
+                .iter()
+                .position(|clock| clock.name() == "q.[slot]")
+                .expect("q's place"),
+        )
         .expect("q's facts")
         .resolved_path()
         .iter()

@@ -242,9 +242,7 @@ impl Fixture {
                 max_candidates: fsl_replay::spine::DEFAULT_MODEL_MAX_CANDIDATES,
             },
             over: OverObject {
-                population: fsl_semantics::model::key::PopulationKey::decode(
-                    POPULATION.to_owned(),
-                ),
+                population: fsl_semantics::model::key::PopulationKey::decode(POPULATION.to_owned()),
                 key: "a".to_owned(),
             },
             ledger: None,

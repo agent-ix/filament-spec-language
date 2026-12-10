@@ -110,7 +110,10 @@ fn request_proved_over(
     };
     let claim = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == name)
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == name)
         .expect("the claim checks");
     let simulation = world.request();
     let payload = match evidence {

@@ -47,7 +47,6 @@ use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LawRole, LeafTerm, MemberTerm,
     NodeTag, Operation, OperationLaw, StepReadTerm, TupleMember, TupleTerm,
 };
-use filament_checked::model::semantic_graph::Operator;
 use crate::check::protocol_clause::ProtocolDraft;
 use crate::check::refinement::{
     KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, RefinementCatalogClass,
@@ -66,6 +65,7 @@ use filament_checked::model::protocol::{
     CheckedProtocolExpressionBindings, CheckedScheduling, CheckedSlotBinder, CheckedTerminalMember,
 };
 use filament_checked::model::refinement::CheckedMemoryStepKind;
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 

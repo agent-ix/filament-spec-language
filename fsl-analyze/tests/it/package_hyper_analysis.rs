@@ -537,7 +537,10 @@ fn check_universal_atoms_and_certificate<'a>(
     for left in &states {
         for right in &states {
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
-                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
+                if !matches!(
+                    formula,
+                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                ) {
                     continue;
                 }
                 let evaluator_atom =

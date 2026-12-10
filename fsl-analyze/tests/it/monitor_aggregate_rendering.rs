@@ -131,7 +131,8 @@ fn authored_uses(
 ) -> Vec<(usize, spine::RenderedClauseAtom)> {
     let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .find(|(node, _)| node.clause().name() == "Window")
@@ -407,7 +408,8 @@ fn duration_case() -> (ModelDocuments, Compiled) {
     );
     let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .find(|(node, _)| node.clause().name() == "Window")

@@ -32,8 +32,8 @@ use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, request_with_overrides,
-    require_native_header, wire, RunLimits, FileCounts, NativeResult, RequestOverrides,
-    Result, RunCause, RunError, RunResult,
+    require_native_header, wire, FileCounts, NativeResult, RequestOverrides, Result, RunCause,
+    RunError, RunLimits, RunResult,
 };
 
 /// The format of one event.

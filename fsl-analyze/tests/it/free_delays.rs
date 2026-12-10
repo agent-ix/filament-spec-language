@@ -14,6 +14,7 @@
 //! its threshold; the settled outcome item and FR-202's replay through
 //! `ModelSystem` are not asserted here (remaining work: QSL-1708).
 
+use filament_checked::model::probabilistic::Bound;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -30,7 +31,6 @@ use fsl_replay::{
     FreeDelayActionRow, FreeDelaysRace, FreeRacer, GivenRacer, ProbabilisticSchedulerChoice,
     ProductAction as ReplayProductAction, ProductActionRefusal, Schedule,
 };
-use filament_checked::model::probabilistic::Bound;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};

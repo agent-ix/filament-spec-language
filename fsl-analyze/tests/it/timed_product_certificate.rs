@@ -348,9 +348,10 @@ fn check_over_with_accounting(
     document: &Value,
     accounting: filament_exact::ScalarLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), claim),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        claim,
+    ))
     .expect("an identity");
     world.checker().check_document(
         claims,
@@ -896,7 +897,8 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
         let mut typed =
             fsl_replay::read_probability_certificate(source_bytes, limits(), &Cancel::new())
                 .expect("source certificate parses");
-        let target_claim = crate::claims::claim_ref(target_world.package.checker_record(), "MeanTime");
+        let target_claim =
+            crate::claims::claim_ref(target_world.package.checker_record(), "MeanTime");
         typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
@@ -2963,9 +2965,10 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), "Lax"),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        "Lax",
+    ))
     .expect("an identity");
     let subject = world.checker();
     for (bytes, role) in [
@@ -3336,9 +3339,10 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
 fn a_given_draw_product_over_the_edge_limit_is_refused() {
     let world = three_given([1, 3, 2], ">= 0.75625");
     let doc = document(&settle(&world, "Late"));
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), "Late"),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        "Late",
+    ))
     .expect("an identity");
     let refused = world.checker().check_document(
         world.package.checked().probabilistic_model().claims(),

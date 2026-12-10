@@ -10,7 +10,7 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    CheckCause, SourceCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, SourceCheckedGraph,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
@@ -124,7 +124,8 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
 
 fn models(graph: &SourceCheckedGraph) -> Vec<MemoryModelName> {
     graph
-        .checked().protocol("Flow")
+        .checked()
+        .protocol("Flow")
         .expect("the checked protocol")
         .memory()
         .parallels()
@@ -531,7 +532,10 @@ fn classes(source: &str) -> Vec<(String, Option<AccessClass>, Option<AccessOrder
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-    let checked = graph.checked().protocol("Flow").expect("the checked protocol");
+    let checked = graph
+        .checked()
+        .protocol("Flow")
+        .expect("the checked protocol");
     checked
         .memory()
         .accesses()
@@ -665,7 +669,8 @@ fn store_buffering_checks_under_every_memory_model() {
             .expect("checks");
         assert!(
             graph
-                .checked().protocol("Flow")
+                .checked()
+                .protocol("Flow")
                 .expect("checked")
                 .memory()
                 .accesses()
@@ -675,7 +680,8 @@ fn store_buffering_checks_under_every_memory_model() {
         );
         assert_eq!(
             graph
-                .checked().protocol("Flow")
+                .checked()
+                .protocol("Flow")
                 .expect("checked")
                 .memory()
                 .parallels()[0]
@@ -866,7 +872,10 @@ fn atomicity_follows_the_written_ordering() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-        let checked = graph.checked().protocol("Flow").expect("the checked protocol");
+        let checked = graph
+            .checked()
+            .protocol("Flow")
+            .expect("the checked protocol");
         checked
             .memory()
             .accesses()

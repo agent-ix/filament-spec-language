@@ -82,7 +82,12 @@ fn three_branch_all_join_resolves_every_label_and_covers_every_branch() {
     let source = protocol("", ROLES, run);
     let graph = super::checks(&source);
     assert_eq!(
-        graph.checked().protocol("Flow").expect("protocol").parallels()[0].joined(),
+        graph
+            .checked()
+            .protocol("Flow")
+            .expect("protocol")
+            .parallels()[0]
+            .joined(),
         ["west", "north", "south"]
     );
     assert_locus(

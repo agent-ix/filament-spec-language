@@ -7,6 +7,7 @@ use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::CheckedNode;
 use filament_eval::{
     Admission, BodyFactory, CallFailure, Evaluation, Progress, Registry, Session, SessionLimits,
@@ -21,7 +22,6 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
 use fsl_package::{CheckedPackage, EmittedPackage};
-use filament_checked::model::expression::ExpressionRecord;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
@@ -291,7 +291,11 @@ impl CheckedClosureHandle {
                 .map(|node| node.key().clone())
                 .find(|key| key == node)
             {
-                if let Some(function) = package.checked().functions().callable_by_identity(&key.clone()) {
+                if let Some(function) = package
+                    .checked()
+                    .functions()
+                    .callable_by_identity(&key.clone())
+                {
                     return Ok(CallableSelection {
                         owner: owner.clone(),
                         key,
@@ -482,7 +486,11 @@ impl CheckedClosureHandle {
         ) else {
             return Err(NestedCallSiteRefusal::UnknownOccurrence);
         };
-        let Some(caller_function) = graph.checked().functions().function_by_identity(&caller.key.clone()) else {
+        let Some(caller_function) = graph
+            .checked()
+            .functions()
+            .function_by_identity(&caller.key.clone())
+        else {
             return Err(NestedCallSiteRefusal::Unreachable);
         };
         if !body_holds_call_at(caller_function.body(), site) {
@@ -1639,7 +1647,8 @@ mod tests {
         let own_location = handle
             .package
             .checked()
-            .functions().function_by_identity(&selection.key().clone())
+            .functions()
+            .function_by_identity(&selection.key().clone())
             .expect("own checked function")
             .body()
             .location()
@@ -1655,7 +1664,8 @@ mod tests {
             .expect("imported function");
         let imported_location = imported_package
             .checked()
-            .functions().function_by_identity(&imported.key().clone())
+            .functions()
+            .function_by_identity(&imported.key().clone())
             .expect("imported checked function")
             .body()
             .location()
@@ -1998,7 +2008,7 @@ mod tests {
     fn oracle(package: &CheckedPackage, callable: &CallableSelection) -> Vec<Location> {
         let mut pending = vec![package
             .checked()
-                .functions()
+            .functions()
             .function_by_identity(callable.key())
             .expect("checked caller")
             .body()];
@@ -2147,7 +2157,8 @@ mod tests {
         assert_eq!(sorted(&sites), oracle(&package, &twice));
         let root = package
             .checked()
-            .functions().function_by_identity(&twice.key().clone())
+            .functions()
+            .function_by_identity(&twice.key().clone())
             .expect("twice")
             .body()
             .location()
@@ -2372,7 +2383,8 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.package.checker_record();
         let pair = graph
-            .checked().checked_type_nodes()
+            .checked()
+            .checked_type_nodes()
             .find_map(|type_node| match type_node {
                 filament_checked::model::type_node::CheckedTypeNode::Composite {
                     declaration,

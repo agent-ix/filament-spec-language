@@ -11,10 +11,10 @@ use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
-use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use super::recording_request::{
     ActivatedRoleMember, ActivatedRolePopulation, RecordingCompensationLimits,
 };
+use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_canonical::FixedShape;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_eval::FamilyOutcome;
@@ -1131,7 +1131,8 @@ fn present_raw_evidence<'de, D: serde::Deserializer<'de>>(
 fn present_recording_identity<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<fsl_semantics::model::observation::DocumentRef>, D::Error> {
-    let selected = crate::engine_kernel::document_selection::DocumentSelection::deserialize(decoder)?;
+    let selected =
+        crate::engine_kernel::document_selection::DocumentSelection::deserialize(decoder)?;
     if selected.authority.is_empty() || selected.identity.is_empty() {
         return Err(serde::de::Error::custom(
             "recording identity requires nonempty labels",
@@ -4033,7 +4034,8 @@ fn compiled_edge_obligations(
     for edge in &protocol.edges {
         if !matches!(
             edge.kind(),
-            filament_checked::model::protocol::EdgeKind::Message | filament_checked::model::protocol::EdgeKind::Effect
+            filament_checked::model::protocol::EdgeKind::Message
+                | filament_checked::model::protocol::EdgeKind::Effect
         ) {
             continue;
         }
@@ -4132,7 +4134,8 @@ fn compiled_edge_obligations(
                 continue;
             }
             for (source_pos, target_pos) in pairs {
-                let send_receive_mismatch = edge.kind() == filament_checked::model::protocol::EdgeKind::Message
+                let send_receive_mismatch = edge.kind()
+                    == filament_checked::model::protocol::EdgeKind::Message
                     && !correlation_matches(
                         protocol,
                         &document.observations[source_pos],
@@ -4414,7 +4417,9 @@ fn control_obligations(
                                 }
                             })
                         }
-                        filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } => {
+                        filament_checked::model::protocol::CheckedJoinPolicy::Predicate {
+                            function,
+                        } => {
                             let mut labels = parallel.joined().to_vec();
                             labels.sort();
                             let arguments = labels
@@ -5023,8 +5028,12 @@ fn requirement_obligations(
             CheckedPackage::Source(source) => Some(*source),
             CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_) => None,
         };
-        let temporal =
-            source.and_then(|package| package.checked().temporal_clauses().get(requirement.temporal()));
+        let temporal = source.and_then(|package| {
+            package
+                .checked()
+                .temporal_clauses()
+                .get(requirement.temporal())
+        });
         let result = temporal.and_then(|clause| {
             let subject = clause.clause().over().1.clone();
             let package = source?;
@@ -6013,7 +6022,8 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     .get("key")
                     .and_then(serde_json::Value::as_str)
                     .ok_or(None)?;
-                native.recording_reference(&PopulationKey::decode(population.into()), key, declared)
+                native
+                    .recording_reference(&PopulationKey::decode(population.into()), key, declared)
                     .map_err(Some)?
                     .map(Value::Reference)
             }
@@ -6261,8 +6271,11 @@ fn evaluate_fifo_channel_key(
                 key: Body::Source(key),
             },
         ) => {
-            let payload =
-                recording_value(record, &binder.value_type(), package.checked().scope().types())?;
+            let payload = recording_value(
+                record,
+                &binder.value_type(),
+                package.checked().scope().types(),
+            )?;
             fsl_eval::value::evaluate_protocol_slot(
                 package,
                 key,
@@ -6950,7 +6963,8 @@ fn earlier_steps_precede(
     let body_level = ancestry
         .windows(2)
         .rposition(|pair| {
-            pair[0].kind().label() == "repeat" && pair[0].children().first() == Some(&pair[1].node())
+            pair[0].kind().label() == "repeat"
+                && pair[0].children().first() == Some(&pair[1].node())
         })
         .map(|index| index + 1);
     let mut own: Vec<usize> = (0..document.observations.len())
@@ -6986,8 +7000,9 @@ fn earlier_steps_precede(
             // step only when the recording identifies its outer iteration.
             let body_repeat = level.checked_sub(1).and_then(|repeat_level| {
                 let repeat = ancestry[repeat_level];
-                (repeat.kind().label() == "repeat" && repeat.children().first() == Some(&parent.node()))
-                    .then_some(repeat_level)
+                (repeat.kind().label() == "repeat"
+                    && repeat.children().first() == Some(&parent.node()))
+                .then_some(repeat_level)
             });
             let choice_iteration_unknown = body_repeat.is_some_and(|repeat_level| {
                 repeat_iteration(protocol, document, position, ancestry, repeat_level).is_none()
@@ -7015,7 +7030,9 @@ fn earlier_steps_precede(
                     &mut preds,
                 );
             }
-        } else if parent.kind().label() == "repeat" && parent.children().get(1) == Some(&child.node()) {
+        } else if parent.kind().label() == "repeat"
+            && parent.children().get(1) == Some(&child.node())
+        {
             // The `exhausted` path runs once after the last iteration.
             last_iteration(protocol, document, position, parent, &mut preds);
         }
@@ -7282,7 +7299,10 @@ enum Reach<'r> {
     /// observation, then its children's predecessors.
     Case(&'r filament_checked::model::protocol::CheckedControl),
     /// A branch of a `parallel`: its children's predecessors.
-    Branch(&'r filament_checked::model::protocol::CheckedControl, Option<usize>),
+    Branch(
+        &'r filament_checked::model::protocol::CheckedControl,
+        Option<usize>,
+    ),
 }
 
 /// What an open node of the [`Predecessors`] walk does after its children.
@@ -7317,7 +7337,10 @@ struct Predecessors<'r, 'p, 'o, 'tables> {
 impl<'r> Predecessors<'r, '_, '_, '_> {
     /// The node of the last iteration of `repeat` begun causally before the
     /// step: its body with that iteration, or `None` for zero iterations.
-    fn last_iteration(&self, repeat: &filament_checked::model::protocol::CheckedControl) -> Option<Reach<'r>> {
+    fn last_iteration(
+        &self,
+        repeat: &filament_checked::model::protocol::CheckedControl,
+    ) -> Option<Reach<'r>> {
         let body = repeat.children().first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
         (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
@@ -7377,7 +7400,11 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
             Reach::Case(case) => {
                 self.out
                     .push(Predecessor::Node(qualified_name(protocol, case)));
-                kids.extend(case.children().iter().map(|child| Reach::Node(*child, None)));
+                kids.extend(
+                    case.children()
+                        .iter()
+                        .map(|child| Reach::Node(*child, None)),
+                );
                 return Ok(Entered::Open(Gather::Plain));
             }
             Reach::Branch(branch, occurrence) => {
@@ -7648,7 +7675,8 @@ fn repeat_control_verdict(
         .take(repeat_path.len().saturating_sub(1))
         .filter_map(|(level, ancestor)| {
             (ancestor.kind().label() == "repeat"
-                && ancestor.children().first().copied() == repeat_path.get(level + 1).map(|child| child.node()))
+                && ancestor.children().first().copied()
+                    == repeat_path.get(level + 1).map(|child| child.node()))
             .then_some(level)
         })
         .collect::<Vec<_>>();
@@ -7818,7 +7846,8 @@ fn after_cancel(
         let cancels = parallel.kind().label() == "parallel"
             && protocol.parallels.iter().any(|entry| {
                 entry.node() == parallel.node()
-                    && entry.outstanding() == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
+                    && entry.outstanding()
+                        == Some(filament_checked::model::protocol::CheckedOutstanding::Cancel)
             });
         if !cancels {
             return false;
@@ -7827,7 +7856,8 @@ fn after_cancel(
         let repeats: Vec<usize> = (0..level)
             .filter(|candidate| {
                 ancestry[*candidate].kind().label() == "repeat"
-                    && ancestry[*candidate].children().first() == Some(&ancestry[candidate + 1].node())
+                    && ancestry[*candidate].children().first()
+                        == Some(&ancestry[candidate + 1].node())
             })
             .collect();
         // The steps after this `parallel` in every enclosing sequence.
@@ -7917,7 +7947,8 @@ fn predicate_join_tables(
 ) -> Result<JoinTables, RecordingRefusal> {
     let mut tables = BTreeMap::new();
     for parallel in &protocol.parallels {
-        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } = &parallel.policy()
+        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate { function } =
+            &parallel.policy()
         else {
             continue;
         };
@@ -8072,7 +8103,8 @@ fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -
                 .rev()
                 .find_map(|(index, _)| {
                     let ancestor = protocol.controls.controls().iter().find(|control| {
-                        control.path() == &case.path()[..=index] && control.kind().label() == "choice"
+                        control.path() == &case.path()[..=index]
+                            && control.kind().label() == "choice"
                     })?;
                     protocol
                         .owners
@@ -8085,7 +8117,8 @@ fn observation_owned_by(protocol: &CheckedProtocol, observation: &Observation) -
 
     if owner.is_none() && observation.kind == ObservationKind::Effect {
         let attempt = protocol.edges.iter().find(|edge| {
-            edge.kind() == filament_checked::model::protocol::EdgeKind::Effect && edge.to().node() == node
+            edge.kind() == filament_checked::model::protocol::EdgeKind::Effect
+                && edge.to().node() == node
         });
         if let Some(attempt) = attempt {
             owner = protocol
@@ -8335,13 +8368,13 @@ mod tests {
 mod walk_tests {
     use super::super::recording_input::{Obligations, Slots};
     use super::*;
+    use filament_checked::model::protocol::CheckedControl;
+    use filament_checked::model::protocol::CheckedControlTree;
     use filament_exact::{NodeKey, PathSegment, Presence};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use filament_semantic_value::protocol::ProtocolNodeKind;
-    use filament_checked::model::protocol::CheckedControl;
-use filament_checked::model::protocol::CheckedControlTree;
     use ix_trace_rs::trace;
 
     #[trace("FR-990-AC-12")]
@@ -8977,7 +9010,9 @@ use filament_checked::model::protocol::CheckedControlTree;
                     control_path_recursive(&protocol, root, *target, &mut recursive)
                 );
                 let ids = |path: &[&CheckedControl]| {
-                    path.iter().map(|control| control.node()).collect::<Vec<_>>()
+                    path.iter()
+                        .map(|control| control.node())
+                        .collect::<Vec<_>>()
                 };
                 assert_eq!(ids(&walked), ids(&recursive));
             }

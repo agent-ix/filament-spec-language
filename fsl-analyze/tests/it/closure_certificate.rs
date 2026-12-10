@@ -16,9 +16,9 @@
 //! vector alone; the missing-state rejections are checked over the Counter
 //! and carry no AC-2 tag.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, CancelCause, ObjectReference, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::checked_model_subject;
@@ -409,12 +409,7 @@ impl Invariant {
             self.identity.occurrence().clone(),
             binding,
         );
-        SafetyStates::clause(
-            &self.clause,
-            &context,
-            SubjectKind::Ordinary,
-        )
-        .expect("translates")
+        SafetyStates::clause(&self.clause, &context, SubjectKind::Ordinary).expect("translates")
     }
 
     /// The product states of the TP-3 behaviour `0, 1, ..` whose clause atoms
@@ -2101,7 +2096,10 @@ const AT_MOST: &str =
                        constraint Low using v on M::Counter at current { self.value <= 3 }\n";
 
 /// The checked state clause `name` of `world`'s package.
-fn state_clause<'w>(world: &'w World, name: &str) -> &'w filament_checked::model::state_clause::CheckedStateClause {
+fn state_clause<'w>(
+    world: &'w World,
+    name: &str,
+) -> &'w filament_checked::model::state_clause::CheckedStateClause {
     world
         .package
         .checked()
@@ -2112,7 +2110,9 @@ fn state_clause<'w>(world: &'w World, name: &str) -> &'w filament_checked::model
 }
 
 /// The invariant root's translation of `clause` (FR-338).
-fn invariant_translation(clause: &filament_checked::model::state_clause::CheckedStateClause) -> SafetyTranslation {
+fn invariant_translation(
+    clause: &filament_checked::model::state_clause::CheckedStateClause,
+) -> SafetyTranslation {
     SafetyTranslation::state_invariant(filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity().clone(),
         clause.claim().clone(),

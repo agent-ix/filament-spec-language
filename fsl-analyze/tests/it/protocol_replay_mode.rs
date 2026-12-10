@@ -727,9 +727,10 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         .checked()
         .protocol("Pay")
         .expect("checked Pay protocol");
-    let definitions =
-        u64::try_from(protocol.obligations().compensations().len()).expect("definition count fits u64");
-    let order_nodes = u64::try_from(protocol.controls().controls().len()).expect("node count fits u64");
+    let definitions = u64::try_from(protocol.obligations().compensations().len())
+        .expect("definition count fits u64");
+    let order_nodes =
+        u64::try_from(protocol.controls().controls().len()).expect("node count fits u64");
     let order_edges = u64::try_from(protocol.edges().len()).expect("edge count fits u64");
 
     let effect = |business_effect: &str, registration: &str, ordinal: u64| {

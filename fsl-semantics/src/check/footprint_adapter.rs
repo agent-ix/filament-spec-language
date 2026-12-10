@@ -24,7 +24,10 @@ impl FootprintGraph for SourceCheckedGraph {
 
     #[implements("FR-155-AC-2")]
     fn footprint_function_body(&self, index: usize) -> Option<CheckedNode<'_>> {
-        self.checked().functions().function_state(index).map(|state| state.body())
+        self.checked()
+            .functions()
+            .function_state(index)
+            .map(|state| state.body())
     }
 
     #[implements("FR-155-AC-2")]

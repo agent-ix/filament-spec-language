@@ -13,8 +13,8 @@
 
 use std::collections::BTreeMap;
 
-use fsl_foundation::bound::DomainKind;
 use fsl_forms::{ExprId, Expression, ExpressionSpans};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 
 use crate::check::hyper_clause::MatchPart;

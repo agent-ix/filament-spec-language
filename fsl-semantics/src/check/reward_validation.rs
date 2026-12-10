@@ -6,11 +6,11 @@ use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::node::NodeKind;
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Value, ValueType};
 
-use crate::model::reward::RewardEvaluator;
 use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, SourceCheckedGraph,
-    SemanticCheckRefusal, StageLimitCause,
+    CheckCause, CheckingLimitKind, CheckingStage, SemanticCheckRefusal, SourceCheckedGraph,
+    StageLimitCause,
 };
+use crate::model::reward::RewardEvaluator;
 
 enum Domain {
     Values { values: Vec<Value>, index: usize },
@@ -97,7 +97,8 @@ fn check_reward(
             continue;
         }
         let domain = graph
-            .checked().probabilistic_model()
+            .checked()
+            .probabilistic_model()
             .random_parameter(reward.operation().key(), name)
             .map(|random| Domain::Values {
                 values: random

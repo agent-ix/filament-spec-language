@@ -518,7 +518,10 @@ pub(crate) fn source(
     if !result.full_resets
         && timed.model().clocks().iter().any(|clock| {
             clock.presence_bit()
-                || !matches!(clock.path(), [filament_checked::model::timed::ClockPlaceStep::Field(_)])
+                || !matches!(
+                    clock.path(),
+                    [filament_checked::model::timed::ClockPlaceStep::Field(_)]
+                )
         })
     {
         return Err(BuildError::OutsideStage);
@@ -955,13 +958,18 @@ pub(crate) fn source_reset_values_with_budget<'t, E>(
                 pending.reserve_exact(occurrences.len());
                 pending.extend(occurrences);
             }
-            CheckedClockWritten::Filter(inner) | CheckedClockWritten::Flatten(inner) | CheckedClockWritten::Convert(inner) => {
+            CheckedClockWritten::Filter(inner)
+            | CheckedClockWritten::Flatten(inner)
+            | CheckedClockWritten::Convert(inner) => {
                 admit(std::mem::size_of::<&CheckedClockWritten>(), 0)?;
                 pending.reserve_exact(1);
                 pending.push(inner);
             }
             CheckedClockWritten::Map { source, body } => {
-                admit(2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()), 0)?;
+                admit(
+                    2_usize.saturating_mul(std::mem::size_of::<&CheckedClockWritten>()),
+                    0,
+                )?;
                 pending.reserve_exact(2);
                 pending.extend([&**source, &**body]);
             }

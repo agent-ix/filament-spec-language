@@ -99,7 +99,8 @@ pub(crate) fn with_routes<'c>(
     let source = subject();
     let graph = checked.checker_record();
     let clocks = graph
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .flat_map(|(protocol, facts)| {

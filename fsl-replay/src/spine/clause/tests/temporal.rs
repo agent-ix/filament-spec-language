@@ -1680,15 +1680,16 @@ fn observed_replay_request(
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),
         interval: match &kind {
-            crate::ObservedTemporalKind::Formula => clause_facts
-                .operators()
-                .iter()
-                .find_map(|operator| match operator.interval.as_ref() {
-                    Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                        Some(*interval)
+            crate::ObservedTemporalKind::Formula => {
+                clause_facts.operators().iter().find_map(|operator| {
+                    match operator.interval.as_ref() {
+                        Some(filament_checked::model::temporal::CheckedInterval::Steps(
+                            interval,
+                        )) => Some(*interval),
+                        _ => None,
                     }
-                    _ => None,
-                }),
+                })
+            }
             crate::ObservedTemporalKind::UndefinedEvaluation { .. } => None,
         },
         kind,

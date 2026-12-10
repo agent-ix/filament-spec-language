@@ -1123,12 +1123,7 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
     let Read::Verified {
         admitted: reordered,
         ..
-    } = crate::read::read_v2(
-        &bytes,
-        library(),
-        crate::V2ReadLimits::fixture(),
-        &evidence,
-    )
+    } = crate::read::read_v2(&bytes, library(), crate::V2ReadLimits::fixture(), &evidence)
     else {
         panic!("source-map entry order does not change composition admission");
     };
@@ -1262,14 +1257,9 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
                 changed["source_map"][position]["regions"][0]["start"].clone();
         }
         let bytes = serde_json::to_vec(&changed).expect("mutated artifact");
-        let result = crate::read::read_v2(
-            &bytes,
-            library(),
-            crate::V2ReadLimits::fixture(),
-            &evidence,
-        );
-        let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = result
-        else {
+        let result =
+            crate::read::read_v2(&bytes, library(), crate::V2ReadLimits::fixture(), &evidence);
+        let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = result else {
             panic!("the malformed coordinate refuses: {result:?}");
         };
         assert_eq!(refusal.code, expected_code, "empty={empty}");

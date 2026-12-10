@@ -1210,7 +1210,8 @@ fn the_supplied_identity_rows_project_a_record_typed_capture_on_the_bare_route()
         .collect();
     let graph = read.source();
     let source = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "Due")
         .expect("Due");

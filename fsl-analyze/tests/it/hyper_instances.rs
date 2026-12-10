@@ -5,9 +5,9 @@
 //! over several claim instances"). Every expected value is read from those
 //! requirements and worked by hand over the fixtures here.
 
-use filament_checked::model::hyper::CheckedHyperClause;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ValueType};
@@ -334,7 +334,9 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         ));
         assert_eq!(
             system
-                .excluded_keys(&ValueType::Reference(clause.parameters()[0].object().clone()))
+                .excluded_keys(&ValueType::Reference(
+                    clause.parameters()[0].object().clone()
+                ))
                 .expect("excluded keys"),
             ["m"]
         );
@@ -1690,7 +1692,9 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                 panic!("one binding: {:?}", counterexample.instance);
             };
             let bound = system
-                .instances(&ValueType::Reference(clause.parameters()[0].object().clone()))
+                .instances(&ValueType::Reference(
+                    clause.parameters()[0].object().clone(),
+                ))
                 .expect("instances")
                 .into_iter()
                 .find(|instance| &instance.key == key)

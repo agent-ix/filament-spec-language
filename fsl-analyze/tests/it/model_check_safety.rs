@@ -891,7 +891,9 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     ));
 }
 
-fn occurrence(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> OccurrenceKey {
+fn occurrence(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+) -> OccurrenceKey {
     OccurrenceKey::new(node.identity().clone(), node.claim().clone())
 }
 

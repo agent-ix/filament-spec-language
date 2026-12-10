@@ -28,8 +28,8 @@
 //! holding a punctual interval records that interval's span: the request
 //! writer disposes its item `Unsupported`, `PunctualInterval` (DF-5).
 
-use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
 use crate::model::carried::ClockFact;
+use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind, TimedPropertyForm};
 use filament_exact::{Integer, Rational, ValueType};
 use filament_semantic_value::bound::TimedInterval;
 use filament_semantic_value::node_table::{
@@ -415,11 +415,13 @@ pub(crate) fn binding(
         return Err(TemporalCause::TimedTraceSubject { span: clause });
     };
     match (clock.text.as_str(), source) {
-        (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(filament_checked::construct::model_time_binding(
-            model,
-            source.source.clone(),
-            source.unit.clone(),
-        ))),
+        (MODEL_TIME, Some(source)) => Ok(TimedBinding::Model(
+            filament_checked::construct::model_time_binding(
+                model,
+                source.source.clone(),
+                source.unit.clone(),
+            ),
+        )),
         (MODEL_TIME, None) => Err(TemporalCause::ModelTimeOnUntimedModel {
             model,
             span: clock.span,

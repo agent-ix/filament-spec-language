@@ -186,7 +186,11 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
             )
             .expect("the complete-value source checks");
             let graph = checked.package().checker_record();
-            let function = graph.checked().functions().function_state(0).expect("the authored function");
+            let function = graph
+                .checked()
+                .functions()
+                .function_state(0)
+                .expect("the authored function");
             let mut pending = vec![function.body()];
             let mut operators = 0;
             while let Some(node) = pending.pop() {

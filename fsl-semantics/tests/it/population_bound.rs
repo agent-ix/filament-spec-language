@@ -240,11 +240,7 @@ fn a_bounded_population_is_not_an_unbounded_domain_and_the_clause_is_bounded() {
         panic!("one bound: {:?}", bounded.checked().population_bounds());
     };
     assert_eq!(
-        (
-            recorded.label(),
-            recorded.model(),
-            recorded.maximum()
-        ),
+        (recorded.label(), recorded.model(), recorded.maximum()),
         ("OrdersBound", "M", 3)
     );
     assert_eq!(recorded.population().as_str(), "orders");

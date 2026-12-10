@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2241: text-to-number conversion type checking and checked lowering.
 
+use filament_checked::model::semantic_graph::Operator;
 use filament_exact::{TextProfile, TextType, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::{build_unit, BuiltinType, Expression, TypeForm};
 use fsl_foundation::{Code, SourceIdentity};
-use filament_checked::model::semantic_graph::Operator;
 use fsl_semantics::check::{
     ApplicationTerm, AssemblyRefusal, BodyTerm, LawRole, LeafTerm, MemberTerm, OperationMode,
     PackageDeclarations, SemanticCheckRefusal, SemanticNode,

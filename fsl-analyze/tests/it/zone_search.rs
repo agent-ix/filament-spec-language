@@ -2,8 +2,8 @@
 //! FR-239 (TC-694, TC-710) and FR-241's finite paths (TC-696): EN-6's
 //! symbolic zone search over the timed fixtures of `crate::timed_world`.
 
-use filament_checked::model::temporal::FormulaNode;
 use crate::zone_support::exact;
+use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;

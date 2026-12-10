@@ -5,8 +5,8 @@
 //! source identities and retained source-analysis data that remain owned by
 //! FSL.
 
-pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::node_walk::NodeWalk;
+pub use crate::check::operation_clause_origin;
 pub use crate::check::recording_terms::{
     package_deadline, package_recording_terms, recording_fifo_binder, PackageRecordingBinder,
     PackageRecordingControl, PackageRecordingEdge, PackageRecordingFacts, PackageRecordingTerms,
@@ -29,25 +29,25 @@ pub use crate::check::timed_by;
 pub use crate::check::AbstractionKey;
 pub use crate::check::NodeTag;
 pub use crate::check::{
+    claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
+    duration_window_units, interval_key, model_time_binding, package_clause,
+    package_model_time_clause, package_run_clause, position_counting_operator, reads_at_activation,
+    timed_interval_key, CheckedOperator, ClauseCheck,
+};
+pub use crate::check::{
     has_existential_match, has_universal_match, hyper_universals, package_hyper_clause,
     CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, MatchPart, OperationContractClaim,
     PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
     PackageMatchConjunct,
 };
-pub use crate::check::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over,
-    duration_window_model_nodes, duration_window_units, interval_key, model_time_binding,
-    package_clause, package_model_time_clause, package_run_clause, position_counting_operator,
-    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck,
-};
+pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
+pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
 pub use crate::check::{
     package_alternative, package_constraint, package_guard, package_invariant, package_part,
     package_predicate, package_reset, package_resets, written_of_pre_state, AlternativeEntry,
     ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry, InvariantEntry, PartEntry,
     PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
-pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
-pub use crate::check::operation_clause_origin;
 pub use crate::check::{
     package_probabilistic_model, PackageClauseRefusal, PackageProbabilistic,
     PackageProbabilisticRefusal,
@@ -126,7 +126,8 @@ pub fn step_relation<'a>(
     &'a crate::check::source_facts::RelationFacts,
 )> {
     graph
-        .checked().step_relations()
+        .checked()
+        .step_relations()
         .iter()
         .zip(graph.step_relation_facts())
         .find(|(relation, _)| relation.occurrence() == Some(occurrence))
@@ -139,7 +140,8 @@ pub fn hyper_condition<'a>(
     formula_index: usize,
 ) -> Option<(CheckedNode<'a>, usize)> {
     let clause = graph
-        .checked().hyper_clauses()
+        .checked()
+        .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?;
     clause
@@ -156,7 +158,8 @@ pub fn hyper_formula_nodes<'a>(
     clause_name: &str,
 ) -> Option<&'a [filament_checked::model::temporal::FormulaNode]> {
     graph
-        .checked().hyper_clauses()
+        .checked()
+        .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
         .map(|clause| clause.formula().nodes())
@@ -168,7 +171,8 @@ pub fn hyper_is_safety(
     clause_name: &str,
 ) -> Option<bool> {
     graph
-        .checked().hyper_clauses()
+        .checked()
+        .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)
         .map(|clause| clause.formula().is_safety())
@@ -181,7 +185,8 @@ pub fn hyper_match_site(
     conjunct: usize,
 ) -> Option<String> {
     let predicate = graph
-        .checked().hyper_clauses()
+        .checked()
+        .hyper_clauses()
         .iter()
         .find(|clause| clause.name() == clause_name)?
         .mu_universal()

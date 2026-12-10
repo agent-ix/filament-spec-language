@@ -35,7 +35,8 @@ fn both_case(
         .collect();
     let graph = case.checked.checker_record();
     let clocks = graph
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .flat_map(|(protocol, facts)| {

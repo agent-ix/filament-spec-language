@@ -937,7 +937,8 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         ),
     );
     let span = punctual.package.checker_record().temporal_clause_facts()[0]
-        .unsupported_punctual().expect("a punctual interval");
+        .unsupported_punctual()
+        .expect("a punctual interval");
     let disposed = UnsupportedItem::PunctualInterval { span };
     let record = settle_zone_check::<&'static str>(
         ZoneItem::Unsupported(&disposed),

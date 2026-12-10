@@ -32,20 +32,20 @@ use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm,
     NodeTag, Operation, TupleMember, TupleTerm,
 };
-use filament_checked::model::semantic_graph::Operator;
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::source_facts::{PredicateFacts, TimedSite};
 use crate::check::timed_model::{
-    ClockFieldDraft, ConstraintNodes, ConstraintTargetNodes, GuardNodes, InvariantNodes,
-    PartNodes, ResetNodes, ResetTargetNodes, TimedClauseNodes, TimedModelDraft,
+    ClockFieldDraft, ConstraintNodes, ConstraintTargetNodes, GuardNodes, InvariantNodes, PartNodes,
+    ResetNodes, ResetTargetNodes, TimedClauseNodes, TimedModelDraft,
 };
+use crate::value::member::{AcceptedPoint, Member};
+use filament_checked::model::semantic_graph::Operator;
+use filament_checked::model::task::ClockOp;
+use filament_checked::model::timed::ClockId;
 use filament_checked::model::timed::{
     CheckedClockAlternative, CheckedClockConstraint, CheckedTimedPredicate, ClockElementBinding,
     ClockSlotRef,
 };
-use crate::value::member::{AcceptedPoint, Member};
-use filament_checked::model::task::ClockOp;
-use filament_checked::model::timed::ClockId;
 
 /// What [`Lowering::timed_clauses`] reads beside the model.
 pub(crate) struct TimedClauseInput<'a> {
@@ -222,11 +222,8 @@ impl Lowering<'_> {
             // A covered guard is its always-holding part: the disjuncts that
             // constrain no clock add nothing (FSpec `GJ-03`).
             let covered = crate::check::guard_covered(guard);
-            for (index, (part, part_facts)) in guard
-                .parts()
-                .iter()
-                .zip(guard_facts.parts())
-                .enumerate()
+            for (index, (part, part_facts)) in
+                guard.parts().iter().zip(guard_facts.parts()).enumerate()
             {
                 if covered && part.clocks().is_empty() {
                     continue;
@@ -261,11 +258,15 @@ impl Lowering<'_> {
                     &site,
                 )?);
                 if let Some(data) = part.data() {
-                    conjuncts.push(self.timed_predicate(
-                        data,
-                        part_facts.data().map_or(&[][..], PredicateFacts::slot_names),
-                        &site,
-                    )?);
+                    conjuncts.push(
+                        self.timed_predicate(
+                            data,
+                            part_facts
+                                .data()
+                                .map_or(&[][..], PredicateFacts::slot_names),
+                            &site,
+                        )?,
+                    );
                 }
                 let predicate = match self.conjunction(&conjuncts, &site)? {
                     Some(predicate) => predicate,

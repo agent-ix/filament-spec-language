@@ -41,11 +41,11 @@ pub(crate) fn over_for_run(
             name: clause.clause().name().to_owned(),
         });
     };
-    let facts =
-        package.checker_record().temporal_clause_facts_of(node).ok_or_else(|| {
-            ClauseRootRefusal::Undeclared {
-                name: clause.clause().name().to_owned(),
-            }
+    let facts = package
+        .checker_record()
+        .temporal_clause_facts_of(node)
+        .ok_or_else(|| ClauseRootRefusal::Undeclared {
+            name: clause.clause().name().to_owned(),
         })?;
     if has_reference_literal(package.checker_record(), node) {
         return Ok((

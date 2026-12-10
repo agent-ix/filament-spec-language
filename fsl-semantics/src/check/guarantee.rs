@@ -43,12 +43,12 @@ use super::node_key::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 use super::rust_syntax::path_defect;
-use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
 use super::SourceCheckedGraph;
-use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{CheckedFormula, FormulaNode};
 
 /// What a refused name was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -625,9 +625,9 @@ impl CheckedImplementationGuarantee {
     /// unbounded one, spelled `operator[lower,upper]`. The checked formula
     /// has no previous operator, so none is named.
     pub fn fragment_operator(&self) -> Option<String> {
-        use filament_checked::model::temporal::UnaryTemporal;
         use filament_checked::model::temporal::BinaryTemporal;
         use filament_checked::model::temporal::CheckedInterval;
+        use filament_checked::model::temporal::UnaryTemporal;
         use filament_semantic_value::bound::TemporalUpper;
         let nodes = self.clause.formula.nodes();
         let mut under = vec![false; nodes.len()];
@@ -1074,7 +1074,8 @@ impl SourceCheckedGraph {
         };
         // Check 2.
         let clause_node = self
-            .checked.temporal_clauses()
+            .checked
+            .temporal_clauses()
             .iter()
             .find(|node| node.clause().name() == form.clause.name)
             .ok_or_else(|| GuaranteeRefusal::MissingName {
@@ -1322,7 +1323,8 @@ impl SourceCheckedGraph {
     /// `id`.
     pub(super) fn context_of(&self, id: &EffectiveId) -> Option<(DeclarationKey, NodeKey)> {
         let (key, _) = self
-            .checked.object_types()
+            .checked
+            .object_types()
             .iter()
             .find(|(_, effective)| *effective == id)?;
         Some((key.clone(), self.checked.object_nodes().get(key)?.clone()))
@@ -1350,7 +1352,11 @@ impl SourceCheckedGraph {
             .read(parts[0].as_str(), None)
             .and_then(|model| model.export(&parts[1]))
             .ok_or_else(missing)?;
-        let owner = self.checked.object_types().get(declaring).ok_or_else(missing)?;
+        let owner = self
+            .checked
+            .object_types()
+            .get(declaring)
+            .ok_or_else(missing)?;
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring: resolved,
             operation,
@@ -1438,10 +1444,10 @@ impl SourceCheckedGraph {
             .and_then(Result::ok)
             .unwrap_or_default();
         for operation in &facts.operations {
-            let declaring = self
-                .checked.object_types()
-                .keys()
-                .find(|key| self.checked.object_nodes().get(*key) == Some(&operation.context))?;
+            let declaring =
+                self.checked.object_types().keys().find(|key| {
+                    self.checked.object_nodes().get(*key) == Some(&operation.context)
+                })?;
             elements.insert(AbstractionKey::Frame(OperationKey {
                 declaring: declaring.clone(),
                 operation: operation.operation.clone(),
@@ -1542,7 +1548,8 @@ impl SourceCheckedGraph {
         // The targets exist, and are of the kind their member needs.
         let clause_name = |node: &TemporalClauseNode| node.clause().name().to_owned();
         let Some(clause_node) = self
-            .checked.temporal_clauses()
+            .checked
+            .temporal_clauses()
             .iter()
             .find(|node| *node.identity() == read.clause)
         else {
@@ -1615,7 +1622,12 @@ impl SourceCheckedGraph {
                 span: read.spans.clause,
             }
         })?;
-        let in_package = |node: &NodeKey| self.checked.object_nodes().values().any(|known| known == node);
+        let in_package = |node: &NodeKey| {
+            self.checked
+                .object_nodes()
+                .values()
+                .any(|known| known == node)
+        };
         let mut progress = Vec::new();
         for entry in &read.progress {
             if !in_package(&entry.context) {

@@ -218,7 +218,8 @@ fn an_abstract_model_invariant_is_not_a_hypothesis_in_either_order() {
     let forward = checked_counter(&format!("{base}\n{CAS_INV}{ABS_INV}"));
     let backward = checked_counter(&format!("{base}\n{ABS_INV}{CAS_INV}"));
     let concrete = forward
-        .checked().state_clauses()
+        .checked()
+        .state_clauses()
         .iter()
         .find(|clause| clause.name() == "CasInv")
         .expect("CasInv")

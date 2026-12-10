@@ -1300,9 +1300,7 @@ fn window_reward(
                 .ok_or_else(|| ProductRefusal::TimedFormShape {
                     span: claim.facts().span(),
                     claim: claim.claim().occurrence().cloned(),
-                    member: fsl_semantics::check::timed_form_member_path(
-                        claim.claim(),
-                    ),
+                    member: fsl_semantics::check::timed_form_member_path(claim.claim()),
                 })?;
             json!([
                 "declared",
@@ -2936,9 +2934,7 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(ProductRefusal::TimedFormShape {
                 span: self.claim.facts().span(),
                 claim: self.claim.claim().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(
-                    self.claim.claim(),
-                ),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
             }
             .into());
         }
@@ -2984,9 +2980,7 @@ impl<'c> Builder<'_, '_, 'c> {
         ProductRefusal::TimedFormShape {
             span: self.claim.facts().span(),
             claim: self.claim.claim().occurrence().cloned(),
-            member: fsl_semantics::check::timed_form_member_path(
-                self.claim.claim(),
-            ),
+            member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
         }
         .into()
     }
@@ -4634,9 +4628,7 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(ProductRefusal::TimedFormShape {
                 span: self.claim.facts().span(),
                 claim: self.claim.claim().occurrence().cloned(),
-                member: fsl_semantics::check::timed_form_member_path(
-                    self.claim.claim(),
-                ),
+                member: fsl_semantics::check::timed_form_member_path(self.claim.claim()),
             }
             .into());
         }
@@ -6354,7 +6346,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 let magnitude =
                     Rational::new(Integer::from(edge.elapsed_ticks), Integer::from(self.scale))
                         .map_err(|_| fault("elapsed-reward-scale-is-positive"))?;
-                let unit = filament_exact::UnitId::declared(self.timed.source().unit_node().clone());
+                let unit =
+                    filament_exact::UnitId::declared(self.timed.source().unit_node().clone());
                 rewards.push((name, Value::Quantity(Quantity::new(magnitude, unit))));
             }
             if ProductStateStore::state_count(&self.nodes) >= self.max_states

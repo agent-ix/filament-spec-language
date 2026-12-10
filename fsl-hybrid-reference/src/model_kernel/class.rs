@@ -8,11 +8,13 @@
 use super::resources::{poll_handles, Resources, Stop};
 use super::source::Source;
 use filament_checked::node::{Arithmetic, NodeKind};
+use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, Cancel, Value, ValueType};
 use fsl_replay::{ExpansionGap, ExpressionSite, TermLocus, UnsupportedConstruct};
-use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
-use filament_checked::CheckedNode;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{
+    ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
+};
 use ix_trace_rs::implements;
 use std::time::Instant;
 
@@ -305,11 +307,15 @@ impl<'g> Classifier<'g> {
                     let arguments = values.split_off(start);
                     let state = self
                         .graph
-                        .checked().functions().function_state(function.get())
+                        .checked()
+                        .functions()
+                        .function_state(function.get())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     let signature = self
                         .graph
-                        .checked().functions().callable(state.name())
+                        .checked()
+                        .functions()
+                        .callable(state.name())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     if signature.parameters().len() != arguments.len() {
                         return Err(ExpansionGap::UnreachableFunction(function).into());

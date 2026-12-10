@@ -14,8 +14,8 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
-use crate::read::{read_checked_package_v2, V2ReadRefusal};
 use crate::emit::{EmitRefusal, TemporalClockSelection};
+use crate::read::{read_checked_package_v2, V2ReadRefusal};
 
 const TIMED: &str = "filament.temporal.timed/v1";
 const SOURCE: &str = "time Config dense unit ms;\n";

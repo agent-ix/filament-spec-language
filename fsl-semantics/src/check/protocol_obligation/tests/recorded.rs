@@ -12,7 +12,7 @@ use super::{
     ambiguous_population_model, assemble, assemble_against, changed, checked, edit,
     obligation_causes, only, other, refusals, BASE,
 };
-use crate::check::{CheckCause, SourceCheckedGraph, ObligationCause, ProtocolAnchorCause};
+use crate::check::{CheckCause, ObligationCause, ProtocolAnchorCause, SourceCheckedGraph};
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
 use filament_checked::model::protocol::ProtocolNodeId;

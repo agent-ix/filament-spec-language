@@ -1550,7 +1550,8 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Rows")
             .expect("the checked quantile");
-        let timed = TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
+        let timed =
+            TimedSystem::new(&system, &claim.subject().alias).expect("the timed hand model");
         let cancel = Cancel::new();
         let limits = ProbabilityDocumentLimits::for_exact(
             &crate::ExactProbLimits::default(),

@@ -194,7 +194,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         })
         .collect();
     let source_systems: Vec<_> = source_clause
-        .identity().aliases()
+        .identity()
+        .aliases()
         .iter()
         .map(|alias| {
             ModelSystem::for_hyper_alias(
@@ -279,7 +280,10 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     for left in &reachable[0] {
         for right in &reachable[1] {
             for (index, formula) in package_source_clause.formula().nodes().iter().enumerate() {
-                if !matches!(formula, filament_checked::model::temporal::FormulaNode::Holds { .. }) {
+                if !matches!(
+                    formula,
+                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                ) {
                     continue;
                 }
                 let atom =

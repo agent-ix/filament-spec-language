@@ -1841,20 +1841,19 @@ fn claim_bindings(
             let filament_exact::ValueType::Reference(object) = over.1 else {
                 return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
             };
-            let instances =
-                system
-                    .claim_instances(over.1)
-                    .map_err(|error| match error {
-                        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
-                            instance_graph_error(error)
-                        }
-                        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                            ExactProbabilityGraphError::NoInitialState
-                        }
-                        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                            ExactProbabilityGraphError::NoInstance
-                        }
-                    })?;
+            let instances = system
+                .claim_instances(over.1)
+                .map_err(|error| match error {
+                    fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                        instance_graph_error(error)
+                    }
+                    fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                        ExactProbabilityGraphError::NoInitialState
+                    }
+                    fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                        ExactProbabilityGraphError::NoInstance
+                    }
+                })?;
             let mut bindings = Vec::new();
             for instance in instances.as_slice() {
                 cx.work(1)?;
@@ -2313,14 +2312,16 @@ pub(super) fn fairness_premises_hold(
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
         return Ok(false);
     };
-    if claim.activation().is_each() || !matches!(claim.scheduler(), ProbScheduler::Every)
+    if claim.activation().is_each()
+        || !matches!(claim.scheduler(), ProbScheduler::Every)
         || until.clock_parts().is_some()
     {
         return Ok(false);
     }
     let mut cx = Context::new(limits, cancel, work);
     let input = system.input();
-    let Some(model) = input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
+    let Some(model) =
+        input.timed_model_in(&claim.subject().alias, &claim.subject().package.identity)
     else {
         return Ok(false);
     };

@@ -30,14 +30,15 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::check::{claim_exact_only, package_probabilistic_model};
 use fsl_semantics::check::{
     BindingValue, BodyTerm, CheckCause, CheckingLimitKind, GroupMember, LeafTerm, MemberTerm,
-    Owner, PackageDeclarations, PreconditionSite, ProbabilisticCause, SemanticCheckRefusal, SemanticNode, WeightOwner,
+    Owner, PackageDeclarations, PreconditionSite, ProbabilisticCause, SemanticCheckRefusal,
+    SemanticNode, WeightOwner,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::source::ClaimFacts;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
@@ -80,7 +81,8 @@ impl ModelQueries for CheckedProbabilisticModel {
 /// The facts of the claim `name`.
 fn facts_of<'g>(graph: &'g CheckedGraph, name: &str) -> &'g ClaimFacts {
     let index = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
         .position(|claim| claim.name() == name)
@@ -429,7 +431,11 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"))
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
     let raw = fsl_cst::parse(
@@ -963,7 +969,8 @@ fn exact_values_are_bounded_as_written() {
     ] {
         let graph = checked(&service(Some((STEADY, &steady_with_request(&value))), ""));
         let steady = graph
-            .checked().probabilistic_model()
+            .checked()
+            .probabilistic_model()
             .workload("Steady")
             .expect("Steady");
         assert_eq!(steady.operations()[0].1, expected, "{value:.40}");
@@ -1691,7 +1698,8 @@ fn a_checked_claim_and_a_reward_are_both_lowered() {
 /// The checked claim `C` of `body`.
 fn claim_of(graph: &CheckedGraph) -> &CheckedProbabilisticClaim {
     graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claim("C")
         .expect("the claim C checks")
 }
@@ -1709,7 +1717,8 @@ fn a_threshold_converts_within_the_rewards_dimension_and_refuses_another() {
         let ProbForm::Quantile {
             threshold: bound, ..
         } = &graph
-            .checked().probabilistic_model()
+            .checked()
+            .probabilistic_model()
             .claim("P95")
             .expect("P95")
             .form()
@@ -1720,7 +1729,8 @@ fn a_threshold_converts_within_the_rewards_dimension_and_refuses_another() {
     }
     let graph = checked(&p95("0.0005 s"));
     let ProbForm::Quantile { threshold, .. } = &graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claim("P95")
         .expect("P95")
         .form()
@@ -2283,7 +2293,8 @@ fn a_workload_of_another_model_is_foreign() {
     );
     let graph = checked(&body("Calm"));
     let checked_claim = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claim("NoFault")
         .expect("NoFault checks");
     assert_eq!(
@@ -2831,7 +2842,8 @@ fn exact_only_marks_the_claims_only_exact_evidence_decides() {
     ] {
         let graph = checked(&source);
         let found = graph
-            .checked().probabilistic_model()
+            .checked()
+            .probabilistic_model()
             .claims()
             .iter()
             .find(|claim| claim.name() == if case.starts_with("P95") { "P95" } else { "C" })
@@ -3360,7 +3372,10 @@ fn a_confidence_clause_states_all_three_parameters_once_or_none() {
         None,
         &claim("{ probability >= 0.999 [ holds(true) ] }"),
     ));
-    assert_eq!(none.checked().probabilistic_model().claims()[0].confidence(), None);
+    assert_eq!(
+        none.checked().probabilistic_model().claims()[0].confidence(),
+        None
+    );
     let reordered = checked(&service(
         None,
         &claim(
@@ -3828,7 +3843,10 @@ fn a_claims_subject_is_its_own_units_package() {
     )
     .unwrap_or_else(|refusals| panic!("b's claim checks: {refusals:?}"));
     let [claim] = graph.checked().probabilistic_model().claims() else {
-        panic!("one claim: {:?}", graph.checked().probabilistic_model().claims());
+        panic!(
+            "one claim: {:?}",
+            graph.checked().probabilistic_model().claims()
+        );
     };
     assert_eq!(claim.subject().package.identity, P);
 }
@@ -3843,7 +3861,8 @@ fn workload_zero_weight_follows_spec() {
          weight Server::attempt = 1; weight Server::reset = 0; }";
     let graph = checked(&service(Some((STEADY, reset_zero)), ""));
     let steady = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .workload("Steady")
         .expect("Steady is recorded");
     let weights: Vec<(&str, Rational)> = steady
@@ -3864,7 +3883,8 @@ fn workload_zero_weight_follows_spec() {
          weight Server::attempt = 0; weight Server::reset = 0; }";
     let graph = checked(&service(Some((STEADY, all_zero)), ""));
     let steady = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .workload("Steady")
         .expect("all-zero Steady is recorded");
     assert_eq!(

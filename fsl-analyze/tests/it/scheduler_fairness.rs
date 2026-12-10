@@ -9,9 +9,9 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
 use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
@@ -41,10 +41,10 @@ use fsl_replay::{
     ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 
+use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::check::{
     CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, TemporalCause,
 };
-use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::DocumentRef;
@@ -765,10 +765,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
     assert_eq!(
         package_clause_fairness(&branch),
-        branch
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        branch.clause().protocol_fairness().to_vec(),
         "strict package read retains branch target identity"
     );
     assert!(branch.fairness().iter().any(|member| matches!(
@@ -810,10 +807,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
     assert_eq!(
         package_clause_fairness(&attempt),
-        attempt
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        attempt.clause().protocol_fairness().to_vec(),
         "strict package read retains attempt target identity"
     );
     assert!(attempt.fairness().iter().any(|member| matches!(
@@ -837,10 +831,7 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
     assert_eq!(
         package_clause_fairness(&ordered),
-        ordered
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        ordered.clause().protocol_fairness().to_vec(),
         "package reader preserves first-occurrence order across target classes"
     );
     let missing = check_refusal(&with_constraint("", "fair weak Missing;"));
@@ -934,8 +925,7 @@ fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
     .expect("mixed fairness emits with its selected TCB-01 clock");
     // The resolved form: a node's ids name graph positions, not operand slots.
     let wire: Value =
-        fsl_package::wire_id::resolved_package_value(emitted.package().bytes())
-            .expect("wire JSON");
+        fsl_package::wire_id::resolved_package_value(emitted.package().bytes()).expect("wire JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");
@@ -1156,9 +1146,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
             .temporal_clause_form(&occurrence)
             .expect("package form retains compensation fairness");
         let source_clause = checked.checked().temporal_clauses()[0].clause();
-        let expected: Vec<_> = source_clause
-            .protocol_fairness()
-            .to_vec();
+        let expected: Vec<_> = source_clause.protocol_fairness().to_vec();
         let actual: Vec<_> = package_form
             .protocol_fairness
             .iter()
@@ -1308,7 +1296,6 @@ pub(crate) fn chatter_without_clause_and_its_authored_target() -> (
     );
     let target = with_target
         .clause()
-        
         .protocol_fairness()
         .first()
         .expect("the clause carries one protocol target")
@@ -1333,11 +1320,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
                 "d",
             );
         let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
-        assert_eq!(
-            chatter.clause().protocol_fairness().len(),
-            1,
-            "{fairness}"
-        );
+        assert_eq!(chatter.clause().protocol_fairness().len(), 1, "{fairness}");
         let selections = tcb_01_event_position_selection(&chatter.checked);
         let outcome = check_protocol(
             ProtocolCheckRequest {
@@ -1419,10 +1402,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
     assert_eq!(
         package_clause_fairness(&chatter),
-        chatter
-            .clause()
-            .protocol_fairness()
-            .to_vec(),
+        chatter.clause().protocol_fairness().to_vec(),
         "strict package read retains the root target identity"
     );
     let selections = tcb_01_event_position_selection(&chatter.checked);
@@ -1435,8 +1415,7 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     )
     .expect("the root fairness target emits through the package route");
     let wire: Value =
-        fsl_package::wire_id::resolved_package_value(emitted.package().bytes())
-            .expect("wire JSON");
+        fsl_package::wire_id::resolved_package_value(emitted.package().bytes()).expect("wire JSON");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");

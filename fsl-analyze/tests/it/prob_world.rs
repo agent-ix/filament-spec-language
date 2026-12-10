@@ -17,6 +17,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::CheckedReward;
 use filament_exact::{Integer, ScalarLimits, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
@@ -26,12 +28,10 @@ use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
-use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::CheckedReward;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{declared_type_universe_for, ObservationLimits};
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 

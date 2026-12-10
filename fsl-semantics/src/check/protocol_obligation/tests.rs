@@ -21,7 +21,7 @@ use super::{
 };
 use crate::check::refusal::{ObservationReason, SlotKind};
 use crate::check::{
-    CheckCause, SourceCheckedGraph, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal,
+    CheckCause, PackageDeclarations, ProtocolAnchorCause, SemanticCheckRefusal, SourceCheckedGraph,
 };
 use filament_checked::model::protocol::CaptureOwner;
 use filament_checked::model::protocol::CaptureStage;
@@ -340,7 +340,8 @@ fn the_activation_is_checked_and_recorded() {
     );
 
     let graph = checked(&plain("on each (opened: M::Tick)", ""));
-    let CheckedActivation::OnEach { guard, .. } = &graph.checked().protocols()[0].obligations().activation()
+    let CheckedActivation::OnEach { guard, .. } =
+        &graph.checked().protocols()[0].obligations().activation()
     else {
         panic!("an `on each` activation");
     };

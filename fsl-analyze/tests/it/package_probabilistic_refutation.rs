@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact refutations retain their negative witness, replay and charges from bytes.
 
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::{Meter, Value};
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_forms::cst;
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,

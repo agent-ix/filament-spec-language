@@ -579,7 +579,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     Err(Failure::Unsupported(_)) => {
                         let key = self
                             .graph
-                            .checked().node_key(node)
+                            .checked()
+                            .node_key(node)
                             .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
                         return Err(Failure::Unsupported(Outside {
                             construct: filament_eval::UntranslatableConstruct::Operation(
@@ -875,9 +876,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
             self.state.insert(index, State::Unsupported);
             return Ok(None);
         };
-        let outside =
-            first_outside_body(graph.checked(), callable.parameters(), function.body(), self.coverage)
-                .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
+        let outside = first_outside_body(
+            graph.checked(),
+            callable.parameters(),
+            function.body(),
+            self.coverage,
+        )
+        .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
         if let Some(outside) = outside {
             self.state.insert(index, State::Unsupported);
             return Err(Failure::Unsupported(outside));
@@ -921,7 +926,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
     fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
         let key = self
             .graph
-            .checked().node_key(node)
+            .checked()
+            .node_key(node)
             .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
         Ok(Outside {
             construct: filament_eval::UntranslatableConstruct::Operation(key.clone()),
@@ -1151,7 +1157,9 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((_, parameter_type)) = self
             .graph
-            .checked().functions().function_state(*function)
+            .checked()
+            .functions()
+            .function_state(*function)
             .and_then(|function| function.parameters().get(position))
         else {
             return Err(fault("jit-call-parameter-present").into());

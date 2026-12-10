@@ -299,7 +299,8 @@ fn refinement_claims(
     assert!(refinement.facts().proof_eligible());
     let node = refinement.identity().expect("emits").clone();
     let obligations = refinement
-        .facts().step_simulations()
+        .facts()
+        .step_simulations()
         .iter()
         .map(|entry| entry.occurrence().clone())
         .collect::<Vec<_>>();
@@ -493,7 +494,11 @@ fn derived_items_take_temporal_trace_from_their_item_kind_on_any_anchor() {
         (&untimed.package, ItemKind::DeadlockFreedom),
         (&timed.package, ItemKind::TimeLockFreedom),
     ] {
-        let (_, root) = package.checker_record().model_roots().next().expect("a model_root");
+        let (_, root) = package
+            .checker_record()
+            .model_roots()
+            .next()
+            .expect("a model_root");
         let anchor = OccurrenceKey::generated(root);
         let settled = settle(
             package,
@@ -602,7 +607,9 @@ fn a_boolean_value_clause_is_read_on_its_expression_node() {
         );
     }
     let function = graph
-        .checked().functions().callable("subject")
+        .checked()
+        .functions()
+        .callable("subject")
         .expect("subject is callable")
         .identity();
     assert_eq!(
@@ -667,15 +674,20 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         .iter()
         .find(|clause| clause.name() == "StateOk")
         .expect("the fixture has its named state clause");
-    let state_claim = OccurrenceKey::new(state_clause.identity().clone(), state_clause.claim().clone());
+    let state_claim = OccurrenceKey::new(
+        state_clause.identity().clone(),
+        state_clause.claim().clone(),
+    );
     let temporal_clause = package
         .checked()
         .temporal_clauses()
         .iter()
         .find(|clause| clause.clause().name() == "TemporalProgress")
         .expect("the fixture has its named temporal clause");
-    let temporal_claim =
-        OccurrenceKey::new(temporal_clause.identity().clone(), temporal_clause.claim().clone());
+    let temporal_claim = OccurrenceKey::new(
+        temporal_clause.identity().clone(),
+        temporal_clause.claim().clone(),
+    );
     let test_a = Candidate::new(fsl_foundation::BackendId::new("fsl.test-a"));
     let test_c = Candidate::new(fsl_foundation::BackendId::new("fsl.test-c"));
     let provider = CountingUnknownProvider::new();
@@ -948,7 +960,8 @@ fn each_claim_form_is_read_from_its_node_tag_form_and_role() {
     let package = value_package();
     let function = package
         .checked()
-        .functions().callable("subject")
+        .functions()
+        .callable("subject")
         .expect("subject is callable")
         .identity();
     let scalar = package

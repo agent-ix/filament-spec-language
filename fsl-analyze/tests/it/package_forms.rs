@@ -1619,7 +1619,8 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
         // source form's (FR-850-AC-8).
         assert_eq!(
             package_facts.span(),
-            crate::fixture_ids::temporal_facts(handoff.compiled.checked().checker_record(), source).span()
+            crate::fixture_ids::temporal_facts(handoff.compiled.checked().checker_record(), source)
+                .span()
         );
         assert_eq!(
             format!("{package:?}"),
@@ -1643,7 +1644,6 @@ const STATE_GRAPH_CLAIMS: &str = "\
 fn graph_predicates(
     form: &filament_checked::model::state_graph::StateGraphForm,
 ) -> Vec<&filament_checked::model::state_graph::CheckedStatePredicate> {
-
     match form.view() {
         StateGraphFormView::Possible { target } => vec![target],
         StateGraphFormView::AlwaysPossible { from, target } => vec![from, target],
@@ -1688,15 +1688,24 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         assert_eq!(package.name(), name);
         assert_eq!(
             package_facts.span(),
-            crate::fixture_ids::state_graph_span(handoff.compiled.checked().checker_record(), source),
+            crate::fixture_ids::state_graph_span(
+                handoff.compiled.checked().checker_record(),
+                source
+            ),
             "{name}"
         );
         assert_eq!(package.over(), source.over(), "{name}");
         assert_eq!(package.occurrence(), source.occurrence(), "{name}");
         assert_eq!(package.claim().kind(), source.claim().kind(), "{name}");
         assert_eq!(
-            fsl_semantics::source::state_graph_requirements(package.claim(), occurrence.node().clone()),
-            fsl_semantics::source::state_graph_requirements(source.claim(), occurrence.node().clone()),
+            fsl_semantics::source::state_graph_requirements(
+                package.claim(),
+                occurrence.node().clone()
+            ),
+            fsl_semantics::source::state_graph_requirements(
+                source.claim(),
+                occurrence.node().clone()
+            ),
             "{name}"
         );
         assert_eq!(
@@ -1731,8 +1740,8 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
 fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
-    use fsl_eval::simulation::model::ModelEvaluator;
     use filament_checked::model::state_graph::PredicateRole;
+    use fsl_eval::simulation::model::ModelEvaluator;
     let (_ws, handoff, mut budget) = handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
@@ -1821,8 +1830,8 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
 fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
-    use fsl_eval::simulation::model::ModelEvaluator;
     use filament_checked::model::state_graph::PredicateRole;
+    use fsl_eval::simulation::model::ModelEvaluator;
     let (_ws, handoff, mut budget) = handoff_of(
         "package-forms-false-literal",
         "possible NeverHolds using v over (c: M::Counter) { false }\n\
@@ -1991,8 +2000,9 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .conditions()
                 .get(&source_id.index())
                 .expect("a holds atom has a condition");
-            let expected = derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
-                .expect("the source atom reads");
+            let expected =
+                derive_atom_reads(graph, &model, clause.clause().over(), condition.root())
+                    .expect("the source atom reads");
             let read = package
                 .holds_reads(&model, &key, atom.position)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()));
@@ -2007,8 +2017,8 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .map(|(name, value_type)| (name.to_owned(), value_type.clone())),
         );
         if let Some((guard, _)) = clause.guard() {
-            let expected =
-                derive_guard_reads(graph, &model, &binders, guard.root()).expect("the source guard reads");
+            let expected = derive_guard_reads(graph, &model, &binders, guard.root())
+                .expect("the source guard reads");
             let read = package
                 .activation_guard_reads(&model, &key)
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()))

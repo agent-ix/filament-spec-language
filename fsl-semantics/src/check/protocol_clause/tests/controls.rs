@@ -24,7 +24,10 @@ fn control(kind: filament_semantic_value::protocol::ProtocolNodeKind) -> Checked
 #[test]
 fn no_specified_control_is_unstepped() {
     let graph = checks(&recovery_flow("Main::Committed", ""));
-    let protocol = graph.checked().protocol("RecoveryFlow").expect("checked protocol");
+    let protocol = graph
+        .checked()
+        .protocol("RecoveryFlow")
+        .expect("checked protocol");
     assert_eq!(
         control(filament_semantic_value::protocol::ProtocolNodeKind::Finish).step(),
         ControlStep::Finish

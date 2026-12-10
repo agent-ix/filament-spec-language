@@ -1469,7 +1469,10 @@ mod tests {
         // Step 5: a freshly rebuilt correspondence with the entry
         // reproduces exactly step 3's resolution.
         let mut rebuilt = model_correspondence();
-        assert_eq!(record_correspondence(&mut rebuilt, frame.anchor().clone(), context_decl.clone()), Ok(()));
+        assert_eq!(
+            record_correspondence(&mut rebuilt, frame.anchor().clone(), context_decl.clone()),
+            Ok(())
+        );
         assert_eq!(rebuilt.resolve(&frame.anchor()), Some(&context_decl));
     }
 }

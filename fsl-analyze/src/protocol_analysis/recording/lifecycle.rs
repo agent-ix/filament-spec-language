@@ -1833,13 +1833,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         {
             return evidence_invalid_at(prefix, "/observations", original, "instance");
         }
-        let (matches, admitted) = record_matches(
-            system,
-            prefix,
-            protocol,
-            step,
-            observation,
-        )?;
+        let (matches, admitted) = record_matches(system, prefix, protocol, step, observation)?;
         match matches {
             None => return Ok(incomplete()),
             Some(false) => return evidence_invalid_at(prefix, "/observations", original, "record"),
@@ -2114,7 +2108,12 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
+                        prefix.admit_work(super::key_units(
+                            document,
+                            label,
+                            position,
+                            "registration",
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2202,7 +2201,12 @@ fn inspect_origin<'p, M: MemoryModel>(
                         continue;
                     }
                     if let Some(label) = generation.registration_label {
-                        prefix.admit_work(super::key_units(document, label, position, "registration"))?;
+                        prefix.admit_work(super::key_units(
+                            document,
+                            label,
+                            position,
+                            "registration",
+                        ))?;
                         if document.observations[label].keys.get("registration")
                             != document.observations[position].keys.get("registration")
                         {
@@ -2656,7 +2660,11 @@ fn node_matches<M: MemoryModel>(
     }
     // The original checked by-role table is retained on both facades.
     prefix.admit_work(protocol.owners.len() as u128)?;
-    if let Some(owner) = protocol.owners.iter().find(|owner| owner.node() == expected) {
+    if let Some(owner) = protocol
+        .owners
+        .iter()
+        .find(|owner| owner.node() == expected)
+    {
         let role = protocol
             .roles
             .get(owner.role())
@@ -2701,7 +2709,8 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         return Ok(false);
     }
     prefix.admit_work(
-        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len()) as u128
+        (protocol.controls.controls().len() + protocol.owners.len() + closure.premises.len())
+            as u128
             + 1,
     )?;
     prefix.admit_work(
@@ -2826,15 +2835,7 @@ fn inspect_on_each<M: MemoryModel>(
         {
             return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
         }
-        match record_matches(
-            system,
-            prefix,
-            protocol,
-            step,
-            observation,
-        )?
-        .0
-        {
+        match record_matches(system, prefix, protocol, step, observation)?.0 {
             None => return Ok(incomplete()),
             Some(false) => {
                 return evidence_invalid_at(prefix, "/observations", original, "record");

@@ -3,13 +3,13 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::Identifier;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
-    OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind,
-    ProcessStepRecord, ValueTypeRef,
+    OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind, ProcessStepRecord,
+    ValueTypeRef,
 };
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 use ix_trace_rs::trace;

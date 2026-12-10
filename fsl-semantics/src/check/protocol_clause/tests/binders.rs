@@ -406,7 +406,8 @@ fn two_protocols_sharing_an_ordinary_binder_name_both_check() {
     let combined = shared_binder_protocols();
     let checked = checks(&combined);
     let names: Vec<&str> = checked
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .map(|protocol| protocol.name())
         .collect();

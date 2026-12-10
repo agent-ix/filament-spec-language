@@ -7,8 +7,9 @@
 //! step records. It builds no transition system of its own; the one
 //! `fsl-eval` protocol system steps the trace.
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use crate::analyze::NoLetters;
+use filament_checked::model::protocol::CheckedProtocol;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{
@@ -30,7 +31,6 @@ use fsl_replay::{
     ModelTraceSubject, ProtocolTraceEnd, ProtocolTraceSubject, QualifiedName, ReplayTargetMembers,
     RequestTargetWire, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use filament_checked::model::protocol::CheckedProtocol;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -807,9 +807,7 @@ impl<'a> ReplaySubject<'a, '_> {
                     .ok_or(ReplayFault::Broken)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        required.sort_by_cached_key(|node| {
-            fsl_package::wire_id::structural_id(&node.identity())
-        });
+        required.sort_by_cached_key(|node| fsl_package::wire_id::structural_id(&node.identity()));
         Ok(required)
     }
 

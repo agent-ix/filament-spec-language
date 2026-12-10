@@ -142,7 +142,12 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             .expect("the unit checks");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     for (index, expected) in [(19, interval(0, 10)), (20, ValueType::Integer)] {
-        let mut pending = vec![graph.checked().functions().function_state(index).expect("RR function").body()];
+        let mut pending = vec![graph
+            .checked()
+            .functions()
+            .function_state(index)
+            .expect("RR function")
+            .body()];
         let addition = loop {
             let node = pending.pop().expect("RR addition exists");
             if matches!(node.kind(), NodeKind::Arithmetic(..)) {
@@ -242,7 +247,9 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         ),
     ] {
         let body = graph
-            .checked().functions().function_state(index)
+            .checked()
+            .functions()
+            .function_state(index)
             .expect("function checked")
             .body();
         let mut pending = vec![body];
@@ -258,7 +265,13 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             if matches!(node.kind(), NodeKind::If { .. }) && function != "ifb" {
                 let lowered = graph
                     .semantic_graph()
-                    .node(graph.checked().node_key(node).expect("control keyed").clone())
+                    .node(
+                        graph
+                            .checked()
+                            .node_key(node)
+                            .expect("control keyed")
+                            .clone(),
+                    )
                     .expect("control lowered");
                 assert_eq!(
                     graph_type(&graph, lowered.semantic_type().expect("control type")),
@@ -275,7 +288,11 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                     &checked_type,
                     "{function} checked interval"
                 );
-                let key = graph.checked().node_key(node).expect("division keyed").clone();
+                let key = graph
+                    .checked()
+                    .node_key(node)
+                    .expect("division keyed")
+                    .clone();
                 let lowered = graph
                     .semantic_graph()
                     .node(key.clone())
@@ -295,7 +312,11 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                     NodeKind::IntegerDivision { .. } | NodeKind::Local(_)
                 ) {
                     narrows += 1;
-                    let narrow_key = graph.checked().node_key(node).expect("coercion keyed").clone();
+                    let narrow_key = graph
+                        .checked()
+                        .node_key(node)
+                        .expect("coercion keyed")
+                        .clone();
                     let lowered = graph
                         .semantic_graph()
                         .node(narrow_key.clone())

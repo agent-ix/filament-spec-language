@@ -10,6 +10,7 @@
 
 use crate::derived_request_support::{counter_body, settled, settled_owned, written};
 use filament_checked::model::capability::Capability;
+use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -36,7 +37,6 @@ use fsl_route::model_request::{ModelRequest, WrittenRequest};
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::{DerivedLimits, ExtentClassification, ItemKind, RequestItem};
-use filament_checked::model::terminal::TerminalMismatch;
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;

@@ -350,7 +350,8 @@ fn marked_scalar_key(package: &CheckedPackage, model: &Json) -> OccurrenceKey {
             }
             let location = package
                 .checked()
-                .occurrences().resolve(&key.node().clone(), key.origin())?;
+                .occurrences()
+                .resolve(&key.node().clone(), key.origin())?;
             (location.path() == path).then(|| key.clone())
         })
         .collect();
@@ -367,7 +368,8 @@ fn package_of_mode(declarations: &str, mode: CheckMode) -> CheckedPackage {
 fn wire_of(package: &CheckedPackage, function: &str) -> filament_exact::NodeKey {
     let callable = package
         .checked()
-        .functions().callable(function)
+        .functions()
+        .callable(function)
         .expect("the function exists");
     package
         .checker_record()
@@ -999,7 +1001,8 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
     );
     let package_location = package
         .checked()
-        .occurrences().resolve(&at.locus.node().clone(), at.locus.origin())
+        .occurrences()
+        .resolve(&at.locus.node().clone(), at.locus.origin())
         .expect("the locus is an occurrence of the package");
     assert_eq!(package_location, &expected);
     assert_ne!(at.locus, key);
@@ -1041,7 +1044,8 @@ fn an_undefinedness_inside_a_callee_is_located_in_the_callees_body() {
     let at = found.reproduced.violation().undefined.as_ref().unwrap();
     let location = package
         .checked()
-        .occurrences().resolve(&at.locus.node().clone(), at.locus.origin())
+        .occurrences()
+        .resolve(&at.locus.node().clone(), at.locus.origin())
         .unwrap();
     // The call site is not a second locus: the locus lies in the callee.
     assert!(

@@ -262,14 +262,18 @@ impl Case {
         let claim = match self.form {
             Form::Safety => ReferenceTimedClaim::Safety(
                 graph
-                    .checked().temporal_clauses()
+                    .checked()
+                    .temporal_clauses()
                     .iter()
                     .find(|node| node.clause().name() == self.claim)
                     .expect("the clause is declared"),
             ),
             Form::Possible => ReferenceTimedClaim::Possible(
                 graph
-                    .checked().state_graph_claims().iter().find(|claim| claim.name() == self.claim)
+                    .checked()
+                    .state_graph_claims()
+                    .iter()
+                    .find(|claim| claim.name() == self.claim)
                     .expect("the claim is declared"),
             ),
         };

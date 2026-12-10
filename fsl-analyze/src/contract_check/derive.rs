@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent operation-contract case derivation (FSpec FR-485).
 
-use filament_checked::model::operation::OperationKey;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_exact::{EffectiveId, Identifier, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -15,7 +15,7 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AbstractionKey};
+use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -74,7 +74,8 @@ fn operation_key(
     let graph = package.checker_record();
     Ok(OperationKey {
         declaring: graph
-            .checked().object_type_key(&declaring)
+            .checked()
+            .object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
         operation: Identifier::new(name)
@@ -385,8 +386,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     fn anchor_of(&self, declaring: &EffectiveId, name: &str) -> Option<NodeKey> {
-        self.package
-            .and_then(|package| package.checker_record().operation_anchor_of(declaring.clone(), name))
+        self.package.and_then(|package| {
+            package
+                .checker_record()
+                .operation_anchor_of(declaring.clone(), name)
+        })
     }
 
     fn operation_cases(
@@ -455,8 +459,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         step: ExecutionStep,
     ) -> ContractExecution {
         let operation = operation.and_then(|(declaring, name)| {
-            self.package
-                .and_then(|package| package.checker_record().operation_anchor_of(declaring, name))
+            self.package.and_then(|package| {
+                package
+                    .checker_record()
+                    .operation_anchor_of(declaring, name)
+            })
         });
         self.execution_anchor(context, operation, pre, step)
     }

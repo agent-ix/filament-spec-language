@@ -47,9 +47,7 @@ fn a_two_model_event_position_hyper_clause_emits_rows_per_trace() {
         },
     )
     .expect("the two-model hyper clause compiles");
-    let occurrence = clause
-        .occurrence()
-        .expect("the clause is assembled");
+    let occurrence = clause.occurrence().expect("the clause is assembled");
     let rows = emitted.temporal_binding_rows();
     let s = rows
         .get_for_trace(occurrence.node(), occurrence.origin().ordinal(), "s")

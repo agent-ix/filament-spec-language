@@ -14,6 +14,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::task::Workload;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, Identifier, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -22,11 +27,6 @@ use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
 };
-use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::task::Workload;
 
 use ix_trace_rs::implements;
 
@@ -498,7 +498,8 @@ pub(super) fn reward_objective(
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
         let occurrence = claim
-            .claim().occurrence()
+            .claim()
+            .occurrence()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package
             .package()

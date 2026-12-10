@@ -484,7 +484,10 @@ fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
         "probabilistic FairTerminates using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.99 [ eventually holds(p.done) ] }",
     ));
     let claim = world.claim("FairTerminates");
-    let occurrence = claim.claim().occurrence().expect("the package claim occurrence");
+    let occurrence = claim
+        .claim()
+        .occurrence()
+        .expect("the package claim occurrence");
     let boolean = crate::fixture_ids::node_key([99]);
     let record = RequirementRecord::model_claim(
         fsl_semantics::check::probabilistic_claim_requirements(
@@ -4826,9 +4829,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
     .expect("the exact document remains independently readable");
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let claim = world.claim("Upper");
-    let over = claim
-        .over()
-        .expect("the upper claim binds over objects");
+    let over = claim.over().expect("the upper claim binds over objects");
     let instances = system
         .claim_instances(&over.1)
         .expect("both bindings are admitted");

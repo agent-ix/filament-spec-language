@@ -105,7 +105,10 @@ fn a_mode_switch_is_checked_in_source_order_and_requires_a_release_to_back_a_cla
          mode Ctl hi on ConfigVersion::command;",
     );
     let [first, second] = graph.checked().task_sets().mode_switches() else {
-        panic!("two mode switches: {:?}", graph.checked().task_sets().mode_switches());
+        panic!(
+            "two mode switches: {:?}",
+            graph.checked().task_sets().mode_switches()
+        );
     };
     assert_eq!(first.task_set(), "Ctl");
     assert_eq!(first.operation().name(), "attemptUpdate");
@@ -140,7 +143,8 @@ fn a_mode_switch_is_checked_in_source_order_and_requires_a_release_to_back_a_cla
          schedulable CtlFp on Ctl under fixed_priority;",
     );
     let claim = unbacked
-        .checked().task_sets()
+        .checked()
+        .task_sets()
         .claims()
         .iter()
         .find(|claim| claim.task_set() == "Ctl")
@@ -160,7 +164,8 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
          release Ctl.a on ConfigVersion::attemptUpdate;",
     );
     let release_claim = released
-        .checked().task_sets()
+        .checked()
+        .task_sets()
         .claims()
         .iter()
         .find(|claim| claim.task_set() == "Ctl")
@@ -173,7 +178,8 @@ fn only_a_task_set_with_a_checked_release_requires_a_task_product() {
 
     let unreleased = checked("schedulable CtlFp on Ctl under fixed_priority;");
     let unbacked_claim = unreleased
-        .checked().task_sets()
+        .checked()
+        .task_sets()
         .claims()
         .iter()
         .find(|claim| claim.task_set() == "Ctl")
@@ -196,7 +202,8 @@ fn an_operation_that_releases_nothing_records_no_release() {
     };
     let other = check("release Ctl.a on ConfigVersion::command;")
         .expect("command releases a")
-        .checked().task_sets()
+        .checked()
+        .task_sets()
         .releases()
         .first()
         .map(|release| release.operation().key().clone())

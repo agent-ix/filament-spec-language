@@ -422,9 +422,10 @@ fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
 /// The separate checker's verdict on `bytes` as the claim `Probe` of `world`.
 fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(), String> {
     let claims = world.package.checked().probabilistic_model().claims();
-    let identity = fsl_analyze::analyze::claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), "Probe"),
-    )
+    let identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        "Probe",
+    ))
     .expect("identity");
     match world
         .checker()

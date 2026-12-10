@@ -727,7 +727,8 @@ impl Subject {
             }
             EngineItem::Schedulability { claim: name } => {
                 let claim = graph
-                    .checked().task_sets()
+                    .checked()
+                    .task_sets()
                     .claims()
                     .iter()
                     .find(|claim| claim.name() == *name)

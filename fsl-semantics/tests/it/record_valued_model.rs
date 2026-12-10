@@ -326,7 +326,9 @@ fn the_type_environment_gives_record_fields_the_record_value_type() {
         .function_identity("previous")
         .expect("the optional model field reader");
     let read = graph
-        .checked().functions().function_by_identity(&previous)
+        .checked()
+        .functions()
+        .function_by_identity(&previous)
         .expect("the checked field reader")
         .body();
     assert_eq!(

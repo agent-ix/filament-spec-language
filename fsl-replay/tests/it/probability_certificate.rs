@@ -2,6 +2,10 @@
 //! FR-201's bounded checker adapter starts from an admitted checked model and
 //! reaches it only through the claim binder.
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ReachTarget;
 use filament_exact::{Cancel, CancelCause, Integer, NodeKey, Rational};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -15,10 +19,6 @@ use fsl_replay::{
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
     ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -58,7 +58,8 @@ fn claims(world: &World) -> &[CheckedProbabilisticClaim] {
 fn claim_refs(world: &World) -> Vec<fsl_replay::ClaimRef<'_>> {
     let graph = world.package().checker_record();
     graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
@@ -69,7 +70,8 @@ fn claim_refs(world: &World) -> Vec<fsl_replay::ClaimRef<'_>> {
 fn by_form(world: &World, wanted: impl Fn(&ProbForm) -> bool) -> fsl_replay::ClaimRef<'_> {
     let graph = world.package().checker_record();
     graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
@@ -653,7 +655,9 @@ fn binder_refuses_unbound_nodes_and_unsupported_forms() {
 
     // A node no claim of the full list carries binds nothing.
     let foreign = node_of(claim_refs(&other)[0]);
-    assert!(claim_refs(&world).into_iter().all(|claim| node_of(claim) != foreign));
+    assert!(claim_refs(&world)
+        .into_iter()
+        .all(|claim| node_of(claim) != foreign));
     assert_eq!(
         check(&system, claims(&world), &foreign, &certificate),
         Err(ExactProbabilityGraphError::ClaimNotBound)

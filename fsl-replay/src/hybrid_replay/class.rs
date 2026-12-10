@@ -5,8 +5,10 @@
 //! unary `-`, `+`, `-` and `*`; guards, resets, invariants and initial
 //! conditions are Boolean combinations of comparisons of such terms.
 
-use fsl_semantics::check::{ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex};
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{
+    ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
+};
 use std::ops::ControlFlow;
 
 use super::expand::{Exp, Expander, TermLocus};
@@ -566,7 +568,9 @@ mod tests {
     fn bounded_branch_conditional_and_call_walks_match_expected_outputs() {
         let graph = super::super::tests::graph_for_class_walk();
         let drag_body_call = graph
-            .checked().functions().function_state(1)
+            .checked()
+            .functions()
+            .function_state(1)
             .expect("the drag function exists")
             .body()
             .id()

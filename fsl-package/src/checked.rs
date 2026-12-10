@@ -777,7 +777,6 @@ impl CheckedPackage {
         &self.selected_rows
     }
 
-
     /// This package's checked graph, shared: an importing package's E3
     /// types an imported name from it (ADR-015 D-5).
     pub fn shared_graph(&self) -> Arc<SourceCheckedGraph> {

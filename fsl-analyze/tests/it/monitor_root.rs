@@ -309,8 +309,7 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
 
 fn json(root: &PlanRoot) -> serde_json::Value {
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes())
-        .unwrap()
+    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes()).unwrap()
 }
 
 /// The first of each kind of the plan root's keys: the root and its four
@@ -1221,7 +1220,8 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
     }
     let graph = checked.package().checker_record();
     let clause = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .find(|node| node.clause().name() == "C")
         .expect("the retained selected clause");
@@ -1238,7 +1238,10 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
         })
         .expect("the selected model object key")
     );
-    assert_eq!(source.source, filament_checked::model::temporal::TimeSourceKind::Dense);
+    assert_eq!(
+        source.source,
+        filament_checked::model::temporal::TimeSourceKind::Dense
+    );
     assert!(source.tick_operation_anchor.is_none());
     assert!(source.tick_operation_key.is_none());
     assert!(source
@@ -1270,7 +1273,11 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     let order = root
         .model_step_order(filament_canonical::Limits::new(1 << 20))
         .unwrap();
-    let source = &root.checked_unit().package().checker_record().time_sources()[0];
+    let source = &root
+        .checked_unit()
+        .package()
+        .checker_record()
+        .time_sources()[0];
     let expected = serde_json::json!({
         "kind": "model-step",
         "model": structural_id(&source.model_node),
@@ -1324,7 +1331,11 @@ fn model_step_order_retains_digital_operation_and_period_and_distinguishes_sourc
         let order = root
             .model_step_order(filament_canonical::Limits::new(1 << 20))
             .unwrap();
-        let source = &root.checked_unit().package().checker_record().time_sources()[0];
+        let source = &root
+            .checked_unit()
+            .package()
+            .checker_record()
+            .time_sources()[0];
         let value: serde_json::Value = serde_json::from_slice(order.bytes()).unwrap();
         assert_eq!(
             value["model"],
@@ -1679,7 +1690,11 @@ fn reach_model_type(reached: ReachedModelType) {
         .association_canonical_bytes()
         .expect("the owner retained its association value");
     assert!(matches!(
-        root.checked_unit().package().checker_record().time_sources()[0].source,
+        root.checked_unit()
+            .package()
+            .checker_record()
+            .time_sources()[0]
+            .source,
         filament_checked::model::temporal::TimeSourceKind::Dense
     ));
     let authority = filament_contract_model::SelectedMonitorAuthorityRow::try_new(

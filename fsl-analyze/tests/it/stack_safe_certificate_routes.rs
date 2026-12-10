@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::FormulaNode;
-use filament_checked::model::temporal::UnaryTemporal;
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::node::NodeKind;
 use filament_exact::{Cancel, LimitKind, NodeKey, NodePathIter, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -513,7 +513,10 @@ fn stack_safe_prove_provider_deep() {
                 initial: subject.simulation.initial,
                 universes: subject.simulation.universes,
             },
-            &SourceProvision::single(world.package.checker_record().source(), world.source.as_bytes()),
+            &SourceProvision::single(
+                world.package.checker_record().source(),
+                world.source.as_bytes(),
+            ),
             &[NegotiatedItem {
                 item,
                 disposition: RouteDisposition::Supported(candidate),

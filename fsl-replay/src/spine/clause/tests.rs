@@ -1017,9 +1017,7 @@ fn run_clause_evaluates_a_function_selection_with_a_reference_argument() {
         arguments: vec![ClauseArgument {
             parameter: "n".to_owned(),
             value: ClauseArgumentValue::Reference {
-                population: fsl_semantics::model::key::PopulationKey::decode(
-                    population_identity(),
-                ),
+                population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
                 key: "a".to_owned(),
             },
         }],
@@ -1059,9 +1057,7 @@ fn run_clause_refuses_an_unresolved_reference_argument() {
         arguments: vec![ClauseArgument {
             parameter: "n".to_owned(),
             value: ClauseArgumentValue::Reference {
-                population: fsl_semantics::model::key::PopulationKey::decode(
-                    population_identity(),
-                ),
+                population: fsl_semantics::model::key::PopulationKey::decode(population_identity()),
                 key: "ghost".to_owned(),
             },
         }],

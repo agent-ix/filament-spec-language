@@ -34,14 +34,14 @@ use crate::check::node_key::{
     NodeRef, NodeTag, Owner,
 };
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use crate::model::variant_declaration::VariantTypeDeclaration;
+use crate::model::clock_reference::PlaceRow;
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };
 use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
 use crate::model::state::ModelDeclarationTable;
-use crate::model::clock_reference::PlaceRow;
+use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
 };
@@ -3134,7 +3134,7 @@ impl<'a> Lowering<'a> {
             key.clone(),
             declaration.clone(),
         )
-            .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
+        .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         Ok(key)
     }
 
@@ -3178,7 +3178,7 @@ impl<'a> Lowering<'a> {
             key.clone(),
             declaration.clone(),
         )
-            .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
+        .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         self.record(key.clone(), OccurrenceRole::Declaration, location.clone());
 
         let effective = model

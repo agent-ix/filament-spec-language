@@ -23,11 +23,11 @@ use crate::{
     SeparationReason, SeparationStep, StateClauseCounterexample, StateClauseReplayResult,
     ValuePathStep, ValuePathSubject, WitnessEnvelope, WitnessFailure, WitnessSettlement,
 };
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
 use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
 use fsl_eval::value::ClauseEvaluation;
 use fsl_foundation::value_wire::ValueWireError;
-use filament_checked::model::semantic_graph::Operator;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -1835,7 +1835,10 @@ fn evaluate(
     let (selection, snapshots) = selection(clause, snapshot, self_key);
     let packages = fsl_model_intake::package_input([unit.domain_document.as_slice()]).unwrap();
     let graph = unit.compiled.package.checker_record();
-    let declaration = graph.checked().state_clause(clause).expect("the clause is declared");
+    let declaration = graph
+        .checked()
+        .state_clause(clause)
+        .expect("the clause is declared");
     let invocations = BTreeMap::new();
     let observations = admit_clause_observations(
         graph,
@@ -1866,9 +1869,18 @@ fn evaluate(
 /// FR-265's derivation of `clause` over `snapshot`, self `self_key`.
 fn derive(unit: &Unit, clause: &str, snapshot: Snapshot, self_key: &str) -> Option<Derived> {
     let (_, evaluation, _) = evaluate(unit, clause, snapshot, self_key, 1_000_000);
-    let declaration = unit.compiled.package.checked().state_clause(clause).unwrap();
-    derive_separating_witness(unit.compiled.package.checker_record(), declaration, &evaluation)
-        .expect("the derivation completes")
+    let declaration = unit
+        .compiled
+        .package
+        .checked()
+        .state_clause(clause)
+        .unwrap();
+    derive_separating_witness(
+        unit.compiled.package.checker_record(),
+        declaration,
+        &evaluation,
+    )
+    .expect("the derivation completes")
 }
 
 /// The occurrence key of the node `operator` lowers to at `path` in
@@ -2064,7 +2076,8 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         .checked()
         .state_clause("EqualsAll")
         .unwrap();
-    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().root().kind() else {
+    let filament_checked::node::NodeKind::Equality(_, _, left, _) = forall.body().root().kind()
+    else {
         panic!("EqualsAll's body is an equality");
     };
     assert!(
@@ -2378,8 +2391,12 @@ fn tc_740_no_boolean_derives_no_basis() {
         .state_clause("AllBelow")
         .unwrap();
     assert_derived_fields(
-        (derive_separating_witness(unit.compiled.package.checker_record(), declaration, &evaluation)
-            .unwrap())
+        (derive_separating_witness(
+            unit.compiled.package.checker_record(),
+            declaration,
+            &evaluation,
+        )
+        .unwrap())
         .as_ref(),
         (None).as_ref(),
         &mut comparison_owner,
@@ -2860,7 +2877,12 @@ fn replay_case_with_observation(
         documents,
         target.clone(),
     );
-    let declaration = unit.compiled.package.checked().state_clause(clause).unwrap();
+    let declaration = unit
+        .compiled
+        .package
+        .checked()
+        .state_clause(clause)
+        .unwrap();
     let node = declaration.identity().clone();
     let payload = StateClauseCounterexample {
         observation,

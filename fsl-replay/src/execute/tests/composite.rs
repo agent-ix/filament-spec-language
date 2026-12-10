@@ -883,8 +883,7 @@ fn rss(terms: usize, stage: &str) {
     if std::env::var_os("QSL_2894_RSS").is_none() {
         return;
     }
-    let hwm = fsl_bench::rss::peak_rss_kib()
-        .map_or_else(|| "?".to_owned(), |kib| kib.to_string());
+    let hwm = fsl_bench::rss::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
     eprintln!("RSS scenario=deep_sum terms={terms} stage={stage} vm_hwm_kb={hwm}");
 }
 

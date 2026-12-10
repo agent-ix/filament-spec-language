@@ -30,13 +30,13 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
-use fsl_package::wire_id::WireGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -3122,14 +3122,13 @@ fn settle_plugin_terminal(
             InternalFault::new("external-provider", "decline-diagnostic-missing").catalog_code(),
         )));
     }
-    let record = TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(
-        |_| {
+    let record =
+        TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(|_| {
             Refusal::Failed(
                 InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
                     .catalog_code(),
             )
-        },
-    )?;
+        })?;
     Ok(admitted_owner_result(record, diagnostic))
 }
 
@@ -3433,9 +3432,9 @@ fn read_contract(
     request: crate::contract_check::ContractRequest<'_>,
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> EngineReport {
+    use crate::contract_check::ContractOutcome;
     use crate::contract_check::ContractRefusal;
     use crate::contract_check::{read_received, ContractReport, ReceivedContract};
-    use crate::contract_check::ContractOutcome;
     let found = |outcome| EngineReport::Provider(Box::new(ProviderReport::Contract(outcome)));
     match read_received(request, received) {
         Ok(ReceivedContract::Reproduced(reproduced, wire)) => found(ContractReport::Found(

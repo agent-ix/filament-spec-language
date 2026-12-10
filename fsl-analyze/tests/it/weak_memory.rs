@@ -56,7 +56,6 @@ use crate::model_settle_support::{envelope_at, request};
 
 mod replay_boundary_cases;
 
-
 /// The checked protocol `name` of `graph` with the facts the checker keeps
 /// beside it.
 fn protocol_of<'g>(
@@ -67,7 +66,8 @@ fn protocol_of<'g>(
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == name)
@@ -301,7 +301,10 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
     let (identity, sc_value) = checked_value(&sc);
     let (tso_identity, tso_value) = checked_value(&tso);
     let (renamed_identity, renamed_value) = checked_value(&renamed);
-    assert_eq!(identity.name.as_ref(), sc.checked().checked().package_name());
+    assert_eq!(
+        identity.name.as_ref(),
+        sc.checked().checked().package_name()
+    );
     assert_eq!(identity, tso_identity);
     assert_eq!(identity, renamed_identity);
     assert_ne!(sc_value, tso_value);

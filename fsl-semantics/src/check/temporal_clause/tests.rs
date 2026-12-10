@@ -14,12 +14,12 @@ use ix_trace_rs::trace;
 
 use super::*;
 use crate::check::PackageDeclarations;
-use filament_checked::model::capability::Capability;
 use crate::family::requirements::Requirements;
+use crate::family::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::temporal::TemporalNodeId;
 use fsl_foundation::bound::IntervalKey;
-use crate::family::{DiagnosticSink, ScopeStack, FamilyContractStageLimits};
 
 const VALUE: &str = "filament.value.complete/v1";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -275,10 +275,9 @@ fn a_bare_operator_is_unbounded_under_infinite_trace_and_refused_under_a_bounded
     assert_eq!(eventually.operator, TemporalOperator::Eventually);
     assert_eq!(eventually.interval, None);
 
-    let [claim] = clause.claims()
-        .try_into()
-        .expect("one claim");
-    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+    let [claim] = clause.claims().try_into().expect("one claim");
+    let record = clause
+        .requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("the record is keyed");
     assert_eq!(record.kind(), Capability::TemporalSatisfaction);
     let ClaimExtent::Unbounded(domains) = record.extent() else {
@@ -434,11 +433,10 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
     let formula = "eventually[0,2] holds(c.level = 3)";
     let key = |profile| {
         let (_, clause) = checked(&[profile], formula);
-        let [claim] = clause.claims()
-            .try_into()
-            .expect("one claim");
+        let [claim] = clause.claims().try_into().expect("one claim");
         if profile != INFINITE {
-            let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+            let record = clause
+                .requirements(&claim, node(1), &[node(2)], &[], &[])
                 .expect("keyed");
             assert_eq!(record.kind(), Capability::TemporalSatisfaction);
             assert_eq!(record.extent(), &ClaimExtent::Bounded);
@@ -461,10 +459,9 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
 fn the_over_parameters_unbounded_positions_join_the_record() {
     let text = source(&[INFINITE], "Loose", "eventually holds(c.n = 3)");
     let clause = check(&assemble(&text)).expect("the clause checks");
-    let [claim] = clause.claims()
-        .try_into()
-        .expect("one claim");
-    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+    let [claim] = clause.claims().try_into().expect("one claim");
+    let record = clause
+        .requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("unbounded: {:?}", record.extent());
@@ -479,10 +476,9 @@ fn the_over_parameters_unbounded_positions_join_the_record() {
 
     let bounded = source(&[EVENT], "Loose", "eventually[0,1] holds(c.n = 3)");
     let clause = check(&assemble(&bounded)).expect("the clause checks");
-    let [claim] = clause.claims()
-        .try_into()
-        .expect("one claim");
-    let record = clause.requirements(&claim, node(1), &[node(2)], &[], &[])
+    let [claim] = clause.claims().try_into().expect("one claim");
+    let record = clause
+        .requirements(&claim, node(1), &[node(2)], &[], &[])
         .expect("keyed");
     let ClaimExtent::Unbounded(domains) = record.extent() else {
         panic!("a bounded profile over an unbounded type is unbounded");

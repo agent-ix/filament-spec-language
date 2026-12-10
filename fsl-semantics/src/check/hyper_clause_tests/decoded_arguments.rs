@@ -15,8 +15,8 @@ fn only_the_types_the_evaluator_decodes_are_readable_arguments() {
 }
 
 mod stack_safe_decodable_argument_tests {
-    use filament_checked::model::hyper::decodable_argument;
     use crate::small_stack::on_small_stack;
+    use filament_checked::model::hyper::decodable_argument;
     use filament_exact::ValueType;
     use ix_trace_rs::trace;
 

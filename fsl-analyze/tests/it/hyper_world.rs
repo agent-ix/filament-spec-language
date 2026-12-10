@@ -877,7 +877,8 @@ impl World {
             systems: self
                 .extra
                 .clause
-                .identity().aliases()
+                .identity()
+                .aliases()
                 .iter()
                 .enumerate()
                 .map(|(index, alias)| {
@@ -1153,7 +1154,8 @@ pub(crate) fn per_trace<'s, 'w>(
         .iter()
         .map(|quantifier| {
             let slot = clause
-                .identity().aliases()
+                .identity()
+                .aliases()
                 .iter()
                 .position(|alias| alias.as_str() == quantifier.model_alias())
                 .expect("a quantifier names an alias of the clause");
@@ -1343,7 +1345,8 @@ impl World {
                 subjects: self
                     .extra
                     .clause
-                    .identity().aliases()
+                    .identity()
+                    .aliases()
                     .iter()
                     .map(|_| {
                         let subject = self.subject();

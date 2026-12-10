@@ -69,9 +69,7 @@ fn world() -> World {
 fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOutcome {
     assert_eq!(stamps.len(), late.len());
     let trace = TimedTrace::through(stamps, exact(4, 1)).expect("complete timed trace");
-    let clause = world.package.checked().temporal_clauses()[0]
-        .clause()
-        ;
+    let clause = world.package.checked().temporal_clauses()[0].clause();
     let mut meter = Meter::new(world.system().meter_limits());
     evaluate_timed_at(
         &clause,

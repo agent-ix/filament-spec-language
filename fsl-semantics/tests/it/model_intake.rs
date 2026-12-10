@@ -2205,7 +2205,8 @@ fn a_port_role_on_a_shared_alias_is_its_own_units_packages_port() {
         .unwrap_or_else(|refusals| panic!("both protocols check: {refusals:?}"));
     for (protocol, package) in [("Pa", A), ("Pb", B)] {
         let checked = checked
-            .checked().protocols()
+            .checked()
+            .protocols()
             .iter()
             .find(|checked| checked.name() == protocol)
             .unwrap_or_else(|| panic!("{protocol} is checked"));
@@ -2330,7 +2331,8 @@ fn systems_part_port_allocation_records() {
         )
         .unwrap_or_else(|refusals| panic!("the protocol checks: {refusals:?}"));
     let protocol = checked
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .find(|checked| checked.name() == "P")
         .expect("P is checked");

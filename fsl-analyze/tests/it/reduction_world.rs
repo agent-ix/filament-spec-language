@@ -301,7 +301,8 @@ impl World {
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let checked: Vec<CheckedTemporalClause> = graph
-            .checked().temporal_clauses()
+            .checked()
+            .temporal_clauses()
             .iter()
             .map(|node| node.clause().clone())
             .collect();
@@ -359,9 +360,9 @@ impl World {
                         name: "start".to_owned(),
                     },
                     self_object: Some(SelectedObject {
-                        population: fsl_semantics::model::key::PopulationKey::decode(
-                            ident("counters"),
-                        ),
+                        population: fsl_semantics::model::key::PopulationKey::decode(ident(
+                            "counters",
+                        )),
                         key: "a".to_owned(),
                     }),
                 },

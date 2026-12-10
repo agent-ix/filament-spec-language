@@ -12,14 +12,14 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_package::wire_id::{StructuralKeyMaterializationError, StructuralKeys, WireIdError};
 use fsl_package::{
     AnalysisView, BareClauseFormRefusal, BarePackage, CompositionMemberValue,
     CompositionModelContextRefusal, CompositionView, CompositionViewRefusal, OwnedNodeRef,
 };
-use fsl_package::wire_id::{
-    StructuralKeyMaterializationError, StructuralKeys, WireIdError,
+use fsl_semantics::check::{
+    CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal,
 };
-use fsl_semantics::check::{CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal};
 use ix_trace_rs::implements;
 
 use super::composition_graph::{composition_cycle_rows, CompositionCycleRefusal, CompositionEdge};
@@ -1503,7 +1503,10 @@ mod tests {
                     .map(|r| r.node.clone())
                     .collect::<Vec<_>>()
             );
-            assert_eq!(actual.source.source(), fixture.source.checker_record().source());
+            assert_eq!(
+                actual.source.source(),
+                fixture.source.checker_record().source()
+            );
             assert_eq!(
                 actual.source.start(),
                 u64::try_from(expected.source.start).expect("source start")

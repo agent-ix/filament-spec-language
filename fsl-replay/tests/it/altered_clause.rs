@@ -9,7 +9,10 @@ use filament_exact::NodeKey;
 
 /// `clause` with every object parameter's alias replaced by `alias`.
 pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> CheckedHyperClause {
-    assert!(!clause.parameters().is_empty(), "the clause has a parameter");
+    assert!(
+        !clause.parameters().is_empty(),
+        "the clause has a parameter"
+    );
     let parameters = clause
         .parameters()
         .iter()
@@ -24,7 +27,9 @@ pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> Checked
     let atoms = (0..clause.formula().nodes().len())
         .filter_map(|index| {
             clause
-                .condition(filament_checked::model::temporal::FormulaNodeId::from_arena_index(index))
+                .condition(
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index),
+                )
                 .map(|condition| (index, condition.clone()))
         })
         .collect();
@@ -52,7 +57,10 @@ pub fn with_parameter_alias(clause: &CheckedHyperClause, alias: &str) -> Checked
 }
 
 /// `clause` with its profile replaced by `profile`.
-pub fn with_profile(clause: &CheckedTemporalClause, profile: TemporalProfile) -> CheckedTemporalClause {
+pub fn with_profile(
+    clause: &CheckedTemporalClause,
+    profile: TemporalProfile,
+) -> CheckedTemporalClause {
     let _: &NodeKey = clause.clock_binding();
     construct::checked_temporal_clause(
         clause.name().to_owned(),

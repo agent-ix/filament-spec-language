@@ -62,8 +62,8 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
     FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
-    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw,
-    Owner, SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner,
+    SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
 use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -1896,7 +1896,9 @@ impl<'g> Candidate<'g> {
         let mode = match self.source_graph {
             Some(graph) => index
                 .and_then(|index| graph.function_check_mode(index))
-                .or_else(|| reward_function_check_mode(graph.checked().probabilistic_model(), &self.key)),
+                .or_else(|| {
+                    reward_function_check_mode(graph.checked().probabilistic_model(), &self.key)
+                }),
             None => function_modes(index, &self.key),
         }
         .ok_or_else(|| encoding("a function node has no recorded check mode"))?;
@@ -8642,32 +8644,30 @@ fn emit_package_nodes(
     let order = graph_order(&kept);
     let emitted_keys: HashSet<NodeKey> =
         kept.iter().map(|candidate| candidate.key.clone()).collect();
-    let selected_row_drafts = SelectedRowDrafts::of(
-        ids,
-        graph,
-        package.selected_rows().tuples(),
-        &emitted_keys,
-    );
+    let selected_row_drafts =
+        SelectedRowDrafts::of(ids, graph, package.selected_rows().tuples(), &emitted_keys);
     let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
-    let wire_nodes = order
-        .iter()
-        .map(
-            |candidate| match denied().or_else(|| fault(&candidate.id)) {
-                Some(refusal) => Err(refusal),
-                None => {
-                    candidate.wire_node(
-                        ids,
-                        &selected_dimension_packages,
-                        &|index, key| match index {
-                            Some(index) => graph.function_check_mode(index),
-                            None => reward_function_check_mode(graph.checked().probabilistic_model(), key),
-                        },
-                    )
-                }
-            },
-        )
-        .collect::<Result<Vec<_>, _>>()?;
+    let wire_nodes =
+        order
+            .iter()
+            .map(
+                |candidate| match denied().or_else(|| fault(&candidate.id)) {
+                    Some(refusal) => Err(refusal),
+                    None => {
+                        candidate.wire_node(ids, &selected_dimension_packages, &|index, key| {
+                            match index {
+                                Some(index) => graph.function_check_mode(index),
+                                None => reward_function_check_mode(
+                                    graph.checked().probabilistic_model(),
+                                    key,
+                                ),
+                            }
+                        })
+                    }
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
     induction::append(
         ids,

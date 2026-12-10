@@ -603,12 +603,8 @@ fn refuse_relation_mutation(
     evidence
         .insert_domain_package_document(package_identity(document()), document().to_vec())
         .expect("the fixture evidence is unique");
-    let read = crate::read::read_checked_package_v2(
-        &bytes,
-        library(),
-        V2ReadLimits::fixture(),
-        &evidence,
-    );
+    let read =
+        crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
     let Err(fsl_foundation::diagnostic::StageFailure::Refused(refusal)) = read else {
         panic!("the I2 reader refuses the TC-962 mutation");
     };

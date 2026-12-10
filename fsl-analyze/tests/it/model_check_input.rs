@@ -586,7 +586,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         .expect("dense tables and complete data declarations");
     let reach = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Reach")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Reach")
         .expect("Reach");
     let read = input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000);
     assert!(
@@ -636,8 +639,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             silent: None,
         })
         .collect::<Vec<_>>();
-    let certificate =
-        |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| fsl_replay::ZoneCertificate {
+    let certificate = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim| {
+        fsl_replay::ZoneCertificate {
             obligation: ItemObligation {
                 subject: (),
                 kind: ObligationKind::StateGraphAuthored(
@@ -660,7 +663,8 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             state_graph: None,
             refinement: None,
             task_product: None,
-        };
+        }
+    };
     let replay = |claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
                   certificate,
                   bytes: Option<u64>| {
@@ -734,7 +738,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     };
     let reach = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Reach")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Reach")
         .expect("Reach");
     let valid = certificate(reach);
     let over = system
@@ -808,7 +815,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     );
     let other = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Never")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Never")
         .expect("Never");
     let other = input
         .state_graph_claim(other.occurrence().expect("occurrence"), 1000)
@@ -846,7 +856,10 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     }
     let never = world
         .package
-        .checked().state_graph_claims().iter().find(|claim| claim.name() == "Never")
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .find(|claim| claim.name() == "Never")
         .expect("Never");
     let fsl_replay::ReplayResult::ModelGraph(actual) =
         replay(never, certificate(never), None).expect("complete false-claim certificate admits")
@@ -1273,7 +1286,8 @@ fn the_source_route_input_reads_the_source_package() {
         .map(|clause| clause.name.as_str())
         .collect();
     let checked: Vec<&str> = graph
-        .checked().state_clauses()
+        .checked()
+        .state_clauses()
         .iter()
         .map(|clause| clause.name())
         .collect();
@@ -2042,7 +2056,10 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
     let replay = |name: &str| {
         let claim = world
             .package
-            .checked().state_graph_claims().iter().find(|claim| claim.name() == name)
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| claim.name() == name)
             .expect("claim");
         let occurrence = claim.occurrence().expect("occurrence").clone();
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
@@ -2102,7 +2119,10 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             },
             fsl_replay::ReplayLimits::default(),
         );
-        (crate::fixture_ids::state_graph_span(world.package.checker_record(), claim), replayed)
+        (
+            crate::fixture_ids::state_graph_span(world.package.checker_record(), claim),
+            replayed,
+        )
     };
     for (name, rule) in [
         ("Back", NotDigitisableRule::AlwaysPossible),

@@ -303,7 +303,9 @@ pub(super) fn check(
         (filament_checked::model::probabilistic::ProbScheduler::Every, Bound::AtMost(_)) => {
             ProbabilityObjective::Maximum
         }
-        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
+        (filament_checked::model::probabilistic::ProbScheduler::Workload(_), _) => {
+            ProbabilityObjective::Workload
+        }
     };
     let workload_claim = matches!(
         claim.scheduler(),
@@ -2125,8 +2127,12 @@ fn mean_time_component_policy_valid(
 
 fn mean_time_query(
     claim: &CheckedProbabilisticClaim,
-) -> Option<(Bound, &filament_checked::model::probabilistic::CheckedPredicate)> {
-    let filament_checked::model::probabilistic::ProbForm::MeanTime { bound, until } = &claim.form() else {
+) -> Option<(
+    Bound,
+    &filament_checked::model::probabilistic::CheckedPredicate,
+)> {
+    let filament_checked::model::probabilistic::ProbForm::MeanTime { bound, until } = &claim.form()
+    else {
         return None;
     };
     Some((bound.clone(), until))
@@ -3223,8 +3229,13 @@ fn admit_mean_region_state(
 
 fn deadline_event(
     claim: &CheckedProbabilisticClaim,
-) -> Option<(Bound, &filament_checked::model::probabilistic::CheckedPredicate)> {
-    let filament_checked::model::probabilistic::ProbForm::Probability { bound, event } = &claim.form() else {
+) -> Option<(
+    Bound,
+    &filament_checked::model::probabilistic::CheckedPredicate,
+)> {
+    let filament_checked::model::probabilistic::ProbForm::Probability { bound, event } =
+        &claim.form()
+    else {
         return None;
     };
     let filament_checked::model::probabilistic::Event::Formula {
@@ -3490,8 +3501,8 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
         }
     }
     use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::Event;
+    use filament_checked::model::probabilistic::ProbForm;
     let measure_bound_value = |bound: &Bound| match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
     };
@@ -6259,7 +6270,9 @@ fn time_bound(
                 timed_within: Some(within),
                 ..
             }
-            | filament_checked::model::probabilistic::BoundedMeasure::Elapsed { within, .. } => within,
+            | filament_checked::model::probabilistic::BoundedMeasure::Elapsed { within, .. } => {
+                within
+            }
             _ => return Err(ProbabilityDocumentError::Unsupported),
         };
         return time_units(within, scale).ok_or(ProbabilityDocumentError::Unsupported);
@@ -7084,7 +7097,8 @@ fn workload_weight(
     claim: &CheckedProbabilisticClaim,
     operation: &str,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler() else {
+    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler()
+    else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let workload = system
@@ -7248,7 +7262,8 @@ fn admit_workload(
     claim: &CheckedProbabilisticClaim,
     actions: &[fsl_eval::simulation::model::Action],
 ) -> Result<(), ProbabilityDocumentError> {
-    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler() else {
+    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler()
+    else {
         return Ok(());
     };
     let workload = system
@@ -9571,7 +9586,7 @@ fn region_route(
 /// measure): the one form whose document scale is the plain LCD.
 fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
     use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
+    use filament_checked::model::probabilistic::ProbForm;
     if elapsed::query(claim).is_some() {
         return false;
     }
@@ -9634,7 +9649,8 @@ fn certificate_scale(
     for constraint in clock_constraints(timed) {
         denominators.push(constraint.bound().denominator().as_big().clone());
     }
-    if let filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } = &claim.form() {
+    if let filament_checked::model::probabilistic::ProbForm::MeanTime { until, .. } = &claim.form()
+    {
         for part in until.clock_parts().into_iter().flatten() {
             for constraint in part.clocks() {
                 denominators.push(constraint.bound().denominator().as_big().clone());

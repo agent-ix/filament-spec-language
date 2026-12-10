@@ -176,13 +176,7 @@ pub fn export_prism(
         .ok_or_else(|| refuse("claim predicate without a source body"))?;
     let mut labelled = Vec::new();
     for (index, state) in states.iter().enumerate() {
-        if evaluate_boolean(
-            graph,
-            body,
-            std::slice::from_ref(instance),
-            state,
-            state,
-        )? {
+        if evaluate_boolean(graph, body, std::slice::from_ref(instance), state, state)? {
             labelled.push(format!("s={index}"));
         }
     }

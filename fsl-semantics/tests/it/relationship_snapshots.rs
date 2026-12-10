@@ -475,7 +475,11 @@ impl Admission {
         let (snapshot, bytes) = provision(&label("current"), &document);
         let snapshots = BTreeMap::from([(snapshot.clone(), bytes)]);
         let invocations = BTreeMap::new();
-        let clause = self.graph.checked().state_clause("SysOk").expect("SysOk is checked");
+        let clause = self
+            .graph
+            .checked()
+            .state_clause("SysOk")
+            .expect("SysOk is checked");
         let facts = ClauseFacts {
             identity: clause.identity().clone(),
             kind: clause.kind(),
@@ -1256,7 +1260,8 @@ impl Admission {
     ) -> Result<AdmittedObservations, AdmissionFailure> {
         let checked_clause = self
             .graph
-            .checked().state_clause(clause)
+            .checked()
+            .state_clause(clause)
             .expect("the clause is checked");
         let operation = checked_clause.operation().expect("an operation clause");
         let facts = ClauseFacts {

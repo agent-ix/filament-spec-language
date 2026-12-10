@@ -41,13 +41,13 @@ use std::rc::Rc;
 use fsl_eval::smt::{RefinementCertificateRequest, RefinementQueryKind};
 
 use filament_checked::model::observation::Observation;
-use filament_checked::model::state_clause::CheckedStateClause;
-use fsl_package::CheckedPackage;
 use filament_checked::model::refinement::CheckedRefinement;
-use filament_checked::model::refinement::RefinementEmissionFailure;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_checked::model::refinement::CheckedStepTarget;
+use filament_checked::model::refinement::RefinementEmissionFailure;
+use filament_checked::model::state_clause::CheckedStateClause;
+use fsl_package::CheckedPackage;
 
 use super::expression::{Encoded, Reader, Sym, Views};
 use super::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};

@@ -58,7 +58,10 @@ fn checked_implications(
     )
     .unwrap_or_else(|refusal| panic!("compile refused: {refusal:?}"));
     let graph = composed.package.checker_record();
-    let clause = graph.checked().state_clause("NoCycle").expect("NoCycle is declared");
+    let clause = graph
+        .checked()
+        .state_clause("NoCycle")
+        .expect("NoCycle is declared");
     let mut pending = vec![clause.body().root()];
     let mut found = Vec::new();
     while let Some(node) = pending.pop() {
@@ -292,7 +295,11 @@ fn native_observation(
     let clause = package.checked().state_clause("NoCycle").unwrap();
     let observations = no_cycle_observations(
         clause.identity().clone(),
-        node_environment(package.checked().scope().types(), clause.context().clone(), &["a"]),
+        node_environment(
+            package.checked().scope().types(),
+            clause.context().clone(),
+            &["a"],
+        ),
         node_reference(clause.context().clone(), "a"),
     );
     let mut evaluation = package
@@ -319,7 +326,8 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         .unwrap();
     let location = package
         .checked()
-        .occurrences().resolve(&occurrence.node().clone(), occurrence.origin())
+        .occurrences()
+        .resolve(&occurrence.node().clone(), occurrence.origin())
         .unwrap();
     assert!(matches!(
         &location.origin,
@@ -820,7 +828,11 @@ fn observed_source_and_admitted_package_share_native_recording() {
     let clause = package.checked().state_clause("NoCycle").expect("clause");
     let observations = no_cycle_observations(
         clause.identity().clone(),
-        node_environment(package.checked().scope().types(), clause.context().clone(), &["a"]),
+        node_environment(
+            package.checked().scope().types(),
+            clause.context().clone(),
+            &["a"],
+        ),
         node_reference(clause.context().clone(), "a"),
     );
     let name = QualifiedName::unqualified("NoCycle").unwrap();

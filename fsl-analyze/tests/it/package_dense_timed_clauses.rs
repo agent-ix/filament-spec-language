@@ -107,7 +107,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         assert!(package_facts.timed());
         let source_binding = source_facts.time_binding().expect("source binding");
         let package_binding = package_facts.time_binding().expect("package binding");
-        assert_eq!(package_binding.source(), source_binding.source(), "{formula}");
+        assert_eq!(
+            package_binding.source(),
+            source_binding.source(),
+            "{formula}"
+        );
         assert_eq!(package_binding.unit(), source_binding.unit(), "{formula}");
         let filament_exact::ValueType::Reference(object) = &package.over().1 else {
             panic!("the timed clause has a model subject");
@@ -231,7 +235,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         }
         if formula == "always holds(c.phase = 0)" {
             use filament_checked::model::temporal::TemporalProfile;
-            use fsl_semantics::check::{PackageClauseRefusal};
+            use fsl_semantics::check::PackageClauseRefusal;
             let mut form = bare
                 .temporal_clause_run_form(&claim)
                 .expect("canonical form");

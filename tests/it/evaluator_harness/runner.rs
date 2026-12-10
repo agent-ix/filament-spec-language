@@ -223,10 +223,13 @@ pub(crate) enum Entry {
 
 /// The checked expression `f(p0..pn)` of an admitted case, its parameters typed
 /// as `f`'s declared parameters.
-fn application(admitted: &Admitted) -> Result<filament_checked::model::expression::ExpressionRecord, NoRecord> {
+fn application(
+    admitted: &Admitted,
+) -> Result<filament_checked::model::expression::ExpressionRecord, NoRecord> {
     let graph = admitted.package().checker_record();
     let callable = graph
-        .checked().functions()
+        .checked()
+        .functions()
         .callable(admitted.name())
         .ok_or_else(|| NoRecord {
             reason: "the function is not callable".to_owned(),

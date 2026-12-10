@@ -396,7 +396,10 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
     assert!(written.is_empty());
     // The other items of the package are the bound unit's.
     let bound = checked(&unit(&clauses, RELATION, ""));
-    assert_eq!(package.checker_record().requirements(), bound.checker_record().requirements());
+    assert_eq!(
+        package.checker_record().requirements(),
+        bound.checker_record().requirements()
+    );
 }
 
 /// An empty registry: no Verus backend registers `operation-contract`.
@@ -593,7 +596,10 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
     let without = checked(&unit(&clauses, "", ""));
     assert!(with.abstraction().is_some());
     assert!(without.abstraction().is_none());
-    assert_eq!(with.checker_record().requirements(), without.checker_record().requirements());
+    assert_eq!(
+        with.checker_record().requirements(),
+        without.checker_record().requirements()
+    );
     let route_of = |package: &fsl_package::CheckedPackage| {
         let registry = registry_for(package.checker_record());
         items_from_requirements(package.checker_record().requirements(), &registry, None)

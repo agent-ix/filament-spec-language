@@ -667,10 +667,7 @@ fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
             .iter()
             .map(|selection| (selection.alias.as_str(), selection.profile))
             .collect::<Vec<_>>(),
-        [
-            ("v", None),
-            ("t", Some(TemporalProfile::InfiniteTrace))
-        ]
+        [("v", None), ("t", Some(TemporalProfile::InfiniteTrace))]
     );
 
     let (text, found) = errors(&clause("missing"));
@@ -4951,7 +4948,10 @@ fn model_population_projection_is_unique_across_package_aliases() {
     )
     .expect("the Config alias invariant checks");
     assert_eq!(checked.checked().state_clauses().len(), 1);
-    assert_eq!(checked.checked().state_clauses()[0].name(), "ConfigNonNegative");
+    assert_eq!(
+        checked.checked().state_clauses()[0].name(),
+        "ConfigNonNegative"
+    );
 }
 
 /// `declarations` in a unit selecting `example/config-version` as `Config`
@@ -5021,7 +5021,9 @@ fn a_second_alias_names_every_package_type_as_the_first_alias_does() {
     );
     let parameters = |name: &str| -> Vec<ValueType> {
         checked
-            .checked().functions().callable(name)
+            .checked()
+            .functions()
+            .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
@@ -5172,7 +5174,9 @@ fn a_unit_record_keeps_its_bare_name_apart_from_both_alias_spellings() {
          d: Config::ConfigVersion): Boolean pure { r.versionNumber >= 0 and c = d }",
     );
     let parameters: Vec<ValueType> = checked
-        .checked().functions().callable("local")
+        .checked()
+        .functions()
+        .callable("local")
         .expect("local is checked")
         .parameters()
         .iter()
@@ -5271,7 +5275,9 @@ fn two_units_name_one_package_through_their_own_aliases() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let parameters = |name: &str| -> Vec<ValueType> {
         checked
-            .checked().functions().callable(name)
+            .checked()
+            .functions()
+            .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
             .parameters()
             .iter()
@@ -5376,7 +5382,12 @@ fn one_alias_two_units_bind_to_two_packages_names_each_units_own_package() {
     .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let a = first_parameter(&checked, "fa");
     let b = first_parameter(&checked, "fb");
-    let m = checked.checked().functions().callable("fa").expect("fa is checked").parameters()[1]
+    let m = checked
+        .checked()
+        .functions()
+        .callable("fa")
+        .expect("fa is checked")
+        .parameters()[1]
         .1
         .clone();
     assert!(matches!(&a, ValueType::Reference(_)), "{a:?}");
@@ -5573,7 +5584,8 @@ fn a_whole_model_role_on_a_shared_alias_selects_its_own_units_package() {
     .unwrap_or_else(|refusals| panic!("both protocols check: {refusals:?}"));
     let selection = |name: &str| {
         let protocol = checked
-            .checked().protocols()
+            .checked()
+            .protocols()
             .iter()
             .find(|protocol| protocol.name() == name)
             .unwrap_or_else(|| panic!("{name} is checked"));
@@ -5683,7 +5695,11 @@ fn aggregate_units_resolve_types_and_retain_the_declaring_source() {
     ]);
     let second = assemble(vec![(source_a.clone(), unit_a), (source_b.clone(), unit_b)]);
 
-    let callable = first.checked().functions().callable("px").expect("px is checked");
+    let callable = first
+        .checked()
+        .functions()
+        .callable("px")
+        .expect("px is checked");
     let parameters = callable.parameters();
     assert!(matches!(&parameters[0].1, ValueType::Composite(_)));
     let region = first

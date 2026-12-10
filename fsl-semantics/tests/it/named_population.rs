@@ -84,7 +84,8 @@ fn set_of(element: ValueType, maximum: Option<u64>) -> ValueType {
 /// Every observation the clause `name`'s reads take.
 fn observations(graph: &CheckedGraph, name: &str) -> Vec<Observation> {
     graph
-        .checked().state_clause(name)
+        .checked()
+        .state_clause(name)
         .expect("the clause")
         .reads()
         .map(|(_, observation)| observation)
@@ -324,7 +325,13 @@ fn two_populations_of_one_type_check_to_two_terms() {
     };
     assert_eq!(key_of("A"), key("counters"));
     assert_eq!(key_of("B"), key("archive"));
-    let identity = |name: &str| graph.checked().state_clause(name).expect("the clause").identity();
+    let identity = |name: &str| {
+        graph
+            .checked()
+            .state_clause(name)
+            .expect("the clause")
+            .identity()
+    };
     assert_ne!(identity("A"), identity("B"));
 }
 

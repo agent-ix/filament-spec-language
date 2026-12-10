@@ -196,7 +196,8 @@ fn node_form(graph: &CheckedGraph, claim: &OccurrenceKey) -> Option<(NodeTag, Fo
     refinement
         .or_else(|| {
             graph
-                .checked().task_sets()
+                .checked()
+                .task_sets()
                 .claims()
                 .iter()
                 .any(|schedule| schedule.node() == Some(key))

@@ -66,7 +66,6 @@
 
 use std::collections::BTreeSet;
 
-
 use filament_exact::{EnumShape, Identifier, ValueType};
 
 use filament_semantic_value::declaration::CompositeShape;
@@ -258,7 +257,6 @@ impl CheckedClauseKind {
 // O-04: model correspondence
 // ---------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------
 // O-11: qualified names
 // ---------------------------------------------------------------------
@@ -396,11 +394,11 @@ mod tests {
 
     use super::*;
     use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
+    use filament_checked::construct::{model_correspondence, record_correspondence};
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::correspondence::CorrespondenceConflict;
     use filament_exact::NodeKey;
     use std::collections::BTreeMap;
-    use filament_checked::construct::{model_correspondence, record_correspondence};
-    use filament_checked::model::correspondence::CorrespondenceConflict;
 
     fn node_key(fill: u8) -> NodeKey {
         NodeKey::new(
@@ -431,7 +429,10 @@ mod tests {
     fn a_second_declaration_for_a_node_is_refused() {
         let (n, d1, d2) = (node_key(1), declaration("d1"), declaration("d2"));
         let mut correspondence = model_correspondence();
-        assert_eq!(record_correspondence(&mut correspondence, n.clone(), d1.clone()), Ok(()));
+        assert_eq!(
+            record_correspondence(&mut correspondence, n.clone(), d1.clone()),
+            Ok(())
+        );
         assert_eq!(
             record_correspondence(&mut correspondence, n.clone(), d2.clone()),
             Err(Box::new(CorrespondenceConflict::NodeRebound {
@@ -450,7 +451,10 @@ mod tests {
     fn a_second_node_for_a_declaration_is_refused() {
         let (n1, n2, d) = (node_key(1), node_key(2), declaration("d"));
         let mut correspondence = model_correspondence();
-        assert_eq!(record_correspondence(&mut correspondence, n1.clone(), d.clone()), Ok(()));
+        assert_eq!(
+            record_correspondence(&mut correspondence, n1.clone(), d.clone()),
+            Ok(())
+        );
         let conflict = record_correspondence(&mut correspondence, n2.clone(), d.clone());
         assert_eq!(
             conflict,
@@ -485,9 +489,15 @@ mod tests {
     fn recording_the_same_pair_twice_keeps_one_entry() {
         let (n, d) = (node_key(1), declaration("d"));
         let mut once = model_correspondence();
-        assert_eq!(record_correspondence(&mut once, n.clone(), d.clone()), Ok(()));
+        assert_eq!(
+            record_correspondence(&mut once, n.clone(), d.clone()),
+            Ok(())
+        );
         let mut twice = once.clone();
-        assert_eq!(record_correspondence(&mut twice, n.clone(), d.clone()), Ok(()));
+        assert_eq!(
+            record_correspondence(&mut twice, n.clone(), d.clone()),
+            Ok(())
+        );
         assert_eq!(twice, once);
         assert_eq!(twice.resolve(&n), Some(&d));
     }

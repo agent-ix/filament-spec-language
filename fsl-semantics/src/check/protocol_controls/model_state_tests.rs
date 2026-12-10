@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 
 use super::CheckedOrdering;
 use crate::check::refusal::ProtocolAnchorCause;
-use crate::check::{CheckCause, SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use crate::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
 
 mod fixture {
     use crate as semantics;

@@ -42,9 +42,7 @@ use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeForm
 use fsl_foundation::{source::provenance::SourceRegion, Span};
 use fsl_package::{read_import_view, AdmittedPackages, CheckedPackage, V2ReadLimits};
 use fsl_semantics::{
-    check::PackageDeclarations,
-    library::LibraryName,
-    model::reward::RewardEvaluator,
+    check::PackageDeclarations, library::LibraryName, model::reward::RewardEvaluator,
 };
 
 #[path = "../tests/support/spine_model.rs"]

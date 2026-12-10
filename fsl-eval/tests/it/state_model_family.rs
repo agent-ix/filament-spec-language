@@ -137,7 +137,12 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     assert_eq!(table.candidate_count(), 1);
     let candidate = table.linked_for(&object_type(&view)).unwrap();
     assert_eq!(
-        dispatch.checked().functions().function_state(candidate.body()).unwrap().name(),
+        dispatch
+            .checked()
+            .functions()
+            .function_state(candidate.body())
+            .unwrap()
+            .name(),
         READY
     );
 }

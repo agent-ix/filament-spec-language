@@ -900,7 +900,12 @@ pub(crate) fn routed_service_item(world: &crate::prob_world::World) -> Negotiate
     NegotiatedItem {
         item: ClaimItem {
             request_index: index(0),
-            claim: request.claim.claim().occurrence().expect("authored claim").clone(),
+            claim: request
+                .claim
+                .claim()
+                .occurrence()
+                .expect("authored claim")
+                .clone(),
             kind: Capability::ProbabilisticSatisfaction,
             extent: ExtentClassification::Unbounded {
                 finite_bound_available: true,

@@ -218,7 +218,10 @@ fn framed_successors(
     graph: &fsl_semantics::CheckedGraph,
 ) -> Result<Vec<String>, fsl_definitional_reference::ReferenceRefusal> {
     use filament_exact::{NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId};
-    let clause = graph.checked().state_clause("Any").expect("the postcondition");
+    let clause = graph
+        .checked()
+        .state_clause("Any")
+        .expect("the postcondition");
     let receiver = Value::Reference(ObjectReference::new(
         UniverseId::new(
             NodeKey::new("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0)

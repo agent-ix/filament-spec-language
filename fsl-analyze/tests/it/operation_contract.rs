@@ -940,13 +940,17 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     let world = world("", 0);
     let graph = world.package.checker_record();
     let clause = graph
-        .checked().state_clauses()
+        .checked()
+        .state_clauses()
         .iter()
         .find(|clause| clause.kind() == StateClauseKind::Postcondition)
         .expect("CONFIG_CONTRACT's postcondition");
     let operation = clause.operation().expect("a post names its operation");
     let anchor = graph
-        .operation_anchor_of(operation.declaring().clone(), operation.declaration().name())
+        .operation_anchor_of(
+            operation.declaring().clone(),
+            operation.declaration().name(),
+        )
         .expect("the operation has an anchor");
     let claim = OccurrenceKey::new(anchor.clone(), Origin::new(Role::new("anchor"), 0));
     let record = run(&world, &claim, None);
@@ -1720,10 +1724,7 @@ fn assert_no_per_step_reading(
 
     assert!(!refinement.facts().proof_eligible());
     assert!(refinement.facts().step_simulations().is_empty());
-    let node = refinement
-        .identity()
-        .expect("emits")
-        .clone();
+    let node = refinement.identity().expect("emits").clone();
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {

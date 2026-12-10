@@ -194,10 +194,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
         &crate::hyper_projected_support::IDLE,
         &aligned(body),
     );
-    assert_eq!(
-        held.extra.clause.form(),
-        Some(HyperForm::ProjectionAligned)
-    );
+    assert_eq!(held.extra.clause.form(), Some(HyperForm::ProjectionAligned));
     let outcome = held
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
@@ -461,7 +458,8 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
         let slot = world
             .extra
             .clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the alias is the clause's");
@@ -488,7 +486,8 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
         let slot = world
             .extra
             .clause
-            .identity().aliases()
+            .identity()
+            .aliases()
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the clause's alias");

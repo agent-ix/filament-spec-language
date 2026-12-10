@@ -1894,7 +1894,10 @@ fn exact_fair_scheduler_from_source() {
     reset_exact_work_checkpoints();
     let checked_source = crate::prob_world::World::new(&crate::prob_world::link(FAIR_DELIVER));
     let claim = crate::claims::claim_ref(checked_source.package.checker_record(), "DeliverFair");
-    assert_eq!(*claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every);
+    assert_eq!(
+        *claim.scheduler(),
+        filament_checked::model::probabilistic::ProbScheduler::Every
+    );
     assert!(!claim.fairness().is_empty(), "the fairness set is checked");
     assert!(
         matches!(

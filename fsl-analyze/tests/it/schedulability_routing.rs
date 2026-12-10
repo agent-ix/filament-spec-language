@@ -3,10 +3,10 @@
 //! FR-290 kind `schedulability`, and FR-075's request writer routes it to EN-7,
 //! the backend for claims without a checked release-backed task product.
 
-use filament_checked::model::task::CheckedScheduleClaim;
-use filament_checked::model::task::SchedulingPolicy;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::model::capability::Capability;
+use filament_checked::model::task::CheckedScheduleClaim;
+use filament_checked::model::task::SchedulingPolicy;
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
@@ -156,7 +156,8 @@ impl World {
         let kind = fsl_semantics::source::schedule_claim_requirements(checked).kind();
         assert_eq!(kind, Capability::Schedulability);
         let claim = self.claim(name);
-        let routed = items_from_requirements(self.package.checker_record().requirements(), registry, None);
+        let routed =
+            items_from_requirements(self.package.checker_record().requirements(), registry, None);
         let candidates = routed
             .iter()
             .find(|item| item.occurrence() == &claim)
@@ -249,8 +250,8 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 /// EN-7's direct result over `Ctl` with `c`'s response bounded by `bound`:
 /// its outcome and FR-248's settlement of it.
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
-    use filament_exact::{Identifier, Integer, Rational};
     use filament_checked::model::task::{Arrival, Criticality, Wcet};
+    use filament_exact::{Identifier, Integer, Rational};
     use fsl_replay::{ClosedFormTask, QualifiedName, ScheduleSubject, TaskSet};
     let n = |value: i64| {
         Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
@@ -550,10 +551,7 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     let claims = graph.checked().task_sets().claims();
     assert_eq!(claims.len(), 3);
     assert_eq!(
-        claims
-            .iter()
-            .map(|claim| claim.name())
-            .collect::<Vec<_>>(),
+        claims.iter().map(|claim| claim.name()).collect::<Vec<_>>(),
         ["CtlFp", "CtlEdf", "R"]
     );
     assert_eq!(
@@ -571,7 +569,10 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
     let records = graph.requirements();
     let claim_occurrences = claims
         .iter()
-        .map(|claim| fsl_semantics::source::schedule_claim_occurrence(claim).expect("checked claim occurrence"))
+        .map(|claim| {
+            fsl_semantics::source::schedule_claim_occurrence(claim)
+                .expect("checked claim occurrence")
+        })
         .collect::<Vec<_>>();
     for occurrence in &claim_occurrences {
         let record = records

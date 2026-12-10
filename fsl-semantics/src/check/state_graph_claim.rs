@@ -41,12 +41,12 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::refusal::{CheckCause, SemanticCheckRefusal, StateGraphCause};
-use filament_checked::model::state_graph::PredicateRole;
+use super::source_facts::StateGraphClaimFacts;
 use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
-use super::source_facts::StateGraphClaimFacts;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::{
     CheckedStateGraphClaim, CheckedStatePredicate, OverParameter, StateGraphClaim, StateGraphForm,
     StateGraphFormView,
@@ -142,7 +142,10 @@ impl StateGraphClaimDraft {
 
     /// The provider claim assembled into a package at `occurrence`, with the
     /// facts the provider omits.
-    pub(crate) fn publish(self, occurrence: OccurrenceKey) -> (CheckedStateGraphClaim, StateGraphClaimFacts) {
+    pub(crate) fn publish(
+        self,
+        occurrence: OccurrenceKey,
+    ) -> (CheckedStateGraphClaim, StateGraphClaimFacts) {
         let facts = StateGraphClaimFacts { span: self.span };
         (
             filament_checked::construct::checked_state_graph_claim(

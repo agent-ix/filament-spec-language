@@ -21,15 +21,15 @@ pub mod domain_package;
 #[cfg(any(test, feature = "test-support"))]
 pub mod domain_package_fixture;
 pub mod effective_state_machine;
-pub mod footprint;
 mod event;
 mod fault;
+pub mod footprint;
 pub mod index;
 pub mod intake;
 pub mod key;
 pub mod links;
-pub mod model_query;
 mod meaning_dispatch;
+pub mod model_query;
 mod namespace;
 pub mod normalize;
 pub mod object_environment;

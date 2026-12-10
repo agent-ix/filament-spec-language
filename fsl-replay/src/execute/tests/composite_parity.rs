@@ -107,9 +107,13 @@ fn unit() -> Unit {
     )
     .expect("the selected Text law checks")
     .into_value();
-    let emitted = package(&checked, crate::spine::PackageEmissionLimits::default(), &cancel)
-        .expect("the unit emits")
-        .into_value();
+    let emitted = package(
+        &checked,
+        crate::spine::PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .expect("the unit emits")
+    .into_value();
     let compiled = Recompiled {
         checked,
         emitted,
@@ -169,7 +173,11 @@ fn outcome(equal: bool, pair_count: u64) -> EqualityOutcome {
 impl Unit {
     fn parameter(&self, function: &str, index: usize) -> NodeKey {
         let package = self.compiled.checked.package();
-        let callable = package.checked().functions().callable(function).expect("declared");
+        let callable = package
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared");
         let keys = callable_parameter_keys(package, &callable).unwrap();
         keys[index].clone()
     }
@@ -177,7 +185,12 @@ impl Unit {
     /// The claimed equality node in `function`'s body.
     fn node(&self, function: &str) -> NodeKey {
         let graph = self.compiled.checked.package().checker_record();
-        let identity = graph.checked().functions().callable(function).expect("declared").identity();
+        let identity = graph
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared")
+            .identity();
         let semantic = graph.semantic_graph();
         let found = semantic
             .nodes()
@@ -192,7 +205,12 @@ impl Unit {
     /// equality node in the function's body.
     fn occurrence_n(&self, function: &str, index: usize) -> filament_exact::Origin {
         let graph = self.compiled.checked.package().checker_record();
-        let identity = graph.checked().functions().callable(function).expect("declared").identity();
+        let identity = graph
+            .checked()
+            .functions()
+            .callable(function)
+            .expect("declared")
+            .identity();
         let semantic = graph.semantic_graph();
         let key = semantic
             .nodes()

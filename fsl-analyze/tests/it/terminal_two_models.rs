@@ -1083,7 +1083,10 @@ fn terminal_ordinals_are_stable_when_source_placements_swap() {
                     terminal.node,
                 )
             });
-        assert_eq!(source, filament_checked::model::terminal::TerminalKeys::of(resolved));
+        assert_eq!(
+            source,
+            filament_checked::model::terminal::TerminalKeys::of(resolved)
+        );
         assert_eq!(source, bare_terminal_keys(package, packages));
         source
     };

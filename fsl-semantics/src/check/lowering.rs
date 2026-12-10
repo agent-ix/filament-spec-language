@@ -53,7 +53,6 @@ use filament_exact::{
 use super::check::{EnumBinding, Scope};
 use super::claims::BinderSite;
 use super::family::{DeclarationOccurrences, OccurrenceRole};
-use filament_checked::model::correspondence::ModelCorrespondence;
 use super::ir::DispatchProducerDecision;
 use super::ir::EqualityProducerData;
 use super::node_key::{
@@ -64,7 +63,6 @@ use super::node_key::{
     LawRole, LeafSegment, LiteralValue, NodeKeyRefusal, NodeTag, Operation, OperationLaw,
     OperationLeaf, OperationMode, Owner, SourceOwner,
 };
-use filament_checked::model::semantic_graph::Operator;
 use super::node_key::{NodeRef, PlaceholderId};
 use super::refusal::{
     CheckCause, CheckingLimitKind, CheckingStage, KeyFault, SemanticCheckRefusal, StageLimitCause,
@@ -72,7 +70,9 @@ use super::refusal::{
 use crate::value::definition::{DefinitionReference, DefinitionRole};
 use crate::value::member::Member;
 use crate::value::nominal_payload::{EnumPayload, NominalPayload};
+use filament_checked::model::correspondence::ModelCorrespondence;
 use filament_checked::model::dispatch::DispatchTable;
+use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::NodeId;
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;
@@ -108,6 +108,7 @@ pub(crate) mod use_capture;
 
 use use_capture::{CapturedLeaf, CapturedMember};
 
+pub use crate::model::clock_reference::PlaceRow;
 pub(crate) use extension::ExtensionFormInput;
 pub(crate) use hybrid::{
     hybrid_location, hybrid_site, HybridClaimInput, HybridModelInput, HybridSite,
@@ -122,7 +123,6 @@ pub(crate) use model::{
     bound_origin, clock_type_identity, equivalence_origin, quantity_origin, strictly_below,
     QuantityKind, SourceClockLayout, SourceClockPlace,
 };
-pub use crate::model::clock_reference::PlaceRow;
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
     AdmittedModel, DeclaringForm, ForeignView, ModelClause, SelectedModelEnumDeclaration,
@@ -3240,9 +3240,7 @@ impl<'a> Lowering<'a> {
         // runtime shape is not an authored tuple declaration.
         if let ValueType::Composite(declaration) = value_type {
             if let Some(kind) = crate::check::step_read::identity_of_key(declaration) {
-                return self
-                    .step_identity_type(kind, location)
-                    .map(TypeStep::Built);
+                return self.step_identity_type(kind, location).map(TypeStep::Built);
             }
         }
         let key = match value_type {
@@ -8715,8 +8713,7 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
             ],
             Some(NodeRef::Pending(_)) => Vec::new(),
             None => vec![PathSegment::Text(
-                crate::check::step_read::identity_spelling(term.field())
-                    .to_owned(),
+                crate::check::step_read::identity_spelling(term.field()).to_owned(),
             )],
         };
     }

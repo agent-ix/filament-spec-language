@@ -126,7 +126,8 @@ fn forged_numeric_document(source_world: &World, target_world: &World) -> Value 
         &filament_exact::Cancel::new(),
     )
     .expect("reads the numeric certificate");
-    let target_claim = crate::claims::claim_ref(target_world.package.checker_record(), "NoActivation");
+    let target_claim =
+        crate::claims::claim_ref(target_world.package.checker_record(), "NoActivation");
     proof.document_mut().identity = claim_identity(target_claim).expect("identity");
     for row in &mut proof.document_mut().values {
         row.value = Rational::from_integer(Integer::from(0_i64));

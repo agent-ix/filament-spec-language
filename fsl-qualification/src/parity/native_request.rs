@@ -242,7 +242,8 @@ pub(super) fn build(
         .checked
         .package()
         .checked()
-        .functions().callable(function)
+        .functions()
+        .callable(function)
         .ok_or_else(|| UnbuildableCause::UnknownFunction(function.to_owned()))?;
     let arguments = request["call"]
         .get("arguments")

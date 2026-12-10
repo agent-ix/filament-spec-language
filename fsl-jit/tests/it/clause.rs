@@ -295,7 +295,10 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
     );
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let graph = package.checker_record();
-    let clause = graph.checked().state_clause("TankLevel").expect("the clause checks");
+    let clause = graph
+        .checked()
+        .state_clause("TankLevel")
+        .expect("the clause checks");
     let mut pending = vec![clause.body().root()];
     let only = loop {
         let node = pending.pop().expect("the only query is in the clause");
@@ -311,7 +314,8 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
         pending.extend(node.children());
     };
     let expected_key = graph
-        .checked().node_key(only)
+        .checked()
+        .node_key(only)
         .expect("the only query has a node key")
         .clone();
     let expected_location = only.location().clone();

@@ -96,7 +96,8 @@ fn a_claims_normal_form_names_its_own_packages_operations_only() {
             .zip([packages, [packages[1], packages[0]]])
         {
             let position = graph
-                .checked().probabilistic_model()
+                .checked()
+                .probabilistic_model()
                 .claims()
                 .iter()
                 .position(|claim| claim.name() == format!("C{unit}"))
@@ -177,7 +178,8 @@ fn each_package_under_a_shared_alias_has_its_own_terminal_record() {
     };
     let records = |graph: &SourceCheckedGraph| {
         let mut records: Vec<(String, bool)> = graph
-            .checked().terminals()
+            .checked()
+            .terminals()
             .iter()
             .map(|terminal| {
                 (
@@ -242,7 +244,8 @@ fn each_units_timed_model_through_a_shared_alias_is_its_own_package() {
         for package in packages {
             assert!(
                 graph
-                    .checked().timed_models()
+                    .checked()
+                    .timed_models()
                     .iter()
                     .any(|timed| timed.model_node().package() == package),
                 "{packages:?}: {package}"
@@ -394,7 +397,8 @@ fn refinement_rows_keep_the_declaring_units_model_package_identities() {
 
     for (name, package) in [("RefA", ORIGINAL), ("RefB", ALTERNATE)] {
         let position = graph
-            .checked().refinements()
+            .checked()
+            .refinements()
             .iter()
             .position(|refinement| refinement.name() == name)
             .expect("the unit's checked refinement");

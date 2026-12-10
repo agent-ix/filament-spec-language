@@ -2414,9 +2414,17 @@ fn a_continued_protocol_refusal_has_no_subject_or_partial_reference_rows() {
         .protocol_results()
         .iter()
         .any(|result| matches!(result, super::super::ProtocolResult::Refused { declaration, .. } if declaration == "X")));
-    assert!(!checked.package().checker_record().protocol_refusals().is_empty());
+    assert!(!checked
+        .package()
+        .checker_record()
+        .protocol_refusals()
+        .is_empty());
     assert!(checked.static_subject().is_err());
-    assert!(checked.package().checker_record().dependency_references().is_empty());
+    assert!(checked
+        .package()
+        .checker_record()
+        .dependency_references()
+        .is_empty());
 }
 
 /// FR-098: a replay recompile of a source-unit list keeps the continuation
@@ -2473,7 +2481,11 @@ fn check_units_continues_past_a_protocol_refusal_only_when_asked() {
         .expect("the continuation keeps the clean sibling graph")
         .into_value();
     assert!(checked[0].static_subject().is_err());
-    assert!(!checked[0].package().checker_record().protocol_refusals().is_empty());
+    assert!(!checked[0]
+        .package()
+        .checker_record()
+        .protocol_refusals()
+        .is_empty());
 }
 
 /// FR-503-AC-4..5 (TC-1298 rows 5-6): an S3 refusal is attached to the
@@ -4523,9 +4535,7 @@ fn an_internal_invariant_failure_is_a_fault() {
 fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_package() {
     use filament_checked::key::DeclarationKey;
     use filament_checked::model::correspondence::CorrespondenceConflict;
-    use fsl_semantics::check::{
-        CheckCause, KeyFault, SemanticCheckRefusal,
-    };
+    use fsl_semantics::check::{CheckCause, KeyFault, SemanticCheckRefusal};
     let node = filament_exact::NodeKey::new(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
@@ -4891,7 +4901,10 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
     .expect("the deep body checks under raised limits")
     .into_value();
     let started = std::time::Instant::now();
-    let report = super::type_report(checked.package().checker_record(), parsed.source().reference());
+    let report = super::type_report(
+        checked.package().checker_record(),
+        parsed.source().reference(),
+    );
     let elapsed = started.elapsed();
     assert!(
         report.requirements().len() >= TERMS,

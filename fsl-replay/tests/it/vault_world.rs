@@ -318,7 +318,11 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_text(
+            &qsl3309_parser_context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+        )
     })
     .expect("the operation clauses parse");
     let mut declarations = PackageDeclarations::assemble(
@@ -741,7 +745,7 @@ impl World {
 #[test]
 fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     use filament_exact::Cancel;
-    use fsl_replay::{ClauseIdentity, ClauseHyperIdentity};
+    use fsl_replay::{ClauseHyperIdentity, ClauseIdentity};
 
     let function = "function reference using v(): Reference<V::Vault> pure { V::Vault#\"v\" }";
     let temporal = "temporal Literal using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(reference() = reference()) }";

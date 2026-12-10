@@ -30,7 +30,6 @@ use fsl_eval::temporal::{
     TemporalPosition, TimedTrace,
 };
 
-
 use crate::timed_world::World;
 
 /// The grids' divisions of one time unit.

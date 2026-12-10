@@ -950,9 +950,7 @@ impl SourceGraph {
                         return Err(ProductRefusal::TimedFormShape {
                             span: claim.facts().span(),
                             claim: claim.claim().occurrence().cloned(),
-                            member: fsl_semantics::check::timed_form_member_path(
-                                claim.claim(),
-                            ),
+                            member: fsl_semantics::check::timed_form_member_path(claim.claim()),
                         }
                         .into());
                     }

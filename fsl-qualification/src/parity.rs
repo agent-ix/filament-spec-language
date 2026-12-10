@@ -1808,7 +1808,8 @@ fn finish_call(
         .checked
         .package()
         .checked()
-        .functions().callable(function)
+        .functions()
+        .callable(function)
         .ok_or_else(|| UnbuildableCause::UnknownFunction(function.to_owned()))?;
     let mut population_meter = fsl_semantics::model::population::AdmissionMeter::new(
         fsl_semantics::model::population::PopulationAdmissionLimits::default(),
@@ -2597,10 +2598,14 @@ mod generator_tests {
             let graph = checked.package().checker_record();
             for function in functions {
                 let callable = graph
-                    .checked().functions().callable(&function.name)
+                    .checked()
+                    .functions()
+                    .callable(&function.name)
                     .expect("generated signature is checked");
                 let checked_function = graph
-                    .checked().functions().function_by_identity(&callable.identity().clone())
+                    .checked()
+                    .functions()
+                    .function_by_identity(&callable.identity().clone())
                     .expect("generated body is checked");
                 let mut pending = vec![checked_function.body()];
                 let mut nodes = 0;

@@ -4,10 +4,11 @@
 //! engine's layer-6 settlement map, or classifies its refusal by FR-281's
 //! "Engine refusals" table.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::hyper::HyperForm;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -33,7 +34,6 @@ use fsl_replay::{
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};
 use fsl_route::Mode;
-use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -43,8 +43,12 @@ use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check,
 
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
-use crate::model_check::{check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting, check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest, ProtocolCheckRequest, ProtocolFinalizer};
 use crate::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
+use crate::model_check::{
+    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
+    check_protocol_finalizing_with_accounting, manifest as en1, ModelCheckRequest,
+    ProtocolCheckRequest, ProtocolFinalizer,
+};
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
     StatisticalRequest,
@@ -316,9 +320,7 @@ fn settle_model_item_inner(
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, owner)?;
                     if let Some(constraint) = &constraint {
-                        core.set_constraint(fsl_package::wire_id::structural_id(
-                            constraint,
-                        ))?;
+                        core.set_constraint(fsl_package::wire_id::structural_id(constraint))?;
                     }
                     Ok(())
                 });

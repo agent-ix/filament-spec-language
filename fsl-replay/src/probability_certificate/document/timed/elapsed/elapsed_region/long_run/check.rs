@@ -7,8 +7,8 @@ use crate::probability_certificate::{
     CheckedInitialValues, ExactProbabilityAcceptance, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck,
 };
-use fsl_eval::simulation::model::ModelSystem;
 use filament_checked::model::probabilistic::Bound;
+use fsl_eval::simulation::model::ModelSystem;
 
 #[path = "conditional.rs"]
 pub(super) mod conditional;
@@ -59,7 +59,8 @@ fn checked_subject(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    let timed = TimedSystem::for_subject(&worker, &original.subject()).map_err(|_| unavailable())?;
+    let timed =
+        TimedSystem::for_subject(&worker, &original.subject()).map_err(|_| unavailable())?;
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
     let expected_reading = if minimum {

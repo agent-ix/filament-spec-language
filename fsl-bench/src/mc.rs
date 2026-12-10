@@ -953,10 +953,17 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
 pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
     let graph = world.package.checker_record();
     let claim = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
-        .zip(world.package.checker_record().probabilistic_facts().claims())
+        .zip(
+            world
+                .package
+                .checker_record()
+                .probabilistic_facts()
+                .claims(),
+        )
         .find(|(claim, _)| claim.name() == "P95")
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .ok_or_else(|| fail("claim", "P95 is not checked"))?;

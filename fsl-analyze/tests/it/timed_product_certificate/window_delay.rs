@@ -22,9 +22,10 @@ fn check_measured(
     u64,
 ) {
     let claims = world.package.checked().probabilistic_model().claims();
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), claim),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        claim,
+    ))
     .expect("original identity");
     let scope = filament_exact::WorkScope::new(limits.accounting);
     let result = world.checker().check_document_as_with_work_scope(
@@ -46,9 +47,10 @@ fn check_with_limits(
     limits: fsl_replay::ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let claims = world.package.checked().probabilistic_model().claims();
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), claim),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        claim,
+    ))
     .expect("original identity");
     world.checker().check_document(
         claims,

@@ -2816,7 +2816,8 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
                     .parameters()
                     .iter()
                     .filter_map(|(name, value_type)| {
-                        crate::model::footprint::parameter_target(value_type).map(|target| (name.clone(), target))
+                        crate::model::footprint::parameter_target(value_type)
+                            .map(|target| (name.clone(), target))
                     })
                     .collect();
                 crate::model::footprint::derive_from(
@@ -3514,12 +3515,12 @@ pub(super) fn stage_hybrid_and_requirement_records(
                 frame,
                 frame_origin,
             } = lowered_template.binding.clone();
-            let populations: Vec<(PopulationDomain, filament_exact::NodeKey)> =
-                template
-                    .frame_population().cloned()
-                    .zip(lowered_template.population_object.clone())
-                    .into_iter()
-                    .collect();
+            let populations: Vec<(PopulationDomain, filament_exact::NodeKey)> = template
+                .frame_population()
+                .cloned()
+                .zip(lowered_template.population_object.clone())
+                .into_iter()
+                .collect();
             let record = state_clause::frame_record(
                 &template.operation(),
                 frame.clone(),
@@ -3548,7 +3549,9 @@ pub(super) fn stage_hybrid_and_requirement_records(
                     }]);
                 }
             }
-            bindings.push(filament_checked::construct::checked_operation_nodes(anchor, frame));
+            bindings.push(filament_checked::construct::checked_operation_nodes(
+                anchor, frame,
+            ));
         }
         checked.compensation_operations = bindings;
     }

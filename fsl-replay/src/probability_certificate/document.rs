@@ -981,8 +981,8 @@ struct WireDocument {
 }
 
 mod conditional_wire;
-pub use conditional_wire::ProbabilityConditional;
 pub(super) use conditional_wire::present_conditional_part;
+pub use conditional_wire::ProbabilityConditional;
 #[cfg(test)]
 #[path = "document/conditional_wire/tests.rs"]
 mod conditional_wire_tests;
@@ -2764,10 +2764,7 @@ fn check_document_bytes(
     if identity != *item || !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    if let Some(outcome) = instancing_outcome(
-        system,
-        bind_claim(claims, item, cancel)?,
-    )? {
+    if let Some(outcome) = instancing_outcome(system, bind_claim(claims, item, cancel)?)? {
         return Ok(outcome);
     }
     match dispatch {

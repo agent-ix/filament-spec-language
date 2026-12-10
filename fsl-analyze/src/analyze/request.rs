@@ -242,11 +242,9 @@ impl ClaimItem {
         let occurs = graph
             .occurrences()
             .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin())
-            || graph
-                .checked().task_sets()
-                .claims()
-                .iter()
-                .any(|checked| fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim));
+            || graph.checked().task_sets().claims().iter().any(|checked| {
+                fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(&claim)
+            });
         let wrong_authored_occurrence = names_other_occurrence(graph, &claim)
             || graph
                 .finite_hyper_clauses()
@@ -1160,7 +1158,8 @@ fn probability_work<'a>(
     let simulation = probability_simulation(&analysis.model, binding, limits);
     let graph = analysis.package.checker_record();
     let claim = graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())
@@ -2143,7 +2142,8 @@ pub(super) fn contract_checker_bound<'a>(
 fn names_other_occurrence(graph: &fsl_semantics::CheckedGraph, claim: &OccurrenceKey) -> bool {
     let temporal = || {
         graph
-            .checked().temporal_clauses()
+            .checked()
+            .temporal_clauses()
             .iter()
             .filter(|clause| clause.identity() == claim.node())
     };

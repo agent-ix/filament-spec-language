@@ -374,7 +374,8 @@ impl World {
             .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
         edit(&mut graph);
         let checked: Vec<CheckedTemporalClause> = graph
-            .checked().temporal_clauses()
+            .checked()
+            .temporal_clauses()
             .iter()
             .map(|node| node.clause().clone())
             .collect();

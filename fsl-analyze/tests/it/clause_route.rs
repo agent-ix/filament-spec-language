@@ -428,7 +428,9 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
 
     let mut absent = work(&world, "en-1", ClauseExplorationLimits::default());
     absent.item.claim = OccurrenceKey::new(
-        world.package.checked().temporal_clauses()[0].identity().clone(),
+        world.package.checked().temporal_clauses()[0]
+            .identity()
+            .clone(),
         Origin::new(Role::new("claim"), 99),
     );
     let record = through_analyze(&world, absent);

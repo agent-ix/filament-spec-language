@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_package::CheckedPackage;
 use fsl_package::wire_id::WireGraph;
+use fsl_package::CheckedPackage;
 use fsl_semantics::check::{composition_components, ComponentPackages, CompositionSlot};
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
@@ -2753,7 +2753,9 @@ mod held_slot_tests {
     use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::node_wire::node_key_from_json;
-    use fsl_semantics::check::{ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole};
+    use fsl_semantics::check::{
+        ClauseRef, CompositionSlot, SlotBacking as SemBacking, SlotRole as SemRole,
+    };
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 

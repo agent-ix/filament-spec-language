@@ -38,11 +38,11 @@ use crate::bare::BarePackage;
 use crate::bare_slot::{
     BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
 };
-use crate::read::{wire_graph, wire_graph_with};
 use crate::checked_views::{temporal_subject, ActivationArgument, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
+use crate::read::{wire_graph, wire_graph_with};
 use crate::reader_protocol_projection::{
     preparation_finish, BareWalker, PreparationCaller, ReaderProtocolProjection, ReaderProvision,
     UnsupportedView, WalkFailure,

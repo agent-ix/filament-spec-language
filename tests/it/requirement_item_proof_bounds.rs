@@ -26,7 +26,11 @@ use super::request_builder::package;
 /// The requirement items of the unit `declarations`, in record order.
 fn items(declarations: &str) -> Vec<RequirementItem> {
     let package = package(declarations);
-    items_from_requirements(package.checker_record().requirements(), &Registry::new(), None)
+    items_from_requirements(
+        package.checker_record().requirements(),
+        &Registry::new(),
+        None,
+    )
 }
 
 /// The one requirement item of the unit `declarations`.

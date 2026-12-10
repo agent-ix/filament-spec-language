@@ -450,7 +450,12 @@ fn spine(source: &str, packages: &fsl_semantics::model::intake::ModelPackageInpu
 /// The wire node id of `function`'s parameter `index` in `compiled`.
 fn parameter(compiled: &ComposedUnit, function: &str, index: usize) -> NodeKey {
     let graph = compiled.package.checker_record();
-    let identity = graph.checked().functions().callable(function).expect("declared").identity();
+    let identity = graph
+        .checked()
+        .functions()
+        .callable(function)
+        .expect("declared")
+        .identity();
     let key = &graph
         .semantic_graph()
         .node(identity.clone())
@@ -467,7 +472,12 @@ fn declaration_key(compiled: &ComposedUnit, function: &QualifiedName) -> Occurre
     let [segment] = function.segments() else {
         panic!("declaration_key: `{function:?}` is not a single-segment function name");
     };
-    let Some(callable) = compiled.package.checked().functions().callable(segment.as_str()) else {
+    let Some(callable) = compiled
+        .package
+        .checked()
+        .functions()
+        .callable(segment.as_str())
+    else {
         return crate::target::test_key();
     };
     let node = callable.identity().clone();

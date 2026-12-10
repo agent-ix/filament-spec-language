@@ -17,6 +17,7 @@ use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{
     length_amount, Cancel, Charge, ChargePoint, Meter, ObjectReference, ScalarLimits,
 };
@@ -33,7 +34,6 @@ use fsl_eval::simulation::{
 use fsl_replay::{
     GraphWitness, ModelCheckLimit, ModelCheckLimits, ModelPath, ModelStep, WitnessSource,
 };
-use filament_checked::model::state_graph::PredicateRole;
 
 use super::{
     budget_is_ceiling, cancelled, expansion_stop, fault, sampler, step_ceiling, stopped,

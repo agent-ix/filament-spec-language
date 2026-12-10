@@ -28,7 +28,8 @@ pub(crate) fn claim_named<'g>(
     name: &str,
 ) -> fsl_replay::ClaimRef<'g> {
     graph
-        .checked().probabilistic_model()
+        .checked()
+        .probabilistic_model()
         .claims()
         .iter()
         .zip(graph.probabilistic_facts().claims())

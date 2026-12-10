@@ -428,7 +428,10 @@ fn one_package_checks_three_families_and_binds_the_requirement() {
     assert_eq!(earlier.clause().name(), "Earlier");
     assert_eq!(clause.clause().name(), "Due");
     assert_eq!(clause.captures().len(), 1);
-    let flow = graph.checked().protocol("Flow").expect("the protocol checks");
+    let flow = graph
+        .checked()
+        .protocol("Flow")
+        .expect("the protocol checks");
     let [due] = flow.requirements() else {
         panic!("one requirement, got {:?}", flow.requirements());
     };
@@ -593,7 +596,10 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
         assert_eq!(first.clause().name(), "Earlier");
         assert_eq!(node.clause().name(), "Due");
         assert_eq!(node.clause().captures().len(), 1);
-        let flow = graph.checked().protocol("Flow").expect("the protocol checks");
+        let flow = graph
+            .checked()
+            .protocol("Flow")
+            .expect("the protocol checks");
         let [due] = flow.requirements() else {
             panic!("{order:?}: one requirement, got {:?}", flow.requirements());
         };

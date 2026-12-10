@@ -5,11 +5,11 @@ use filament_contract_model::NativeJoinChargeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::implements;
 
-use crate::model::reward::RewardEvaluator;
 use super::{
-    SourceCheckedGraph, PackageDeclarations, SemanticCheckRefusal, SourceUseBudget,
-    SourceUseLocus, SourceUseRefusal,
+    PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph, SourceUseBudget, SourceUseLocus,
+    SourceUseRefusal,
 };
+use crate::model::reward::RewardEvaluator;
 
 /// Process-local witness of the checked graph whose source captures were retained.
 #[derive(Clone, Debug)]

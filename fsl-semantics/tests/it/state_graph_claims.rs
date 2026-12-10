@@ -15,9 +15,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    CheckCause, SemanticCheckRefusal, StateGraphCause,
-};
+use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, StateGraphCause};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::source::state_graph_requirements;
 use fsl_semantics::CheckedGraph;
@@ -185,7 +183,9 @@ fn possible_checks_to_the_possible_form() {
 #[test]
 fn always_possible_checks_with_the_constant_true_or_the_written_from() {
     let graph = check(&format!("{STILL_TWO}{GUARDED}")).expect("both claims check");
-    let StateGraphFormView::AlwaysPossible { from, target } = claim(&graph, "StillTwo").form().view() else {
+    let StateGraphFormView::AlwaysPossible { from, target } =
+        claim(&graph, "StillTwo").form().view()
+    else {
         panic!("always possible");
     };
     assert!(from.is_constant_true());
@@ -195,7 +195,9 @@ fn always_possible_checks_with_the_constant_true_or_the_written_from() {
         reference("c.versionNumber = 2")
     );
 
-    let StateGraphFormView::AlwaysPossible { from, target } = claim(&graph, "Guarded").form().view() else {
+    let StateGraphFormView::AlwaysPossible { from, target } =
+        claim(&graph, "Guarded").form().view()
+    else {
         panic!("always possible");
     };
     assert!(!from.is_constant_true());
@@ -213,7 +215,8 @@ fn always_possible_checks_with_the_constant_true_or_the_written_from() {
 #[test]
 fn unique_path_checks_to_the_unique_path_form() {
     let graph = check(UNIQUE).expect("the claim checks");
-    let StateGraphFormView::UniquePath { from, to } = claim(&graph, "InOneWay").form().view() else {
+    let StateGraphFormView::UniquePath { from, to } = claim(&graph, "InOneWay").form().view()
+    else {
         panic!("unique path");
     };
     let (from, to) = (
@@ -292,7 +295,8 @@ fn a_claim_records_temporal_satisfaction_over_an_unbounded_extent() {
         assert_eq!(requirements.extent().to_wire(), "unbounded");
         // The record names the node it is keyed by and no other.
         let other = fixture_key(8);
-        let ClaimExtent::Unbounded(other_domains) = state_graph_requirements(record, other).extent().clone()
+        let ClaimExtent::Unbounded(other_domains) =
+            state_graph_requirements(record, other).extent().clone()
         else {
             panic!("{name}: an unbounded extent");
         };

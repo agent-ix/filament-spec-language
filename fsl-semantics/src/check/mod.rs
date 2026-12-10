@@ -158,14 +158,14 @@ pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
-mod state_assembly;
 mod source_declarations;
+mod state_assembly;
 pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
-pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
 pub use source_declarations::{
     source_declarations_from_graph, source_declarations_from_graph_with_composites,
 };
+pub use state_assembly::{StateModelAssembly, StateObjectTypesFailure};
 mod extension;
 mod fault;
 mod footprint_adapter;
@@ -179,8 +179,8 @@ mod node_key;
 mod operation_body;
 mod operation_clause;
 mod operation_facts;
-pub use operation_facts::{CheckedOperationBody, FrameDeclaredIn, FrameWrite, OperationFrameFact};
 use operation_facts::{operation_body_facts, operation_frame_facts};
+pub use operation_facts::{CheckedOperationBody, FrameDeclaredIn, FrameWrite, OperationFrameFact};
 mod package_terms;
 mod probabilistic;
 mod profile;
@@ -189,11 +189,11 @@ mod protocol_clause;
 mod protocol_controls;
 mod protocol_memory;
 mod protocol_obligation;
-pub(crate) mod recording_terms;
 mod protocol_reference;
 mod protocol_relationship;
 mod protocol_requirement;
 mod protocol_slots;
+pub(crate) mod recording_terms;
 mod references;
 mod refinement;
 mod refusal;
@@ -340,6 +340,7 @@ mod terminal;
 mod time_units;
 pub use time_units::is_clock_unit_node;
 mod timed_model;
+pub(crate) use probabilistic::weighting_reward_name;
 pub use probabilistic::{
     admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
@@ -355,7 +356,6 @@ pub use probabilistic::{
     PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
     QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
-pub(crate) use probabilistic::weighting_reward_name;
 pub(crate) use probabilistic::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
     PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
@@ -373,18 +373,18 @@ pub use refinement::{
     observation, AbstractSide, AbstractStepClass, AbstractStepKind, KeyedCatalogClass,
     KeyedClassCatalog, KeyedFairnessRow, KeyedHistoryRow, KeyedMemoryClass, KeyedObjectRow,
     KeyedPopulationRow, KeyedRefinementRows, KeyedStepRow, KeyedStepTarget, LabelStep, ListDefect,
-    ListDefectKind,
-    RefinementCatalogClass, RefinementCatalogNode, RefinementCause, RefinementClassCatalog,
-    RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin, RefinementRefusal,
-    RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass, RowObservation,
-    StepLabel, UnsupportedFeature,
+    ListDefectKind, RefinementCatalogClass, RefinementCatalogNode, RefinementCause,
+    RefinementClassCatalog, RefinementDeclaration, RefinementFairness, RefinementFairnessOrigin,
+    RefinementRefusal, RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass,
+    RowObservation, StepLabel, UnsupportedFeature,
 };
 pub(crate) use refinement::{
     FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
     StepRowDraft, StepTargetDraft, UseDraft,
 };
 pub use terminal::{
-    terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalMode, TerminalNode, TerminalRefusal,
+    terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalMode,
+    TerminalNode, TerminalRefusal,
 };
 pub(crate) mod type_form;
 mod type_invariant;
@@ -437,8 +437,8 @@ pub use claims::{
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use lowering::{
-    model_root_key, AdmittedModel, DeclaringForm, ForeignView, ModelClause, SemanticGraph, SemanticNode,
-    SourceCollection, SourceEnumDeclaration, SourceEnumMember,
+    model_root_key, AdmittedModel, DeclaringForm, ForeignView, ModelClause, SemanticGraph,
+    SemanticNode, SourceCollection, SourceEnumDeclaration, SourceEnumMember,
 };
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use node_key::quantity_spelling;
@@ -450,8 +450,8 @@ pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
     FrameField, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, InvalidModelOwner,
     InvalidSourceOwner, LawRole, LeafSegment, LeafTerm, LiteralValue, MemberTerm, ModelOwner,
-    NodeKeyRefusal, NodeRef, NodeTag, Operation, OperationLaw, OperationLeaf, OperationMode,
-    Owner, SourceOwner, TupleMember, TupleTerm,
+    NodeKeyRefusal, NodeRef, NodeTag, Operation, OperationLaw, OperationLeaf, OperationMode, Owner,
+    SourceOwner, TupleMember, TupleTerm,
 };
 pub use node_key::{
     ClauseEntry, ComponentEntry, CompositionRule, CompositionTerm, PremiseEntry, SupplyEntry,
@@ -680,8 +680,8 @@ pub use capability::{
     ALL_CAPABILITIES,
 };
 pub use check::{
-    DecimalLiteralLimits, EnumBinding, ModelRecords, PackageDeclarations,
-    ResolvedSignatures, VariantCaseDeclaration, VariantTypeDeclaration,
+    DecimalLiteralLimits, EnumBinding, ModelRecords, PackageDeclarations, ResolvedSignatures,
+    VariantCaseDeclaration, VariantTypeDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use checked_dispatch::checked_dispatch_selected_operation;
@@ -697,16 +697,13 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 pub use operation_body::OperationBodyDeclaration;
-pub use operation_clause::{
-    operation_clause_origin, OperationClauseDeclaration,
-};
+pub use operation_clause::{operation_clause_origin, OperationClauseDeclaration};
 pub use region::DeclarationRegions;
 pub use settings::{
     checking_bounds, environment_bounds, set_checking_bound, set_environment_bound,
 };
 pub use state_clause::{
-    state_clause_named_reads, AttemptDeclaration, ProtocolClauseFamily,
-    StateClauseDeclaration,
+    state_clause_named_reads, AttemptDeclaration, ProtocolClauseFamily, StateClauseDeclaration,
 };
 pub use step_simulation::StepSimulationEntry;
 pub use type_form::{I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
@@ -735,15 +732,13 @@ pub use hyper_clause::check_hyper_clauses;
 #[cfg(any(test, feature = "test-support"))]
 pub use hyper_clause::CheckedHyper;
 pub use hyper_clause::{
-    classify_package_hyper_facts, has_existential_match, has_universal_match,
-    hyper_universals, hyper_unsupported_reason, package_hyper_clause,
-    relation_code_claim, CheckedFiniteHyperClause, CheckedFiniteTraceQuantifier, HyperCause,
-    HyperDeclaration, HyperDeclarations, MatchPart, OperationContractClaim, PackageAlignSkip,
-    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, PackageMatchConjunct,
+    classify_package_hyper_facts, has_existential_match, has_universal_match, hyper_universals,
+    hyper_unsupported_reason, package_hyper_clause, relation_code_claim, CheckedFiniteHyperClause,
+    CheckedFiniteTraceQuantifier, HyperCause, HyperDeclaration, HyperDeclarations, MatchPart,
+    OperationContractClaim, PackageAlignSkip, PackageHyperForm, PackageHyperParameter,
+    PackageHyperQuantifier, PackageMatchConjunct,
 };
-pub use identity::{
-    to_kernel_value_type, CheckedClauseKind, InvalidSumVariants,
-};
+pub use identity::{to_kernel_value_type, CheckedClauseKind, InvalidSumVariants};
 pub use ir::DispatchProducerDecision;
 pub use model_conformance::ModelConformanceFailure;
 pub use navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
@@ -766,12 +761,11 @@ pub use refusal::{
     DispatchLinkCause, DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal,
     Hollow, IdentityForm, IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault,
     KeyFault, MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
-    OperandText, PlanParameterOrigin, ProtocolAnchorCause, ProtocolCheckRefusal,
-    ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
-    RefusedProtocolDependency, RelatedEnd, ReservedSlotName, RetainedCheckRefusal,
-    SemanticCheckRefusal, ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause,
-    TaskSetDefect, TaskTimeMember, TemporalCause, TimeUnitCause, TimedConstruct, TimedOmission,
-    UnwrittenTimedMember,
+    OperandText, PlanParameterOrigin, ProtocolAnchorCause, ProtocolCheckRefusal, ProtocolConstruct,
+    ProtocolReferenceCause, ProvedInterval, QualifiedCandidate, RefusedProtocolDependency,
+    RelatedEnd, ReservedSlotName, RetainedCheckRefusal, SemanticCheckRefusal, ShadowedDeclaration,
+    SlotKind, SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect, TaskTimeMember,
+    TemporalCause, TimeUnitCause, TimedConstruct, TimedOmission, UnwrittenTimedMember,
 };
 pub use state_graph_claim::{
     node_predicates, package_state_graph_claim, state_graph_predicate_site,
@@ -788,13 +782,17 @@ pub use lowering::{
     SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry,
     SourceClockMembers,
 };
+pub use package_terms::{
+    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
+    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
+    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
+};
 pub use temporal_clause::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over,
-    duration_window_model_nodes, duration_window_units, fsl_population, interval_key,
-    model_time_binding, package_clause, package_model_time_clause, package_run_clause,
-    position_counting_operator, reads_at_activation, timed_interval_key, CheckedOperator,
-    ClauseCheck, ClockUnitSelection, ModelTimeSource, PackageTimeSource, TemporalDeclaration,
-    TemporalDeclarations, package_time_source,
+    claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
+    duration_window_units, fsl_population, interval_key, model_time_binding, package_clause,
+    package_model_time_clause, package_run_clause, package_time_source, position_counting_operator,
+    reads_at_activation, timed_interval_key, CheckedOperator, ClauseCheck, ClockUnitSelection,
+    ModelTimeSource, PackageTimeSource, TemporalDeclaration, TemporalDeclarations,
     TemporalSelection, TemporalTraceFamily, TimeNominalForm, TimeNominalNode, TimeNominalOrigin,
     DEFAULT_CLOCK_ROLE,
 };
@@ -802,11 +800,7 @@ pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFairnessMember, PackageFormulaNode,
     PackagePropertyRefusal,
 };
-pub use package_terms::{
-    package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
-    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
-    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
-};
+pub(crate) use timed_model::guard_covered;
 pub use timed_model::{
     invariant_site, package_alternative, package_constraint, package_guard, package_invariant,
     package_part, package_predicate, package_reset, package_resets, timed_by, written_of_pre_state,
@@ -815,7 +809,6 @@ pub use timed_model::{
     PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
     TimedClauseNodes, TimedModelDraft, TimedSite,
 };
-pub(crate) use timed_model::guard_covered;
 
 /// The signature and identity index of a checked package's functions, whose
 /// bodies are the checked graph's, in the same order.
@@ -922,7 +915,12 @@ impl CheckedFunctions {
     }
 
     /// The record's index and the checked graph's functions.
-    fn publish(self) -> (FunctionIndex, filament_checked::model::function::CheckedFunctions) {
+    fn publish(
+        self,
+    ) -> (
+        FunctionIndex,
+        filament_checked::model::function::CheckedFunctions,
+    ) {
         (
             FunctionIndex {
                 signatures: self.signatures,
@@ -1749,7 +1747,12 @@ fn verification_plan_claim_exists(
     match &step.claim.segments[..] {
         [qualifier, imported_name] => package.imports.get(qualifier).is_some_and(|import| {
             import.graph.checked().state_clause(imported_name).is_some()
-                || import.graph.checked().functions().callable(imported_name).is_some()
+                || import
+                    .graph
+                    .checked()
+                    .functions()
+                    .callable(imported_name)
+                    .is_some()
         }),
         [model_alias, object_name, operation_name] if step.method.name == "model_based_test" => {
             let object = fsl_forms::NameForm::new(object_name.clone(), step.claim.span);
@@ -2672,8 +2675,7 @@ fn model_non_owner_tables(
 fn model_population_tables(
     models: &[AdmittedModel],
 ) -> PackageTable<BTreeMap<Identifier, PopulationDomain>> {
-    let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> =
-        PackageTable::default();
+    let mut table: PackageTable<BTreeMap<Identifier, PopulationDomain>> = PackageTable::default();
     for model in models {
         let Some(alias) = model.alias() else {
             continue;
@@ -2937,7 +2939,12 @@ impl SourceCheckedGraph {
         let mut entries = Vec::new();
         let mut run_places = Vec::new();
         let mut locations = BTreeMap::new();
-        for (model, model_facts) in self.checked.timed_models().iter().zip(self.timed_model_facts.iter()) {
+        for (model, model_facts) in self
+            .checked
+            .timed_models()
+            .iter()
+            .zip(self.timed_model_facts.iter())
+        {
             let Some(index) = self
                 .time_sources
                 .iter()
@@ -3009,7 +3016,8 @@ impl SourceCheckedGraph {
     /// object type.
     pub fn owning_model<'a>(&'a self, claim: &'a filament_exact::NodeKey) -> Option<&'a str> {
         let over = self
-            .checked().temporal_clauses()
+            .checked()
+            .temporal_clauses()
             .iter()
             .find(|clause| clause.identity() == claim)
             .and_then(|clause| match &clause.clause().over().1 {
@@ -3021,10 +3029,11 @@ impl SourceCheckedGraph {
             .iter()
             .any(|site| &site.identity == claim)
             .then(|| claim.package());
-        over.or(hybrid).or_else(|| match self.checked().model_selections() {
-            [selection] => Some(selection.identity.as_str()),
-            _ => None,
-        })
+        over.or(hybrid)
+            .or_else(|| match self.checked().model_selections() {
+                [selection] => Some(selection.identity.as_str()),
+                _ => None,
+            })
     }
 
     /// FR-081/FR-400: the completed effective declaration view for each
@@ -3041,17 +3050,13 @@ impl SourceCheckedGraph {
     /// The checked package holds them from the link on, at its Contract IR
     /// projection boundary (FR-400); nothing reads them from this record.
     #[must_use]
-    pub fn selected_rows_handoff(
-        &self,
-    ) -> std::sync::Arc<crate::model::intake::SelectedExactRows> {
+    pub fn selected_rows_handoff(&self) -> std::sync::Arc<crate::model::intake::SelectedExactRows> {
         std::sync::Arc::clone(&self.selected_rows)
     }
 
     /// FR-496: the complete selected-document operation effect carrier,
     /// absent when no rows exist or a complete projection could not be formed.
-    pub fn operation_effects(
-        &self,
-    ) -> Option<&[OperationFrameFact]> {
+    pub fn operation_effects(&self) -> Option<&[OperationFrameFact]> {
         self.operation_effects.as_deref()
     }
 
@@ -3079,7 +3084,8 @@ impl SourceCheckedGraph {
     pub fn model_roots(
         &self,
     ) -> impl Iterator<Item = (&DomainPackageRef, filament_exact::NodeKey)> {
-        self.checked.model_selections()
+        self.checked
+            .model_selections()
             .iter()
             .zip(self.model_roots.iter().cloned())
     }
@@ -3627,7 +3633,8 @@ impl SourceCheckedGraph {
         model: &str,
     ) -> Option<&filament_checked::model::timed::CheckedTimedModel> {
         let mut found = self
-            .checked.timed_models()
+            .checked
+            .timed_models()
             .iter()
             .filter(|timed| timed.model() == model);
         let only = found.next()?;
@@ -3642,7 +3649,8 @@ impl SourceCheckedGraph {
         model: &str,
         package: &str,
     ) -> Option<&filament_checked::model::timed::CheckedTimedModel> {
-        self.checked.timed_models()
+        self.checked
+            .timed_models()
             .iter()
             .find(|timed| timed.model() == model && timed.model_node().package() == package)
     }
@@ -3655,7 +3663,8 @@ impl SourceCheckedGraph {
         alias: &str,
     ) -> Option<&filament_checked::model::terminal::CheckedTerminal> {
         let mut found = self
-            .checked.terminals()
+            .checked
+            .terminals()
             .iter()
             .filter(|terminal| terminal.model() == alias);
         let only = found.next()?;
@@ -3670,7 +3679,8 @@ impl SourceCheckedGraph {
         alias: &str,
         package: &str,
     ) -> Option<&filament_checked::model::terminal::CheckedTerminal> {
-        self.checked.terminals()
+        self.checked
+            .terminals()
             .iter()
             .find(|terminal| terminal.model() == alias && terminal.package() == package)
     }
@@ -3886,7 +3896,8 @@ impl SourceCheckedGraph {
         operation: &Identifier,
     ) -> Option<OperationSelection> {
         let object = self
-            .checked.model_owners(source_model::ALIAS)?
+            .checked
+            .model_owners(source_model::ALIAS)?
             .get(object)?;
         Some(filament_checked::construct::operation_selection(
             object.clone(),
@@ -3914,7 +3925,8 @@ impl SourceCheckedGraph {
         else {
             return None;
         };
-        self.checked.operation_frames()
+        self.checked
+            .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
@@ -3945,10 +3957,12 @@ impl SourceCheckedGraph {
         model: &Identifier,
         declaring: filament_exact::EffectiveId,
     ) -> Option<&Identifier> {
-        self.checked.model_owners(model.as_str())?
+        self.checked
+            .model_owners(model.as_str())?
             .iter()
             .find_map(|(artifact, declaration)| {
-                (self.checked.owner_types().get(declaration) == Some(&declaring)).then_some(artifact)
+                (self.checked.owner_types().get(declaration) == Some(&declaring))
+                    .then_some(artifact)
             })
     }
 
@@ -3971,7 +3985,8 @@ impl SourceCheckedGraph {
         filament_semantic_value::catalog::InternalFault,
     > {
         let Some(context) = self
-            .checked.model_objects(model.as_str())
+            .checked
+            .model_objects(model.as_str())
             .and_then(|objects| objects.get(object))
             .and_then(|declaration| self.checked.object_types().get(declaration))
         else {
@@ -3986,13 +4001,15 @@ impl SourceCheckedGraph {
         };
         let declaring = attribute.owner();
         let node = self
-            .checked.object_types()
+            .checked
+            .object_types()
             .iter()
             .find_map(|(declaration, id)| (id == &declaring).then_some(declaration))
             .and_then(|declaration| self.checked.object_nodes().get(declaration))
             .ok_or_else(|| fault("declaring-type-has-a-model-node"))?;
         let position = self
-            .checked().own_field_ordinal(&declaring, attribute.field().name())
+            .checked()
+            .own_field_ordinal(&declaring, attribute.field().name())
             .ok_or_else(|| fault("field-is-declared-by-its-owner"))?;
         let ordinal = u32::try_from(position).map_err(|_| fault("field-ordinal-past-u32"))?;
         Ok(Some(filament_semantic_value::bound::DomainKey::Node {
@@ -4016,9 +4033,7 @@ impl SourceCheckedGraph {
         Option<filament_semantic_value::bound::DomainKey>,
         filament_semantic_value::catalog::InternalFault,
     > {
-        let Some(domain) = self
-            .checked.population_domain(model.as_str(), population)
-        else {
+        let Some(domain) = self.checked.population_domain(model.as_str(), population) else {
             return Ok(None);
         };
         self.population_key(domain.clone()).map(Some)
@@ -4034,7 +4049,11 @@ impl SourceCheckedGraph {
         filament_semantic_value::bound::DomainKey,
         filament_semantic_value::catalog::InternalFault,
     > {
-        population_domain_key(&self.checked.object_types(), &self.checked.object_nodes(), domain)
+        population_domain_key(
+            &self.checked.object_types(),
+            &self.checked.object_nodes(),
+            domain,
+        )
     }
 
     /// FR-115: the frame of the operation `selection` names, and its owner's
@@ -4068,7 +4087,8 @@ impl SourceCheckedGraph {
         else {
             return None;
         };
-        self.checked.operation_frames()
+        self.checked
+            .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
@@ -4102,7 +4122,8 @@ impl SourceCheckedGraph {
         &self,
         anchor: filament_exact::NodeKey,
     ) -> Option<&CheckedOperationFrame> {
-        self.checked.operation_frames()
+        self.checked
+            .operation_frames()
             .iter()
             .find(|operation| operation.anchor() == anchor)
     }
@@ -4114,7 +4135,8 @@ impl SourceCheckedGraph {
         declaring: filament_exact::EffectiveId,
         name: &str,
     ) -> Option<filament_exact::NodeKey> {
-        self.checked.operation_frames()
+        self.checked
+            .operation_frames()
             .iter()
             .find(|frame| {
                 frame.operation().declaring() == &declaring
@@ -4229,7 +4251,6 @@ impl SourceCheckedGraph {
     pub fn source_facts(&self) -> &source_facts::SourceFactsCell {
         &self.scope.facts
     }
-
 }
 
 /// FR-096: the sites a protocol's nodes are located at. Each capture binder

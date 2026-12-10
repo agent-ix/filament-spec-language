@@ -501,7 +501,9 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let signature = |name: &str| {
         let callable = checked
-            .checked().functions().callable(name)
+            .checked()
+            .functions()
+            .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"));
         let parameters: Vec<ValueType> = callable
             .parameters()
@@ -623,7 +625,9 @@ fn two_units_name_the_same_variant_record_and_object_types_through_their_own_ali
         .unwrap_or_else(|refusals| panic!("both units check: {refusals:?}"));
     let callable = |name: &str| {
         checked
-            .checked().functions().callable(name)
+            .checked()
+            .functions()
+            .callable(name)
             .unwrap_or_else(|| panic!("{name} is checked"))
     };
     assert_eq!(callable("gold").parameters()[0].1, tier);

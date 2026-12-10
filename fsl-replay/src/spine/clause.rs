@@ -22,6 +22,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::Source;
 use fsl_foundation::source_map::NativeLanguage;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations, population_universe_for,
@@ -29,7 +30,6 @@ use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, FrameFacts, FrameWitness,
     ObservationLimits, OperationFacts, Provisions,
 };
-use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 mod checked_admission;
@@ -783,7 +783,9 @@ fn canonical_condition_declarations(
             {
                 if let Some(identity) = source_function_identity(declaration) {
                     declarations.insert(declaration.clone(), identity);
-                } else if let Some(resolved) = graph.checked().resolve_declaration(&declaration.clone()) {
+                } else if let Some(resolved) =
+                    graph.checked().resolve_declaration(&declaration.clone())
+                {
                     declarations.insert(
                         declaration.clone(),
                         format!("ix://{}/{}", resolved.package, resolved.node),
@@ -1833,11 +1835,12 @@ impl RunBinding {
     ) -> Box<Self> {
         let claim = match selection {
             ClauseRunSelection::Clause(selection)
-            | ClauseRunSelection::ClauseWithPath { selection, .. } => {
-                package.checked().state_clause(&selection.name).map(|clause| {
+            | ClauseRunSelection::ClauseWithPath { selection, .. } => package
+                .checked()
+                .state_clause(&selection.name)
+                .map(|clause| {
                     OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
-                })
-            }
+                }),
             ClauseRunSelection::Temporal { name, .. }
             | ClauseRunSelection::SampledTemporal { name, .. } => temporal_claim(package, name),
             ClauseRunSelection::Function { .. }
@@ -4127,7 +4130,8 @@ fn run_frame(
     operation: &OperationName,
     invocation: &DocumentRef,
 ) -> ClauseRunReport {
-    let Some((context, operation_frame)) = resolve_frame(run.package.checker_record(), operation) else {
+    let Some((context, operation_frame)) = resolve_frame(run.package.checker_record(), operation)
+    else {
         return run.report(ClauseDisposition::MissingName {
             name: operation.to_string(),
         });
@@ -4353,7 +4357,8 @@ fn evaluate_operation_contracts(
     let graph = run.package.checker_record();
     let operation = operation_frame.operation();
     let mut contracts: Vec<_> = graph
-        .checked().operation_clauses()
+        .checked()
+        .operation_clauses()
         .iter()
         .filter(|clause| {
             clause.declaring() == operation.declaring()

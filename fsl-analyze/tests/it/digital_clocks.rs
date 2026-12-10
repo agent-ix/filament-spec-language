@@ -2,6 +2,10 @@
 //! FR-204 (TC-639, TC-642): EN-5's digital-clock product over ADR-028
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
+use filament_checked::model::probabilistic::Bound;
+use filament_checked::model::probabilistic::BoundedMeasure;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
@@ -21,10 +25,6 @@ use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{CheckCause, ProbabilisticCause, TimeTypeMismatchReason};
-use filament_checked::model::probabilistic::Bound;
-use filament_checked::model::probabilistic::BoundedMeasure;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -471,7 +471,11 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             matches!(built, Ok(ProbBuild::Built(_))),
             "the timed form builds a product: {built:?}"
         );
-        let identity = claim.claim().occurrence().cloned().expect("package identity");
+        let identity = claim
+            .claim()
+            .occurrence()
+            .cloned()
+            .expect("package identity");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -804,7 +808,10 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     let node = |fill: u8| crate::fixture_ids::node_key([fill]);
     let record = |name: &str, fill: u8| {
         let claim = crate::claims::claim_ref(claims, name);
-        RequirementRecord::model_claim(fsl_semantics::check::probabilistic_claim_requirements(claim.claim(), node(fill)), node(99))
+        RequirementRecord::model_claim(
+            fsl_semantics::check::probabilistic_claim_requirements(claim.claim(), node(fill)),
+            node(99),
+        )
     };
     let exact = record("Deadline", 1);
     let sampled = record("Sampled", 2);
@@ -1703,7 +1710,10 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
         }
     ));
     let unweighted = crate::claims::claim_ref(model, "UnweightedLongRun");
-    assert_ne!(long_run.facts().normal_form(), unweighted.facts().normal_form());
+    assert_ne!(
+        long_run.facts().normal_form(),
+        unweighted.facts().normal_form()
+    );
 
     let fraction = crate::claims::claim_ref(model, "DelayFraction");
     assert!(matches!(
@@ -1749,8 +1759,7 @@ fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
     let world = retx(GUARD, true, "", claims);
     let model = world.package.checker_record();
     assert!(matches!(
-        &crate::claims::claim_ref(model, "DelayLongRun")
-            .form(),
+        &crate::claims::claim_ref(model, "DelayLongRun").form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Delay),
             ..
@@ -1811,8 +1820,7 @@ fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
          { long_run_fraction holds(c.late) weighted by cost <= 0.5 }\n";
     let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
     assert!(matches!(
-        &crate::claims::claim_ref(world.package.checker_record(), "CostLongRun")
-            .form(),
+        &crate::claims::claim_ref(world.package.checker_record(), "CostLongRun").form(),
         ProbForm::LongRunFraction {
             weight: Some(Weighting::Reward(_)),
             ..
@@ -2029,14 +2037,22 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
         while chain.len() < expected_formula_nodes {
             let current = *chain.last().expect("the formula path starts at its root");
             let next = match nodes.get(current) {
-                Some(filament_checked::model::temporal::FormulaNode::Unary { operand, .. }) => operand.index(),
-                Some(filament_checked::model::temporal::FormulaNode::Binary { left, .. }) => left.index(),
+                Some(filament_checked::model::temporal::FormulaNode::Unary { operand, .. }) => {
+                    operand.index()
+                }
+                Some(filament_checked::model::temporal::FormulaNode::Binary { left, .. }) => {
+                    left.index()
+                }
                 other => panic!("{name} has a temporal node along its expected path: {other:?}"),
             };
             chain.push(next);
         }
-        let expected_member = fsl_semantics::check::formula_member_path(selected_claim.claim(), selected_claim.facts(), &chain)
-            .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
+        let expected_member = fsl_semantics::check::formula_member_path(
+            selected_claim.claim(),
+            selected_claim.facts(),
+            &chain,
+        )
+        .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
         assert_eq!(
             member.formulas, expected_member.formulas,
             "{name} reports the exact outer-to-rejected formula node keys"
@@ -2086,7 +2102,8 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     );
     let selected = crate::claims::claim_ref(world.package.checker_record(), "Nested");
     let identity = selected
-        .claim().occurrence()
+        .claim()
+        .occurrence()
         .expect("the claim has a package identity");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2396,9 +2413,10 @@ fn assert_forged_initial_values_rejected(
         .filter_map(|(index, row)| (row["value"] == text(&exact)).then_some(index))
         .collect();
     assert!(!initial_rows.is_empty(), "the exact value has initial rows");
-    let identity = claim_identity(
-        crate::claims::claim_ref(world.package.checker_record(), claim),
-    )
+    let identity = claim_identity(crate::claims::claim_ref(
+        world.package.checker_record(),
+        claim,
+    ))
     .expect("an identity");
     for initial_row in initial_rows {
         for value in forged {

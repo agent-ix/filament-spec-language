@@ -1215,7 +1215,9 @@ fn value_clause_consumes_bits(
         let name = declared.as_str();
         if fsl_replay::value_check::ValueTarget::select(package, name, &claim).is_ok() {
             let callable = graph
-                .checked().functions().callable(name)
+                .checked()
+                .functions()
+                .callable(name)
                 .ok_or_else(|| plan_fault("value-clause-callable"))?;
             return types_consume_value_bits(
                 callable

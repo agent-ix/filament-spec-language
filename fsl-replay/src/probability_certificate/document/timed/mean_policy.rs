@@ -237,7 +237,10 @@ fn verify(
     };
     if route != TimedProbabilityRoute::Digital
         || !claim.fairness().is_empty()
-        || !matches!(claim.scheduler(), filament_checked::model::probabilistic::ProbScheduler::Every)
+        || !matches!(
+            claim.scheduler(),
+            filament_checked::model::probabilistic::ProbScheduler::Every
+        )
         || document.optimization != ProbabilityObjective::Maximum
         || document.cyclic_dtmc
         || document.event.is_some()

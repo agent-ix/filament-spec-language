@@ -29,10 +29,10 @@ use ix_trace_rs::string_edge;
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::{ClauseDeclarations, ClauseView};
-use filament_checked::model::population::PopulationDomain;
-use super::SourceCheckedGraph;
 use super::SemanticNode;
+use super::SourceCheckedGraph;
 use crate::family::CheckContext;
+use filament_checked::model::population::PopulationDomain;
 use filament_checked::model::terminal::{CheckedTerminal, TerminalDeclaration};
 
 /// One `terminal` declaration the assembler resolved (FR-124 "Inputs"): its

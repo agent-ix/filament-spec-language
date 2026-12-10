@@ -30,7 +30,12 @@ fn an_unnarrowed_division_retains_its_otherwise_unreferenced_interval_type_node(
     let (_, record) = graph.requirements().iter().next().expect("mod record");
     let expected = ValueType::Int(IntegerInterval::new(0_i64.into(), 11_i64.into()).unwrap());
     assert_eq!(record.result_bound().value_type(), &expected);
-    let body = graph.checked().functions().function_state(0).expect("lone function").body();
+    let body = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("lone function")
+        .body();
     assert_eq!(body.value_type(), &expected);
     let application = graph
         .semantic_graph()
@@ -335,7 +340,9 @@ fn a_mod_node_is_typed_by_its_divisor_interval() {
         let graph = check(VALUE, source, CheckMode::Linked)
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
         let body = graph
-            .checked().functions().function_state(0)
+            .checked()
+            .functions()
+            .function_state(0)
             .expect("the function is checked")
             .body();
         let body_type = body.value_type();
@@ -472,7 +479,9 @@ fn modulo_uses_literal_and_derived_operand_ranges() {
     let literal_graph = check(VALUE, literal_source, CheckMode::Linked)
         .unwrap_or_else(|refusals| panic!("{literal_source}: {refusals:?}"));
     let literal_body = literal_graph
-        .checked().functions().function_state(0)
+        .checked()
+        .functions()
+        .function_state(0)
         .expect("the function is checked")
         .body();
     let children = literal_body.children();

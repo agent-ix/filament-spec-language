@@ -357,7 +357,8 @@ fn default_clock_selections(checked: &CheckedUnit) -> Vec<fsl_package::TemporalC
     use filament_checked::model::temporal::TemporalProfile;
     let graph = checked.package().checker_record();
     graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .zip(graph.temporal_clause_facts())
         .filter_map(|(node, facts)| {

@@ -55,7 +55,6 @@ use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 
 mod replay_boundary_cases;
 
-
 /// The checked protocol `name` of `graph` with the facts the checker keeps
 /// beside it.
 fn protocol_of<'g>(
@@ -66,7 +65,8 @@ fn protocol_of<'g>(
     &'g fsl_semantics::source::ProtocolFacts,
 ) {
     graph
-        .checked().protocols()
+        .checked()
+        .protocols()
         .iter()
         .zip(graph.protocol_facts())
         .find(|(protocol, _)| protocol.name() == name)

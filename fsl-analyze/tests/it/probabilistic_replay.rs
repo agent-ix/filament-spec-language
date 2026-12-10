@@ -3,6 +3,7 @@
 use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
+use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, claim_binding, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -16,7 +17,6 @@ use fsl_replay::{
     ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
-use filament_checked::model::scope::CheckedEnumBinding;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -701,7 +701,13 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
     let cyclic = World::new(&model);
     let mut changed = witness;
     changed.item = fsl_package::ObligationIdentity::new(
-        cyclic.claim("TooMuch").claim().occurrence().unwrap().node().clone(),
+        cyclic
+            .claim("TooMuch")
+            .claim()
+            .occurrence()
+            .unwrap()
+            .node()
+            .clone(),
         None,
         0,
     );

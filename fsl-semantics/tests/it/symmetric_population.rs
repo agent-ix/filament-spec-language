@@ -238,7 +238,10 @@ fn an_annotated_population_checks_and_changes_the_package_selection() {
     let body = format!("{PARENT_ORDER}{NO_CYCLE}{VERSION_UNCHANGED}");
     let plain = check(&document(), &body).expect("the unannotated unit checks");
     let marked = check(&annotated(&document()), &body).expect("the annotated unit checks");
-    assert_eq!(plain.checked().model_selections(), marked.checked().model_selections());
+    assert_eq!(
+        plain.checked().model_selections(),
+        marked.checked().model_selections()
+    );
 
     for (bytes, symmetric) in [(document(), false), (annotated(&document()), true)] {
         let package =

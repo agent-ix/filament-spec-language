@@ -60,10 +60,10 @@ mod settle_frames;
 use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
+mod operation_contract_item;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
-mod operation_contract_item;
 mod value_validity_item;
 pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
@@ -104,16 +104,14 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, ObservationLimits};
 use ix_trace_rs::implements;
 
+#[cfg(feature = "test-support")]
+pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use crate::engine_kernel::refusal_document::refusal_document;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
     ProtocolReplayInputs, ReplayShape, WireParts,
 };
-pub use operation_contract_item::contract_item;
-pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
-pub use value_validity_item::value_item;
-pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,
@@ -139,8 +137,6 @@ pub use exact::{
 #[cfg(feature = "test-support")]
 pub use exact::{claim_binding, monitor_context};
 #[cfg(feature = "test-support")]
-pub use crate::engine_kernel::claim_identity::claim_identity;
-#[cfg(feature = "test-support")]
 pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
 };
@@ -159,17 +155,21 @@ pub use items::{
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
     ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
 };
+pub use operation_contract_item::contract_item;
+pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
 pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 #[cfg(feature = "test-support")]
 pub use state_graph_item::AlterEvidence;
 pub use state_graph_item::PackageStateGraphSubject;
+pub use value_validity_item::value_item;
+pub(crate) use value_validity_item::{incomplete_input, invalid_input, value_item_in};
 
-use fsl_replay::settle::zone_check::ZoneCheckRecord;
 use crate::provider::{
     ExternalProvider, ProviderOptions, ProviderRegistrationCause, ProviderRegistrationRefusal,
     ProviderReport,
 };
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
+use fsl_replay::settle::zone_check::ZoneCheckRecord;
 
 pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
 
@@ -1694,9 +1694,7 @@ impl GraphUnavailable {
 
 impl DocumentGraphs {
     /// The graph of the package whose emission is `bytes`.
-    pub fn of_bytes(
-        bytes: &[u8],
-    ) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
+    pub fn of_bytes(bytes: &[u8]) -> Result<fsl_package::wire_id::WireGraph, GraphUnavailable> {
         fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
             .map_err(|error| GraphUnavailable::Unreadable(error.to_string()))
     }
@@ -3351,7 +3349,10 @@ pub(crate) enum EngineReport {
         Option<Box<fsl_replay::outcome::ProtocolWire>>,
     ),
     /// EN-4's record, settled by FR-192's map.
-    Statistical(Box<StatisticalRecord>, crate::statistical::StatisticalOutput),
+    Statistical(
+        Box<StatisticalRecord>,
+        crate::statistical::StatisticalOutput,
+    ),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.

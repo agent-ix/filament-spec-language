@@ -31,9 +31,7 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
         .expect("the empty bounded population must admit before checking the binding");
     let subject = world.checker();
     let claim = world.claim("Likely");
-    let over = claim
-        .over()
-        .expect("the claim has an over parameter");
+    let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(&over.1, ValueType::Reference(_)));
     assert!(system
         .instances(&over.1)
@@ -45,7 +43,8 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     );
 
     let occurrence = claim
-        .claim().occurrence()
+        .claim()
+        .occurrence()
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();
@@ -77,9 +76,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let system = ModelSystem::new(world.subject().simulation)
         .expect("a bounded subject with no initial state admits before binding");
     let claim = world.claim("Likely");
-    let over = claim
-        .over()
-        .expect("the claim has an over parameter");
+    let over = claim.over().expect("the claim has an over parameter");
     assert!(matches!(
         system.claim_instances(&over.1),
         Err(fsl_eval::simulation::model::NoClaimInstances::NoInitialState)
@@ -90,7 +87,8 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     );
 
     let occurrence = claim
-        .claim().occurrence()
+        .claim()
+        .occurrence()
         .expect("the checked claim has a package identity");
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();

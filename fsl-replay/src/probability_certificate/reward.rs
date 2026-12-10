@@ -2,8 +2,8 @@
 //! Named-reward admission, first-target graphs and independently evaluated costs.
 
 use super::*;
-use filament_exact::{Identifier, Value as ExactValue, ValueType};
 use filament_checked::model::probabilistic::CheckedPredicate;
+use filament_exact::{Identifier, Value as ExactValue, ValueType};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RewardProfile {
@@ -134,8 +134,8 @@ pub(super) fn objective(
             .package_owner()
             .ok_or(ProbabilityDocumentError::Unsupported)?
             .package();
-        let occurrence = super::claim_occurrence(system, claim)
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        let occurrence =
+            super::claim_occurrence(system, claim).ok_or(ProbabilityDocumentError::Unsupported)?;
         let read = package
             .package()
             .probabilistic_claims()

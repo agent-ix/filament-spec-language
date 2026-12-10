@@ -1,6 +1,3 @@
-
-
-
 #[cfg(test)]
 mod tests {
 
@@ -229,7 +226,9 @@ mod tests {
         );
         let graph = &checked.graph;
         let function = graph
-            .checked().functions().function_by_identity(
+            .checked()
+            .functions()
+            .function_by_identity(
                 &graph
                     .function_identity("marker")
                     .expect("original function identity"),
@@ -246,9 +245,9 @@ mod tests {
                     location,
                 };
                 let refusal = if atom {
-                    items::model_refusal(crate::model_check::refusal::ModelCheckRefusal::AtomRefused(
-                        original,
-                    ))
+                    items::model_refusal(
+                        crate::model_check::refusal::ModelCheckRefusal::AtomRefused(original),
+                    )
                 } else {
                     items::native_evaluation(original)
                 };

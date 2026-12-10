@@ -121,7 +121,9 @@ impl SourceCheckedGraph {
         let location = hybrid_location(site);
         let expression = OccurrenceRole::Expression.kernel_role();
         let origin = self
-            .checked().occurrences().at(&location)
+            .checked()
+            .occurrences()
+            .at(&location)
             .iter()
             .find(|(key, origin)| *key == node && *origin.role() == expression)
             .map(|(_, origin)| origin.clone())?;
@@ -154,7 +156,9 @@ impl SourceCheckedGraph {
 
     /// The node at `site` whose `semantic_form` is `form`.
     fn construct_node(&self, site: HybridSite, form: &str) -> Option<NodeKey> {
-        self.checked().occurrences().at(&hybrid_location(site))
+        self.checked()
+            .occurrences()
+            .at(&hybrid_location(site))
             .iter()
             .find(|(key, _)| {
                 self.semantic_graph()

@@ -364,7 +364,8 @@ fn population_calls_in_clause_bodies_follow_the_ruling() {
     );
     let body = sequence
         .graph
-        .checked().state_clause("Total")
+        .checked()
+        .state_clause("Total")
         .expect("clause checks")
         .body()
         .root();

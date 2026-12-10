@@ -153,9 +153,9 @@ use fsl_replay::{
 
 use ix_trace_rs::implements;
 
-use crate::model_check::refusal::HyperRefusal;
-use super::check::{atom_refusal, empty_cause, not_simulated, widen, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use super::check::{
+    atom_refusal, empty_cause, not_simulated, widen, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
+};
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
     retain_reduced_admitting_with_accounting, retain_with_fingerprint, GraphExploration,
@@ -164,6 +164,8 @@ use super::graph::{
 };
 use super::reduce;
 use crate::engine_kernel::subject::published_item_budget;
+use crate::model_check::refusal::HyperRefusal;
+use crate::model_check::refusal::{fault, ModelCheckRefusal};
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
@@ -173,10 +175,10 @@ mod alias;
 mod projected;
 mod single;
 
+use crate::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
-use crate::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 pub(crate) use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
@@ -332,13 +334,8 @@ fn check_hyper_inner(
                 .get(index)
                 .and_then(|owned| owned.get(index))
                 .and_then(Option::as_ref);
-            alias::alias_system_for_clause(
-                &subject.simulation,
-                provision,
-                clause,
-                alias.as_str(),
-            )
-            .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
+            alias::alias_system_for_clause(&subject.simulation, provision, clause, alias.as_str())
+                .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     for system in &systems {

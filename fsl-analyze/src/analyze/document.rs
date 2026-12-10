@@ -12,7 +12,9 @@
 //! FR-331 request item ([`ClaimItem::request_item_wire`]) so it can be
 //! requested again exactly.
 
-use fsl_semantics::check::{capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES};
+use fsl_semantics::check::{
+    capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -36,13 +38,15 @@ use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::model::key::PopulationKey;
-use fsl_semantics::model::observation::{DocumentProvision};
+use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub use crate::engine_kernel::document_selection::DocumentSelection;
-pub use crate::protocol_analysis::recording_request::{ActivatedRoleMember, ActivatedRolePopulation};
+pub use crate::protocol_analysis::recording_request::{
+    ActivatedRoleMember, ActivatedRolePopulation,
+};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -1930,7 +1934,8 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     }));
     names.extend(
         graph
-            .checked().temporal_clauses()
+            .checked()
+            .temporal_clauses()
             .iter()
             .map(|clause| (clause.clause().name().to_owned(), clause.identity().clone())),
     );
@@ -1945,7 +1950,8 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     // including the pre/post clauses selected as operation-contract items.
     names.extend(
         graph
-            .checked().state_clauses()
+            .checked()
+            .state_clauses()
             .iter()
             .filter(|clause| clause.is_invariant() || clause.operation().is_some())
             .map(|clause| (clause.name().to_owned(), clause.identity().clone())),
@@ -1957,13 +1963,18 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
             .filter_map(|clause| Some((clause.name().to_owned(), clause.identity()?.clone()))),
     );
     names.extend(
-        graph.checked().state_graph_claims().iter().filter_map(|claim| {
-            Some((claim.name().to_owned(), claim.occurrence()?.node().clone()))
-        }),
+        graph
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .filter_map(|claim| {
+                Some((claim.name().to_owned(), claim.occurrence()?.node().clone()))
+            }),
     );
     names.extend(
         graph
-            .checked().probabilistic_model()
+            .checked()
+            .probabilistic_model()
             .claims()
             .iter()
             .filter_map(|claim| {
@@ -1981,7 +1992,8 @@ fn declarations(package: &CheckedPackage) -> BTreeMap<String, filament_exact::No
     // node of its requirement record (FR-144).
     names.extend(
         graph
-            .checked().refinements()
+            .checked()
+            .refinements()
             .iter()
             .zip(graph.refinement_facts())
             .filter_map(|(refinement, facts)| {
@@ -2007,16 +2019,20 @@ pub(super) fn is_state_graph(package: &CheckedPackage, occurrence: &OccurrenceKe
 fn declared_nodes(
     package: &CheckedPackage,
 ) -> impl Iterator<Item = (String, filament_exact::NodeKey)> + '_ {
-    package.checker_record().semantic_graph().nodes().filter_map(|node| {
-        node.declaration().map(|name| {
-            let name = name
-                .iter()
-                .map(|segment| segment.as_str())
-                .collect::<Vec<_>>()
-                .join("::");
-            (name, node.key())
+    package
+        .checker_record()
+        .semantic_graph()
+        .nodes()
+        .filter_map(|node| {
+            node.declaration().map(|name| {
+                let name = name
+                    .iter()
+                    .map(|segment| segment.as_str())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                (name, node.key())
+            })
         })
-    })
 }
 
 /// The declared name of the declaration `node`, when it declares one.
@@ -2052,7 +2068,8 @@ fn claim_occurrence(
         return Some(record.occurrence().clone());
     }
     if let Some(occurrence) = graph
-        .checked().hyper_clauses()
+        .checked()
+        .hyper_clauses()
         .iter()
         .filter_map(|clause| clause.occurrence())
         .find(|occurrence| occurrence.node() == node)
@@ -2060,7 +2077,8 @@ fn claim_occurrence(
         return Some(occurrence.clone());
     }
     if let Some(clause) = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .find(|clause| clause.identity() == node)
     {
@@ -2160,8 +2178,10 @@ fn hyper_clause_extent(
     else {
         return Ok(None);
     };
-    let facts =
-        package.checker_record().hyper_clause_facts_of(clause).ok_or(())?;
+    let facts = package
+        .checker_record()
+        .hyper_clause_facts_of(clause)
+        .ok_or(())?;
     let metadata = fsl_semantics::source::hyper_clause_metadata(clause, facts, claim.node());
     metadata
         .requirements()
@@ -2195,7 +2215,12 @@ fn value_clause_claim_extent(
     };
     let roots: Vec<(filament_exact::NodeKey, &filament_exact::ValueType)> = parameters
         .into_iter()
-        .zip(callable.parameters().iter().map(|(_, value_type)| value_type))
+        .zip(
+            callable
+                .parameters()
+                .iter()
+                .map(|(_, value_type)| value_type),
+        )
         .collect();
     fsl_semantics::family::requirements::classify_extent(&roots, graph.scope().types(), u64::MAX)
         .ok()
@@ -2333,7 +2358,8 @@ fn refinement_operation_contract_occurrences(
     let node = declarations.get(name)?;
     let graph = package.checker_record();
     let (refinement, facts) = graph
-        .checked().refinements()
+        .checked()
+        .refinements()
         .iter()
         .zip(graph.refinement_facts())
         .find(|(_, facts)| {
@@ -2581,7 +2607,11 @@ fn requirement_items(
     registry: &Registry,
     named: Option<&BackendId>,
 ) -> Vec<fsl_route::request::RequirementItem> {
-    fsl_route::request::items_from_requirements(package.checker_record().requirements(), registry, named)
+    fsl_route::request::items_from_requirements(
+        package.checker_record().requirements(),
+        registry,
+        named,
+    )
 }
 
 #[implements(
@@ -2813,7 +2843,9 @@ fn resolve_one_at_occurrence(
     let probabilistic = if let Some(value) = probabilistic_member {
         let checked = package.checker_record().probabilistic_claim_at(&claim);
         let default_evidence = match checked {
-            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => EvidenceKind::Exact,
+            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
+                EvidenceKind::Exact
+            }
             _ => EvidenceKind::Statistical,
         };
         let long_run = checked.is_some_and(|checked| {
@@ -2882,8 +2914,9 @@ fn resolve_one_at_occurrence(
         None if protocol_analysis_kind => ExtentClassification::Unbounded {
             finite_bound_available: false,
         },
-        None if kind == Capability::ProbabilisticSatisfaction => {
-            package.checker_record().probabilistic_claim_at(&claim)
+        None if kind == Capability::ProbabilisticSatisfaction => package
+            .checker_record()
+            .probabilistic_claim_at(&claim)
             .map(|checked| {
                 ExtentClassification::of(
                     fsl_semantics::check::probabilistic_claim_requirements(
@@ -2893,8 +2926,7 @@ fn resolve_one_at_occurrence(
                     .extent(),
                 )
             })
-            .unwrap_or(ExtentClassification::Bounded)
-        }
+            .unwrap_or(ExtentClassification::Bounded),
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
@@ -3069,7 +3101,10 @@ fn resolve_one_at_occurrence(
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
     let refinement_operation_contract = kind == Capability::OperationContract
-        && package.checker_record().refinement_emitting(claim.node()).is_some();
+        && package
+            .checker_record()
+            .refinement_emitting(claim.node())
+            .is_some();
     let hybrid_limits = match selection.hybrid.as_ref().filter(|_| hybrid_claim) {
         Some(member) => match fsl_replay::SolverBudget::read_hybrid(member) {
             Ok(limits) => limits,
@@ -3792,16 +3827,17 @@ fn resolve_protocol_freedom(
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             let (_, path) = name.split_once("::")?;
             let path = path.split("::").collect::<Vec<_>>();
-            let control = checked
-                .controls()
-                .controls()
-                .iter()
-                .find(|control| control.path().iter().map(String::as_str).eq(path.iter().copied()))?;
-            let repeat = checked
-                .slots()
-                .repeats()
-                .iter()
-                .find(|repeat| repeat.node() == control.node() && repeat.loop_proof().is_some())?;
+            let control = checked.controls().controls().iter().find(|control| {
+                control
+                    .path()
+                    .iter()
+                    .map(String::as_str)
+                    .eq(path.iter().copied())
+            })?;
+            let repeat =
+                checked.slots().repeats().iter().find(|repeat| {
+                    repeat.node() == control.node() && repeat.loop_proof().is_some()
+                })?;
             if kind == ItemKind::LoopTermination && repeat.maximum().is_some() {
                 return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
             }
@@ -3943,7 +3979,9 @@ pub(super) fn claim_timed(
         .checked()
         .temporal_clauses()
         .iter()
-        .find(|clause| &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim)
+        .find(|clause| {
+            &OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()) == claim
+        })
         .and_then(|clause| match &clause.clause().over().1 {
             filament_exact::ValueType::Reference(object) => {
                 Some(object.original().package().to_owned())
@@ -4013,8 +4051,10 @@ mod claim_routing_tests {
 /// [`timed`] for a subject that reads the model selections `reads` holds:
 /// only a model it reads can make it timed (FR-243).
 fn timed_over(package: &CheckedPackage, reads: &BTreeSet<&str>) -> bool {
-    fsl_route::deadlock::SubjectReading::read(package.checker_record(), |identity| reads.contains(identity))
-        .timed()
+    fsl_route::deadlock::SubjectReading::read(package.checker_record(), |identity| {
+        reads.contains(identity)
+    })
+    .timed()
 }
 
 /// The identity of every model selection of `package`.
@@ -4199,7 +4239,8 @@ fn default_items(
     let graph = package.checker_record();
     let records = requirement_items(package, registry, None);
     let mut nodes: Vec<filament_exact::NodeKey> = graph
-        .checked().temporal_clauses()
+        .checked()
+        .temporal_clauses()
         .iter()
         .map(|clause| clause.identity().clone())
         .collect();
@@ -4232,7 +4273,8 @@ fn default_items(
                 // A temporal clause's own declaration span lies in the
                 // program unit when its occurrence records no region.
                 let (_, facts) = graph
-                    .checked().temporal_clauses()
+                    .checked()
+                    .temporal_clauses()
                     .iter()
                     .zip(graph.temporal_clause_facts())
                     .find(|(clause, _)| clause.identity() == node)?;
@@ -4387,13 +4429,15 @@ fn append_hyper_subject_items(
             continue;
         }
         if let Some(clause) = graph
-            .checked().hyper_clauses()
+            .checked()
+            .hyper_clauses()
             .iter()
             .find(|clause| clause.occurrence() == Some(&claim.item.claim))
         {
             aliases.extend(
                 clause
-                    .identity().aliases()
+                    .identity()
+                    .aliases()
                     .iter()
                     .map(|alias| alias.as_str().to_owned()),
             );
@@ -4458,7 +4502,8 @@ fn derived_items_for_selections(
             ResolvedItem::Claim(claim)
                 if claim.item.kind == Capability::TemporalSatisfaction
                     && graph
-                        .checked().temporal_clauses()
+                        .checked()
+                        .temporal_clauses()
                         .iter()
                         .any(|clause| clause.identity() == claim.item.claim.node()) =>
             {
@@ -4664,7 +4709,8 @@ fn protocol_derived_items(
                     let node = repeat
                         .and_then(|repeat| {
                             graph
-                                .checked().protocol_node_keys(&binding.protocol)?
+                                .checked()
+                                .protocol_node_keys(&binding.protocol)?
                                 .nodes()
                                 .get(&repeat)
                         })

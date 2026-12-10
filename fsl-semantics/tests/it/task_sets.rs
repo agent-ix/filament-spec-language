@@ -5,14 +5,12 @@
 //! a fixed order. Run over TC-458's `ConfigVersion` fixture package
 //! (`crate::model_operations`).
 
+use filament_checked::model::task::{ScheduleClaim, SchedulingPolicy, Wcet};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
-    CheckCause, TaskSetDefect, TemporalCause, TimedConstruct,
-};
-use filament_checked::model::task::{ScheduleClaim, SchedulingPolicy, Wcet};
+use fsl_semantics::check::{CheckCause, TaskSetDefect, TemporalCause, TimedConstruct};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -159,7 +157,10 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
         *fp.claim(),
         ScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
     );
-    assert_eq!(*edf.claim(), ScheduleClaim::Schedulable(SchedulingPolicy::Edf));
+    assert_eq!(
+        *edf.claim(),
+        ScheduleClaim::Schedulable(SchedulingPolicy::Edf)
+    );
     for claim in [fp, edf] {
         assert_eq!(
             fsl_semantics::check::schedule_claim_requirements(claim).kind(),
@@ -357,8 +358,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         ctl(5)
     ));
     assert_eq!(
-        default.checked().task_sets().task_sets()[0]
-            .unit(),
+        default.checked().task_sets().task_sets()[0].unit(),
         Some("ms")
     );
 
@@ -443,10 +443,7 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
     );
     let reordered_sets = reordered.checked().task_sets();
     let reordered_set = &reordered_sets.task_sets()[0];
-    assert_eq!(
-        reordered_set.unit(),
-        Some("us")
-    );
+    assert_eq!(reordered_set.unit(), Some("us"));
     for name in ["a", "b", "c"] {
         let task = set
             .tasks()
@@ -461,7 +458,8 @@ fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
         assert_eq!(reordered_task, task, "all checked values for task {name}");
     }
     assert_eq!(
-        reordered_set.unit(), set.unit(),
+        reordered_set.unit(),
+        set.unit(),
         "the complete unit value is unchanged"
     );
     let reordered_response = reordered_sets

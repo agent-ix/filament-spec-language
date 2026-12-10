@@ -9,6 +9,9 @@ use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::{collections::HashMap, thread::ThreadId};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::probabilistic::Event;
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::{Cancel, Integer, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::selection::DefinitionRef;
@@ -25,8 +28,8 @@ use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::statistical::{
-    replay_sampled_witness, StatisticalConfidence, Decision, MeasureValue, SampledParity,
-    SampledWitnessReplay, StatisticalLimit, StatisticalLimits, StatisticalMethod,
+    replay_sampled_witness, Decision, MeasureValue, SampledParity, SampledWitnessReplay,
+    StatisticalConfidence, StatisticalLimit, StatisticalLimits, StatisticalMethod,
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
@@ -38,9 +41,6 @@ use fsl_replay::{
 };
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
 use fsl_route::reductions::SymmetryDeclaration;
-use filament_checked::model::probabilistic::Event;
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
 use ix_trace_rs::trace;
 use serde_json::json;
 

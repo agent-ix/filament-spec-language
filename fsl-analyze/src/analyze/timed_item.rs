@@ -9,8 +9,8 @@
 //! as the zone search, its certificate check and the replay of its
 //! counterexample (FR-237, through `replay_model_trace`'s timed reading).
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, TimedSubjectRefusal,

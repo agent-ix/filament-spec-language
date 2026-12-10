@@ -32,8 +32,7 @@ use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
     check_sources, intake_with_bytes, request_integer_division, require_native_header, wire,
-    RunLimits, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError,
-    RunResult,
+    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -421,11 +420,7 @@ pub fn prepare_analyze(
     })
 }
 
-fn prepare_bytes(
-    directory: &Path,
-    bytes: &[u8],
-    limits: RunLimits,
-) -> Result<PreparedAnalyze> {
+fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<PreparedAnalyze> {
     match read(
         directory,
         bytes,

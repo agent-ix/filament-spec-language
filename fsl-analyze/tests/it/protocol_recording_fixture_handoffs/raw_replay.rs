@@ -43,7 +43,8 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
                 .expect("authored Work declaration")
                 .node();
             let work = keys.nodes()[&work].clone();
-            let finish = keys.nodes()[&protocol.finish().as_ref().expect("declared Finish").0].clone();
+            let finish =
+                keys.nodes()[&protocol.finish().as_ref().expect("declared Finish").0].clone();
             let execution = fsl_foundation::WorkflowInstanceKey::try_new(
                 "raw-replay".to_owned(),
                 vec![0, 255, 128],
@@ -331,7 +332,11 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                     );
                     let finish_name = format!(
                         "Pay::{}",
-                        protocol.finish().as_ref().expect("actual declared Finish").1
+                        protocol
+                            .finish()
+                            .as_ref()
+                            .expect("actual declared Finish")
+                            .1
                     );
                     let missing_finish: Vec<_> = assessed
                         .obligations

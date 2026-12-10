@@ -16,8 +16,8 @@
 //! target of the clause's declared name, the clause node's obligation
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -523,7 +523,10 @@ fn clause_has_reference_literal(
     conditions
         || aggregates
         || node.guard().is_some_and(|(body, _)| contains(body.root()))
-        || node.captures().iter().any(|(body, _)| contains(body.root()))
+        || node
+            .captures()
+            .iter()
+            .any(|(body, _)| contains(body.root()))
 }
 
 /// What a replay of an EN-1 counterexample reads of the run: the checked
@@ -1025,7 +1028,9 @@ fn retained_replay_envelope(
 }
 
 /// The `state_clause` target of a temporal clause: its declared name.
-pub(super) fn clause_name(node: &CheckedTemporalClauseNode) -> Result<QualifiedName, ClauseItemRefusal> {
+pub(super) fn clause_name(
+    node: &CheckedTemporalClauseNode,
+) -> Result<QualifiedName, ClauseItemRefusal> {
     let segment =
         Identifier::new(node.clause().name()).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
@@ -1262,9 +1267,8 @@ impl<'a> PackageClauseSubject<'a> {
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
             .map_err(ClauseItemRefusal::from)?;
-        let identity =
-            fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
-                .map_err(|_| ClauseItemRefusal::UnknownClause)?;
+        let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
+            .map_err(|_| ClauseItemRefusal::UnknownClause)?;
         named(source_clause.name())?;
         Ok(Self {
             input,
@@ -1363,11 +1367,13 @@ impl<'a> PackageClauseSubject<'a> {
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed = match TimedSystem::with_max_clocks(&system, &binding.model(), max_clocks)
-                {
-                    Ok(timed) => timed,
-                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
-                };
+                let timed =
+                    match TimedSystem::with_max_clocks(&system, &binding.model(), max_clocks) {
+                        Ok(timed) => timed,
+                        Err(refusal) => {
+                            return Ok(EngineReport::Refused(subject_refusal(&refusal)))
+                        }
+                    };
                 let Ok(letters) = system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
@@ -2426,15 +2432,19 @@ protocol Flow using p over (input: M::Widget) on origin {
         };
         let selection = fsl_package::TemporalClockSelection::new(
             package.checker_record().source().clone(),
-            package.checker_record().protocol_facts_of(protocol)
+            package
+                .checker_record()
+                .protocol_facts_of(protocol)
                 .expect("the protocol's facts")
                 .await_span(0)
                 .expect("the await's span"),
             clock.clone(),
         );
-        let provision =
-            super::super::SourceProvision::single(package.checker_record().source(), text.as_bytes())
-                .with_temporal_selections(vec![selection]);
+        let provision = super::super::SourceProvision::single(
+            package.checker_record().source(),
+            text.as_bytes(),
+        )
+        .with_temporal_selections(vec![selection]);
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
         let binding = SubjectBinding {
             packages: &packages,

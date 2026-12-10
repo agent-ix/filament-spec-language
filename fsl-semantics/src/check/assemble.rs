@@ -95,11 +95,11 @@ use crate::model::domain_package::{
     MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
     RelationshipEnd, ScalarValueDomain, SequenceTypeRecord, ValueTypeRef,
 };
-use crate::model::variant_declaration::{variant_type_declarations, VariantTypeFault};
 use crate::model::intake::{
     member_identity_name, type_identity_segment, SelectedModel, SelectedModels, SelectedModelsParts,
 };
 use crate::model::normalize::EffectiveView;
+use crate::model::variant_declaration::{variant_type_declarations, VariantTypeFault};
 use crate::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
 };
@@ -3169,7 +3169,12 @@ fn model_operation(
     Ok((
         construct::operation_declaration_with_clocks(
             construct::operation_declaration_with_optional_parameters(
-                construct::operation_declaration(name, parameters, result, operation.effect.clone()),
+                construct::operation_declaration(
+                    name,
+                    parameters,
+                    result,
+                    operation.effect.clone(),
+                ),
                 &optional_parameters,
             ),
             clock_parameters,
@@ -3787,18 +3792,16 @@ fn resolve_source_object_members(
                 .find(|existing| existing.name() == operation.name.name)
                 .map(|existing| existing.effect().clone())
                 .unwrap_or_default();
-            resolved_operations.push(
-                construct::operation_declaration_with_clocks(
-                    construct::operation_declaration(
-                        operation.name.name.clone(),
-                        parameters,
-                        result,
-                        effect,
-                    ),
-                    clocks,
-                    clock_result,
+            resolved_operations.push(construct::operation_declaration_with_clocks(
+                construct::operation_declaration(
+                    operation.name.name.clone(),
+                    parameters,
+                    result,
+                    effect,
                 ),
-            );
+                clocks,
+                clock_result,
+            ));
         }
         if !resolved_operations.is_empty() {
             construct::declare_operations(operations, key, resolved_operations);
@@ -7113,11 +7116,10 @@ impl PackageDeclarations {
             declared_type_spans.insert(state_graph_site(index, Site::From), form.span);
             for (role, predicate) in super::state_graph_claim::predicates(&form.kind) {
                 if let Some(operand) = predicate.operands.first() {
-                    declared_site_spans
-                        .insert(
-                            super::state_graph_claim::state_graph_predicate_site(index, role),
-                            operand.spans.clone(),
-                        );
+                    declared_site_spans.insert(
+                        super::state_graph_claim::state_graph_predicate_site(index, role),
+                        operand.spans.clone(),
+                    );
                 }
             }
         }

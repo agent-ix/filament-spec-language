@@ -26,18 +26,18 @@ use fsl_route::StateGraphFormKind;
 use ix_trace_rs::implements;
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_checked::model::state_graph::PredicateRole;
 use fsl_eval::simulation::model::PredicateReading;
 use fsl_eval::simulation::StateKey;
 use fsl_replay::{
     GraphUndefined, GraphWitness, ModelPath, ModelStep, OpenCause, RunEnd, StateGraphCertificate,
     StateGraphOutcome, WitnessSource,
 };
-use filament_checked::model::state_graph::PredicateRole;
 
 use super::explore::StateReplay;
 use super::{ExploredStateGraph, GraphNode, InstanceView, NodeIndex};
-use crate::model_check::refusal::fault;
 use crate::model_check::component_visits;
+use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_eval::simulation::model::ModelSystem;
 
@@ -761,6 +761,7 @@ fn initial_index(index: usize) -> Result<u32, ModelCheckRefusal> {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use filament_checked::model::state_graph::PredicateRole;
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::simulation::model::{ClauseOutcome, PredicateReading};
     use fsl_eval::simulation::StateKey;
@@ -768,7 +769,6 @@ mod tests {
         GraphWitness, ModelPath, OpenCause, RunEnd, StateGraphOutcome, WitnessSource,
     };
     use fsl_route::StateGraphFormKind;
-    use filament_checked::model::state_graph::PredicateRole;
 
     use super::super::{
         ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, NodeIndex,
@@ -1087,7 +1087,10 @@ mod tests {
         );
         let written = world
             .package
-            .checked().state_graph_claims().iter().find(|claim| claim.name() == "OnlyWay")
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| claim.name() == "OnlyWay")
             .expect("the authored claim");
         let view = InstanceView {
             predicates: vec![

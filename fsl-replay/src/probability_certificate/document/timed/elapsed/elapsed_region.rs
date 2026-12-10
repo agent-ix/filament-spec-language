@@ -27,8 +27,12 @@ fn objective(
     graph: &Network,
 ) -> ProbabilityObjective {
     match (&claim.scheduler(), maximum) {
-        (filament_checked::model::probabilistic::ProbScheduler::Every, false) => ProbabilityObjective::Minimum,
-        (filament_checked::model::probabilistic::ProbScheduler::Every, true) => ProbabilityObjective::Maximum,
+        (filament_checked::model::probabilistic::ProbScheduler::Every, false) => {
+            ProbabilityObjective::Minimum
+        }
+        (filament_checked::model::probabilistic::ProbScheduler::Every, true) => {
+            ProbabilityObjective::Maximum
+        }
         (filament_checked::model::probabilistic::ProbScheduler::Workload(_), _)
             if graph
                 .actions
@@ -2488,7 +2492,8 @@ pub(in super::super) fn replay_subsystem(
         return Err(WitnessError::Refused);
     }
     let subsystem = witness.subsystem.as_ref().ok_or(WitnessError::Refused)?;
-    let timed = TimedSystem::for_subject(system, &claim.subject()).map_err(|_| Error::Unsupported)?;
+    let timed =
+        TimedSystem::for_subject(system, &claim.subject()).map_err(|_| Error::Unsupported)?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;

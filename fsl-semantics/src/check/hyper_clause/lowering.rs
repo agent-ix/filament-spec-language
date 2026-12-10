@@ -21,10 +21,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
 use crate::check::facts::Definedness;
-use crate::model::footprint::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::{AdmittedModel, Signatures};
 use crate::family::CheckContext;
+use crate::model::footprint::observations_of;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::observation::Observation;
 use filament_checked::CheckedBody;

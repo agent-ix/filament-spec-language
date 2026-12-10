@@ -440,14 +440,16 @@ fn selections(
         .map(|(name, clock)| {
             let graph = unit.package().checker_record();
             let span = graph
-                .checked().temporal_clauses()
+                .checked()
+                .temporal_clauses()
                 .iter()
                 .zip(graph.temporal_clause_facts())
                 .find(|(node, _)| node.clause().name() == name)
                 .map(|(_, facts)| facts.span())
                 .or_else(|| {
                     graph
-                        .checked().protocols()
+                        .checked()
+                        .protocols()
                         .iter()
                         .zip(graph.protocol_facts())
                         .flat_map(|(protocol, facts)| {

@@ -93,7 +93,10 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
         );
         let generated = roles.iter().filter(|role| **role == "generated").count();
         assert_eq!(generated, world.refinement().steps().len() + 1);
-        assert_eq!(generated, world.refinement().facts().step_simulations().len());
+        assert_eq!(
+            generated,
+            world.refinement().facts().step_simulations().len()
+        );
 
         let mut registry = Registry::new();
         registry
@@ -456,10 +459,14 @@ fn per_step_records_have_no_candidate_without_an_smt_backend() {
         assert!(candidate_ids(item.candidates()).is_empty(), "{item:?}");
     }
     let (occurrence, _) = record(&world);
-    let item = items_from_requirements(world.package().checker_record().requirements(), &registry, None)
-        .into_iter()
-        .find(|item| item.occurrence() == occurrence)
-        .expect("the refinement record has an item");
+    let item = items_from_requirements(
+        world.package().checker_record().requirements(),
+        &registry,
+        None,
+    )
+    .into_iter()
+    .find(|item| item.occurrence() == occurrence)
+    .expect("the refinement record has an item");
     assert_eq!(candidate_ids(item.candidates()), [en1::BACKEND_ID]);
 }
 
@@ -476,10 +483,14 @@ fn the_refinement_record_is_also_an_smt_unrolling_candidate() {
     )])));
     let world = World::new(&cas_refines_counter());
     let (occurrence, _) = record(&world);
-    let item = items_from_requirements(world.package().checker_record().requirements(), &registry, None)
-        .into_iter()
-        .find(|item| item.occurrence() == occurrence)
-        .expect("the refinement record has an item");
+    let item = items_from_requirements(
+        world.package().checker_record().requirements(),
+        &registry,
+        None,
+    )
+    .into_iter()
+    .find(|item| item.occurrence() == occurrence)
+    .expect("the refinement record has an item");
     let mut ids = candidate_ids(item.candidates());
     ids.sort();
     let mut expected = vec![en1::BACKEND_ID.to_owned(), "smt".to_owned()];

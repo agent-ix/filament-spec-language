@@ -39,17 +39,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::NodeKey;
-use filament_exact::{Origin, Role};
-use filament_semantic_value::memory::MemoryModelName;
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_checked::model::protocol::{CheckedProtocol, CheckedTerminalMember};
 use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::terminal::TerminalDeclaration;
 use filament_checked::model::terminal::TerminalKeys;
-use fsl_semantics::source::{ProtocolFacts, RefinementFacts};
-use fsl_semantics::model::observation::DocumentRef;
+use filament_exact::NodeKey;
+use filament_exact::{Origin, Role};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::source::{ProtocolFacts, RefinementFacts};
 use ix_trace_rs::implements;
 
 use crate::reductions::{ObligationReductions, Reductions};
@@ -304,7 +304,12 @@ impl SubjectReading {
     /// The reading of a subject over `package` that reads the
     /// `model_selections` rows whose identities `reads` holds for.
     pub fn read(package: &SourceCheckedGraph, reads: impl Fn(&str) -> bool) -> Self {
-        let own = |model: &str| package.checked().model_package_identity(model).is_some_and(&reads);
+        let own = |model: &str| {
+            package
+                .checked()
+                .model_package_identity(model)
+                .is_some_and(&reads)
+        };
         Self {
             roots: package
                 .model_roots()

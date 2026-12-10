@@ -1613,30 +1613,22 @@ fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects
                 &declared,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://foreign/cells".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://foreign/cells".to_owned()),
                 "c",
                 &declared,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://test/fill/cells".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/cells".to_owned()),
                 "foreign",
                 &declared,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://test/fill/cells".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/cells".to_owned()),
                 "c",
                 &unrelated,
             ),
             (
-                fsl_semantics::model::key::PopulationKey::decode(
-                    "ix://test/fill/idles".to_owned(),
-                ),
+                fsl_semantics::model::key::PopulationKey::decode("ix://test/fill/idles".to_owned()),
                 "c",
                 &declared,
             ),

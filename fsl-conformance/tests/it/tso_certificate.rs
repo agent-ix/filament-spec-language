@@ -28,12 +28,12 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{PackageDeclarations};
-use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
+use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 

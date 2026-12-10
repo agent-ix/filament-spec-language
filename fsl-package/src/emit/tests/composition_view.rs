@@ -49,12 +49,9 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
         .expect("source map")
         .reverse();
     let bytes = serde_json::to_vec(&wire).expect("byte artifact");
-    let Read::Verified { admitted, .. } = crate::read::read_v2(
-        &bytes,
-        library(),
-        crate::V2ReadLimits::fixture(),
-        &evidence,
-    ) else {
+    let Read::Verified { admitted, .. } =
+        crate::read::read_v2(&bytes, library(), crate::V2ReadLimits::fixture(), &evidence)
+    else {
         panic!("the independently admitted byte artifact");
     };
     let bare = BarePackage::new(&admitted);

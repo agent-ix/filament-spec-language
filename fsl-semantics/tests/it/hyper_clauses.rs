@@ -9,31 +9,31 @@
 use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
-use filament_checked::model::temporal::TemporalProfile;
-use filament_checked::node::{CheckedNode, NodeKind};
-use filament_exact::{NodeKey, PathSegment};
-use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::diagnostic::{Code, StageFailure};
-use fsl_foundation::Span;
-use fsl_semantics::check::{
-    check_hyper_clauses, claim_requirements, relation_code_claim, CheckCause, CheckedHyper, HyperCause,
-    PackageDeclarations, SemanticCheckRefusal, TemporalCause,
-};
 use filament_checked::model::hyper::{
     AtomSlot, CheckedAtomCondition, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier,
     CheckedStepPredicate, CopyGroup, HyperIdentity, ObjectParameter, QuantifierKind, StepRead,
 };
 use filament_checked::model::operation::OperationKey;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::{CheckedFormula, FormulaNode, FormulaNodeId};
+use filament_checked::node::{CheckedNode, NodeKind};
+use filament_exact::{NodeKey, PathSegment};
+use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionLocation;
-use std::collections::BTreeMap;
-use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
+use fsl_foundation::diagnostic::{Code, StageFailure};
+use fsl_foundation::Span;
+use fsl_semantics::check::{
+    check_hyper_clauses, claim_requirements, relation_code_claim, CheckCause, CheckedHyper,
+    HyperCause, PackageDeclarations, SemanticCheckRefusal, TemporalCause,
+};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, ModelPackageInput};
+use fsl_semantics::source::{HyperClauseFacts, RelationFacts};
 use ix_trace_rs::trace;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 use crate::model_operations::{
     config_version_document_with_operations, empty_frame, operation, operation_parameter,
@@ -387,10 +387,7 @@ fn the_adr_clauses_bind_their_aliases_parameters_and_match_conjuncts() {
     let [parameter] = noninterference.parameters() else {
         panic!("one object parameter");
     };
-    assert_eq!(
-        (parameter.name(), parameter.alias()),
-        ("v", "V")
-    );
+    assert_eq!((parameter.name(), parameter.alias()), ("v", "V"));
     assert_eq!(noninterference.mu_universal().len(), 2);
     assert!(noninterference.mu_existential().is_empty());
     let reads: Vec<_> = noninterference.mu_universal()[1]
@@ -906,10 +903,11 @@ fn a_symmetric_clause_has_a_copy_group_and_an_asymmetric_one_has_none() {
 #[test]
 fn a_copy_group_carries_the_exchange_of_the_body_s_atoms() {
     use filament_checked::construct::copy_generator;
-    let generator =
-        |first, second, atoms: &[usize]| copy_generator(first, second, atoms.to_vec());
+    let generator = |first, second, atoms: &[usize]| copy_generator(first, second, atoms.to_vec());
     assert_eq!(
-        clause(&["V"], &non_interference()).copy_group().generators(),
+        clause(&["V"], &non_interference())
+            .copy_group()
+            .generators(),
         [generator(0, 1, &[0])]
     );
     let each = "hyper H using inf over behaviours (v: V::ConfigVersion) \
@@ -1044,8 +1042,8 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     let bound = graph
         .check_abstraction(&[binding])
         .expect("the binding checks");
-    let code = relation_code_claim(det.0.executions(), &det.1, &bound)
-        .expect("every operation is bound");
+    let code =
+        relation_code_claim(det.0.executions(), &det.1, &bound).expect("every operation is bound");
     assert_eq!(code.kind(), Capability::OperationContract);
     assert_ne!(code.kind(), det.0.claim().kind());
     assert_eq!(det.0.claim().kind(), Capability::TemporalSatisfaction);
