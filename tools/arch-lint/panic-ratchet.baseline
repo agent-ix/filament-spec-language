@@ -7,8 +7,8 @@ unwrap_used = 1
 expect_used = 102
 panic_macro = 4
 unreachable_macro = 33
-indexing_slicing = 896
-arithmetic_side_effects = 466
+indexing_slicing = 849
+arithmetic_side_effects = 443
 
 ["fsl-eval"]
 unwrap_used = 0
@@ -39,8 +39,8 @@ unwrap_used = 3
 expect_used = 60
 panic_macro = 2
 unreachable_macro = 46
-indexing_slicing = 433
-arithmetic_side_effects = 220
+indexing_slicing = 480
+arithmetic_side_effects = 243
 
 ["fsl-command"]
 unwrap_used = 0

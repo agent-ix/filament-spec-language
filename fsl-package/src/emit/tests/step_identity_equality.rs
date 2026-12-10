@@ -9,6 +9,7 @@ use super::*;
 use filament_checked::node::CheckedLiteral;
 use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::CheckMode;
+use ix_trace_rs::trace;
 
 const CLAUSE: &str = r#"
 temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
@@ -578,7 +579,7 @@ fn a_step_identity_literal_fix_preserves_an_ordinary_reference_option() {
 }
 
 #[test]
-#[ix_trace_rs::trace("FSpec-FR-828-AC-1")]
+#[trace("FSpec-FR-828-AC-1")]
 fn the_checked_identity_types_spell_the_package_kinds() {
     for kind in filament_contract_model::StepIdentityKind::ALL
         .iter()

@@ -701,6 +701,9 @@ impl RefinementDraft {
     }
 }
 
+/// The digits of the largest `u64`, the longest a count is spelled.
+const COUNT_SPELLING_BYTES: u64 = 20;
+
 /// Whether a row's leaf term can be written as a V2 term (FSpec FR-322
 /// "Scalar literal values", "Dependency references"): every node it names is
 /// admitted, a dependency reference names a declared node, which has no node
@@ -713,7 +716,7 @@ fn has_v2_spelling(leaf: &LeafTerm) -> bool {
                 && match value {
                     LiteralValue::Count(count) => filament_canonical::to_vec(
                         &serde_json::Value::from(*count),
-                        filament_canonical::Limits::new(u64::MAX),
+                        filament_canonical::Limits::new(COUNT_SPELLING_BYTES),
                     )
                     .is_ok(),
                     LiteralValue::Boolean(_)

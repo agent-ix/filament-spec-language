@@ -434,7 +434,6 @@ baseline	file	fsl-semantics/src/check/refinement.rs	-	6008
 baseline	file	fsl-semantics/src/check/refusal.rs	-	5055
 baseline	file	fsl-semantics/src/check/retaining.rs	-	6962
 baseline	file	fsl-semantics/src/check/timed_model.rs	-	8154
-baseline	file	fsl-semantics/src/check/wire_id.rs	-	3766
 baseline	file	fsl-semantics/src/model/intake.rs	-	12087
 baseline	file	fsl-semantics/src/model/normalize.rs	-	5627
 baseline	file	fsl-semantics/src/model/observation.rs	-	5589

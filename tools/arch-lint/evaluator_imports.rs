@@ -42,7 +42,7 @@ const fn allow(item: &'static str, owner: &'static str, sites: usize) -> Allowan
 /// The checker items shipped `fsl-eval` reaches today, by the ticket that
 /// removes each: QSL-4446 moves the data to `filament-checked`, and QSL-4417
 /// gives the package-admission functions their own module.
-const ALLOWED: [Allowance; 45] = [
+const ALLOWED: [Allowance; 44] = [
     allow("check::SourceCheckedGraph", "QSL-4446", 22),
     allow("check::ExpressionRecord", "QSL-4446", 5),
     allow("check::ClauseStepReads", "QSL-4446", 1),
@@ -72,11 +72,6 @@ const ALLOWED: [Allowance; 45] = [
         "check::operation_clause::operation_clause_member",
         "QSL-4446",
         2,
-    ),
-    allow(
-        "check::refinement::RefinementV2EncodingError",
-        "QSL-4446",
-        3,
     ),
     allow("check::refusal::PredicateRole", "QSL-4446", 21),
     allow("check::refusal::TimeUnitCause", "QSL-4446", 3),
