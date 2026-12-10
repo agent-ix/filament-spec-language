@@ -668,18 +668,20 @@ impl Run<'_, '_> {
         edge: Option<u64>,
         verdict: Option<Box<FailedStep>>,
     ) -> Halt {
-        Halt::Check(TemporalCertificateCheck::Rejected(CertificateRejection {
-            rule,
-            at: CertificateLocus::SimulationStep {
-                position,
-                edge,
-                verdict,
+        Halt::Check(Box::new(TemporalCertificateCheck::Rejected(
+            CertificateRejection {
+                rule,
+                at: CertificateLocus::SimulationStep {
+                    position,
+                    edge,
+                    verdict,
+                },
             },
-        }))
+        )))
     }
 
     fn fault(invariant: &'static str) -> Halt {
-        Halt::Refusal(Checker::Simulation.fault(invariant))
+        Halt::Refusal(Box::new(Checker::Simulation.fault(invariant)))
     }
 
     fn poll(&self) -> Step<()> {

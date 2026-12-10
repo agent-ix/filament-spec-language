@@ -1282,7 +1282,7 @@ struct Check<'c, S: ClauseConstraints> {
 
 impl<S: ClauseConstraints> Check<'_, S> {
     fn reject(rule: CertificateRule, at: ProductStateRef) -> Halt {
-        Halt::Check(rejected(rule, at))
+        Halt::Check(Box::new(rejected(rule, at)))
     }
 
     fn poll(&self) -> Step<()> {
@@ -2085,7 +2085,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
                 ClosureRefusal::Encoding.into()
             }
             fsl_eval::automaton::AutomatonError::Cancelled(source) => Halt::Check(
-                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source }),
+                Box::new(TemporalCertificateCheck::Stopped(
+                    IncompleteCause::Cancelled { source },
+                )),
             ),
             _ => fault("automaton-transition").into(),
         }
@@ -2568,9 +2570,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
                         return Err(Self::reject(CertificateRule::BadState, at));
                     }
                     ConstraintValue::FamilyIncomplete(cause) => {
-                        return Err(Halt::Check(TemporalCertificateCheck::Stopped(
+                        return Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
                             IncompleteCause::FamilySemanticIncomplete(cause),
-                        )));
+                        ))));
                     }
                 }
             }
