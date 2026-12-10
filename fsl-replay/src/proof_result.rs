@@ -2380,7 +2380,7 @@ impl<D> TerminalRecord<D> {
         let mut previous = None;
         let item = match item.try_map_load_buffering_diagnostics(|original| {
             previous = original;
-            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
+            Ok::<_, Box<(Option<E>, core::convert::Infallible)>>(diagnostic)
         }) {
             Ok(item) => item,
             Err((_, never)) => match never {},
