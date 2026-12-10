@@ -83,11 +83,11 @@ const SEEN_SLOT_BYTES: u64 = 32;
 
 impl SeenSet {
     /// Resident identity buffers retained before this set spills.
-    pub(crate) fn resident_bytes(&self) -> u64 {
+    pub fn resident_bytes(&self) -> u64 {
         self.memory_bytes
     }
     /// Create an in-memory set; it remains file-free until it spills.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             memory: HashMap::new(),
             key_segment: None,
@@ -101,7 +101,7 @@ impl SeenSet {
 
     /// Find an exact key or fingerprint in memory or through the disk index.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn get(&mut self, identity: &[u8]) -> Result<Option<usize>, SpillStorageError> {
+    pub fn get(&mut self, identity: &[u8]) -> Result<Option<usize>, SpillStorageError> {
         if let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) {
             let hash = seen_hash(identity);
             let mut slot = hash % self.slots;
@@ -132,7 +132,7 @@ impl SeenSet {
     /// Store a new identity, spilling the set when its configured resident
     /// bytes would be exceeded.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn insert(
+    pub fn insert(
         &mut self,
         identity: &[u8],
         index: usize,
@@ -263,7 +263,7 @@ impl SeenSet {
 
     /// Flush and close the seen-set segment.
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
-    pub(crate) fn close(&mut self) -> Result<(), SpillStorageError> {
+    pub fn close(&mut self) -> Result<(), SpillStorageError> {
         Scratch::close_segment("seen-set", &mut self.index_segment)?;
         Scratch::close_segment("seen-set", &mut self.key_segment)
     }
@@ -271,13 +271,13 @@ impl SeenSet {
 
 impl Frontier {
     /// Resident handles; spilled handles are held in the segment instead.
-    pub(crate) fn resident_bytes(&self) -> u64 {
+    pub fn resident_bytes(&self) -> u64 {
         u64::try_from(self.memory.len())
             .unwrap_or(u64::MAX)
             .saturating_mul(std::mem::size_of::<usize>() as u64)
     }
     /// Create an in-memory frontier; it remains file-free until it spills.
-    pub(crate) fn new(memory_ceiling_bytes: Option<u64>) -> Self {
+    pub fn new(memory_ceiling_bytes: Option<u64>) -> Self {
         Self {
             memory: VecDeque::new(),
             segment: None,
@@ -290,7 +290,7 @@ impl Frontier {
 
     /// Append a handle, preserving insertion order across a spill.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn push_back(
+    pub fn push_back(
         &mut self,
         handle: usize,
         scratch: &mut Option<Scratch>,
@@ -348,7 +348,7 @@ impl Frontier {
 
     /// Take the oldest handle, restoring the exact breadth-first order.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn pop_front(&mut self) -> Result<Option<usize>, SpillStorageError> {
+    pub fn pop_front(&mut self) -> Result<Option<usize>, SpillStorageError> {
         if self.pending == 0 {
             return Ok(None);
         }
@@ -378,7 +378,7 @@ impl Frontier {
     /// Read the next batch without consuming it. The caller consumes each
     /// handle with `pop_front` as its breadth-first result is committed.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn peek_front(&mut self, limit: usize) -> Result<Vec<usize>, SpillStorageError> {
+    pub fn peek_front(&mut self, limit: usize) -> Result<Vec<usize>, SpillStorageError> {
         let count = usize::try_from(self.pending)
             .unwrap_or(usize::MAX)
             .min(limit);
@@ -410,7 +410,7 @@ impl Frontier {
 
     /// Whether no unconsumed node handles remain.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.pending == 0
     }
 
@@ -455,7 +455,7 @@ impl Frontier {
 
     /// Flush and close the frontier segment.
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
-    pub(crate) fn close(&mut self) -> Result<(), SpillStorageError> {
+    pub fn close(&mut self) -> Result<(), SpillStorageError> {
         Scratch::close_segment("frontier", &mut self.segment)
     }
 }
@@ -463,7 +463,7 @@ impl Frontier {
 impl Scratch {
     /// Create private scratch lazily, only after a run needs to spill.
     #[implements("FR-126-AC-34", "FR-126-AC-35", "NFR-139-AC-1")]
-    pub(crate) fn create(store: &'static str) -> Result<Self, SpillStorageError> {
+    pub fn create(store: &'static str) -> Result<Self, SpillStorageError> {
         inject(store, "create", None)?;
         let base = std::env::temp_dir();
         for _ in 0..32 {
@@ -517,7 +517,7 @@ impl Scratch {
 
     /// Create the exact-key spool inside the run's private scratch directory.
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
-    pub(crate) fn create_state_key_store(&self) -> Result<StateKeyStore, SpillStorageError> {
+    pub fn create_state_key_store(&self) -> Result<StateKeyStore, SpillStorageError> {
         Ok(StateKeyStore {
             file: Arc::new(self.create_segment("seen-set", STATE_KEY_SEGMENT)?),
         })
@@ -525,7 +525,7 @@ impl Scratch {
 
     /// Remove this run's scratch before returning its model-check result.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn remove(&mut self) -> Result<(), SpillStorageError> {
+    pub fn remove(&mut self) -> Result<(), SpillStorageError> {
         inject(self.store, "remove", None)?;
         fs::remove_dir_all(&self.path)
             .map_err(|error| failure(self.store, "remove", error, None))?;
@@ -552,7 +552,7 @@ impl Scratch {
 impl StateKeyStore {
     /// Append one canonical state key and return its stable byte range.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn append(&mut self, key: &[u8]) -> Result<(u64, u64), SpillStorageError> {
+    pub fn append(&mut self, key: &[u8]) -> Result<(u64, u64), SpillStorageError> {
         inject("seen-set", "write", Some(STATE_KEY_SEGMENT))?;
         let offset = self
             .file
@@ -567,7 +567,7 @@ impl StateKeyStore {
     }
 
     /// Keep an exact certificate key as a range in the run's state-key spool.
-    pub(crate) fn reference(&self, offset: u64, len: u64) -> Result<StateKey, SpillStorageError> {
+    pub fn reference(&self, offset: u64, len: u64) -> Result<StateKey, SpillStorageError> {
         let len = usize::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?;
         StateKey::from_file_range(Arc::clone(&self.file), offset, len)
             .map_err(|error| failure("seen-set", "read", error, Some(STATE_KEY_SEGMENT)))
@@ -575,7 +575,7 @@ impl StateKeyStore {
 
     /// Read one canonical state key by its stable byte range.
     #[implements("FR-126-AC-34")]
-    pub(crate) fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, SpillStorageError> {
+    pub fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, SpillStorageError> {
         inject("seen-set", "read", Some(STATE_KEY_SEGMENT))?;
         let len = usize::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?;
         let mut bytes = vec![0; len];

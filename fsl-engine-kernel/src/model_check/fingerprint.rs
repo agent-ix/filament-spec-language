@@ -65,7 +65,7 @@ impl FingerprintSeed {
         result
     }
 
-    pub(super) const fn bytes(self) -> [u8; 32] {
+    pub const fn bytes(self) -> [u8; 32] {
         self.0
     }
 }

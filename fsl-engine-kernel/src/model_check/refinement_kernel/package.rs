@@ -2,10 +2,10 @@
 //! Model-refinement execution over original admitted package rows.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, RefinementView};
-use filament_checked::model::refinement::CheckedStepClass;
 use ix_trace_rs::implements;
 
 use fsl_replay::refinement_data::{

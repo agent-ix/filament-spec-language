@@ -14,9 +14,7 @@ pub(super) fn read_expression(
     bindings: Vec<Value>,
 ) -> Result<RowReading, ExpansionStop> {
     match expression.member_view() {
-        MappingExpressionView::Source(row) => {
-            system.read_row(row, observed, bindings)
-        }
+        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings),
         MappingExpressionView::Package(row) => {
             system.read_package_refinement_row(row.world, &row.projection, observed, bindings)
         }

@@ -18,13 +18,13 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     operation_identity_text, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
 use fsl_replay::RefinementRead;
-use filament_checked::model::refinement::CheckedHistoryRow;
 use fsl_semantics::model::state::ModelState;
 
 use super::map::{
@@ -247,7 +247,9 @@ pub(super) fn advance(
         }
     }
     for (field, value) in written {
-        values.entries.insert((receiver.clone(), field.to_owned()), value);
+        values
+            .entries
+            .insert((receiver.clone(), field.to_owned()), value);
     }
     for entry in &failed {
         values.entries.remove(entry);

@@ -395,7 +395,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// Such a graph keeps no canonical identity: states have no `key` or
     /// `identity`, no `parent` edge and no `initial` list; the producer keeps
     /// whatever of those it needs in its own payload.
-    pub(crate) fn store() -> Self {
+    pub fn store() -> Self {
         Self {
             states: Vec::new(),
             edges: Vec::new(),
@@ -407,23 +407,23 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     }
 
     /// Number of stored states.
-    pub(crate) fn state_count(&self) -> usize {
+    pub fn state_count(&self) -> usize {
         self.states.len()
     }
 
     /// Number of stored edges.
-    pub(crate) fn edge_count(&self) -> usize {
+    pub fn edge_count(&self) -> usize {
         self.edges.len()
     }
 
     /// Store `state` as the next handle, expanded by its producer.
-    pub(crate) fn push_state(&mut self, state: S, reconstruction: R) -> ProductStateId {
+    pub fn push_state(&mut self, state: S, reconstruction: R) -> ProductStateId {
         self.insert(state, reconstruction, None, None, 0, None)
     }
 
     /// Store one edge with its own label. Labels are never merged, so parallel
     /// edges with equal labels stay distinct.
-    pub(crate) fn push_edge(&mut self, source: ProductStateId, target: ProductStateId, label: T) {
+    pub fn push_edge(&mut self, source: ProductStateId, target: ProductStateId, label: T) {
         let transition = self.transitions.len();
         self.transitions.push(label);
         self.outgoing[source.0].push(self.edges.len());
@@ -437,7 +437,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     }
 
     /// The payload of a stored state.
-    pub(crate) fn payload(&self, id: ProductStateId) -> &S {
+    pub fn payload(&self, id: ProductStateId) -> &S {
         self.states[id.0]
             .state
             .as_ref()
@@ -445,7 +445,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     }
 
     /// The payload of a stored state, mutably.
-    pub(crate) fn payload_mut(&mut self, id: ProductStateId) -> &mut S {
+    pub fn payload_mut(&mut self, id: ProductStateId) -> &mut S {
         self.states[id.0]
             .state
             .as_mut()
@@ -454,7 +454,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
 
     /// Hand over the states and, in edge order, each edge's source, target and
     /// label, moving the labels out of the graph.
-    pub(crate) fn into_store(self) -> (Vec<S>, Vec<(ProductStateId, ProductStateId, T)>) {
+    pub fn into_store(self) -> (Vec<S>, Vec<(ProductStateId, ProductStateId, T)>) {
         let states = self
             .states
             .into_iter()
@@ -581,7 +581,7 @@ pub fn model_restore_error(
 }
 
 impl StateRebuildError {
-    pub(super) fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
+    pub fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
             Self::Initial(refusal) => ModelCheckRefusal::Protocol(refusal),
             Self::Encoding(error) => {
@@ -642,7 +642,7 @@ pub enum RetainError {
 
 impl RetainError {
     #[implements("FR-126-AC-35")]
-    pub(super) fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
+    pub fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
             Self::Key(ModelKeyError::Encoding(error)) => ModelCheckRefusal::Encoding(error),
             Self::Key(other) => ModelCheckRefusal::KeyConstruction(other),
@@ -680,7 +680,7 @@ impl<S, Prefetch, Poll, Key, Admit> RetainHooks<S, Prefetch, Poll, Key, Admit>
 where
     S: TransitionSystem,
 {
-    pub(super) fn new(prefetch: Prefetch, poll: Poll, key: Key, admit: Admit) -> Self {
+    pub fn new(prefetch: Prefetch, poll: Poll, key: Key, admit: Admit) -> Self {
         Self {
             prefetch,
             poll,

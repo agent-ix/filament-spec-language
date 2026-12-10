@@ -15,6 +15,7 @@
 //! accepted ones.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::refinement::CheckedStepClass;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -27,7 +28,6 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping};
-use filament_checked::model::refinement::CheckedStepClass;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Operation-contract selection for producer derivation.
 
-use filament_checked::model::operation::OperationKey;
 use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationKey;
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -188,15 +188,17 @@ pub fn select_contract(
             Ok(selected(ContractForm::Frame, Target::Frame, bound))
         }
         (CheckedOccurrenceRole::Generated, _) => {
-            let entry = graph.refinements_with_facts()
-                .enumerate()
-                .find_map(|(index, (_, facts))| {
-                    facts
-                        .step_simulations()
-                        .iter()
-                        .find(|entry| entry.occurrence() == claim)
-                        .map(|entry| (index, entry))
-                });
+            let entry =
+                graph
+                    .refinements_with_facts()
+                    .enumerate()
+                    .find_map(|(index, (_, facts))| {
+                        facts
+                            .step_simulations()
+                            .iter()
+                            .find(|entry| entry.occurrence() == claim)
+                            .map(|entry| (index, entry))
+                    });
             let Some((refinement, entry)) = entry else {
                 not_step_simulable(package, claim)?;
                 return Ok(selected(
@@ -286,13 +288,16 @@ fn not_step_simulable(
     claim: &OccurrenceKey,
 ) -> Result<(), ContractSelection> {
     let ordinal = claim.origin().ordinal();
-    let names = package.graph().refinements_with_facts().any(|(refinement, facts)| {
-        !facts.proof_eligible()
-            && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
-            && facts
-                .v2_emission()
-                .is_ok_and(|emission| emission.identity == *claim.node())
-    });
+    let names = package
+        .graph()
+        .refinements_with_facts()
+        .any(|(refinement, facts)| {
+            !facts.proof_eligible()
+                && usize::try_from(ordinal).is_ok_and(|ordinal| ordinal <= refinement.steps().len())
+                && facts
+                    .v2_emission()
+                    .is_ok_and(|emission| emission.identity == *claim.node())
+        });
     if names {
         Ok(())
     } else {

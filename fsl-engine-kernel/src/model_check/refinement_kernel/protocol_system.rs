@@ -142,7 +142,11 @@ impl<'a> AbstractProtocolSystem<'a> {
             ))?;
         let mut required_temporal_fairness = Vec::new();
         for requirement in checked_protocol.requirements() {
-            let Some(clause) = package.graph().temporal_clauses().get(requirement.temporal()) else {
+            let Some(clause) = package
+                .graph()
+                .temporal_clauses()
+                .get(requirement.temporal())
+            else {
                 return Err(ProtocolRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "protocol-refinement",
@@ -291,10 +295,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// The model state embedded in one protocol candidate.
-    pub(crate) fn model_state<'s>(
-        &self,
-        state: &'s ProtocolCandidate,
-    ) -> Option<&'s ModelSimState> {
+    pub fn model_state<'s>(&self, state: &'s ProtocolCandidate) -> Option<&'s ModelSimState> {
         match (&self.0.inner, state) {
             (ProtocolSystemKind::Sc(_), ProtocolCandidate::Sc(state)) => Some(state.model()),
             (ProtocolSystemKind::Tso(_), ProtocolCandidate::Tso(state)) => Some(state.model()),
@@ -348,7 +349,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// FR-148's specification assumptions, including only operation-class
     /// fairness rows on clauses directly required by the selected protocol.
     #[implements("FR-148-AC-8")]
-    pub(crate) fn assumption_fairness(
+    pub fn assumption_fairness(
         &self,
     ) -> Result<Vec<ProtocolAssumptionFairness>, ProtocolFairnessError> {
         let mut members: Vec<_> = self
@@ -482,7 +483,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// The full canonical key of one state, including protocol control and
     /// memory-model components.
-    pub(crate) fn state_key(
+    pub fn state_key(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<(Vec<u8>, fsl_eval::simulation::StateKey), EncodingRefusal> {
@@ -503,7 +504,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// Canonical identity bytes of one abstract protocol transition.
-    pub(crate) fn transition_key(
+    pub fn transition_key(
         &self,
         transition: &ProtocolTransition,
     ) -> Result<Vec<u8>, EncodingRefusal> {
@@ -516,7 +517,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// Expand one candidate, preserving the transition IDs supplied by the
     /// admitted system.
-    pub(crate) fn successors(
+    pub fn successors(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionStop> {

@@ -56,7 +56,7 @@ pub enum TableForm {
 impl TableForm {
     /// The original property form of this preservation-table row.
     #[implements("FR-159-AC-2")]
-    pub(super) fn property_form(self) -> PropertyForm {
+    pub fn property_form(self) -> PropertyForm {
         match self {
             Self::ReachableInvariant | Self::DeadlockFreedom => PropertyForm::ReachableInvariant,
             Self::BoundedMltl => PropertyForm::BoundedMltl,
@@ -157,10 +157,7 @@ pub fn unoffered(reductions: &Reductions, system: &impl TransitionSystem) -> Opt
 /// FR-159 (c): the first selected reduction the offered capability set does
 /// not contain, in symmetry, partial-order, constraint order.
 #[implements("FR-159-AC-3", "FR-162-AC-1")]
-pub fn unoffered_for(
-    reductions: &Reductions,
-    offered: OfferedReductions,
-) -> Option<ReductionKind> {
+pub fn unoffered_for(reductions: &Reductions, offered: OfferedReductions) -> Option<ReductionKind> {
     reductions
         .selected()
         .into_iter()

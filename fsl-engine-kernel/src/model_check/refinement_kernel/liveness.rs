@@ -233,12 +233,12 @@ pub struct AbstractClass(pub fsl_replay::refinement_data::AbstractClassData);
 
 impl AbstractClass {
     /// The index of the class's constraint in `F_A`.
-    pub(crate) fn constraint(&self) -> usize {
+    pub fn constraint(&self) -> usize {
         self.0.constraint
     }
 
     /// Whether `transition` is of the class.
-    pub(crate) fn covers(&self, transition: &ModelTransition) -> bool {
+    pub fn covers(&self, transition: &ModelTransition) -> bool {
         transition.operation() == self.0.operation
             && self
                 .0
@@ -249,13 +249,13 @@ impl AbstractClass {
 
     /// Whether the abstract subject enables the class at a mapped state whose
     /// enabled transition identities are `enabled`.
-    pub(crate) fn is_enabled_in(&self, enabled: &[ModelTransition]) -> bool {
+    pub fn is_enabled_in(&self, enabled: &[ModelTransition]) -> bool {
         enabled.iter().any(|transition| self.covers(transition))
     }
 
     /// Whether a step that took `taken` takes the class. A `stutter` step
     /// takes none.
-    pub(crate) fn is_taken_by(&self, taken: &Taken) -> bool {
+    pub fn is_taken_by(&self, taken: &Taken) -> bool {
         match taken {
             Taken::Stutter | Taken::Failing => false,
             Taken::Abstract(transitions) => {
@@ -288,7 +288,7 @@ impl AbstractClass {
 
     /// Whether a protocol path takes the class: whether one of its steps
     /// applies a transition of it.
-    pub(crate) fn is_taken_along(&self, path: &[ProtocolTransition]) -> bool {
+    pub fn is_taken_along(&self, path: &[ProtocolTransition]) -> bool {
         path.iter()
             .filter_map(ProtocolTransition::applied_application)
             .any(|transition| self.covers(transition))

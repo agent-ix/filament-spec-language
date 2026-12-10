@@ -4,6 +4,7 @@
 use super::graph::{RetainedTransitionSystem, StateRebuildError};
 use filament_canonical as canonical_api;
 use filament_canonical::{Encode, Sink, Writer};
+use fsl_eval::hyper::{HyperProduct, HyperReconstruction, ProjectedProduct, WitnessProduct};
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, OfferedReductions, PackedPayload, TransitionSystem,
 };
@@ -462,6 +463,33 @@ where
         })
     }
 }
+
+macro_rules! retained_hyper_product {
+    ($product:ty) => {
+        impl RetainedTransitionSystem for $product {
+            type Reconstruction = HyperReconstruction;
+
+            fn reconstruction(
+                &self,
+                state: &Self::State,
+            ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+                self.reconstruction_data(state)
+            }
+
+            fn restore(
+                &self,
+                reconstruction: &Self::Reconstruction,
+            ) -> Result<Self::State, StateRebuildError> {
+                self.restore_reconstruction(reconstruction)
+                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
+            }
+        }
+    };
+}
+
+retained_hyper_product!(HyperProduct<'_, '_>);
+retained_hyper_product!(WitnessProduct<'_, '_>);
+retained_hyper_product!(ProjectedProduct<'_, '_>);
 
 /// Retained model/product payload, using a model's packed form when available.
 #[derive(Clone, Debug, Eq, PartialEq)]

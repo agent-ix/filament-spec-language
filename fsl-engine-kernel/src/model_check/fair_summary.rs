@@ -155,7 +155,7 @@ pub enum FairScope {
 }
 
 impl FairScope {
-    pub(crate) fn covers(self, constraint: usize) -> bool {
+    pub fn covers(self, constraint: usize) -> bool {
         match self {
             Self::Through(last) => constraint <= last,
             Self::Only(only) => constraint == only,
@@ -258,7 +258,7 @@ pub enum CandidateInvariant {
 impl CandidateInvariant {
     /// The failure's message.
     #[must_use]
-    pub(crate) const fn invariant(self) -> &'static str {
+    pub const fn invariant(self) -> &'static str {
         match self {
             Self::TargetNotRetained => "candidate-step-target-is-retained",
             Self::SourceNotRetained => "candidate-step-source-is-retained",

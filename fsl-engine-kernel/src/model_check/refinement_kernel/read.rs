@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer views of the original source and admitted refinement members.
 
+use filament_checked::model::refinement::CheckedHistoryRow;
+use filament_checked::model::refinement::CheckedStepTarget;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_replay::refinement_data::{ObjectMappingView, RefinementMemberView, StepMappingView};
 use fsl_replay::{
@@ -8,8 +10,6 @@ use fsl_replay::{
     RefinementRead, StepMapping,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass, RefinementFairness};
-use filament_checked::model::refinement::CheckedHistoryRow;
-use filament_checked::model::refinement::CheckedStepTarget;
 use ix_trace_rs::implements;
 
 #[implements("FR-630-AC-1")]
@@ -97,9 +97,13 @@ pub fn object_mappings(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &dyn ObjectMapping> + '_> {
     match refinement.member_view() {
-        RefinementMemberView::Source(owner) => {
-            Box::new(owner.refinement().objects().iter().map(|row| row as &dyn ObjectMapping))
-        }
+        RefinementMemberView::Source(owner) => Box::new(
+            owner
+                .refinement()
+                .objects()
+                .iter()
+                .map(|row| row as &dyn ObjectMapping),
+        ),
         RefinementMemberView::Package(owner) => {
             Box::new(owner.objects.iter().map(|row| row as &dyn ObjectMapping))
         }
@@ -110,9 +114,13 @@ pub fn step_mappings(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_> {
     match refinement.member_view() {
-        RefinementMemberView::Source(owner) => {
-            Box::new(owner.refinement().steps().iter().map(|row| row as &dyn StepMapping))
-        }
+        RefinementMemberView::Source(owner) => Box::new(
+            owner
+                .refinement()
+                .steps()
+                .iter()
+                .map(|row| row as &dyn StepMapping),
+        ),
         RefinementMemberView::Package(owner) => {
             Box::new(owner.steps.iter().map(|row| row as &dyn StepMapping))
         }

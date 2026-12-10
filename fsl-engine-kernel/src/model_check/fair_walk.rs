@@ -106,7 +106,7 @@ pub struct RetainedFairGraph<'a, S, T, F, R> {
 }
 
 impl<'a, S, T, F, R> RetainedFairGraph<'a, S, T, F, R> {
-    pub(crate) fn new(
+    pub fn new(
         graph: &'a RetainedGraph<S, T, F, R>,
         labels: Vec<EdgeLabel>,
         enabled: Vec<BTreeSet<Identity>>,
@@ -173,7 +173,7 @@ impl<S, T, F, R> GraphView for RetainedFairGraph<'_, S, T, F, R> {
 
 impl<G: GraphView> FairModel<G> {
     /// The graph's vertices in discovery order.
-    pub(crate) fn vertices(&self) -> impl Iterator<Item = Vertex> {
+    pub fn vertices(&self) -> impl Iterator<Item = Vertex> {
         (0..self.graph.vertex_count()).map(Vertex::new)
     }
 
@@ -181,10 +181,7 @@ impl<G: GraphView> FairModel<G> {
     /// its position among the source's edges (the graph's edges are added in
     /// the retained graph's canonical successor order). A parallel edge with
     /// the same label and target is the first such.
-    pub(super) fn loop_edges(
-        &self,
-        walk: &[(Vertex, Edge)],
-    ) -> Result<Vec<LoopEdge>, ModelCheckRefusal> {
+    pub fn loop_edges(&self, walk: &[(Vertex, Edge)]) -> Result<Vec<LoopEdge>, ModelCheckRefusal> {
         walk.iter()
             .map(|(source, edge)| {
                 self.graph
@@ -201,7 +198,7 @@ impl<G: GraphView> FairModel<G> {
     /// edge whose identity is in `removed`, the edges the filter's
     /// visibility refinements left out of the passing component (ADR-025
     /// MF-2).
-    pub(crate) fn greedy_loop(
+    pub fn greedy_loop(
         &self,
         component: &BTreeSet<Vertex>,
         removed: &BTreeSet<Identity>,

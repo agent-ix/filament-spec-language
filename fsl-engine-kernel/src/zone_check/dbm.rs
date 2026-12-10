@@ -50,7 +50,7 @@ impl Bound {
     /// BigInt keeps zero and one native digit inline; larger clones copy
     /// exactly the normalized digit slice, independently of spare capacity.
     #[implements("FR-204-AC-45")]
-    pub(crate) fn copy_storage_bytes(&self) -> Option<usize> {
+    pub fn copy_storage_bytes(&self) -> Option<usize> {
         let Self::Finite { value, .. } = self else {
             return Some(0);
         };
@@ -222,7 +222,7 @@ pub enum ConstraintEffect {
 impl Dbm {
     /// Requested layout of one matrix buffer, excluding each bound's owned limbs.
     #[implements("FR-204-AC-45")]
-    pub(crate) fn buffer_storage_bytes(dim: usize) -> Option<usize> {
+    pub fn buffer_storage_bytes(dim: usize) -> Option<usize> {
         dim.checked_mul(dim)?
             .checked_mul(core::mem::size_of::<Bound>())
     }
@@ -245,7 +245,7 @@ impl Dbm {
     /// Empty strict cells have no closure edge. The caller reserves the whole
     /// destination matrix, then `admit` checks each scalar before copying it.
     #[implements("FR-196-AC-29", "FR-203-AC-29")]
-    pub(crate) fn closed_nonempty<E>(
+    pub fn closed_nonempty<E>(
         &self,
         mut admit: impl FnMut(&Bound) -> Result<(), E>,
     ) -> Result<Option<Self>, E> {
@@ -455,7 +455,7 @@ impl Dbm {
     /// Classify a constraint before an optional matrix copy. An already
     /// empty matrix stays unchanged, as it does in `constrain`.
     #[implements("FR-238-AC-2", "FR-238-AC-3")]
-    pub(super) fn constraint_effect(
+    pub fn constraint_effect(
         &self,
         i: usize,
         j: usize,
