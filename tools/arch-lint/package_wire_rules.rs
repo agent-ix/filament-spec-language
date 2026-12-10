@@ -174,23 +174,28 @@ fn is_occurrence_role_decoder(expr: &Expr) -> bool {
         && segments[segments.len() - 1].ident == "from_wire"
 }
 
-fn is_wire_member(expr: &Expr) -> bool {
-    match expr {
-        Expr::Field(field) => matches!(
-            &field.member,
-            Member::Named(name)
-                if matches!(
-                    name.to_string().as_str(),
-                    "node_tag" | "semantic_form" | "operation_identity" | "role"
+fn is_wire_member(mut expr: &Expr) -> bool {
+    loop {
+        expr = match expr {
+            Expr::Field(field) => {
+                return matches!(
+                    &field.member,
+                    Member::Named(name)
+                        if matches!(
+                            name.to_string().as_str(),
+                            "node_tag" | "semantic_form" | "operation_identity" | "role"
+                        )
                 )
-        ),
-        Expr::MethodCall(call) => {
-            matches!(call.method.to_string().as_str(), "as_str" | "to_string")
-                && is_wire_member(&call.receiver)
-        }
-        Expr::Paren(paren) => is_wire_member(&paren.expr),
-        Expr::Reference(reference) => is_wire_member(&reference.expr),
-        _ => false,
+            }
+            Expr::MethodCall(call)
+                if matches!(call.method.to_string().as_str(), "as_str" | "to_string") =>
+            {
+                &call.receiver
+            }
+            Expr::Paren(paren) => &paren.expr,
+            Expr::Reference(reference) => &reference.expr,
+            _ => return false,
+        };
     }
 }
 
@@ -199,31 +204,37 @@ fn is_string_literal(expr: &Expr) -> bool {
 }
 
 fn pattern_has_string(pattern: &syn::Pat) -> bool {
-    match pattern {
-        syn::Pat::Lit(lit) => matches!(lit.lit, Lit::Str(_)),
-        syn::Pat::Or(or) => or.cases.iter().any(pattern_has_string),
-        syn::Pat::Paren(paren) => pattern_has_string(&paren.pat),
-        syn::Pat::Reference(reference) => pattern_has_string(&reference.pat),
-        _ => false,
+    let mut pending = vec![pattern];
+    while let Some(pattern) = pending.pop() {
+        match pattern {
+            syn::Pat::Lit(lit) if matches!(lit.lit, Lit::Str(_)) => return true,
+            syn::Pat::Or(or) => pending.extend(&or.cases),
+            syn::Pat::Paren(paren) => pending.push(&paren.pat),
+            syn::Pat::Reference(reference) => pending.push(&reference.pat),
+            _ => {}
+        }
     }
+    false
 }
 
-fn collect_rust_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    let entries = fs::read_dir(directory).map_err(|error| Error::io(directory, error))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| Error::io(directory, error))?;
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|error| Error::io(&path, error))?;
-        if kind.is_dir() {
-            if path.file_name().is_some_and(|name| name == "tests") {
-                continue;
+fn collect_rust_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(&directory).map_err(|error| Error::io(&directory, error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| Error::io(&directory, error))?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|error| Error::io(&path, error))?;
+            if kind.is_dir() {
+                if path.file_name().is_none_or(|name| name != "tests") {
+                    pending.push(path);
+                }
+            } else if kind.is_file()
+                && path.extension().is_some_and(|extension| extension == "rs")
+                && path.file_name().is_none_or(|name| name != "tests.rs")
+            {
+                files.push(path);
             }
-            collect_rust_files(&path, files)?;
-        } else if kind.is_file()
-            && path.extension().is_some_and(|extension| extension == "rs")
-            && path.file_name().is_none_or(|name| name != "tests.rs")
-        {
-            files.push(path);
         }
     }
     Ok(())
