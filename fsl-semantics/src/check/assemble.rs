@@ -54,10 +54,10 @@ use super::check::{
 };
 use super::check::{UntypedKind, UntypedMember};
 use super::layer::LayerAdmission;
-use super::lowering::{model_declaration_key, strongly_connected, AdmittedModel};
+use super::lowering::{strongly_connected, AdmittedModel};
 use super::model_gate::{self, ModelGateRefusal};
 use super::model_spelling::{package_names, ModelName, ModelSpellings, PackageNames, Spelled};
-use super::node_key::{NodeKeyRefusal, NodeTag, SourceOwner};
+use super::node_key::{NodeKeyRefusal, SourceOwner};
 use super::operation_body::OperationBodyDeclaration;
 use super::operation_clause::OperationClauseDeclaration;
 use super::refusal::{AliasKind, TimedConstruct};
@@ -70,6 +70,7 @@ use super::type_form::{
 };
 use super::type_invariant::TypeInvariantDeclaration;
 use crate::library::{ImportView, LibraryName};
+use crate::model::key::model_declaration_key;
 use filament_checked::model::type_invariant::TypeSlot;
 use std::sync::Arc;
 
@@ -94,6 +95,7 @@ use crate::model::domain_package::{
     MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
     RelationshipEnd, ScalarValueDomain, SequenceTypeRecord, ValueTypeRef,
 };
+use crate::model::variant_declaration::{variant_type_declarations, VariantTypeFault};
 use crate::model::intake::{
     member_identity_name, type_identity_segment, SelectedModel, SelectedModels, SelectedModelsParts,
 };
@@ -1393,87 +1395,6 @@ impl TypeNames for UnitNames<'_> {
     }
 }
 
-/// Why a variant type of a selected model could not be declared.
-pub(crate) enum VariantTypeFault {
-    /// A key the admitted view does not resolve: a broken invariant of I1,
-    /// carrying the node.
-    Broken(String),
-    /// The type's checked node key has no preimage.
-    Handle(InvalidNodeKey),
-}
-
-/// Each payload-free variant type of `view`'s package, declared by its
-/// effective identity and checked node key together, with the effective
-/// identity of every case (FR-056 "Effective identity of a variant type",
-/// FR-360 item 11), each with the declaration key it was read from. Payload
-/// variants are instead assembled as union composites. The one builder of
-/// the type environment and replay admission, so both agree on every key and
-/// rank. `alias` names the type `alias::<artifact id>`.
-pub(crate) fn variant_type_declarations(
-    view: &crate::model::normalize::EffectiveView,
-    alias: &str,
-) -> Result<Vec<(DeclarationKey, VariantTypeDeclaration)>, VariantTypeFault> {
-    let package = view.domain_package();
-    let identities = view.type_identities();
-    let by_key: BTreeMap<&DeclarationKey, &DomainPackageRecord> = package
-        .records
-        .iter()
-        .map(|record| (record.key(), record))
-        .collect();
-    let mut declared = Vec::new();
-    for record in &package.records {
-        let DomainPackageRecord::Enum(variant_type) = record else {
-            continue;
-        };
-        if package.records.iter().any(|record| {
-            matches!(record, DomainPackageRecord::Variant(case)
-                if case.owner == variant_type.key && case.payload_type.is_some())
-        }) {
-            // A payload-bearing model variant is a union composite, not an
-            // enum. Its type is added to `composites` below.
-            continue;
-        }
-        let broken = |node: &str| VariantTypeFault::Broken(node.to_owned());
-        let identity = identities
-            .get(&variant_type.key)
-            .ok_or_else(|| broken(&variant_type.key.node))?;
-        let node = model_declaration_key(
-            &variant_type.key.package,
-            NodeTag::Model,
-            "variant_type",
-            &variant_type.key.node,
-        )
-        .map_err(VariantTypeFault::Handle)?;
-        let mut cases = Vec::with_capacity(variant_type.members.len());
-        for entry in view
-            .declarations()
-            .members_of(identity)
-            .filter(|entry| entry.visible())
-        {
-            match by_key.get(entry.original()).copied() {
-                Some(DomainPackageRecord::Variant(case)) => {
-                    cases.push((entry.effective_id(), case.case.clone()))
-                }
-                Some(_) | None => return Err(broken(&entry.original().node)),
-            }
-        }
-        if cases.len() != variant_type.members.len() {
-            return Err(broken(&variant_type.key.node));
-        }
-        let Some(type_declaration) = VariantTypeDeclaration::new(
-            identity.clone(),
-            super::source_model::qualified(alias, &variant_type.name),
-            variant_type.key.clone(),
-            node,
-            cases,
-        ) else {
-            return Err(broken(&variant_type.key.node));
-        };
-        declared.push((variant_type.key.clone(), type_declaration));
-    }
-    Ok(declared)
-}
-
 /// What a selected model declares in the type environment: its object types,
 /// its record value types and event types as composites, and where those keep
 /// the fields their ancestors name.
@@ -1819,7 +1740,7 @@ fn model_object_types(
                 DomainPackageRecord::Enum(_) => "variant_type",
                 _ => unreachable!("the record-kind filter is exhaustive"),
             };
-            match model_declaration_key(&key.package, NodeTag::Model, form, &key.node) {
+            match model_declaration_key(&key.package, "model", form, &key.node) {
                 Ok(handle) => {
                     meaning_handles.insert(key.clone(), handle);
                 }
@@ -1889,9 +1810,7 @@ fn model_object_types(
                     _ => continue,
                 };
                 let key = record.key();
-                if let Ok(handle) =
-                    model_declaration_key(&key.package, NodeTag::Model, form, &key.node)
-                {
+                if let Ok(handle) = model_declaration_key(&key.package, "model", form, &key.node) {
                     meaning_handles.insert(key.clone(), handle);
                 }
             }
@@ -4155,7 +4074,7 @@ fn admit_types(
             // type admission and staging. Checked lowering collapses this
             // exact target to the `clock_reference` scalar node, and the
             // typer excludes it from model-object receiver routing.
-            let clock_reference_target = super::clock_reference_target();
+            let clock_reference_target = crate::model::clock_reference::clock_reference_target();
             if !typed
                 .iter()
                 .any(|object_type| object_type.key() == clock_reference_target.clone())

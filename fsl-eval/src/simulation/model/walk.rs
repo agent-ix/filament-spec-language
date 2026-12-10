@@ -358,7 +358,7 @@ pub(crate) type DiagnosticNodeBuild<'build> = dyn FnMut(
 /// chooser. These hooks retain original shared backing before a real clone;
 /// they grant no independent counters or caller-claimed paid status.
 pub(crate) trait DiagnosticValueAdmission:
-    fsl_semantics::source::footprint::FootprintBudget
+    fsl_semantics::model::footprint::FootprintBudget
     + fsl_foundation::budget::DiagnosticPreparationBudget
 {
     /// Register original shared state backing before the first native clone.

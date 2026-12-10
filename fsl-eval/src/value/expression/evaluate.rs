@@ -97,7 +97,7 @@ use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::source::Operator;
 use fsl_semantics::value::divide as integer_divide;
-use fsl_semantics::value::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
+use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 

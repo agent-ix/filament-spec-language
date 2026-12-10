@@ -431,9 +431,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         let prepared = bare
             .prepare_protocol_model(
                 &world,
-                ModelSelections::new(&selected, &[])
-                    .with_clock_places(&timed)
-                    .with_clock_declaration_table(&empty),
+                ModelSelections::new(&selected, &[]).with_clock_declaration_table(&empty),
                 &packages,
                 ModelNormalizationLimits::default(),
             )

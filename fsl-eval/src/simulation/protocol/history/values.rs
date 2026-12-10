@@ -798,7 +798,7 @@ impl fsl_foundation::budget::DiagnosticPreparationBudget for ConstructionAdmissi
     }
 }
 
-impl fsl_semantics::source::footprint::FootprintBudget for ConstructionAdmission<'_, '_> {
+impl fsl_semantics::model::footprint::FootprintBudget for ConstructionAdmission<'_, '_> {
     #[implements("FR-226-AC-13")]
     fn admit_node_comparisons(
         &mut self,

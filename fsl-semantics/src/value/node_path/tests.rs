@@ -6,13 +6,13 @@
 use filament_exact::{NodeKey, PathSegment};
 use ix_trace_rs::trace;
 
-use super::*;
-use crate::check::node_key::NodeTag;
+use crate::value::identity::NodeTag;
 use crate::check::{
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_string_type_key, builtin_text_type_key, clock_place_node_key, derived_node_key,
     mint_union_member_key,
 };
+use crate::value::node_path::*;
 
 fn text(value: &str) -> PathSegment {
     PathSegment::Text(value.to_owned())
@@ -249,7 +249,8 @@ fn the_remaining_forms_keep_their_producer_paths() {
 /// functions, so a producer that spells a path by hand fails here.
 #[test]
 fn the_model_producers_key_through_the_forms() {
-    use crate::check::lowering::{model_declaration_key, model_root_key};
+    use crate::check::lowering::model_root_key;
+    use crate::model::key::model_declaration_key;
     use filament_checked::model::domain_package::DomainPackageRef;
 
     let selection = DomainPackageRef {
@@ -260,11 +261,11 @@ fn the_model_producers_key_through_the_forms() {
         texts("m", &["model", "model_root"], 0)
     );
     assert_eq!(
-        model_declaration_key("m", NodeTag::Model, "object_type", "N").unwrap(),
+        model_declaration_key("m", "model", "object_type", "N").unwrap(),
         texts("m", &["model", "object_type", "N"], 0)
     );
     assert_eq!(
-        model_declaration_key("m", NodeTag::Relation, "population", "N").unwrap(),
+        model_declaration_key("m", "relation", "population", "N").unwrap(),
         texts("m", &["relation", "population", "N"], 0)
     );
 }

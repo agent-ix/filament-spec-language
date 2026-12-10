@@ -30,8 +30,10 @@ use serde::Serialize;
 
 mod preparation;
 
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::normalize::ModelRefusal;
 use crate::model::refusal::ModelRefusalCause;
+use crate::value::node_path;
 use fsl_foundation::diagnostic::Code;
 
 /// The model stage's identity text encoding limits: no byte bound of their
@@ -43,6 +45,81 @@ const LIMITS: Limits = Limits::new(u64::MAX);
 /// original declaration keys. Re-exported at this path so every
 /// `crate::model::key::EffectiveId` import keeps working unchanged.
 pub use filament_exact::EffectiveId;
+
+/// The structural key of a model declaration node: the declaring package's
+/// identity, the path `[tag, form, node]` (the IR node string is one opaque
+/// segment, never split or hashed) and ordinal 0.
+///
+/// # Errors
+///
+/// A refusal when the identity is empty or the key cannot be formed.
+pub(crate) fn model_declaration_key(
+    identity: &str,
+    tag: &str,
+    form: &str,
+    node: &str,
+) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+    node_path::node_key(
+        identity,
+        node_path::model_declaration_path(tag, form, node)?,
+        0,
+    )
+}
+
+/// The key of the model declaration node of `record`, or `None` for a record
+/// kind no checked node names: `[tag, form, node]` under the declaring
+/// package's identity (FR-322 "Model-owned members" step 2), so it is also
+/// the declaration key under which a model record value type or event type
+/// is declared in the type environment (FR-359 item 9).
+///
+/// # Errors
+///
+/// A refusal when the package identity is empty or the key cannot be formed.
+pub(crate) fn record_node_key(
+    record: &DomainPackageRecord,
+) -> Result<Option<NodeKey>, filament_exact::InvalidNodeKey> {
+    let Some((node_tag, form)) = record_form(record) else {
+        return Ok(None);
+    };
+    let key = record.key();
+    model_declaration_key(&key.package, node_tag, form, &key.node).map(Some)
+}
+
+/// A domain package record's model node tag and form, or `None` for a
+/// record kind no checked node names (FR-094 "Model declaration nodes";
+/// one arm per record kind, FR-094-CON-1).
+pub(crate) fn record_form(record: &DomainPackageRecord) -> Option<(&'static str, &'static str)> {
+    match record {
+        DomainPackageRecord::ObjectType(object) => Some(match object.interface_features {
+            None => ("model", "object_type"),
+            Some(_) => ("model", "systems_interface"),
+        }),
+        DomainPackageRecord::StateMachine(_) => Some(("model", "state_machine")),
+        DomainPackageRecord::Process(_) => Some(("model", "process")),
+        DomainPackageRecord::PersistenceInterface(_) => Some(("model", "persistence_interface")),
+        DomainPackageRecord::Relationship(_) => Some(("relation", "relationship")),
+        DomainPackageRecord::RecordValueType(_) => Some(("model", "record_value_type")),
+        DomainPackageRecord::TupleValueType(_) => Some(("model", "tuple_value_type")),
+        DomainPackageRecord::EventType(_) => Some(("model", "event_type")),
+        DomainPackageRecord::Enum(_) => Some(("model", "variant_type")),
+        DomainPackageRecord::Variant(_)
+        | DomainPackageRecord::TuplePosition(_)
+        | DomainPackageRecord::FieldMember(_)
+        | DomainPackageRecord::Clause(_)
+        | DomainPackageRecord::Namespace(_)
+        | DomainPackageRecord::ScalarType(_)
+        | DomainPackageRecord::SequenceType(_)
+        | DomainPackageRecord::OptionType(_)
+        | DomainPackageRecord::MapType(_)
+        | DomainPackageRecord::AliasType(_)
+        | DomainPackageRecord::ValueBound(_)
+        | DomainPackageRecord::OperationMember(_)
+        | DomainPackageRecord::Component(_)
+        | DomainPackageRecord::Endpoint(_)
+        | DomainPackageRecord::Allocation(_)
+        | DomainPackageRecord::Population(_) => None,
+    }
+}
 
 /// The structural node identity of the model declaration `key` names under
 /// `form_tag`/`form`: the IR `declaration_id` recipe
@@ -197,7 +274,7 @@ pub fn declaring_node_key(key: &DeclarationKey, package_name: &str) -> Option<No
 #[must_use]
 pub(crate) fn source_object_node_key(key: &DeclarationKey, package_name: &str) -> Option<NodeKey> {
     let name = super::intake::type_identity_segment(&key.package, &key.node)?;
-    crate::check::node_path::source_object_node_key(package_name, name)
+    crate::value::node_path::source_object_node_key(package_name, name)
 }
 
 /// The structural node identity of the population `key` declares.

@@ -29,7 +29,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
-use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::CheckedNode;
 use filament_checked::model::temporal::CheckedTemporalClause;

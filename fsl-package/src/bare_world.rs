@@ -24,6 +24,7 @@ use filament_semantic_value::declaration::{
     UnionMemberDeclaration,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
+use fsl_semantics::check::StateModelAssembly;
 use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
@@ -35,8 +36,23 @@ use crate::bare_units::UnitDefinitionRefusal;
 pub enum BareStateObjectFailure {
     /// The caller's cumulative native ledger denied the declaration charge.
     Native(crate::NativeJoinFailure),
-    /// The model's own allowance, the request's Cancel, or assembly stopped it.
-    Types(fsl_semantics::model::state::StateObjectTypesFailure),
+    /// The model's own allowance could not pay for the declarations.
+    Admission(fsl_semantics::model::observation::AdmissionFailure),
+    /// S3 could not assemble the declarations.
+    Assembly(fsl_semantics::source::AssemblyRefusal),
+}
+
+impl From<fsl_semantics::check::StateObjectTypesFailure> for BareStateObjectFailure {
+    fn from(failure: fsl_semantics::check::StateObjectTypesFailure) -> Self {
+        match failure {
+            fsl_semantics::check::StateObjectTypesFailure::Admission(failure) => {
+                Self::Admission(failure)
+            }
+            fsl_semantics::check::StateObjectTypesFailure::Assembly(failure) => {
+                Self::Assembly(failure)
+            }
+        }
+    }
 }
 
 /// The declarations a bytes-only protocol-slot evaluation runs against.
@@ -107,11 +123,13 @@ impl BareWorld {
     /// `budget` each declaration is also charged to that cumulative native
     /// ledger before it is admitted, as the world's own type environment is
     /// (FR-1044-AC-16).
+    /// On success, also returns the S3 operation table for the same model
+    /// selections and units.
     ///
     /// # Errors
     ///
     /// [`BareStateObjectFailure::Native`] when the ledger denies the charge;
-    /// otherwise the model's own [`StateObjectTypesFailure`].
+    /// otherwise the model's own admission or assembly refusal.
     #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-1044-AC-16")]
     pub fn read_state_object_types(
         &mut self,
@@ -119,7 +137,7 @@ impl BareWorld {
         units: &BTreeMap<String, filament_exact::UnitId>,
         cancel: &filament_exact::Cancel,
         budget: Option<&mut filament_contract_model::NativeJoinBudget>,
-    ) -> Result<(), BareStateObjectFailure> {
+    ) -> Result<filament_checked::model::operation::OperationTable, BareStateObjectFailure> {
         if let Some(budget) = budget {
             let declarations = model.state_object_declaration_count();
             if declarations > 0 {
@@ -135,10 +153,22 @@ impl BareWorld {
         self.types = std::sync::Arc::new(
             model
                 .read_state_object_types(units, cancel)
-                .map_err(BareStateObjectFailure::Types)?
+                .map_err(BareStateObjectFailure::from)?
                 .clone(),
         );
-        Ok(())
+        model
+            .operation_table(units)
+            .map_err(BareStateObjectFailure::Assembly)
+    }
+
+    /// Refuse selected model object types that have no checked attributes.
+    pub fn require_model_object_attributes(
+        &self,
+        model: &fsl_semantics::model::state::StateModel,
+    ) -> Result<(), BareStateObjectFailure> {
+        model
+            .require_object_attributes()
+            .map_err(BareStateObjectFailure::from)
     }
 
     /// The package's record, source tuple and source union declarations.

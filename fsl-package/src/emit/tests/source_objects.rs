@@ -1878,7 +1878,7 @@ fn owner_identity(wire: &Value, name: &str) -> String {
 fn source_owner_key_uses_its_identity_qualified_ix_spelling() {
     let package = fixture_s_package();
     let graph = package.graph();
-    let source_keys = super::super::SourceDeclarationKeys::from_graph(graph)
+    let source_keys = fsl_semantics::check::source_declarations_from_graph(graph)
         .expect("actual checked source-owner declarations");
     let node = graph
         .semantic_graph()
@@ -1929,7 +1929,7 @@ fn source_clock_place_keys_use_the_source_owner_identity() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("source clock place checks: {refusals:?}"));
-    let source_keys = super::super::SourceDeclarationKeys::from_graph(&graph)
+    let source_keys = fsl_semantics::check::source_declarations_from_graph(&graph)
         .expect("checked source declaration context");
     let row = graph
         .timed_model_facts()

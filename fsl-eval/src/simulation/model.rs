@@ -3105,7 +3105,6 @@ impl<'a> ModelSystem<'a> {
         worker_request.input = input.clone();
         let types = input.types;
         let only = selections.selections();
-        let selections = selections.with_clock_places(input.timed_models);
         let selections = match input.clock_declarations {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,

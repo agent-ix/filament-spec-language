@@ -209,6 +209,11 @@ impl PlanLengths {
     pub const fn max(&self) -> u64 {
         self.max
     }
+
+    /// `min D`, the shortest plan admitted by the domain.
+    pub const fn min(&self) -> u64 {
+        self.min
+    }
 }
 
 /// The objective's direction (FSpec FR-802 "Comparison").
@@ -259,7 +264,7 @@ pub struct PlanStep {
     outcome_ordinal: Option<u64>,
     delay: Rational,
     objective_bound: Option<(Rational, bool)>,
-    native: Option<std::sync::Arc<NativeInvocation>>,
+    native: Option<std::sync::Arc<(filament_exact::ObjectReference, Vec<filament_exact::Value>)>>,
     scheduled: Option<std::sync::Arc<ScheduledIdentity>>,
 }
 
@@ -279,12 +284,6 @@ pub struct PlanOutcome {
 pub struct PlanScenario {
     /// The exact weighted support in this adversarial scenario.
     pub outcomes: Vec<PlanOutcome>,
-}
-
-#[derive(Debug)]
-struct NativeInvocation {
-    receiver: filament_exact::ObjectReference,
-    arguments: Vec<filament_exact::Value>,
 }
 
 impl PartialEq for PlanStep {
@@ -398,10 +397,7 @@ impl PlanStep {
             outcome_ordinal,
             delay: zero(),
             objective_bound: None,
-            native: Some(std::sync::Arc::new(NativeInvocation {
-                receiver: receiver.clone(),
-                arguments: arguments.to_vec(),
-            })),
+            native: Some(std::sync::Arc::new((receiver.clone(), arguments.to_vec()))),
             scheduled: None,
         })
     }
@@ -459,7 +455,18 @@ impl PlanStep {
     ) -> Option<(&filament_exact::ObjectReference, &[filament_exact::Value])> {
         self.native
             .as_ref()
-            .map(|native| (&native.receiver, native.arguments.as_slice()))
+            .map(|native| (&native.0, native.1.as_slice()))
+    }
+    /// Move a producer step into the replay-owned data-only certificate form.
+    pub fn into_certificate_step(self) -> crate::plan_certificate_transport::CertificateStep {
+        crate::plan_certificate_transport::CertificateStep {
+            invocation: self.invocation,
+            outcome_ordinal: self.outcome_ordinal,
+            delay: self.delay,
+            objective_bound: self.objective_bound,
+            native: self.native,
+            scheduled: self.scheduled,
+        }
     }
     /// The ordinary native invocation.
     pub fn invocation(&self) -> &ModelTransition {
@@ -508,7 +515,7 @@ impl PlanView<'_> {
 #[derive(Debug)]
 pub enum RuleStop {
     /// The original native model constructor stopped before a state existed.
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(Box<ExpansionStop>),
     /// The evaluation meter denied a charge (`accounting.<counter>`).
     Accounting {
         /// The counter, e.g. `work_units`.
@@ -524,7 +531,7 @@ pub enum RuleStop {
     /// The run was cancelled.
     Cancelled(CancelCause),
     /// A semantic family stopped independently of the meter.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
     /// Meter denied bytes while retaining semantic-incomplete projection fields.

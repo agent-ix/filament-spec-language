@@ -28,7 +28,7 @@ use fsl_semantics::model::intake::{admit, read_records, ModelPackageInput};
 use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
-use crate::fspec_standard::is_ticket_key;
+use fsl_qualification::test_support::fspec_standard::is_ticket_key;
 
 struct Case {
     name: &'static str,

@@ -108,7 +108,9 @@ fn local_clock_type_walk_denial_is_a_typed_refusal() {
         &mut nodes,
         ClauseKind::Body,
     );
-    let ty = ValueType::option(ValueType::Reference(super::super::clock_reference_target()));
+    let ty = ValueType::option(ValueType::Reference(
+        crate::model::clock_reference::clock_reference_target(),
+    ));
     let location = Location::at(Origin::Expression, &[3, 2]);
 
     // Find the owner's successful reservation count, then deny the first

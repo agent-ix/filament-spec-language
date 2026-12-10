@@ -24,7 +24,7 @@ use fsl_replay::{
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
 
 use ix_trace_rs::trace;
 

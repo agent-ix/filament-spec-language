@@ -839,7 +839,7 @@ mod admitted_real_cg {
         > {
             Ok({
                 use fsl_analyze::value_check::check_value_target;
-                use fsl_replay::outcome::engine::ValueOutcome;
+                use fsl_analyze::value_check::ValueOutcome;
                 self.0.fetch_add(1, Ordering::SeqCst);
                 crate::provider_test_support::answers(
                     request,

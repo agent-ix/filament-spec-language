@@ -326,7 +326,7 @@ fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
 #[trace("TC-1267", "FR-337-AC-14")]
 #[test]
 fn a_capture_initializer_joins_the_activation_footprint() {
-    use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
 
     let reads = |captures: &str| {
         let world = world(
@@ -627,7 +627,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 #[test]
 fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
     use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
+    use fsl_semantics::model::footprint::{FootprintObject, SymbolicLocation};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
     for (activation, captures, formula, undefined) in [

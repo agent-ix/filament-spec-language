@@ -32,7 +32,7 @@
 //! - `model/all_instances/members/<m>` and
 //!   `model/query/evaluate_all_instances/<m>`: `allInstances<C0>` over `m`
 //!   members of an 8-ancestor type, called directly and through the
-//!   evaluator's bridge (`value::model_query`, which rebuilt its reverse
+//!   evaluator's bridge (`model::model_query`, which rebuilt its reverse
 //!   catalog per query) -- F6's N axis and the cached
 //!   `reverse_catalog`.
 

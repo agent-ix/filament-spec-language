@@ -88,7 +88,7 @@ use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use fsl_semantics::source::footprint::FootprintRefusal;
+use fsl_semantics::model::footprint::FootprintRefusal;
 
 use super::access::{InstanceAccess, StateWeakAccesses, ThreadAttempt};
 use super::identity::{PositionAnchor, ProtocolTransition, RegistrationKey, StepKind, ThreadPath};
